@@ -91,6 +91,7 @@ GATE_SUITES=(
   error_resolution_cycle
   schema_revision_serialization
   value_equivalences
+  rls_fk_cost_guards
 )
 
 # Suíte vermelha rastreada em issue própria. Roda e é reportada, mas NÃO
