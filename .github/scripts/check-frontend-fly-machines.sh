@@ -60,6 +60,19 @@ if ((machine_count != expected_machines)); then
   exit 1
 fi
 
+# Sob demanda, uma Machine pode estar parada logo depois do deploy. O postflight
+# a liga, para provar que cada uma das duas sobe no host em que está e passa no
+# health (#644: a parada que não voltava era justamente a que ninguém tinha
+# ligado). O proxy volta a pará-las quando ficarem ociosas.
+stopped_ids="$(jq -r '.[] | select(.state == "stopped") | .id' <<<"$machines_json")"
+if [[ -n "$stopped_ids" ]]; then
+  while read -r machine_id; do
+    echo "Ligando a Machine parada $machine_id para conferir o health."
+    flyctl machine start "$machine_id" -c "$fly_config"
+  done <<<"$stopped_ids"
+  machines_json="$(flyctl machine list -c "$fly_config" --json)"
+fi
+
 # `all` quantifica sobre TODAS as Machines em vez de inspecionar .[0]: com mais
 # de uma, validar só a primeira aprovaria um deploy em que a segunda subiu
 # parada ou com outro tamanho. A região não entra aqui — já foi verificada
@@ -76,29 +89,22 @@ if ! jq -e '
   exit 1
 fi
 
-# O autostop é conferido na config APLICADA, e não só no fly.toml, porque foi
-# por aí que o site caiu duas vezes: em 2026-08-10 com autostop "stop" (a
-# Machine parada não voltou ao host sem CPU livre) e em 2026-11-03 com
-# "suspend" (a Machine retomada voltou com o relógio parado na hora da pausa, e
-# o Clerk recusou o login). Um `machine clone` ou `machine update` fora do fluxo
-# de deploy pode deixar outra forma na Machine, e o contrato do fly.toml só
-# prova a intenção declarada.
+# O autostop é conferido na config APLICADA, e não só no fly.toml: um `machine
+# clone` ou `machine update` fora do fluxo de deploy pode deixar outra forma na
+# Machine, e o contrato do fly.toml só prova a intenção declarada. Tem de ser
+# "stop" com autostart ligado: "suspend" voltou com o relógio parado em
+# 2026-11-03 (#837), e sem autostart a Machine parada não volta.
 #
-# Quantifica sobre TODAS as Machines pelo mesmo motivo da validação de forma
-# acima: com duas, conferir só a config aplicada de .[0] aprovaria um deploy em
-# que a segunda ficou com o autostop ligado — e é justamente a segunda que
-# tende a nascer de um `scale count`/`clone`, fora do fluxo que corrige a config.
-#
-# `== false` é fail-closed de propósito: o flyctl serializa "off" como booleano
-# false, então as formas string ("stop", "suspend"), o true e o campo ausente
-# (null) reprovam todos.
+# Quantifica sobre TODAS as Machines: a segunda tende a nascer de um `scale
+# count`/`clone`, fora do fluxo que corrige a config. O flyctl serializa o
+# "stop" como "stop" ou como o booleano true (legado); "off" sai como false.
 if ! jq -e '
   all(.[];
     (.config.services | type) == "array"
     and (.config.services | length) > 0
-    and all(.config.services[]; .autostop == false and .autostart == true))
+    and all(.config.services[]; (.autostop == "stop" or .autostop == true) and .autostart == true))
 ' >/dev/null <<<"$machines_json"; then
-  echo "Deploy inválido: todas as Machines precisam estar com autostop desligado e autostart ligado." >&2
+  echo "Deploy inválido: todas as Machines precisam estar com autostop \"stop\" e autostart ligado." >&2
   exit 1
 fi
 

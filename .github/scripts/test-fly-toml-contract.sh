@@ -72,9 +72,10 @@ done
 { printf 'compute = ["shared-cpu-1x"]\n'; cat "$fixture"; } >"$config"
 expect_rejected "compute que não é tabela"
 
-# Todo auto_stop_machines, em qualquer bloco, é "off" ou false. O flyctl também
-# lê 'stop' (string literal do TOML) e true (o stop legado).
-for scale_to_zero in '"stop"' "'stop'" '"suspend"' true; do
+# Todo auto_stop_machines, em qualquer bloco, é "off", false ou "stop". O
+# "suspend" voltou com o relógio parado (#837); true é o stop legado, recusado
+# para o modo ficar explícito.
+for scale_to_zero in '"suspend"' "'suspend'" true; do
   with_appended "[[services]]"$'\n'"  auto_stop_machines = $scale_to_zero"
   expect_rejected "auto_stop_machines = $scale_to_zero em [[services]]"
 done
@@ -84,10 +85,12 @@ expect_rejected "TOML inválido"
 
 # Casos verdes: `#` dentro de string não é comentário (o `sed 's/#.*//'` de
 # antes lia a linha abaixo da string como `auto_stop_machines = "stop"` e
-# reprovava a config), e false é aceito em outro bloco.
-{ printf 'nota = """\nauto_stop_machines = "stop" # derrubou o site em 2026-08-10\n"""\n'; cat "$fixture"; } >"$config"
+# reprovava a config), e false ou "stop" são aceitos em outro bloco.
+{ printf 'nota = """\nauto_stop_machines = "suspend" # derrubou o site em 2026-11-03\n"""\n'; cat "$fixture"; } >"$config"
 check "$config"
-with_appended $'[[services]]\n  auto_stop_machines = false'
-check "$config"
+for accepted in false '"stop"' "'stop'"; do
+  with_appended "[[services]]"$'\n'"  auto_stop_machines = $accepted"
+  check "$config"
+done
 
 echo "Contrato do fly.toml validado."

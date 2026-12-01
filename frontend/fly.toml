@@ -27,28 +27,24 @@ primary_region = "gru"
 [http_service]
   internal_port = 3000
   force_https = true
-  # Sempre ligada, sem pausa nem desligamento por ociosidade. As duas formas de
-  # scale-to-zero do Fly já derrubaram o site:
+  # Sob demanda: o proxy para a Machine ociosa e a religa no primeiro request.
+  # Parada custa zero de compute; o boot medido do next-server é < 1 s, e o
+  # da microVM do Fly fica em poucos segundos.
   #
-  # - "stop" (#644), em 2026-08-10: a Machine parada não conseguiu voltar porque
-  #   o host de gru onde ela estava presa ficou sem CPU livre ("insufficient
-  #   CPUs available ... on the current host"), e o proxy insistiu nela.
-  # - "suspend" (#837), em 2026-11-03: a Machine voltou da pausa com o relógio
-  #   parado na hora em que tinha sido suspensa, quase 11 h atrás, e continuou
-  #   assim por minutos. O Clerk recusou o token da sessão ("nbf" no futuro) e
-  #   entrou em loop de redirecionamento; página e documento não carregavam.
+  # "stop", e não "suspend" (#837): em 2026-11-03 uma Machine retomada da pausa
+  # voltou com o relógio parado na hora da suspensão, quase 11 h atrás, e o
+  # Clerk recusou o token da sessão ("nbf" no futuro). O "stop" faz boot limpo,
+  # com o relógio do host. O contrato (fly-toml-contract.py) recusa "suspend"
+  # em qualquer bloco.
   #
-  # O contrato do deploy (test-frontend-fly-machine-contract.sh) só aceita "off"
-  # aqui, e o postflight confere o mesmo na config aplicada às Machines.
-  auto_stop_machines = "off"
-  # A rede que reacende a Machine se ela parar por outro motivo (restart,
-  # manutenção do host).
+  # Duas Machines (#644, #664): em 2026-08-10 a única Machine, parada, não
+  # voltou porque o host de gru onde estava ficou sem CPU livre. Com duas, em
+  # hosts distintos, o proxy acorda a outra. Quem cria as duas é o `flyctl
+  # scale count 2` do workflow, e o postflight liga as paradas para provar que
+  # cada uma sobe e passa no health.
+  auto_stop_machines = "stop"
   auto_start_machines = true
-  # Duas Machines (#664), para não depender de um host só. Com o autostop
-  # desligado este valor é inerte; fica como trava contra um retorno silencioso
-  # do scale-to-zero com cardinalidade 1. Quem cria as duas é o `flyctl scale
-  # count 2` do workflow.
-  min_machines_running = 2
+  min_machines_running = 0
 
   [[http_service.checks]]
     grace_period = "10s"

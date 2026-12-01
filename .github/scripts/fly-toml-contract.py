@@ -12,11 +12,11 @@ como o flyctl os junta: `[[compute]]` e `[[computes]]` entram no `[[vm]]`
 (patchCompute em internal/appconfig/patches.go do flyctl).
 
 À parte das diretivas, todo `auto_stop_machines` do arquivo, em qualquer bloco
-(um `[[services]]` separado, por exemplo), tem de ser "off" ou false: "stop"
-derrubou o site em 2026-08-10 e "suspend" em 2026-11-03 (motivos no comentário
-do auto_stop_machines em frontend/fly.toml). Lista do que se aceita, e não do
-que se proíbe: o flyctl também lê 'stop' (string literal) e true (o stop
-legado).
+(um `[[services]]` separado, por exemplo), tem de ser "off", false ou "stop":
+"suspend" derrubou o site em 2026-11-03, porque a Machine retomada voltou com
+o relógio parado (motivo no comentário do auto_stop_machines em
+frontend/fly.toml). Lista do que se aceita, e não do que se proíbe: o flyctl
+também lê true (o stop legado), recusado para que o modo fique explícito.
 
 Parser de verdade (tomllib, stdlib desde o Python 3.11), e não grep por linha:
 o grep casava texto dentro de string e o `sed 's/#.*//'` cortava `#` dentro de
@@ -93,7 +93,7 @@ for (is_array, name), wanted in expected.items():
             fail(f"{header} {key} = {block.get(key)!r}, o contrato exige {value!r}")
 
 for where, value in auto_stops(config, ""):
-    if not (same(value, "off") or same(value, False)):
+    if not (same(value, "off") or same(value, False) or same(value, "stop")):
         fail(
-            f'{where} = {value!r}: scale-to-zero; todo auto_stop_machines tem de ser "off"'
+            f'{where} = {value!r}: todo auto_stop_machines tem de ser "off" ou "stop"'
         )

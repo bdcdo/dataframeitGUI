@@ -15,7 +15,14 @@ cat >"$tmp_dir/bin/flyctl" <<'EOF'
 set -euo pipefail
 
 case "${1:-} ${2:-}" in
-  "machine list") printf '%s' "$MACHINES_JSON" ;;
+  "machine list")
+    if [[ -s "$STARTED_LOG" && -n "${MACHINES_AFTER_START_JSON:-}" ]]; then
+      printf '%s' "$MACHINES_AFTER_START_JSON"
+    else
+      printf '%s' "$MACHINES_JSON"
+    fi
+    ;;
+  "machine start") echo "${3:-}" >>"$STARTED_LOG" ;;
   "checks list") printf '%s' "$CHECKS_JSON" ;;
   *) echo "flyctl inesperado: $*" >&2; exit 64 ;;
 esac
@@ -41,7 +48,7 @@ machine() {
   local cpu_kind="${4:-shared}"
   local cpus="${5:-1}"
   local memory_mb="${6:-1024}"
-  local autostop="${7:-false}"
+  local autostop="${7:-\"stop\"}"
   local autostart="${8:-true}"
   printf '{"id":"%s","state":"%s","region":"%s","config":{"guest":{"cpu_kind":"%s","cpus":%s,"memory_mb":%s},"services":[{"internal_port":3000,"autostop":%s,"autostart":%s}]}}' \
     "$id" "$state" "$region" "$cpu_kind" "$cpus" "$memory_mb" "$autostop" "$autostart"
@@ -63,9 +70,12 @@ checks_for() {
 }
 
 run_checker() {
+  : >"$tmp_dir/started"
   env \
     "PATH=$tmp_dir/bin:$PATH" \
+    STARTED_LOG="$tmp_dir/started" \
     MACHINES_JSON="$MACHINES_JSON" \
+    MACHINES_AFTER_START_JSON="${MACHINES_AFTER_START_JSON:-}" \
     CHECKS_JSON="$CHECKS_JSON" \
     bash "$checker" "$1"
 }
@@ -122,14 +132,13 @@ expect_failure run_checker post
 # todas em vez de inspecionar .[0].
 CHECKS_JSON="$two_healthy"
 for invalid_machine in \
-  "$(machine machine-2 stopped)" \
   "$(machine machine-2 suspended)" \
   "$(machine machine-2 started iad)" \
   "$(machine machine-2 started gru performance)" \
   "$(machine machine-2 started gru shared 2)" \
   "$(machine machine-2 started gru shared 1 512)" \
-  "$(machine machine-2 started gru shared 1 1024 true)" \
-  "$(machine machine-2 started gru shared 1 1024 '"stop"')" \
+  "$(machine machine-2 started gru shared 1 1024 false)" \
+  "$(machine machine-2 started gru shared 1 1024 '"off"')" \
   "$(machine machine-2 started gru shared 1 1024 '"suspend"')" \
   "$(machine machine-2 started gru shared 1 1024 null)" \
   "$(machine machine-2 started gru shared 1 1024 false false)" \
@@ -142,13 +151,29 @@ done
 
 # ...e o espelho na primeira, para que trocar .[0] por .[1] também seja pego.
 for invalid_machine in \
-  "$(machine machine-1 stopped)" \
+  "$(machine machine-1 suspended)" \
   "$(machine machine-1 started iad)" \
   "$(machine machine-1 started gru shared 1 1024 '"suspend"')"
 do
   MACHINES_JSON="$(machines "$invalid_machine" "$(machine machine-2)")"
   expect_failure run_checker post
 done
+
+# O stop legado (true) também é "stop" na config aplicada.
+MACHINES_JSON="$(machines "$(machine machine-1 started gru shared 1 1024 true)" "$(machine machine-2)")"
+run_checker post >/dev/null
+
+# Sob demanda: Machine parada depois do deploy é ligada pelo postflight, e só
+# ela, antes de conferir forma e health.
+MACHINES_JSON="$(machines "$(machine machine-1)" "$(machine machine-2 stopped)")"
+MACHINES_AFTER_START_JSON="$two_machines"
+CHECKS_JSON="$two_healthy"
+run_checker post >/dev/null
+[[ "$(cat "$tmp_dir/started")" == "machine-2" ]] || { echo "o postflight devia ligar só a machine-2: $(cat "$tmp_dir/started")" >&2; exit 1; }
+# Se ela não subir, o postflight reprova.
+MACHINES_AFTER_START_JSON="$MACHINES_JSON"
+expect_failure run_checker post
+unset MACHINES_AFTER_START_JSON
 
 # Health por id. O caso decisivo é o mapa que cobre só a primeira Machine: é o
 # único que reprova uma implementação que leia o id de .[0] e nunca olhe a
@@ -200,15 +225,15 @@ ruby -ryaml -e '
 # então a diretiva só conta como chave do bloco que ela nomeia. `[[vm]]` tem de
 # ser um só e ter só estas chaves.
 #
-# Sempre ligada é asserido aqui, e não só documentado no fly.toml: o "stop"
-# tirou o site do ar em 2026-08-10 e o "suspend" em 2026-11-03. Voltar a
-# qualquer um deles tem que passar por esta lista e pela busca de
-# auto_stop_machines em todo bloco.
+# O modo sob demanda é asserido aqui, e não só documentado no fly.toml: "stop"
+# com duas Machines (#644, #664), nunca "suspend", que voltou com o relógio
+# parado em 2026-11-03 (#837). Mudar de modo tem que passar por esta lista e
+# pela busca de auto_stop_machines em todo bloco.
 expected_directives=(
   '[deploy] strategy = "bluegreen"'
-  '[http_service] auto_stop_machines = "off"'
+  '[http_service] auto_stop_machines = "stop"'
   '[http_service] auto_start_machines = true'
-  '[http_service] min_machines_running = 2'
+  '[http_service] min_machines_running = 0'
   '[[vm]] size = "shared-cpu-1x"'
   '[[vm]] memory = "1gb"'
 )
