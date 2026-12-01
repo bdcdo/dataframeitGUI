@@ -239,7 +239,6 @@ export default async function CodePage({
         existingAnswers={existingAnswers}
         existingJustifications={existingJustifications}
         hasAssignments={allDocuments.length > 0}
-        canRunLlm={access.isCoordinator}
         outOfScopeEnabled={project?.out_of_scope_enabled ?? true}
         pendingExclusionByDoc={pendingExclusionByDoc}
         readOnly={isImpersonating || isViewingPreviousRound}

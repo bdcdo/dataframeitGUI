@@ -248,7 +248,7 @@ assert_calls "machine clone m2 -a app-teste --region gru --name vigia-m2
 machine destroy m2 -a app-teste --force"
 
 # Os mesmos três crashes com a Machine "started": ela voltou a subir e pode
-# estar no meio de uma run da API; o vigia não a derruba.
+# estar servindo requisições; o vigia não a derruba.
 MACHINES_JSON="$(machines "$(machine m1)" "$(machine m2 started "$recent_loop")")"
 expect_success
 assert_calls ""
@@ -547,7 +547,7 @@ if env "PATH=$tmp_dir/bin:$PATH" bash "$vigia" >/dev/null 2>&1; then
   exit 1
 fi
 
-# O workflow: sonda só no agendamento horário, e cada app na mesma fila de
+# O workflow: sonda só no agendamento horário, e a app na mesma fila de
 # concorrência do seu deploy, para o vigia nunca ler as Machines transitórias
 # de um bluegreen em curso e "consertar" uma delas.
 ruby -ryaml -e '
@@ -567,10 +567,9 @@ ruby -ryaml -e '
   expected_mode = "${{ github.event.schedule != #{q}#{no_probe_cron}#{q} && #{q}probe#{q} || #{q}#{q} }}"
   jobs = workflow.fetch("jobs")
   # A URL é comparada inteira, na posição do argumento: a sonda tem de ir ao
-  # hostname .fly.dev de cada app, e não ao domínio próprio nem à outra app.
+  # hostname .fly.dev da app, e não ao domínio próprio.
   {
     "frontend" => ["fly-deploy-frontend", "gui-analise-sistematica-frontend", "https://gui-analise-sistematica-frontend.fly.dev/api/health", "FLY_API_TOKEN_FRONTEND"],
-    "api" => ["fly-deploy-backend", "gui-analise-sistematica-api", "https://gui-analise-sistematica-api.fly.dev/health", "FLY_API_TOKEN }}"],
   }.each do |name, (group, app, url, token)|
     job = jobs.fetch(name)
     abort("#{name}: fora da fila do deploy") unless job.fetch("concurrency").fetch("group") == group

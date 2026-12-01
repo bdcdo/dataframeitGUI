@@ -1,19 +1,21 @@
 # dataframeitGUI
 
-Plataforma web para analise de conteudo de documentos. Coordenadores definem perguntas (Pydantic), atribuem documentos a pesquisadores, rodam LLM. Pesquisadores codificam e revisam. Comparacoes automaticas quando ha N+ respostas para o mesmo documento.
+Plataforma web para analise de conteudo de documentos. Coordenadores definem perguntas (Pydantic), atribuem documentos a pesquisadores e configuram o LLM, que roda num CLI local. Pesquisadores codificam e revisam. Comparacoes automaticas quando ha N+ respostas para o mesmo documento.
 
 ## Arquitetura
 
 ```
 Browser  →  Next.js 16 (Fly.io)  ←→  Supabase (Postgres + RLS)
-                |                            ^
-                | Clerk (Auth + JWT)         |
-                | HTTP (LLM + Pydantic)      |
-                v                            |
-            FastAPI (Fly.io)  ───────────────┘
-              |-- dataframeit           (service key)
+                |  Clerk (Auth + JWT)        ^
+                ^                            |
+                | POST /api/internal/        | service key
+                | auto-review/reconcile      |
+            CLI local de LLM (backend/cli.py) ┘
+              |-- dataframeit
               |-- Pydantic compiler
 ```
+
+Nao ha API publicada: o app nao dispara LLM. O CLI le prompt e configuracao do projeto, roda o `dataframeit` e publica as respostas pela RPC `publish_latest_llm_response`, registrando a execucao em `llm_runs`; o app le e compara o resultado. A FastAPI que rodava no Fly (app `gui-analise-sistematica-api`) saiu no PR que criou o CLI.
 
 ## Convencoes
 
@@ -25,7 +27,7 @@ Browser  →  Next.js 16 (Fly.io)  ←→  Supabase (Postgres + RLS)
 - **Server Actions** para mutations, **RSC** para reads
 - Auth: Clerk (`lib/auth.ts` para `getAuthUser()`, `lib/clerk-sync.ts` para sync Clerk↔Supabase)
 - Supabase client: `lib/supabase/server.ts` (server, autenticado via Clerk JWT) e `lib/supabase/admin.ts` (service key)
-- **FastAPI** so para LLM e Pydantic (nao para CRUD)
+- **Backend Python** (`backend/`) e so o CLI local de LLM e o compilador Pydantic que ele usa; nada no app chama o backend. CRUD e leitura vivem em Server Actions/RSC
 - **EditFieldDialog**: toda config de schema acessivel na aba Schema deve ser igualmente acessivel via `EditFieldDialog` inline (Comentarios e LLM Insights). Ao adicionar um campo novo a `PydanticField`, garantir que ambos os editores (FieldCard e EditFieldDialog) o exponham.
 - **Pydantic = fonte de verdade do schema**: toda propriedade de `PydanticField` (inferida do schema Zod em `frontend/src/lib/pydantic-field.ts`) deve ser transportada no codigo Pydantic gerado — via annotation, `Field(...)` ou `json_schema_extra={...}`. E proibido depender apenas do JSON em `projects.pydantic_fields` para reconstruir um campo. Motivo: garantir que `projects.pydantic_code` seja fonte de verdade reconstruivel — o `llm_runner` recria o modelo a partir dele (via `build_model_from_code`) para rodar o LLM, e o round-trip `UI -> pydantic_code -> compile_pydantic -> UI` precisa ser completo sem depender do JSON. (O codigo e somente-leitura na UI e gerado pela GUI, mas projetos anteriores ao #197 podem guardar codigo escrito a mao; a completude e exigida pela reconstrucao no backend e pelo round-trip.) Ao adicionar um campo novo a `PydanticField`, atualize:
   - (a) `generatePydanticCode()` em `frontend/src/lib/schema-utils.ts` para emitir a propriedade. Em `json_schema_extra`, nao usar as chaves que a biblioteca dataframeit le com sentido proprio (a fonte e `_LIBRARY_EXTRA_KEYS` em `dataframeit/agent.py`; hoje `condition`, `depends_on`, `prompt`, `prompt_replace`, `prompt_append`, `search_depth`, `max_results`, `max_search_calls`): a visibilidade do campo sai como `visible_if` por isso (`VISIBILITY_KEY` em `backend/services/pydantic_compiler.py`);
@@ -46,7 +48,7 @@ Browser  →  Next.js 16 (Fly.io)  ←→  Supabase (Postgres + RLS)
 
 - **Segurança**: a service key do Supabase nunca chega ao cliente, que opera só com o JWT do Clerk mais RLS. `lib/supabase/admin.ts` é `server-only`, e todo módulo que o importa está no inventário de `supabase-admin-boundary.test.ts`. Segredos só em variável de ambiente. Vazamento de dado entre projetos é incidente de severidade máxima. Enquanto o schema for código Pydantic, `compile_pydantic` é superfície de ataque e se endurece a cada mudança.
 - **RLS por padrão**: toda tabela nova nasce, na mesma migration, com RLS habilitado, policies por papel (coordenador, pesquisador e flags como `can_arbitrate` quando couberem) e índice nas colunas que as policies usam (tipicamente `user_id` e `project_id`). Acesso pela service key é pontual, justificado no código e restrito ao que a RLS não cobre.
-- **Testes**: código novo em `frontend/src/lib`, `frontend/src/actions`, `backend/services` e `backend/routes` vem com teste, e correção de bug vem com teste de regressão que falhava antes dela.
+- **Testes**: código novo em `frontend/src/lib`, `frontend/src/actions`, `backend/services` e `backend/cli.py` vem com teste, e correção de bug vem com teste de regressão que falhava antes dela.
 - **Acessibilidade WCAG 2.1 AA**: navegação completa por teclado, contraste AA, `aria-*` correto, foco visível e label associado a todo campo de formulário. O shadcn/ui traz a base, e customização a preserva. AA não exige alvo de toque, mas o alvo desktop não autoriza quebrar a tela em janela estreita ou com zoom.
 
 ## Supabase CLI
@@ -67,7 +69,7 @@ Para aplicar migrations pendentes: `npx supabase db push`
 
 ## Deploy
 
-Deploy e automatico a partir de merge no branch `main`. Frontend: Fly.io (app `gui-analise-sistematica-frontend`), servindo `dataframeit.com.br`. Backend: Fly.io (app `gui-analise-sistematica-api`) via workflow quando ha mudanca em `backend/**`. **Preferir branch + PR** ao push direto na main. Fluxo recomendado:
+Deploy e automatico a partir de merge no branch `main`. Frontend: Fly.io (app `gui-analise-sistematica-frontend`), servindo `dataframeit.com.br`. O backend nao tem deploy: e o CLI local de LLM (README, secao "CLI de LLM"). **Preferir branch + PR** ao push direto na main. Fluxo recomendado:
 
 1. **Criar git worktree isolado** para a tarefa (ver secao "Workspace isolado" abaixo) — nao trabalhar no diretorio principal
 2. Criar branch descritiva (`feat/...`, `fix/...`, `perf/...`) na worktree
@@ -83,9 +85,9 @@ Deploy e automatico a partir de merge no branch `main`. Frontend: Fly.io (app `g
 ## Estrutura do repo
 
 - `frontend/` — Next.js: `src/app` (rotas), `src/actions` (Server Actions), `src/components`, `src/lib` (lógica pura, com testes em `__tests__`), `src/hooks`; `e2e/` (Playwright), `supabase/migrations` e `supabase/tests` (suítes SQL), `scripts/` (gates e utilitários)
-- `backend/` — FastAPI: `routes/`, `services/` (LLM runner, compilador Pydantic, auth), `tests/` (pytest)
+- `backend/` — CLI local de LLM: `cli.py`, `services/` (LLM runner, compilador Pydantic, sinal da auto-revisão), `tests/` (pytest)
 - `docs/` — decisões (UI, banco, ferramentas de qualidade, verificação)
-- `.github/workflows/` — deploys no Fly, vigia do Fly, testes de banco, secret scan e o `ci.yml`, que roda no servidor os hooks de pre-push e de pre-commit e chama os testes de banco e o secret scan: a matriz dele sai do `.pre-commit-config.yaml`, então hook novo entra no CI sozinho, e o que não pode rodar lá ganha motivo em `.github/ci-exempt-gates.json`
+- `.github/workflows/` — deploy do frontend no Fly, vigia do Fly, testes de banco, secret scan e o `ci.yml`, que roda no servidor os hooks de pre-push e de pre-commit e chama os testes de banco e o secret scan: a matriz dele sai do `.pre-commit-config.yaml`, então hook novo entra no CI sozinho, e o que não pode rodar lá ganha motivo em `.github/ci-exempt-gates.json`
 
 ## Como rodar
 
@@ -106,8 +108,8 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy .
 uv run pytest -q
 
-# Servidor do backend (nao esta em script de manifest)
-uv run uvicorn main:app --reload
+# CLI local de LLM (precisa de backend/.env; ver README)
+uv run --env-file .env python -m cli run --project <id>
 ```
 
 O `test:e2e` (Clerk) e o `test:db` (Supabase local via Docker) precisam de ambiente próprio; o `test:db` também roda no servidor em todo PR (`database-tests.yml`, chamado pelo `ci.yml`).

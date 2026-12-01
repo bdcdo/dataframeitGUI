@@ -95,7 +95,7 @@ export function serverErrorCopy(
 ): string {
   const specific = error.code ? copy.byCode?.[error.code] : undefined;
   if (specific) return specific;
-  // No navegador (o `fetchFastAPI` dos componentes cliente), o log fica no
+  // No navegador (componentes cliente), o log fica no
   // console de quem usa: um código ali não acharia nada no `fly logs`.
   const detail = logDetail(error);
   if (typeof window !== "undefined") {

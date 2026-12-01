@@ -27,7 +27,6 @@ vi.mock("@/actions/schema", () => ({
   saveSchemaFromGUI: hoisted.saveSchemaFromGUI,
   publishMajorVersion: vi.fn(),
   backfillSchemaVersionHistory: vi.fn(),
-  recoverFieldsFromStoredCode: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: hoisted.refresh }) }));
 vi.mock("next/dynamic", () => ({ default: () => () => null }));

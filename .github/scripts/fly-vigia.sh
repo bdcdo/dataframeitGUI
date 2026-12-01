@@ -106,7 +106,7 @@ fi
 #
 # O loop só conta em Machine fora de "started". Crash em loop que esgotou os
 # restarts deixa a Machine "stopped"; a que está "started" voltou a subir e
-# serve tráfego, e recriá-la mataria a run de LLM em curso na API por causa de
+# serve tráfego, e recriá-la cortaria as requisições em curso por causa de
 # crashes que já passaram. Pausa e retomada (eventos "suspension" e "start")
 # não são "exit" e não entram na conta.
 #

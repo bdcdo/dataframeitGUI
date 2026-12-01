@@ -103,9 +103,8 @@ export function AccessCompletionCard({
         //
         // Best-effort, não um portão: a página de destino é renderizada no
         // servidor e minta o próprio token por request (lib/supabase/server.ts),
-        // então quem depende deste cache é só o cliente ao chamar o FastAPI
-        // (lib/api.ts). Bloquear a navegação por um blip aqui anunciaria falha
-        // sobre um acesso que já foi concluído.
+        // então a navegação não depende deste cache. Bloqueá-la por um blip
+        // aqui anunciaria falha sobre um acesso que já foi concluído.
         try {
           await getToken({ skipCache: true });
         } catch (error) {

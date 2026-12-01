@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Info } from "lucide-react";
 import type {
   LlmConfig,
   PydanticField,
@@ -8,63 +9,48 @@ import type {
 } from "@/lib/types";
 import { PromptCard } from "./PromptCard";
 import { ModelConfigCard } from "./ModelConfigCard";
-import { RunCard } from "./RunCard";
 
 interface LlmConfigurePaneProps {
   projectId: string;
   promptTemplate: string;
-  projectDescription: string;
   config: LlmConfig;
   pydanticFields: PydanticField[] | null;
-  pydanticCode: string | null;
   schemaBaseline: SchemaBaselineIdentity;
-  totalDocs: number;
-  docsWithLlm: number;
 }
 
 /**
- * Orquestração fina das três áreas da aba "Configurar LLM": prompt, modelo e
- * execução. Mantém apenas `prompt` e `config` — os dois estados compartilhados
- * pelo "salvar-antes-de-rodar" (`RunCard` persiste ambos antes de disparar a
- * run; `PromptCard`/`ModelConfigCard` os editam). Todo o resto do estado (e os
- * effects de preview, polling e contagem) vive co-localizado em cada card.
+ * Aba "Configurar LLM": edita o prompt complementar e o modelo que o projeto
+ * guarda. A execução não sai daqui: roda fora da plataforma, pelo CLI local do
+ * backend, que lê `prompt_template`, `llm_provider`, `llm_model` e `llm_kwargs`
+ * do projeto. Cada card salva o próprio estado.
  */
 export function LlmConfigurePane({
   projectId,
   promptTemplate: initialPrompt,
-  projectDescription,
   config: initialConfig,
   pydanticFields,
-  pydanticCode,
   schemaBaseline,
-  totalDocs,
-  docsWithLlm,
 }: LlmConfigurePaneProps) {
   const [prompt, setPrompt] = useState(initialPrompt);
   const [config, setConfig] = useState<LlmConfig>(initialConfig);
 
   return (
     <div className="mx-auto max-w-3xl space-y-8 p-6">
-      <PromptCard
-        projectId={projectId}
-        prompt={prompt}
-        setPrompt={setPrompt}
-        projectDescription={projectDescription}
-      />
+      <p className="flex items-start gap-2 rounded-md border bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+        <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+        <span>
+          A execução do LLM é feita fora da plataforma, pelo CLI local (
+          <code>backend/cli.py</code>). Esta tela guarda o prompt e a
+          configuração do modelo que a execução usa.
+        </span>
+      </p>
+      <PromptCard projectId={projectId} prompt={prompt} setPrompt={setPrompt} />
       <ModelConfigCard
         projectId={projectId}
         config={config}
         setConfig={setConfig}
         pydanticFields={pydanticFields}
         schemaBaseline={schemaBaseline}
-      />
-      <RunCard
-        projectId={projectId}
-        config={config}
-        prompt={prompt}
-        pydanticCode={pydanticCode}
-        totalDocs={totalDocs}
-        docsWithLlm={docsWithLlm}
       />
     </div>
   );

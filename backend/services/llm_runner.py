@@ -31,7 +31,6 @@ import pandas as pd
 from dataframeit.errors import RECOVERABLE_ERRORS
 from supabase import PostgrestAPIError
 
-from services.auto_review_reconciliation import wake_auto_review_reconciliation_sync
 from services.condition_evaluator import (
     evaluate_condition,
     extract_field_conditions,
@@ -50,28 +49,6 @@ logger = logging.getLogger(__name__)
 # In-memory job tracking
 _jobs: dict[str, dict] = {}
 
-# Job "running" sem heartbeat há mais que isto não conta como ativo. É o corte
-# de 10 min de mark_stale_runs_as_error, com folga: uma thread travada, ou um
-# except que falhou ao gravar o erro, deixaria o status preso em "running", e o
-# keepalive (services/job_keepalive.py) nunca mais deixaria a Machine pausar.
-_ACTIVE_JOB_STALE_SECONDS = 15 * 60
-
-
-def active_job_count() -> int:
-    """Quantos jobs deste processo estão em curso, com heartbeat recente."""
-    now = time.time()
-    # `list()` copia os valores antes de iterar: as runs rodam em threads do
-    # threadpool e `init_job` acrescenta chaves a `_jobs` enquanto isto roda no
-    # event loop (mesmo motivo da cópia em `get_job_status`).
-    return sum(
-        1
-        for job in list(_jobs.values())
-        if job.get("status") == "running"
-        and now - max(job.get("started_at", 0.0), job.get("last_progress_persist", 0.0))
-        < _ACTIVE_JOB_STALE_SECONDS
-    )
-
-
 _JUSTIFICATION_FIELD_SUFFIX = "_justification"
 _GENERATED_JUSTIFICATION_FIELDS_ATTR = "__generated_justification_fields__"
 
@@ -88,74 +65,6 @@ _ROUND_CHANGED_SQLSTATE = "P0R01"
 # round-trips condenados quando a causa é da run inteira, que produziriam N
 # cópias da mesma mensagem no lugar de um diagnóstico.
 _MAX_CONSECUTIVE_PUBLISH_FAILURES = 5
-
-
-def _status_from_row(row: dict) -> dict:
-    """Shape a llm_runs row as a StatusResponse-compatible dict."""
-    status = row.get("status", "error")
-    return {
-        "status": status,
-        # `llm_runs.phase` é anulável e `StatusResponse.phase` é `str`: fase
-        # nula derrubava a rota de status com 500. Os status terminais são
-        # também fases válidas; run viva sem fase está na fase do INSERT.
-        "phase": row.get("phase") or ("loading" if status == "running" else status),
-        "progress": row.get("progress") or 0,
-        "total": row.get("total") or 0,
-        "errors": [row["error_message"]] if row.get("error_message") else [],
-        "eta_seconds": None,
-        "error_traceback": row.get("error_traceback"),
-        "error_type": row.get("error_type"),
-        "error_line": row.get("error_line"),
-        "error_column": row.get("error_column"),
-        "pydantic_code": row.get("pydantic_code"),
-        # Counters persistidos em llm_runs pelo save loop (ver
-        # _persist_run_progress). No fallback de container reiniciado, ainda
-        # mostram o ultimo snapshot conhecido — antes desta migration ficavam
-        # zerados, o que mascarava o trabalho ja feito.
-        "processed_complete": row.get("processed_complete") or 0,
-        "processed_partial": row.get("processed_partial") or 0,
-        "processed_empty": row.get("processed_empty") or 0,
-    }
-
-
-def get_job_status(job_id: str) -> dict:
-    if job_id in _jobs:
-        # Cópia, e não o dict vivo: a run roda numa thread do threadpool e
-        # acrescenta chaves ao estado (`warnings`, por setdefault) enquanto a
-        # rota de status serializa a resposta no event loop. Iterar um dict
-        # que outra thread aumenta levanta "dictionary changed size during
-        # iteration"; `dict()` copia sem executar código Python, sob o GIL.
-        return dict(_jobs[job_id])
-    # Fallback: job vanished from memory (container restart) but may exist in DB.
-    try:
-        sb = get_supabase()
-        row = (
-            sb.table("llm_runs")
-            .select(
-                "status, phase, progress, total, error_message, error_type, "
-                "error_traceback, error_line, error_column, pydantic_code, "
-                "processed_complete, processed_partial, processed_empty"
-            )
-            .eq("job_id", job_id)
-            .maybe_single()
-            .execute()
-            .data
-        )
-        if row:
-            return _status_from_row(row)
-    except Exception:
-        logger.exception("Failed to fetch job status from llm_runs fallback")
-    return {
-        "status": "error",
-        "phase": "error",
-        "progress": 0,
-        "total": 0,
-        "errors": ["Job not found"],
-        "eta_seconds": None,
-        "processed_complete": 0,
-        "processed_partial": 0,
-        "processed_empty": 0,
-    }
 
 
 def _extract_pydantic_location(
@@ -181,8 +90,8 @@ def _persist_run_insert(sb, job_id: str, project_id: str, filter_mode: str) -> N
 
     Re-raise on failure: se o INSERT em llm_runs morrer silenciosamente, a run
     fica órfã (executa em memória mas não aparece na aba Execuções), o que já
-    enganou o usuário no passado. Melhor falhar a request do /run e mostrar o
-    erro de cara em vez de seguir uma execução invisível.
+    enganou o usuário no passado. Melhor o CLI falhar antes de chamar o LLM e
+    mostrar o erro de cara em vez de seguir uma execução invisível.
     """
     sb.table("llm_runs").insert(
         {
@@ -266,8 +175,8 @@ def mark_stale_runs_as_error(sb, project_id: str) -> int:
     started_cutoff_iso = (now - timedelta(minutes=30)).isoformat()
 
     error_msg = (
-        "Execução abandonada (sem heartbeat — possivelmente o backend "
-        "reiniciou ou a máquina hibernou)."
+        "Execução abandonada (sem heartbeat — o processo do CLI parou "
+        "antes de fechar a run)."
     )
     # PostgREST .or_ syntax: separa termos por vírgula; agrupa com and(...).
     # Assunção: timestamps de datetime.isoformat() não contêm vírgulas nem
@@ -366,8 +275,16 @@ def _persist_run_completion(
 
 
 def _persist_run_error(
-    sb, job_id: str, exc: Exception, tb: str, counters: dict | None = None
+    sb,
+    job_id: str,
+    exc: Exception,
+    tb: str,
+    counters: dict | None = None,
+    *,
+    only_if_running: bool = False,
 ) -> tuple[int | None, int | None]:
+    """Fecha a run como erro. `only_if_running` não sobrescreve run já fechada
+    (o CLI interrompido depois da conclusão ou do erro gravado)."""
     line, col = _extract_pydantic_location(exc, tb)
     try:
         payload: dict = {
@@ -388,7 +305,10 @@ def _persist_run_error(
             # para trás no throttle, e a linha diria "0/N" com um processado.
             if "progress" in counters:
                 payload["progress"] = counters["progress"]
-        sb.table("llm_runs").update(payload).eq("job_id", job_id).execute()
+        query = sb.table("llm_runs").update(payload).eq("job_id", job_id)
+        if only_if_running:
+            query = query.eq("status", "running")
+        query.execute()
     except Exception:
         logger.exception("Failed to UPDATE llm_runs error for job %s", job_id)
     return line, col
@@ -1680,10 +1600,9 @@ def _raise_if_run_compromised(
 def init_job(job_id: str, project_id: str, filter_mode: str) -> None:
     """Inicializar estado do job + INSERT em llm_runs.
 
-    Chamado sincronamente pelo endpoint /run antes do background task. Se
-    o INSERT falhar (RLS, conexão, payload malformado), a exceção sobe pro
-    handler do FastAPI e o usuário vê 500 em vez de uma run fantasma que
-    nunca aparece em Execuções.
+    Chamado pelo CLI antes de `run_llm`. Se o INSERT falhar (conexão,
+    payload malformado), a exceção sobe e o CLI sai com erro em vez de seguir
+    uma run fantasma que nunca aparece em Execuções.
     """
     sb = get_supabase()
     _jobs[job_id] = {
@@ -1712,9 +1631,8 @@ def init_job(job_id: str, project_id: str, filter_mode: str) -> None:
     try:
         _persist_run_insert(sb, job_id, project_id, filter_mode)
     except Exception:
-        # Mantém _jobs limpo se o INSERT falhar — sem isso, o dict acumula
-        # entradas órfãs até o próximo restart do processo (jobs nunca
-        # consultados, já que /run retornou 500 ao usuário).
+        # Mantém _jobs limpo se o INSERT falhar: a run não existe no banco e
+        # não deve parecer viva no processo.
         _jobs.pop(job_id, None)
         raise
 
@@ -2446,16 +2364,8 @@ def run_llm(
     """Run dataframeit on all (or filtered) documents.
 
     Pré-condição: init_job(job_id, project_id, filter_mode) já foi chamado
-    pelo handler do /run. Aqui já assumimos _jobs[job_id] populado e
-    llm_runs row existente.
-
-    Síncrona de propósito. O corpo inteiro bloqueia (supabase-py, dataframeit,
-    a espera pelo provider), e com `async def` o Starlette a executava dentro
-    do event loop: durante a rodada o backend parava de responder a qualquer
-    request, o health check do Fly inclusive, que caía em `critical`. Como
-    função síncrona, `BackgroundTasks` a manda para o threadpool
-    (`starlette.background.BackgroundTask` chama `run_in_threadpool` quando a
-    função não é corrotina) e o loop fica livre para o resto.
+    pelo CLI. Aqui já assumimos _jobs[job_id] populado e llm_runs row
+    existente. Não levanta: a falha fica em `_jobs[job_id]` e em `llm_runs`.
     """
     sb = get_supabase()
 
@@ -2565,7 +2475,6 @@ def run_llm(
             publisher=publisher,
         )
         outcome = publisher.outcome()
-        wake_auto_review_reconciliation_sync()
 
         _persist_project_pydantic_hash(sb, project_id, pydantic_hash)
 
@@ -2602,17 +2511,3 @@ def run_llm(
         _jobs[job_id]["error_line"] = line
         _jobs[job_id]["error_column"] = col
         logger.exception("LLM run %s failed", job_id)
-
-
-def run_llm_fields(
-    job_id: str,
-    project_id: str,
-    field_names: list[str],
-    document_ids: list[str] | None = None,
-):
-    """Re-run LLM only for specific fields.
-
-    Síncrona pelo mesmo motivo de `run_llm`: é ela que `BackgroundTasks`
-    recebe na rota /run-field.
-    """
-    run_llm(job_id, project_id, document_ids)

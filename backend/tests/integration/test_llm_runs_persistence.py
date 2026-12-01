@@ -27,14 +27,12 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from supabase import Client
 
-import services.llm_runner as llm_runner
 from services.llm_runner import (
     _persist_run_completion,
     _persist_run_error,
     _persist_run_insert,
     _persist_run_progress,
     _persist_run_snapshot,
-    get_job_status,
     mark_stale_runs_as_error,
 )
 
@@ -81,7 +79,7 @@ def _assert_nothing_swallowed(caplog: pytest.LogCaptureFixture) -> None:
 
 
 def _new_run(sb: Client, project_id: str) -> str:
-    # A rota gera job_id com uuid4 (routes/llm_routes.py) e a coluna é UUID.
+    # O CLI gera job_id com uuid4 (cli.py) e a coluna é UUID.
     job_id = str(uuid.uuid4())
     _persist_run_insert(sb, job_id, project_id, "pending")
     return job_id
@@ -233,37 +231,3 @@ def test_mark_stale_runs_as_error_only_hits_runs_without_heartbeat(sb, project):
         assert row["completed_at"] is not None
     for job_id in (fresh_no_heartbeat, alive):
         _assert_run(sb, job_id, status="running")
-
-
-def test_status_fallback_reads_persisted_run(sb, project, caplog, monkeypatch):
-    # Não é write, mas lê as mesmas colunas por nome e também engole o erro:
-    # coluna sumida viraria "Job not found" depois de um restart do backend.
-    job_id = _new_run(sb, project["id"])
-    _patch_run(sb, job_id, progress=3, processed_complete=2, processed_partial=1)
-    monkeypatch.setattr(llm_runner, "get_supabase", lambda: sb)
-    assert job_id not in llm_runner._jobs
-
-    status = get_job_status(job_id)
-
-    _assert_nothing_swallowed(caplog)
-    expected = {
-        "status": "running",
-        "phase": "loading",
-        "progress": 3,
-        "processed_complete": 2,
-        "processed_partial": 1,
-        "processed_empty": 0,
-    }
-    assert {key: status[key] for key in expected} == expected
-
-
-def test_status_fallback_tolerates_null_phase(sb, project, caplog, monkeypatch):
-    # A coluna é anulável; a rota de status exige `phase: str`.
-    job_id = _new_run(sb, project["id"])
-    _patch_run(sb, job_id, phase=None)
-    monkeypatch.setattr(llm_runner, "get_supabase", lambda: sb)
-
-    status = get_job_status(job_id)
-
-    _assert_nothing_swallowed(caplog)
-    assert (status["status"], status["phase"]) == ("running", "loading")

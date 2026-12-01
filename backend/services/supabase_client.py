@@ -11,7 +11,7 @@ _client_lock = threading.Lock()
 def get_supabase() -> Client:
     """O cliente do processo, criado uma vez só mesmo com várias threads.
 
-    Rotas síncronas do FastAPI, callbacks do LLM e os lotes de `_select_all`
+    Callbacks do LLM, os lotes de `_select_all` e a thread de progresso do CLI
     chamam daqui de threads diferentes. O cliente do supabase também cria o
     cliente do PostgREST no primeiro acesso, sem trava: ele é tocado aqui,
     dentro da trava, para que duas threads não criem dois.

@@ -1,19 +1,28 @@
-"""Best-effort wakeups for the durable auto-review reconciliation outbox."""
+"""Sinal best-effort para o frontend drenar a outbox da auto-revisão.
 
-import asyncio
+A RPC que publica a resposta LLM também grava o pedido na outbox durável
+(`auto_review_reconciliation_requests`); quem drena é o Next.js, na rota
+interna abaixo e depois de cada save no app. O CLI chama este sinal durante a
+execução, quando há resposta nova, e ao fim dela, para a auto-revisão não
+esperar o próximo save. A falha do sinal não perde trabalho: o pedido continua
+na outbox, e `python -m cli reconcile` repete o sinal.
+"""
+
 import logging
-from datetime import UTC, datetime
 
 import httpx
 
 from config import settings
-from services.supabase_client import get_supabase
 
 logger = logging.getLogger(__name__)
 
 _RECONCILIATION_PATH = "/api/internal/auto-review/reconcile"
-_WAKEUP_INTERVAL_SECONDS = 30.0
-_WAKEUP_TIMEOUT_SECONDS = 10.0
+# Cada chamada drena até 500 pedidos em sequência no servidor
+# (`drainAutoReviewReconciliationRequests`), o que passa de 10 s.
+_WAKEUP_TIMEOUT_SECONDS = 120.0
+# Teto de chamadas por sinal: a rota devolve `remaining`, e o sinal repete
+# enquanto sobrar pedido vencido, sem virar laço infinito se a fila não andar.
+_MAX_DRAIN_ROUNDS = 20
 
 
 def _reconciliation_url() -> str | None:
@@ -23,59 +32,36 @@ def _reconciliation_url() -> str | None:
     return f"{base_url}{_RECONCILIATION_PATH}"
 
 
-def assert_auto_review_reconciliation_capability() -> None:
-    """Refuse the new backend until the canonical database contract exists."""
-    if not settings.supabase_url or not settings.supabase_service_key:
-        raise RuntimeError(
-            "Auto-review reconciliation requires SUPABASE_URL and SUPABASE_SERVICE_KEY."
-        )
+def _remaining(response: httpx.Response) -> int | None:
+    """Pedidos vencidos que sobraram, ou None se a resposta não é da rota.
 
+    A rota responde 503 quando algum pedido falhou, com o mesmo corpo: o
+    pedido que falhou já foi adiado no banco, então a rodada valeu e o dreno
+    segue.
+    """
     try:
-        result = get_supabase().rpc("auto_review_reconciliation_capability").execute()
-    except Exception as error:
-        raise RuntimeError(
-            "Database migration for auto-review reconciliation is not available."
-        ) from error
-
-    if result.data is not True:
-        raise RuntimeError(
-            "Database migration returned an invalid auto-review capability."
-        )
+        remaining = response.json().get("remaining")
+    except (ValueError, AttributeError):
+        return None
+    return remaining if isinstance(remaining, int) else None
 
 
-async def has_due_auto_review_reconciliation_request(
-    *, now: datetime | None = None
+def wake_auto_review_reconciliation(
+    client: httpx.Client | None = None,
+    *,
+    max_rounds: int = _MAX_DRAIN_ROUNDS,
+    quiet: bool = False,
 ) -> bool:
-    """Return whether the durable outbox has work eligible for this tick."""
-    due_before = (now or datetime.now(UTC)).isoformat()
+    """Pede ao frontend que drene a outbox até esvaziá-la, ou até `max_rounds`.
 
-    def query_due_request() -> bool:
-        result = (
-            get_supabase()
-            .table("auto_review_reconciliation_requests")
-            .select("document_id")
-            .lte("next_attempt_at", due_before)
-            .limit(1)
-            .execute()
-        )
-        if not isinstance(result.data, list):
-            raise RuntimeError(
-                "Auto-review reconciliation outbox returned invalid data."
-            )
-        return bool(result.data)
-
-    # supabase-py is synchronous. Keep its network wait outside FastAPI's event
-    # loop so health checks and requests are not stalled by the periodic probe.
-    return await asyncio.to_thread(query_due_request)
-
-
-async def wake_auto_review_reconciliation(
-    client: httpx.AsyncClient | None = None,
-) -> bool:
-    """Ask the frontend to drain the durable outbox, without owning its state."""
+    Devolve True quando a fila vencida ficou vazia; False se o sinal está
+    desligado, se uma chamada falhou ou se ainda sobrou pedido. `quiet` cala
+    os avisos, para a chamada periódica do CLI, que se repete sozinha.
+    """
+    warn = logger.debug if quiet else logger.warning
     url = _reconciliation_url()
     if url is None:
-        logger.warning(
+        warn(
             "Auto-review reconciliation wakeup disabled: configure "
             "FRONTEND_INTERNAL_URL and AUTO_REVIEW_RECONCILIATION_SECRET."
         )
@@ -83,62 +69,34 @@ async def wake_auto_review_reconciliation(
 
     owns_client = client is None
     if client is None:
-        client = httpx.AsyncClient(timeout=_WAKEUP_TIMEOUT_SECONDS)
+        client = httpx.Client(timeout=_WAKEUP_TIMEOUT_SECONDS)
 
     try:
-        response = await client.post(
-            url,
-            headers={
-                "Authorization": (
-                    f"Bearer {settings.auto_review_reconciliation_secret}"
-                )
-            },
+        remaining: int | None = 0
+        for _ in range(max_rounds):
+            response = client.post(
+                url,
+                headers={
+                    "Authorization": (
+                        f"Bearer {settings.auto_review_reconciliation_secret}"
+                    )
+                },
+            )
+            remaining = _remaining(response)
+            if remaining is None:
+                response.raise_for_status()
+                raise ValueError("resposta sem `remaining`")
+            if remaining == 0:
+                return True
+        warn(
+            "Auto-review reconciliation still has %d due request(s); "
+            "run `python -m cli reconcile` again.",
+            remaining,
         )
-        response.raise_for_status()
-        return True
+        return False
     except Exception:
-        # A RPC que publicou a resposta também gravou a outbox. Portanto, a
-        # falha deste sinal não perde trabalho: o próximo tick tenta o dreno.
-        logger.warning("Failed to wake auto-review reconciliation", exc_info=True)
+        warn("Failed to wake auto-review reconciliation", exc_info=True)
         return False
     finally:
         if owns_client:
-            await client.aclose()
-
-
-def wake_auto_review_reconciliation_sync() -> bool:
-    """Forma síncrona de `wake_auto_review_reconciliation`, para código em thread.
-
-    A run do LLM roda no threadpool do Starlette (ver `run_llm`), fora do event
-    loop, e não tem onde fazer `await`. `asyncio.run` cria um loop só para esta
-    chamada e o fecha no fim, com o mesmo cliente próprio e a mesma regra de
-    falha silenciosa da forma assíncrona. Só funciona em thread sem loop
-    rodando: chamada de dentro de uma corrotina, `asyncio.run` recusa, e ali o
-    certo é a forma assíncrona.
-    """
-    return asyncio.run(wake_auto_review_reconciliation())
-
-
-async def run_auto_review_reconciliation_wakeup_loop(
-    *, interval_seconds: float = _WAKEUP_INTERVAL_SECONDS
-) -> None:
-    """Wake the frontend only while the durable outbox has due work."""
-    async with httpx.AsyncClient(timeout=_WAKEUP_TIMEOUT_SECONDS) as client:
-        while True:
-            try:
-                has_due_request = await has_due_auto_review_reconciliation_request()
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                # A falha da sonda não prova que a outbox está vazia. Acordar o
-                # consumidor preserva o contrato durável em vez de atrasar jobs.
-                logger.warning(
-                    "Failed to inspect auto-review reconciliation outbox; "
-                    "waking frontend conservatively",
-                    exc_info=True,
-                )
-                has_due_request = True
-
-            if has_due_request:
-                await wake_auto_review_reconciliation(client)
-            await asyncio.sleep(interval_seconds)
+            client.close()

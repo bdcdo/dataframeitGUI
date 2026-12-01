@@ -187,8 +187,7 @@ describe("FieldRenderer (grupo de subcampos) — valor legado em texto (#607)", 
 
   // A substituição pela sentinela é o único caminho irreversível que sobrou:
   // "Mover para" deixa o texto num input à vista, este apaga a resposta.
-  // `pointerEventsCheck: 0` porque o overlay do Radix confunde o userEvent —
-  // mesma razão do DocumentSelector.test.tsx.
+  // `pointerEventsCheck: 0` porque o overlay do Radix confunde o userEvent.
   describe("substituir pela sentinela exige confirmação", () => {
     const abrirConfirmacao = async () => {
       const user = userEvent.setup({ pointerEventsCheck: 0 });

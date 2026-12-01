@@ -33,9 +33,6 @@ vi.mock("@/lib/auth", () => {
     requireCoordinator: async () => ({ ok: true, user }),
   };
 });
-vi.mock("@/lib/api-server", () => ({
-  fetchFastAPIServer: async () => ({ valid: true, fields: [], model_name: null, errors: [] }),
-}));
 vi.mock("@/lib/supabase/server", () => ({
   createSupabaseServer: async () =>
     makeFilterAwareSupabaseMock({

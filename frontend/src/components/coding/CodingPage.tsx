@@ -147,7 +147,6 @@ function buildHeaderDocSection(
     onRandom: () => void;
     submitting: boolean;
     parecerUrl?: string;
-    projectId: string;
   },
 ): DocSection | undefined {
   if (mode === "assigned" && assigned.doc) {
@@ -170,8 +169,6 @@ function buildHeaderDocSection(
       onRandom: browse.onRandom,
       submitting: browse.submitting,
       parecerUrl: browse.parecerUrl,
-      projectId: browse.projectId,
-      documentId: browse.docId,
     };
   }
   return undefined;
@@ -194,8 +191,6 @@ interface CodingPageProps {
   hasAssignments?: boolean;
   readOnly?: boolean;
   roundFilter?: RoundFilterData;
-  /** Coordenador do projeto? Gate do botão "Rodar LLM" no header (#195). */
-  canRunLlm?: boolean;
   /** projects.out_of_scope_enabled — mostra a pergunta "fora do escopo?". */
   outOfScopeEnabled?: boolean;
   /** Sinalizações pendentes DO PRÓPRIO usuário (docId → justificativa) nos
@@ -225,7 +220,6 @@ function CodingPageInner({
   hasAssignments = false,
   readOnly = false,
   roundFilter,
-  canRunLlm = false,
   outOfScopeEnabled = false,
   pendingExclusionByDoc = EMPTY_PENDING_EXCLUSIONS,
 }: CodingPageProps) {
@@ -481,7 +475,6 @@ function CodingPageInner({
           sortMode={sortMode}
           onSortChange={assigned.handleSortChange}
           roundFilter={roundFilter}
-          canRunLlm={canRunLlm}
           doc={buildHeaderDocSection(
             mode,
             {
@@ -503,7 +496,6 @@ function CodingPageInner({
               onRandom: browse.handleBrowseRandom,
               submitting,
               parecerUrl: browseParecerUrl,
-              projectId,
             },
           )}
           onToggleFullscreen={toggleFullscreen}
