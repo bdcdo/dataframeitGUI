@@ -2731,8 +2731,10 @@ BEGIN
   FROM pg_policies
   WHERE schemaname = 'public'
     AND (
-      coalesce(qual, '') LIKE '%project_members.user_id = clerk_uid()%'
-      OR coalesce(with_check, '') LIKE '%project_members.user_id = clerk_uid()%'
+      -- Aceita também a forma em InitPlan, `( SELECT clerk_uid() AS ...)`,
+      -- que rls_fk_cost_guards exige desde a #708.
+      coalesce(qual, '') ~ 'project_members\.user_id = (\( SELECT )?clerk_uid\(\)'
+      OR coalesce(with_check, '') ~ 'project_members\.user_id = (\( SELECT )?clerk_uid\(\)'
     );
   IF n <> 0 THEN
     RAISE EXCEPTION

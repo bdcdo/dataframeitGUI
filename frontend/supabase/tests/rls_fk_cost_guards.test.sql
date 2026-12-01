@@ -15,14 +15,17 @@
 --      `( SELECT fn() AS fn)`. `FROM fn()` dentro de subquery também é aceito:
 --      é a função de conjunto como fonte de linhas, avaliada uma vez por
 --      execução da subquery.
---   2. Policy não usa `IN (SELECT fn(<coluna da linha>))`: a subquery fica
+--   2. Policy não passa argumento a função dentro de subquery
+--      (`IN (SELECT fn(<coluna da linha>))`, `FROM fn(...)`, `ARRAY(SELECT
+--      fn(...))`): com coluna da linha como argumento, a subquery fica
 --      correlacionada e o helper roda uma vez por linha varrida (~9x medido em
 --      20260716155000). A forma certa é a tupla
 --      `(project_id, col) IN (SELECT project_id, user_id FROM helper())`.
 --   3. Toda FK de `public` tem índice cujo prefixo seja exatamente as colunas da
 --      FK (em qualquer ordem), ou índice único cujas colunas estejam todas na FK
---      (a busca pela FK acha no máximo uma linha). Índice parcial ou de
---      expressão não conta: o check da FK não o usa.
+--      (a busca pela FK acha no máximo uma linha). Índice parcial ou inválido
+--      não conta, nem coluna de INCLUDE; coluna de expressão só serve depois
+--      do prefixo.
 --
 -- Exceções: nenhuma hoje. Uma exceção entra nas listas `excecoes_*` abaixo, com
 -- a justificativa escrita ao lado.
@@ -48,9 +51,9 @@ LANGUAGE sql IMMUTABLE AS $$
   ) AS match
 $$;
 
-CREATE FUNCTION pg_temp.tem_in_correlacionado(expr text) RETURNS boolean
+CREATE FUNCTION pg_temp.tem_funcao_correlacionada(expr text) RETURNS boolean
 LANGUAGE sql IMMUTABLE AS $$
-  SELECT coalesce(expr, '') ~ 'IN \( SELECT (\w+\.)?\w+\([^)]'
+  SELECT coalesce(expr, '') ~ '(IN \( SELECT|FROM|ARRAY\( SELECT) (\w+\.)?\w+\([^)]'
 $$;
 
 CREATE FUNCTION pg_temp.policies_por_linha()
@@ -65,9 +68,9 @@ LANGUAGE sql STABLE AS $$
     ) AS call
     HAVING count(*) > 0
     UNION ALL
-    SELECT 'IN (SELECT fn(coluna)) correlacionado'
-    WHERE pg_temp.tem_in_correlacionado(qual)
-       OR pg_temp.tem_in_correlacionado(with_check)
+    SELECT 'função com argumento em subquery (correlacionada)'
+    WHERE pg_temp.tem_funcao_correlacionada(qual)
+       OR pg_temp.tem_funcao_correlacionada(with_check)
   ) AS check_result(achado)
   WHERE schemaname = 'public'
 $$;
@@ -88,11 +91,14 @@ LANGUAGE sql STABLE AS $$
       SELECT 1
       FROM pg_index AS idx
       WHERE idx.indrelid = fk.conrelid
+        AND idx.indisvalid
         AND idx.indpred IS NULL
-        AND idx.indexprs IS NULL
         AND (
           (
-            (idx.indkey::int2[])[0:cardinality(fk.conkey) - 1] @> fk.conkey
+            -- Só colunas-chave (INCLUDE não serve à busca); coluna de
+            -- expressão aparece como 0 em indkey e não casa com a FK.
+            idx.indnkeyatts >= cardinality(fk.conkey)
+            AND (idx.indkey::int2[])[0:cardinality(fk.conkey) - 1] @> fk.conkey
             AND (idx.indkey::int2[])[0:cardinality(fk.conkey) - 1] <@ fk.conkey
           )
           OR (
@@ -117,6 +123,11 @@ CREATE POLICY guarda_por_linha ON public.guarda_custo_filha
   FOR SELECT USING (user_id = public.clerk_uid() OR public.is_master());
 CREATE POLICY guarda_correlacionada ON public.guarda_custo_filha
   FOR UPDATE USING (user_id IN (SELECT public.auth_user_member_identity_ids(project_id)));
+CREATE POLICY guarda_from_correlacionada ON public.guarda_custo_filha
+  FOR INSERT WITH CHECK (EXISTS (
+    SELECT 1 FROM public.auth_user_member_identity_ids(project_id) AS ids(id)
+    WHERE ids.id = user_id
+  ));
 CREATE POLICY guarda_boa ON public.guarda_custo_filha
   FOR DELETE USING (
     (project_id, user_id) IN (
@@ -134,7 +145,8 @@ BEGIN
   FROM pg_temp.policies_por_linha()
   WHERE tabela = 'guarda_custo_filha';
   IF achados IS DISTINCT FROM
-     'guarda_correlacionada: IN (SELECT fn(coluna)) correlacionado; '
+     'guarda_correlacionada: função com argumento em subquery (correlacionada); '
+     'guarda_from_correlacionada: função com argumento em subquery (correlacionada); '
      'guarda_por_linha: chamada fora de (SELECT ...): clerk_uid(), is_master()'
   THEN
     RAISE EXCEPTION 'FALHOU detector de policy: achou %', coalesce(achados, 'nada');
@@ -147,13 +159,15 @@ BEGIN
     RAISE EXCEPTION 'FALHOU detector de FK: achou %', coalesce(achados, 'nada');
   END IF;
 
-  -- Índice parcial não cobre a FK; o completo cobre.
+  -- Índice parcial, ou com a coluna da FK só no INCLUDE, não cobre a FK; o
+  -- completo cobre.
   CREATE INDEX ON public.guarda_custo_filha (pai_id) WHERE project_id IS NOT NULL;
+  CREATE INDEX ON public.guarda_custo_filha (project_id) INCLUDE (pai_id);
   IF NOT EXISTS (
     SELECT 1 FROM pg_temp.fks_sem_indice()
     WHERE tabela = 'public.guarda_custo_filha'::regclass
   ) THEN
-    RAISE EXCEPTION 'FALHOU detector de FK: aceitou índice parcial';
+    RAISE EXCEPTION 'FALHOU detector de FK: aceitou índice parcial ou INCLUDE';
   END IF;
   CREATE INDEX ON public.guarda_custo_filha (pai_id, project_id);
   IF EXISTS (
