@@ -3,9 +3,9 @@
 A RPC que publica a resposta LLM também grava o pedido na outbox durável
 (`auto_review_reconciliation_requests`); quem drena é o Next.js, na rota
 interna abaixo e depois de cada save no app. O CLI chama este sinal durante a
-execução, a intervalos, e ao fim dela, para a auto-revisão não esperar o
-próximo save. A falha do sinal não perde trabalho: o pedido continua na outbox,
-e `python -m cli reconcile` repete o sinal.
+execução, quando há resposta nova, e ao fim dela, para a auto-revisão não
+esperar o próximo save. A falha do sinal não perde trabalho: o pedido continua
+na outbox, e `python -m cli reconcile` repete o sinal.
 """
 
 import logging
@@ -32,25 +32,36 @@ def _reconciliation_url() -> str | None:
     return f"{base_url}{_RECONCILIATION_PATH}"
 
 
-def _remaining(response: httpx.Response) -> int:
+def _remaining(response: httpx.Response) -> int | None:
+    """Pedidos vencidos que sobraram, ou None se a resposta não é da rota.
+
+    A rota responde 503 quando algum pedido falhou, com o mesmo corpo: o
+    pedido que falhou já foi adiado no banco, então a rodada valeu e o dreno
+    segue.
+    """
     try:
-        remaining = response.json().get("remaining", 0)
+        remaining = response.json().get("remaining")
     except (ValueError, AttributeError):
-        return 0
-    return remaining if isinstance(remaining, int) else 0
+        return None
+    return remaining if isinstance(remaining, int) else None
 
 
 def wake_auto_review_reconciliation(
-    client: httpx.Client | None = None, *, max_rounds: int = _MAX_DRAIN_ROUNDS
+    client: httpx.Client | None = None,
+    *,
+    max_rounds: int = _MAX_DRAIN_ROUNDS,
+    quiet: bool = False,
 ) -> bool:
     """Pede ao frontend que drene a outbox até esvaziá-la, ou até `max_rounds`.
 
     Devolve True quando a fila vencida ficou vazia; False se o sinal está
-    desligado, se uma chamada falhou ou se ainda sobrou pedido.
+    desligado, se uma chamada falhou ou se ainda sobrou pedido. `quiet` cala
+    os avisos, para a chamada periódica do CLI, que se repete sozinha.
     """
+    warn = logger.debug if quiet else logger.warning
     url = _reconciliation_url()
     if url is None:
-        logger.warning(
+        warn(
             "Auto-review reconciliation wakeup disabled: configure "
             "FRONTEND_INTERNAL_URL and AUTO_REVIEW_RECONCILIATION_SECRET."
         )
@@ -61,7 +72,7 @@ def wake_auto_review_reconciliation(
         client = httpx.Client(timeout=_WAKEUP_TIMEOUT_SECONDS)
 
     try:
-        remaining = 0
+        remaining: int | None = 0
         for _ in range(max_rounds):
             response = client.post(
                 url,
@@ -71,18 +82,20 @@ def wake_auto_review_reconciliation(
                     )
                 },
             )
-            response.raise_for_status()
             remaining = _remaining(response)
+            if remaining is None:
+                response.raise_for_status()
+                raise ValueError("resposta sem `remaining`")
             if remaining == 0:
                 return True
-        logger.warning(
+        warn(
             "Auto-review reconciliation still has %d due request(s); "
             "run `python -m cli reconcile` again.",
             remaining,
         )
         return False
     except Exception:
-        logger.warning("Failed to wake auto-review reconciliation", exc_info=True)
+        warn("Failed to wake auto-review reconciliation", exc_info=True)
         return False
     finally:
         if owns_client:

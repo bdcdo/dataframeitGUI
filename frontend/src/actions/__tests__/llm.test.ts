@@ -92,15 +92,18 @@ describe("getRunningLlmCount", () => {
     // O processo do CLI pode morrer sem fechar a run (terminal fechado,
     // kill -9); so a proxima execucao do projeto a marca como abandonada.
     const now = Date.parse("2026-12-01T12:00:00Z");
-    vi.spyOn(Date, "now").mockReturnValue(now);
-    const { getRunningLlmCount } = await loadLlm();
-    await getRunningLlmCount("p1");
-    expect(filters.llm_runs).toContainEqual([
-      "gt",
-      "heartbeat_at",
-      new Date(now - 10 * 60 * 1000).toISOString(),
-    ]);
-    vi.restoreAllMocks();
+    const spy = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      const { getRunningLlmCount } = await loadLlm();
+      await getRunningLlmCount("p1");
+      expect(filters.llm_runs).toContainEqual([
+        "gt",
+        "heartbeat_at",
+        new Date(now - 10 * 60 * 1000).toISOString(),
+      ]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

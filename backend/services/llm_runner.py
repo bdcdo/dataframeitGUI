@@ -31,7 +31,6 @@ import pandas as pd
 from dataframeit.errors import RECOVERABLE_ERRORS
 from supabase import PostgrestAPIError
 
-from services.auto_review_reconciliation import wake_auto_review_reconciliation
 from services.condition_evaluator import (
     evaluate_condition,
     extract_field_conditions,
@@ -276,8 +275,16 @@ def _persist_run_completion(
 
 
 def _persist_run_error(
-    sb, job_id: str, exc: Exception, tb: str, counters: dict | None = None
+    sb,
+    job_id: str,
+    exc: Exception,
+    tb: str,
+    counters: dict | None = None,
+    *,
+    only_if_running: bool = False,
 ) -> tuple[int | None, int | None]:
+    """Fecha a run como erro. `only_if_running` não sobrescreve run já fechada
+    (o CLI interrompido depois da conclusão ou do erro gravado)."""
     line, col = _extract_pydantic_location(exc, tb)
     try:
         payload: dict = {
@@ -298,7 +305,10 @@ def _persist_run_error(
             # para trás no throttle, e a linha diria "0/N" com um processado.
             if "progress" in counters:
                 payload["progress"] = counters["progress"]
-        sb.table("llm_runs").update(payload).eq("job_id", job_id).execute()
+        query = sb.table("llm_runs").update(payload).eq("job_id", job_id)
+        if only_if_running:
+            query = query.eq("status", "running")
+        query.execute()
     except Exception:
         logger.exception("Failed to UPDATE llm_runs error for job %s", job_id)
     return line, col
@@ -2465,7 +2475,6 @@ def run_llm(
             publisher=publisher,
         )
         outcome = publisher.outcome()
-        wake_auto_review_reconciliation()
 
         _persist_project_pydantic_hash(sb, project_id, pydantic_hash)
 

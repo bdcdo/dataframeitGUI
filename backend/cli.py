@@ -23,6 +23,7 @@ import threading
 import traceback
 import uuid
 from collections.abc import Sequence
+from datetime import datetime, timezone
 from typing import Any, cast
 
 from services import llm_runner
@@ -31,9 +32,10 @@ from services.supabase_client import get_supabase
 
 FILTER_MODES = ("all", "pending", "max_responses", "random_sample")
 _PROGRESS_INTERVAL_SECONDS = 5.0
-# A cada quanto a execução pede ao app que drene a fila de auto-revisão, para
-# as respostas já publicadas não esperarem o fim de uma run de horas.
-_RECONCILE_INTERVAL_SECONDS = 60.0
+# A cada quanto a thread de progresso renova o heartbeat e pede ao app que
+# drene a fila de auto-revisão, para as respostas já publicadas não esperarem o
+# fim de uma run de horas.
+_MINUTE_TICK_SECONDS = 60.0
 
 
 def _uuid(value: str) -> str:
@@ -107,8 +109,15 @@ def _validate_run_args(parser: argparse.ArgumentParser, args) -> None:
 
 
 def _report_progress(job_id: str, stop: threading.Event) -> None:
-    """Mostra o progresso e, a intervalos, drena a fila de auto-revisão."""
+    """Mostra o progresso e, a cada minuto, renova o heartbeat e drena a fila.
+
+    O heartbeat do runner só anda quando um documento volta do provider; um
+    canário lento passaria de 10 minutos sem ele, e a run viva sairia do badge
+    ou seria marcada como abandonada por outra execução. Aqui "viva" passa a
+    ser "o processo do CLI está de pé".
+    """
     last = None
+    drained_progress = 0
     elapsed = 0.0
     while not stop.wait(_PROGRESS_INTERVAL_SECONDS):
         state = llm_runner._jobs.get(job_id) or {}
@@ -120,9 +129,33 @@ def _report_progress(job_id: str, stop: threading.Event) -> None:
             )
             last = current
         elapsed += _PROGRESS_INTERVAL_SECONDS
-        if elapsed >= _RECONCILE_INTERVAL_SECONDS:
-            elapsed = 0.0
-            wake_auto_review_reconciliation(max_rounds=1)
+        if elapsed < _MINUTE_TICK_SECONDS:
+            continue
+        elapsed = 0.0
+        _touch_heartbeat(job_id)
+        progress = current[1] or 0
+        if progress != drained_progress:
+            drained_progress = progress
+            wake_auto_review_reconciliation(max_rounds=1, quiet=True)
+
+
+def _touch_heartbeat(job_id: str) -> None:
+    try:
+        get_supabase().table("llm_runs").update(
+            {"heartbeat_at": datetime.now(timezone.utc).isoformat()}
+        ).eq("job_id", job_id).eq("status", "running").execute()
+    except Exception:
+        logging.getLogger(__name__).warning(
+            "Failed to renew heartbeat of run %s", job_id, exc_info=True
+        )
+
+
+def _stop_reporter(stop: threading.Event, reporter: threading.Thread) -> None:
+    stop.set()
+    if reporter.is_alive():
+        # Sem esperar um dreno em curso: a thread é daemon, e o dreno final
+        # do CLI cobre o que ela deixar.
+        reporter.join(timeout=_PROGRESS_INTERVAL_SECONDS)
 
 
 def _running_run_count(sb, project_id: str) -> int:
@@ -145,18 +178,17 @@ def _close_interrupted_run(job_id: str, error: BaseException) -> None:
     """Fecha a run como erro quando o CLI é interrompido (Ctrl+C, SIGTERM, SIGHUP).
 
     `run_llm` só captura `Exception`; sem isto a linha de `llm_runs` ficaria
-    "running" até o corte de heartbeat da próxima execução. Run que já fechou
-    (a interrupção chegou depois da conclusão) fica como está.
+    "running" até o corte de heartbeat da próxima execução. O UPDATE só pega
+    run ainda "running" no banco: a interrupção que chega depois da conclusão,
+    ou do erro já gravado pelo runner, não os sobrescreve.
     """
-    counters = llm_runner._jobs.get(job_id)
-    if counters is None or counters.get("status") != "running":
-        return
     llm_runner._persist_run_error(
         get_supabase(),
         job_id,
         RuntimeError("Execução interrompida no CLI."),
         "".join(traceback.format_exception(error)),
-        counters=counters,
+        counters=llm_runner._jobs.get(job_id),
+        only_if_running=True,
     )
 
 
@@ -171,7 +203,8 @@ def run(args) -> int:
     if alive and not args.force:
         print(
             f"Há {alive} execução(ões) viva(s) neste projeto (aba Execuções). "
-            "Espere terminar ou use --force.",
+            "Espere terminar ou use --force. Uma execução cujo processo morreu "
+            "sem fechar sai daqui depois de 10 minutos sem heartbeat.",
             file=sys.stderr,
         )
         return 1
@@ -194,16 +227,19 @@ def run(args) -> int:
             args.sample_size,
         )
     except KeyboardInterrupt as error:
+        _stop_reporter(stop, reporter)
         _close_interrupted_run(job_id, error)
-        print("Interrompida; a run foi marcada como erro.", file=sys.stderr)
-        # O que saiu antes da interrupção já está na outbox.
+        # O que saiu antes da interrupção já está na outbox. O aviso vem
+        # depois: com o terminal fechado (SIGHUP), o `print` pode falhar.
         wake_auto_review_reconciliation()
+        print("Interrompida; a run foi marcada como erro.", file=sys.stderr)
         return 130
     finally:
-        stop.set()
-        if reporter.is_alive():
-            reporter.join()
+        _stop_reporter(stop, reporter)
 
+    # Um dreno só, depois de a run fechar em `llm_runs`, qualquer que seja o
+    # status: respostas publicadas antes de um erro também entram na fila.
+    wake_auto_review_reconciliation()
     state = llm_runner._jobs[job_id]
     print(
         f"{state['status']}: {state['progress']}/{state['total']} documentos "
@@ -214,9 +250,6 @@ def run(args) -> int:
     if state["status"] != "completed":
         for message in state["errors"]:
             print(message, file=sys.stderr)
-        # `run_llm` só drena a fila no caminho de sucesso; parte das respostas
-        # pode ter saído antes do erro.
-        wake_auto_review_reconciliation()
         return 1
     return 0
 
@@ -255,7 +288,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         # Terminal fechado e `kill` viram a mesma interrupção do Ctrl+C, que
         # fecha a run em `llm_runs` em vez de deixá-la "running".
         signal.signal(signal.SIGTERM, signal.default_int_handler)
-        signal.signal(signal.SIGHUP, signal.default_int_handler)
+        if hasattr(signal, "SIGHUP"):  # ausente no Windows
+            signal.signal(signal.SIGHUP, signal.default_int_handler)
         return run(args)
     if args.command == "prompt":
         return prompt(args)

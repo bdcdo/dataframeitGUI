@@ -53,8 +53,8 @@ def calls(monkeypatch) -> _Calls:
             "processed_empty": 0,
         }
 
-    def persist_error(sb, job_id, exc, tb, counters=None):
-        recorded.errors.append((job_id, str(exc)))
+    def persist_error(sb, job_id, exc, tb, counters=None, *, only_if_running=False):
+        recorded.errors.append((job_id, str(exc), only_if_running))
         return None, None
 
     monkeypatch.setattr(llm_runner, "mark_stale_runs_as_error", mark_stale)
@@ -128,23 +128,61 @@ def test_ctrl_c_fecha_a_run_como_erro_e_drena_a_fila(calls, monkeypatch):
     assert calls.wakes == 1
 
 
-def test_interrupcao_depois_da_conclusao_nao_reabre_a_run(calls, monkeypatch):
-    def run_llm(job_id, *args):
-        llm_runner._jobs[job_id]["status"] = "completed"
-        raise KeyboardInterrupt
+def test_interrupcao_so_fecha_run_ainda_aberta_no_banco(calls, monkeypatch):
+    # O guarda é o filtro no banco, e não o estado em memória: a interrupção
+    # pode chegar entre o `_jobs` dizer "completed" e o UPDATE de conclusão.
+    _fake_run(calls, monkeypatch, raises=KeyboardInterrupt())
 
-    monkeypatch.setattr(llm_runner, "run_llm", run_llm)
+    cli.main(["run", "--project", PROJECT])
 
-    assert cli.main(["run", "--project", PROJECT]) == 130
-    assert calls.errors == []
+    assert calls.errors[0][2] is True
 
 
-def test_run_com_erro_drena_a_fila(calls, monkeypatch):
-    # `run_llm` só drena no caminho de sucesso.
-    _fake_run(calls, monkeypatch, status="error")
+@pytest.mark.parametrize(("status", "code"), [("completed", 0), ("error", 1)])
+def test_drena_a_fila_uma_vez_ao_fim_qualquer_que_seja_o_status(
+    calls, monkeypatch, status, code
+):
+    _fake_run(calls, monkeypatch, status=status)
 
-    assert cli.main(["run", "--project", PROJECT]) == 1
+    assert cli.main(["run", "--project", PROJECT]) == code
     assert calls.wakes == 1
+
+
+def test_instala_sigterm_e_sighup_como_interrupcao(calls, monkeypatch):
+    _fake_run(calls, monkeypatch)
+    installed = []
+    monkeypatch.setattr(
+        cli.signal, "signal", lambda sig, handler: installed.append((sig, handler))
+    )
+
+    cli.main(["run", "--project", PROJECT])
+
+    assert (cli.signal.SIGTERM, cli.signal.default_int_handler) in installed
+    assert (cli.signal.SIGHUP, cli.signal.default_int_handler) in installed
+
+
+def test_running_run_count_conta_runs_running_do_projeto():
+    class _Query:
+        def __init__(self):
+            self.calls = []
+
+        def select(self, *args, **kwargs):
+            self.calls.append(("select", args, kwargs))
+            return self
+
+        def eq(self, column, value):
+            self.calls.append(("eq", column, value))
+            return self
+
+        def execute(self):
+            return type("Result", (), {"count": 2})()
+
+    query = _Query()
+    sb = type("Sb", (), {"table": lambda self, name: query})()
+
+    assert cli._running_run_count(sb, PROJECT) == 2
+    assert ("eq", "project_id", PROJECT) in query.calls
+    assert ("eq", "status", "running") in query.calls
 
 
 def test_recusa_com_outra_execucao_viva_no_projeto(calls, monkeypatch, capsys):

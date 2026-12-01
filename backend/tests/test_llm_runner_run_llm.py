@@ -621,7 +621,6 @@ def _run_llm_sync(
     row_specs: dict[str, dict],
     *,
     dataframeit_calls: list[dict] | None = None,
-    wakeup_calls: list[bool] | None = None,
     dataframeit_errors: dict[str, str] | None = None,
     dataframeit_error_always: str | None = None,
     max_schema_fields: int | None = None,
@@ -645,15 +644,6 @@ def _run_llm_sync(
                 **fake_options,
             )
         ),
-    )
-
-    def _fake_wakeup() -> bool:
-        if wakeup_calls is not None:
-            wakeup_calls.append(True)
-        return True
-
-    monkeypatch.setattr(
-        "services.llm_runner.wake_auto_review_reconciliation", _fake_wakeup
     )
     init_job(JOB_ID, PROJECT_ID, "all")
     run_llm(JOB_ID, PROJECT_ID)
@@ -728,8 +718,7 @@ def test_run_llm_happy_path(monkeypatch):
         docs,
     )
 
-    wakeup_calls: list[bool] = []
-    _run_llm_sync(monkeypatch, sb, row_specs, wakeup_calls=wakeup_calls)
+    _run_llm_sync(monkeypatch, sb, row_specs)
 
     assert _jobs[JOB_ID]["status"] == "completed"
     inserts = _published_responses(sb)
@@ -743,7 +732,6 @@ def test_run_llm_happy_path(monkeypatch):
         row["answer_field_hashes"] == {"campo_a": "ha", "campo_b": None}
         for row in inserts
     )
-    assert wakeup_calls == [True]
 
     completion = _last_update_where(sb.table("llm_runs"), status="completed")
     assert completion is not None
@@ -883,10 +871,6 @@ def test_run_llm_with_real_dataframeit_preserves_provider_kwargs_and_justificati
         _docs(1),
     )
     monkeypatch.setattr("services.llm_runner.get_supabase", lambda: sb)
-    monkeypatch.setattr(
-        "services.llm_runner.wake_auto_review_reconciliation", lambda: True
-    )
-
     init_job(JOB_ID, PROJECT_ID, "all")
     run_llm(JOB_ID, PROJECT_ID)
 
@@ -2753,6 +2737,21 @@ def test_fecho_de_erro_grava_o_progresso_que_o_throttle_segurou():
     (payload,) = sb.table("llm_runs").update_calls
     assert payload["status"] == "error"
     assert payload["progress"] == 1
+
+
+@pytest.mark.parametrize("only_if_running", [False, True])
+def test_fecho_de_erro_so_filtra_status_quando_pedido(only_if_running):
+    # O CLI interrompido fecha a run com `only_if_running`: a interrupção que
+    # chega depois da conclusão não pode reabrir a run como erro.
+    sb = _build_supabase(_project_row(), [])
+
+    _persist_run_error(
+        sb, JOB_ID, RuntimeError("x"), "tb", only_if_running=only_if_running
+    )
+
+    ((_, operation, _, filters),) = sb.table("llm_runs").operation_log
+    assert operation == "update"
+    assert (("eq", "status", "running") in filters) is only_if_running
 
 
 def test_progresso_sem_fase_no_estado_ainda_renova_o_heartbeat(caplog):
