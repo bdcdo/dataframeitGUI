@@ -16,14 +16,32 @@ set -euo pipefail
 
 case "${1:-} ${2:-}" in
   "machine list")
-    if [[ -s "$STARTED_LOG" && -n "${MACHINES_AFTER_START_JSON:-}" ]]; then
+    # MACHINES_SEQ_FILE: uma listagem por linha, uma por chamada; a última se repete.
+    if [[ -n "${MACHINES_SEQ_FILE:-}" ]]; then
+      echo x >>"$LIST_COUNT"
+      n=$(wc -l <"$LIST_COUNT")
+      total=$(wc -l <"$MACHINES_SEQ_FILE")
+      ((n <= total)) || n=$total
+      sed -n "$((n))p" "$MACHINES_SEQ_FILE"
+    elif [[ -s "$STARTED_LOG" && -n "${MACHINES_AFTER_START_JSON:-}" ]]; then
       printf '%s' "$MACHINES_AFTER_START_JSON"
     else
       printf '%s' "$MACHINES_JSON"
     fi
     ;;
   "machine start") echo "${3:-}" >>"$STARTED_LOG" ;;
-  "checks list") printf '%s' "$CHECKS_JSON" ;;
+  "checks list")
+    # CHECKS_SEQ: uma resposta por linha, uma por leitura; a última se repete.
+    if [[ -n "${CHECKS_SEQ:-}" ]]; then
+      n=$(($(wc -l <"$CHECKS_COUNT") + 1))
+      echo x >>"$CHECKS_COUNT"
+      total=$(printf '%s\n' "$CHECKS_SEQ" | wc -l)
+      ((n <= total)) || n=$total
+      printf '%s\n' "$CHECKS_SEQ" | sed -n "${n}p"
+    else
+      printf '%s' "$CHECKS_JSON"
+    fi
+    ;;
   *) echo "flyctl inesperado: $*" >&2; exit 64 ;;
 esac
 EOF
@@ -71,7 +89,12 @@ checks_for() {
 
 run_checker() {
   : >"$tmp_dir/started"
+  : >"$tmp_dir/checks-count"
+  : >"$tmp_dir/list-count"
   env \
+    LIST_COUNT="$tmp_dir/list-count" \
+    CHECKS_COUNT="$tmp_dir/checks-count" \
+    CHECKS_SEQ="${CHECKS_SEQ:-}" \
     "PATH=$tmp_dir/bin:$PATH" \
     STARTED_LOG="$tmp_dir/started" \
     MACHINES_JSON="$MACHINES_JSON" \
@@ -174,6 +197,32 @@ run_checker post >/dev/null
 MACHINES_AFTER_START_JSON="$MACHINES_JSON"
 expect_failure run_checker post
 unset MACHINES_AFTER_START_JSON
+
+# O proxy para uma Machine ociosa no meio da espera. Já aprovada, ela continua
+# aprovada; parada antes de passar, o postflight a liga de novo e espera.
+MACHINES_JSON="$two_machines"
+CHECKS_SEQ="$(checks_for machine-1)
+$(checks_for machine-2)"
+MACHINES_AFTER_START_JSON=""
+run_checker post >/dev/null
+[[ ! -s "$tmp_dir/started" ]] || { echo "Machine já aprovada não deve ser religada: $(cat "$tmp_dir/started")" >&2; exit 1; }
+# machine-2 parada por ociosidade antes de passar: é religada e aprovada.
+MACHINES_JSON="$two_machines"
+MACHINES_AFTER_START_JSON="$two_machines"
+loop_list="$(machines "$(machine machine-1)" "$(machine machine-2 stopped)")"
+CHECKS_SEQ="$(checks_for machine-1)
+$(checks_for machine-1 machine-2)"
+# A primeira listagem (forma) vê as duas iniciadas; a do laço vê machine-2 parada.
+cat >"$tmp_dir/bin/flyctl-list-seq" <<EOF2
+$two_machines
+$loop_list
+EOF2
+MACHINES_SEQ_FILE="$tmp_dir/bin/flyctl-list-seq" run_checker post >/dev/null
+[[ "$(cat "$tmp_dir/started")" == "machine-2" ]] || { echo "o postflight devia religar a machine-2: $(cat "$tmp_dir/started")" >&2; exit 1; }
+# Sem nunca passar, reprova mesmo religada.
+CHECKS_SEQ="$(checks_for machine-1)"
+MACHINES_SEQ_FILE="$tmp_dir/bin/flyctl-list-seq" expect_failure run_checker post
+unset CHECKS_SEQ MACHINES_AFTER_START_JSON
 
 # Health por id. O caso decisivo é o mapa que cobre só a primeira Machine: é o
 # único que reprova uma implementação que leia o id de .[0] e nunca olhe a

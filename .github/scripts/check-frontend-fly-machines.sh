@@ -116,20 +116,36 @@ fi
 readonly health_attempts=12
 readonly health_interval_seconds=10
 
+# Sob demanda, o proxy pode parar uma Machine ociosa no meio desta espera. O que
+# o postflight prova é que cada Machine sobe e fica saudável ao menos uma vez:
+# a que já passou continua aprovada se parar depois (é o "stop" funcionando), e
+# a que parou antes de passar é ligada de novo e esperada.
+passed_ids='[]'
 for ((attempt = 1; attempt <= health_attempts; attempt += 1)); do
-  # `. as $by_machine` é necessário porque dentro de `all($ids[]; ...)` o `.`
-  # já é o id sob teste, não o mapa raiz. Uma Machine verde e outra vermelha
-  # não pode aprovar o deploy.
-  if checks_json="$(flyctl checks list -c "$fly_config" --json)" && jq -e --argjson ids "$machine_ids_json" '
+  if ((attempt > 1)) && current_json="$(flyctl machine list -c "$fly_config" --json)"; then
+    while read -r machine_id; do
+      [[ -n "$machine_id" ]] || continue
+      echo "A Machine $machine_id parou antes de passar no health; ligando de novo."
+      flyctl machine start "$machine_id" -c "$fly_config" || true
+    done < <(jq -r --argjson passed "$passed_ids" '.[] | select(.state == "stopped" and (.id as $id | $passed | any(.[]; . == $id) | not)) | .id' <<<"$current_json")
+  fi
+
+  # Acumula as Machines com todos os checks em "passing" nesta leitura. Uma
+  # Machine verde e outra vermelha não aprova: cada id precisa ter passado.
+  if checks_json="$(flyctl checks list -c "$fly_config" --json)" && passed_now="$(jq -ce --argjson ids "$machine_ids_json" '
     . as $by_machine
-    | type == "object"
-    and all($ids[];
-      . as $id
+    | select(type == "object")
+    | [$ids[]
+      | . as $id
       | ($by_machine[$id] // null) as $checks
-      | ($checks | type) == "array"
-      and ($checks | length) > 0
-      and all($checks[]; .status == "passing"))
-  ' >/dev/null <<<"$checks_json"; then
+      | select(($checks | type) == "array"
+        and ($checks | length) > 0
+        and all($checks[]; .status == "passing"))]
+  ' <<<"$checks_json")"; then
+    passed_ids="$(jq -cn --argjson a "$passed_ids" --argjson b "$passed_now" '$a + $b | unique')"
+  fi
+
+  if jq -e --argjson ids "$machine_ids_json" '. as $passed | all($ids[]; . as $id | $passed | any(.[]; . == $id))' >/dev/null <<<"$passed_ids"; then
     echo "Postflight Fly aprovado: $expected_machines Machines em $expected_region, shared-cpu-1x/1 GB, saudáveis."
     exit 0
   fi
