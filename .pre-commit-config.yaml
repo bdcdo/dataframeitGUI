@@ -140,6 +140,17 @@ repos:
         pass_filenames: false
         require_serial: true
 
+      # Vigia agendado do banco (saúde do Postgres e invariantes de dado). O
+      # teste confere agenda, pipefail, segredos e permissões do workflow e
+      # simula o `gh` para ver o alerta abrir uma issue por tipo e comentar nela.
+      - id: vigia-banco
+        name: database watchdog
+        entry: .github/scripts/test-vigia-banco.sh
+        language: system
+        files: ^\.github/(workflows/db-vigia\.yml|scripts/(test-)?vigia-banco.*\.sh)$
+        pass_filenames: false
+        require_serial: true
+
       # Contrato da matriz de gates do CI (#649): o ci.yml roda uma célula por
       # hook de pre-push deste arquivo, menos as exceções com motivo de
       # .github/ci-exempt-gates.json. O teste reprova exceção órfã ou sem

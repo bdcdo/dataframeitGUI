@@ -26,6 +26,7 @@
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "invariants": "tsx scripts/invariants/check-invariants.ts",
+    "db:health": "tsx scripts/db-health/check-db-health.ts",
     "resync:compare": "tsx scripts/compare-assignments/resync.ts",
     "assign:self-comparison": "tsx --conditions=react-server scripts/self-comparison/assign.ts",
     "e2e:fixture:coding": "tsx scripts/e2e-fixtures/create-coding-save-fixture.mts",
