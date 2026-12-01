@@ -380,7 +380,7 @@ fi
 MACHINES_JSON="$(machines "$(on_demand_machine m1 stopped '"stop"' 0)" "$(on_demand_machine m2 stopped '"stop"' 0 "$recent_loop")")"
 PROBE_OK=1
 expect_failure probe
-assert_calls "machine clone m2 -a app-teste --region gru
+assert_calls "machine clone m2 -a app-teste --region gru --name vigia-m2
 machine destroy m2 -a app-teste --force"
 
 # Sob demanda com todas paradas em `force-probe`: executa a sonda mesmo assim.
