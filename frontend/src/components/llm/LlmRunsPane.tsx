@@ -106,14 +106,15 @@ export function LlmRunsPane({
   if (runs.length === 0) {
     return (
       <div className="mx-auto max-w-4xl p-6 text-sm text-muted-foreground">
-        Nenhuma execução registrada ainda. Vá em{" "}
+        Nenhuma execução registrada ainda. O LLM roda pelo CLI local, com o
+        prompt e o modelo salvos em{" "}
         <Link
           href={`/projects/${projectId}/llm/configure`}
           className="underline hover:text-foreground"
         >
           Configurar
-        </Link>{" "}
-        para rodar o LLM.
+        </Link>
+        .
       </div>
     );
   }

@@ -11,17 +11,22 @@ interface QueryResult {
 
 let results: Record<string, QueryResult>;
 let selects: Record<string, string[]>;
+let filters: Record<string, unknown[][]>;
 
 beforeEach(() => {
   results = {};
   selects = {};
+  filters = {};
 });
 
 function makeChain(table: string, result: QueryResult) {
   const r: QueryResult = { data: null, count: null, error: null, ...result };
   const chain: Record<string, unknown> = {};
   for (const m of ["eq", "is", "gt", "order", "limit", "range"]) {
-    chain[m] = () => chain;
+    chain[m] = (...args: unknown[]) => {
+      (filters[table] ??= []).push([m, ...args]);
+      return chain;
+    };
   }
   chain.select = (columns: string) => {
     (selects[table] ??= []).push(columns);
@@ -81,6 +86,21 @@ describe("getRunningLlmCount", () => {
     results.llm_runs = { count: 3 };
     const { getRunningLlmCount } = await loadLlm();
     await expect(getRunningLlmCount("p1")).resolves.toBe(3);
+  });
+
+  it("ignora run sem heartbeat nos ultimos 10 minutos", async () => {
+    // O processo do CLI pode morrer sem fechar a run (terminal fechado,
+    // kill -9); so a proxima execucao do projeto a marca como abandonada.
+    const now = Date.parse("2026-12-01T12:00:00Z");
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const { getRunningLlmCount } = await loadLlm();
+    await getRunningLlmCount("p1");
+    expect(filters.llm_runs).toContainEqual([
+      "gt",
+      "heartbeat_at",
+      new Date(now - 10 * 60 * 1000).toISOString(),
+    ]);
+    vi.restoreAllMocks();
   });
 });
 

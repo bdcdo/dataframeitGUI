@@ -49,13 +49,21 @@ export async function getLlmRuns(
   return (data ?? []) as unknown as LlmRunRecord[];
 }
 
+/**
+ * Runs em curso do projeto, para o badge "LLM em execução". Só conta run com
+ * heartbeat nos últimos 10 minutos: o processo do CLI local pode morrer sem
+ * fechar a run (terminal fechado, `kill -9`), e só a próxima execução do
+ * projeto a marca como abandonada (`mark_stale_runs_as_error`, mesmo corte).
+ */
 export async function getRunningLlmCount(projectId: string): Promise<number> {
   const supabase = await createSupabaseServer();
+  const heartbeatCutoff = new Date(Date.now() - 10 * 60 * 1000).toISOString();
   const { count, error } = await supabase
     .from("llm_runs")
     .select("id", { count: "exact", head: true })
     .eq("project_id", projectId)
-    .eq("status", "running");
+    .eq("status", "running")
+    .gt("heartbeat_at", heartbeatCutoff);
   if (error) throw new PostgrestWriteError(error);
   return count ?? 0;
 }

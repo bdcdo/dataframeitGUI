@@ -159,8 +159,8 @@ function SchemaEditor({
     currentRevision,
   });
   // O código é uma visualização DERIVADA dos campos, não estado próprio. Para um
-  // projeto sem campos mas com código armazenado (legado), mostra o código
-  // original até que os campos sejam recuperados (ver banner de recuperação).
+  // projeto sem campos mas com código armazenado (legado, anterior ao #197),
+  // mostra o código original.
   //
   // Só é computado no modo "código" (único lugar que o consome, no Monaco): em
   // modo visual cada edição muda `fields`, e regenerar o código a cada keystroke

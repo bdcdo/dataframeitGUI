@@ -74,8 +74,8 @@ INSERT INTO public.projects (id, name, created_by) VALUES
   ('7c100000-0000-0000-0000-000000000003', 'projeto sem rodada',
    '7c000000-0000-0000-0000-000000000001');
 
--- (b) Replay de `_persist_run_insert`: o POST /api/llm/run cria a linha sem
--- `round_id` porque a rodada so e lida depois, ja dentro do background task.
+-- (b) Replay de `_persist_run_insert`: o `init_job` cria a linha sem
+-- `round_id` porque a rodada so e lida depois, ja dentro de `run_llm`.
 -- Sem o preenchimento automatico o NOT NULL inverteria o bug — o INSERT
 -- passaria a falhar e a run ficaria invisivel na aba Execucoes.
 INSERT INTO public.llm_runs (job_id, project_id, filter_mode, status, phase, heartbeat_at)
@@ -115,8 +115,8 @@ INSERT INTO public.rounds (id, project_id, label) VALUES
 -- porque e o UPDATE inteiro que precisa passar, nao so a coluna nova.
 --
 -- A rodada gravada e deliberadamente diferente da corrente, e nao um capricho
--- do teste: o INSERT nasce no POST /api/llm/run e o snapshot roda depois, ja
--- no background task, relendo `current_round_id` (llm_runner.py:1216 e :1262).
+-- do teste: o INSERT nasce no `init_job` e o snapshot roda depois, ja
+-- dentro de `run_llm`, relendo `current_round_id` (llm_runner.py:1216 e :1262).
 -- Se o coordenador trocar a rodada nesse intervalo, a run migra — e o comentario
 -- da migration chama isso de "o UPDATE do snapshot continua mandando na rodada
 -- final". Nao ha guarda contra esse UPDATE: `enforce_current_response_round_write`

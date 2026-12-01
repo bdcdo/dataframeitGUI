@@ -18,12 +18,23 @@ class _Calls:
         self.init: list[tuple] = []
         self.run: list[tuple] = []
         self.errors: list[tuple] = []
+        self.wakes = 0
+        self.alive = 0
 
 
 @pytest.fixture
 def calls(monkeypatch) -> _Calls:
     recorded = _Calls()
     monkeypatch.setattr(cli, "get_supabase", lambda: "sb")
+    # Os handlers de sinal do `run` não podem vazar para o processo do pytest.
+    monkeypatch.setattr(cli.signal, "signal", lambda *args: None)
+    monkeypatch.setattr(cli, "_running_run_count", lambda sb, project: recorded.alive)
+
+    def wake(*args, **kwargs):
+        recorded.wakes += 1
+        return True
+
+    monkeypatch.setattr(cli, "wake_auto_review_reconciliation", wake)
 
     def mark_stale(sb, project_id):
         recorded.stale.append(project_id)
@@ -108,12 +119,49 @@ def test_run_com_erro_sai_com_1_e_mostra_a_mensagem(calls, monkeypatch, capsys):
     assert "deu errado" in capsys.readouterr().err
 
 
-def test_ctrl_c_fecha_a_run_como_erro(calls, monkeypatch):
+def test_ctrl_c_fecha_a_run_como_erro_e_drena_a_fila(calls, monkeypatch):
     _fake_run(calls, monkeypatch, raises=KeyboardInterrupt())
 
     assert cli.main(["run", "--project", PROJECT]) == 130
     assert len(calls.errors) == 1
     assert calls.errors[0][1] == "Execução interrompida no CLI."
+    assert calls.wakes == 1
+
+
+def test_interrupcao_depois_da_conclusao_nao_reabre_a_run(calls, monkeypatch):
+    def run_llm(job_id, *args):
+        llm_runner._jobs[job_id]["status"] = "completed"
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(llm_runner, "run_llm", run_llm)
+
+    assert cli.main(["run", "--project", PROJECT]) == 130
+    assert calls.errors == []
+
+
+def test_run_com_erro_drena_a_fila(calls, monkeypatch):
+    # `run_llm` só drena no caminho de sucesso.
+    _fake_run(calls, monkeypatch, status="error")
+
+    assert cli.main(["run", "--project", PROJECT]) == 1
+    assert calls.wakes == 1
+
+
+def test_recusa_com_outra_execucao_viva_no_projeto(calls, monkeypatch, capsys):
+    _fake_run(calls, monkeypatch)
+    calls.alive = 1
+
+    assert cli.main(["run", "--project", PROJECT]) == 1
+    assert calls.init == [] and calls.run == []
+    assert "--force" in capsys.readouterr().err
+
+
+def test_force_roda_mesmo_com_outra_execucao_viva(calls, monkeypatch):
+    _fake_run(calls, monkeypatch)
+    calls.alive = 1
+
+    assert cli.main(["run", "--project", PROJECT, "--force"]) == 0
+    assert len(calls.run) == 1
 
 
 @pytest.mark.parametrize(

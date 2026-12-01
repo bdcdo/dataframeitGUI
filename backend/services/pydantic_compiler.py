@@ -24,10 +24,11 @@ def compile_pydantic(code: str, *, generate_missing_ids: bool = False) -> dict:
     A classe é construída a partir do AST validado (sem exec); a extração de
     metadata abaixo opera sobre a classe reconstruída, igual a antes.
 
-    `generate_missing_ids` existe só para o fluxo explícito de recuperação
-    (`/api/pydantic/recover-fields`): código legado, gerado antes da #473, não
-    carrega `id` em `json_schema_extra`, e é ali — e apenas ali — que um UUID
-    novo pode nascer. Nos demais caminhos, id ausente é erro: regenerar em
+    `generate_missing_ids` existe só para recuperar, de forma explícita, campos
+    de código legado: o gerado antes da #473 não carrega `id` em
+    `json_schema_extra`, e é ali — e apenas ali — que um UUID novo pode nascer.
+    Nenhum caminho de produção o liga desde que a rota de recuperação saiu com
+    a API (#1017). Nos demais caminhos, id ausente é erro: regenerar em
     silêncio trocaria a identidade do campo e quebraria merge e rascunhos.
     Id malformado ou duplicado é erro sempre.
     """

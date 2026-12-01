@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import signal
 import sys
 import threading
 import traceback
@@ -30,6 +31,9 @@ from services.supabase_client import get_supabase
 
 FILTER_MODES = ("all", "pending", "max_responses", "random_sample")
 _PROGRESS_INTERVAL_SECONDS = 5.0
+# A cada quanto a execução pede ao app que drene a fila de auto-revisão, para
+# as respostas já publicadas não esperarem o fim de uma run de horas.
+_RECONCILE_INTERVAL_SECONDS = 60.0
 
 
 def _uuid(value: str) -> str:
@@ -75,6 +79,11 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--sample-size", type=_positive, help="com random_sample: N documentos"
     )
+    run.add_argument(
+        "--force",
+        action="store_true",
+        help="roda mesmo com outra execução viva no projeto",
+    )
 
     prompt = commands.add_parser(
         "prompt", help="mostra o prompt final que a execução usa"
@@ -98,7 +107,9 @@ def _validate_run_args(parser: argparse.ArgumentParser, args) -> None:
 
 
 def _report_progress(job_id: str, stop: threading.Event) -> None:
+    """Mostra o progresso e, a intervalos, drena a fila de auto-revisão."""
     last = None
+    elapsed = 0.0
     while not stop.wait(_PROGRESS_INTERVAL_SECONDS):
         state = llm_runner._jobs.get(job_id) or {}
         current = (state.get("phase"), state.get("progress"), state.get("total"))
@@ -108,15 +119,38 @@ def _report_progress(job_id: str, stop: threading.Event) -> None:
                 file=sys.stderr,
             )
             last = current
+        elapsed += _PROGRESS_INTERVAL_SECONDS
+        if elapsed >= _RECONCILE_INTERVAL_SECONDS:
+            elapsed = 0.0
+            wake_auto_review_reconciliation(max_rounds=1)
+
+
+def _running_run_count(sb, project_id: str) -> int:
+    """Runs do projeto ainda "running" depois da limpeza das abandonadas.
+
+    Chamado logo depois de `mark_stale_runs_as_error`: o que sobra tem
+    heartbeat recente, ou seja, outra execução viva neste ou noutro terminal.
+    """
+    result = (
+        sb.table("llm_runs")
+        .select("id", count="exact", head=True)
+        .eq("project_id", project_id)
+        .eq("status", "running")
+        .execute()
+    )
+    return result.count or 0
 
 
 def _close_interrupted_run(job_id: str, error: BaseException) -> None:
-    """Fecha a run como erro quando o CLI é interrompido (Ctrl+C).
+    """Fecha a run como erro quando o CLI é interrompido (Ctrl+C, SIGTERM, SIGHUP).
 
     `run_llm` só captura `Exception`; sem isto a linha de `llm_runs` ficaria
-    "running" até o corte de heartbeat da próxima execução.
+    "running" até o corte de heartbeat da próxima execução. Run que já fechou
+    (a interrupção chegou depois da conclusão) fica como está.
     """
-    counters = llm_runner._jobs.get(job_id) or {}
+    counters = llm_runner._jobs.get(job_id)
+    if counters is None or counters.get("status") != "running":
+        return
     llm_runner._persist_run_error(
         get_supabase(),
         job_id,
@@ -131,17 +165,26 @@ def run(args) -> int:
     cleaned = llm_runner.mark_stale_runs_as_error(sb, args.project)
     if cleaned:
         print(f"{cleaned} execução(ões) abandonada(s) marcada(s) como erro.")
+    # Duas execuções no mesmo projeto pagariam o provider duas vezes pelos
+    # mesmos documentos e publicariam duas respostas para cada um.
+    alive = _running_run_count(sb, args.project)
+    if alive and not args.force:
+        print(
+            f"Há {alive} execução(ões) viva(s) neste projeto (aba Execuções). "
+            "Espere terminar ou use --force.",
+            file=sys.stderr,
+        )
+        return 1
 
     job_id = str(uuid.uuid4())
-    llm_runner.init_job(job_id, args.project, args.filter_mode)
-    print(f"Execução {job_id} iniciada.")
-
     stop = threading.Event()
     reporter = threading.Thread(
         target=_report_progress, args=(job_id, stop), daemon=True
     )
-    reporter.start()
     try:
+        llm_runner.init_job(job_id, args.project, args.filter_mode)
+        print(f"Execução {job_id} iniciada.")
+        reporter.start()
         llm_runner.run_llm(
             job_id,
             args.project,
@@ -153,10 +196,13 @@ def run(args) -> int:
     except KeyboardInterrupt as error:
         _close_interrupted_run(job_id, error)
         print("Interrompida; a run foi marcada como erro.", file=sys.stderr)
+        # O que saiu antes da interrupção já está na outbox.
+        wake_auto_review_reconciliation()
         return 130
     finally:
         stop.set()
-        reporter.join()
+        if reporter.is_alive():
+            reporter.join()
 
     state = llm_runner._jobs[job_id]
     print(
@@ -168,6 +214,9 @@ def run(args) -> int:
     if state["status"] != "completed":
         for message in state["errors"]:
             print(message, file=sys.stderr)
+        # `run_llm` só drena a fila no caminho de sucesso; parte das respostas
+        # pode ter saído antes do erro.
+        wake_auto_review_reconciliation()
         return 1
     return 0
 
@@ -203,6 +252,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "run":
         _validate_run_args(parser, args)
+        # Terminal fechado e `kill` viram a mesma interrupção do Ctrl+C, que
+        # fecha a run em `llm_runs` em vez de deixá-la "running".
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
+        signal.signal(signal.SIGHUP, signal.default_int_handler)
         return run(args)
     if args.command == "prompt":
         return prompt(args)

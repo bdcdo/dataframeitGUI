@@ -37,6 +37,38 @@ def test_wakeup_posts_to_internal_route_with_dedicated_bearer(monkeypatch) -> No
     assert requests[0].headers["Authorization"] == "Bearer reconciliation-secret"
 
 
+def test_wakeup_repeats_while_due_requests_remain(monkeypatch) -> None:
+    # A rota drena até 500 pedidos por chamada e devolve o que sobrou.
+    _configure_wakeup(monkeypatch)
+    remaining = iter([900, 400, 0])
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, json={"remaining": next(remaining)})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        assert reconciliation.wake_auto_review_reconciliation(client) is True
+    assert calls == 3
+
+
+def test_wakeup_gives_up_after_max_rounds(monkeypatch, caplog) -> None:
+    _configure_wakeup(monkeypatch)
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, json={"remaining": 7})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        woke = reconciliation.wake_auto_review_reconciliation(client, max_rounds=2)
+    assert woke is False
+    assert calls == 2
+    assert "cli reconcile" in caplog.text
+
+
 def test_wakeup_failure_is_best_effort(monkeypatch, caplog) -> None:
     _configure_wakeup(monkeypatch)
 
