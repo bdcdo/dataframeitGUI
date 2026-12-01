@@ -167,7 +167,11 @@ async def job_keepalive(request: Request):
     # errado não deve sinalizar que ela está ali.
     if not is_keepalive_token(request.headers.get(TOKEN_HEADER)):
         raise HTTPException(status_code=404, detail="Not Found")
-    return StreamingResponse(keepalive_stream(), media_type="text/plain")
+    return StreamingResponse(
+        keepalive_stream(),
+        media_type="text/plain",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
 
 
 # Docs (/docs, /redoc, /openapi.json) desligados por padrão — fail-safe. Num

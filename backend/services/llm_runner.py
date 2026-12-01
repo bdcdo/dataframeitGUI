@@ -5,11 +5,14 @@ Security: o schema Pydantic do projeto é reconstruído a partir do AST validado
 (`build_model_from_code`), sem exec — ver services/pydantic_compiler.
 """
 
+from __future__ import annotations
+
 import hashlib
 import logging
 import math
 import random
 import re
+import sys
 import threading
 import time
 import traceback
@@ -19,16 +22,8 @@ from copy import copy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import partial
-from typing import Any, Optional, Union, get_args, get_origin
+from typing import TYPE_CHECKING, Any, Optional, Union, get_args, get_origin
 
-import pandas as pd
-
-# Importado no topo (e não junto do `from dataframeit import dataframeit` que
-# vive dentro de _run_dataframeit_and_publish) porque os testes substituem
-# sys.modules["dataframeit"] por um SimpleNamespace sem submódulos: resolver a
-# tupla em import-time do módulo mantém esses testes válidos sem que eles
-# precisem conhecer este import.
-from dataframeit.errors import RECOVERABLE_ERRORS
 from supabase import PostgrestAPIError
 
 from services.auto_review_reconciliation import wake_auto_review_reconciliation_sync
@@ -44,6 +39,44 @@ from services.pydantic_compiler import (
     unwrap_optional,
 )
 from services.supabase_client import get_supabase
+
+if TYPE_CHECKING:
+    import pandas as pd
+
+# Cópia de `dataframeit.errors.RECOVERABLE_ERRORS` mantida aqui por dois
+# motivos: (1) importar `dataframeit.errors` executa `dataframeit/__init__.py`,
+# que puxa `dataframeit.core`, `langchain_core` e `langsmith` no boot do
+# uvicorn (~0,6–1,5 s desperdiçados em todo cold start); (2) os testes
+# substituem `sys.modules["dataframeit"]` por um SimpleNamespace sem
+# submódulos. O teste de paridade em `tests/test_boot_imports.py` acusa
+# qualquer divergência quando `dataframeit` for atualizado (mesmo padrão de
+# `_DATAFRAMEIT_EXTRA_KEYS` abaixo).
+RECOVERABLE_ERRORS = (
+    # Timeouts e deadlines
+    "DeadlineExceeded",
+    "Timeout",
+    "TimeoutError",
+    "ReadTimeout",
+    "ConnectTimeout",
+    # Rate limits
+    "RateLimitError",
+    "ResourceExhausted",
+    "TooManyRequests",
+    "429",
+    # Erros de servidor temporários
+    "ServiceUnavailable",
+    "InternalServerError",
+    "500",
+    "502",
+    "503",
+    "504",
+    # Erros de conexão
+    "ConnectionError",
+    "ConnectionReset",
+    "SSLError",
+    # Tavily - rate limit/quota
+    "UsageLimitExceededError",
+)
 
 logger = logging.getLogger(__name__)
 
@@ -420,8 +453,31 @@ def _is_nan(val) -> bool:
 
     Necessário porque dataframeit deixa np.nan em rows com erro, e bool(NaN)
     é True em Python — sem essa guarda, NaN passaria como "preenchido".
+    Usa math.isnan em vez de pd.isna para não puxar pandas no boot da API.
     """
-    return isinstance(val, float) and pd.isna(val)
+    return isinstance(val, float) and math.isnan(val)
+
+
+def _is_missing_scalar(val: Any) -> bool:
+    """True para None, float NaN (incl. np.nan) e sentinelas NA do pandas.
+
+    Evita importar pandas no boot só para checar células vazias; quando pandas
+    já está carregado (runs reais ou testes com DataFrame/pd.NA), delega a
+    `pd.isna` para cobrir também `pd.NA` e `pd.NaT`.
+    """
+    if val is None:
+        return True
+    if isinstance(val, (str, bool, int)):
+        return False
+    if isinstance(val, float):
+        return math.isnan(val)
+    pd_mod = sys.modules.get("pandas")
+    if pd_mod is not None:
+        try:
+            return bool(pd_mod.isna(val))
+        except (TypeError, ValueError):
+            return False
+    return False
 
 
 def _extract_answers_from_row(row, model_class) -> tuple[dict, dict]:
@@ -1426,6 +1482,8 @@ def _probe_schema(call, model_class, names: list[str]) -> str | None:
     responde: *o erro depende de qual documento é?* Se o texto trivial também
     falha, o documento não é a variável.
     """
+    import pandas as pd
+
     frame = pd.DataFrame([{"id": _PROBE_DOC_ID, "texto": _PROBE_TEXT}])
     result = call(frame, _submodel(model_class, names))
     if result.empty:
@@ -1718,6 +1776,12 @@ def init_job(job_id: str, project_id: str, filter_mode: str) -> None:
         _jobs.pop(job_id, None)
         raise
 
+    # Acorda o loop de keepalive imediatamente para não esperar o próximo tick
+    # de 5 s antes de segurar a Machine acordada no proxy do Fly.
+    from services.job_keepalive import notify_job_started
+
+    notify_job_started()
+
 
 @dataclass(frozen=True)
 class _ProcessedLlmRow:
@@ -1753,11 +1817,7 @@ def _extract_dataframeit_error(row) -> tuple[object, str | None]:
     if dfi_status != "error":
         return dfi_status, None
     dfi_error_raw = row.get("_error_details")
-    dfi_error = (
-        str(dfi_error_raw)
-        if dfi_error_raw is not None and pd.notna(dfi_error_raw)
-        else None
-    )
+    dfi_error = str(dfi_error_raw) if not _is_missing_scalar(dfi_error_raw) else None
     return dfi_status, dfi_error
 
 
@@ -2294,8 +2354,10 @@ def _run_dataframeit_and_publish(
     config: _DataframeitRunConfig,
     publisher: _RowPublisher,
 ) -> None:
-    df = pd.DataFrame([{"id": d["id"], "texto": d["text"]} for d in docs])
+    import pandas as pd
     from dataframeit import dataframeit
+
+    df = pd.DataFrame([{"id": d["id"], "texto": d["text"]} for d in docs])
 
     jobs_state["phase"] = "processing"
     # Já aqui, e não só na primeira linha processada: o canário pode levar

@@ -93,6 +93,8 @@ def test_keepalive_route_streams_while_jobs_run_and_ends_without_them(
     )
     assert response.status_code == 200
     assert response.content == b"\n\n"
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-accel-buffering"] == "no"
 
 
 def test_loop_does_nothing_outside_fly(monkeypatch) -> None:
@@ -211,3 +213,85 @@ def test_loop_opens_no_stream_while_no_job_runs(monkeypatch) -> None:
     asyncio.run(scenario())
     assert requests == []
     assert count_calls == idle_iterations + 1
+
+
+def test_loop_wakes_immediately_when_job_starts(monkeypatch) -> None:
+    # Com `idle_check_seconds=60`, sem o sinal de `notify_job_started()` o teste
+    # esperaria 60 s (e falharia no wait_for de 2 s). Prova que a janela entre
+    # POST /run (`init_job`) e a abertura do stream fecha imediatamente.
+    monkeypatch.setenv("FLY_APP_NAME", "app-teste")
+    monkeypatch.setenv("FLY_MACHINE_ID", "machine-1")
+    active = 0
+    monkeypatch.setattr(job_keepalive, "active_job_count", lambda: active)
+    opened = asyncio.Event()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        opened.set()
+        raise asyncio.CancelledError
+
+    async def scenario() -> None:
+        nonlocal active
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            task = asyncio.create_task(
+                job_keepalive.run_job_keepalive_loop(
+                    client, idle_check_seconds=60.0, retry_seconds=0
+                )
+            )
+            # Dá um tick para o loop entrar na espera ociosa.
+            await asyncio.sleep(0.02)
+            active = 1
+            job_keepalive.notify_job_started()
+            await asyncio.wait_for(opened.wait(), timeout=2.0)
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+    asyncio.run(scenario())
+
+
+def test_loop_reopens_cleanly_after_long_stream_eof_and_throttles_early_eof(
+    monkeypatch,
+) -> None:
+    # Simula (1) um stream longo (> _STREAM_TICK_SECONDS) fechado limpamente
+    # pelo proxy sem exceção (ex.: job >1h) -> reabre sem dormir retry_seconds;
+    # (2) um stream fechado imediatamente (EOF prematuro) -> dorme retry_seconds
+    # antes de reabrir, evitando loop apertado.
+    monkeypatch.setenv("FLY_APP_NAME", "app-teste")
+    monkeypatch.setenv("FLY_MACHINE_ID", "machine-1")
+    monkeypatch.setattr(job_keepalive, "active_job_count", lambda: 1)
+
+    now = 100.0
+    monkeypatch.setattr(job_keepalive.time, "monotonic", lambda: now)
+
+    sleeps: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        await real_sleep(0)
+
+    monkeypatch.setattr(job_keepalive.asyncio, "sleep", fake_sleep)
+
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts, now
+        attempts += 1
+        if attempts == 1:
+            # Stream longo: durou 3600s antes do EOF limpo do proxy.
+            now += 3600.0
+            return httpx.Response(200, content=b"\n")
+        if attempts == 2:
+            # Stream encerrado imediatamente (0s): deve aplicar backoff.
+            return httpx.Response(200, content=b"")
+        raise asyncio.CancelledError
+
+    async def scenario() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            with pytest.raises(asyncio.CancelledError):
+                await job_keepalive.run_job_keepalive_loop(
+                    client, idle_check_seconds=0, retry_seconds=5.0
+                )
+
+    asyncio.run(scenario())
+    assert attempts == 3
+    assert sleeps == [5.0]

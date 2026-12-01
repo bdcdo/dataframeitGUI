@@ -13,7 +13,9 @@ logger = logging.getLogger(__name__)
 
 _RECONCILIATION_PATH = "/api/internal/auto-review/reconcile"
 _WAKEUP_INTERVAL_SECONDS = 30.0
-_WAKEUP_TIMEOUT_SECONDS = 10.0
+# Read timeout de 30 s acomoda cold start do frontend sob demanda (~2–4 s)
+# somado ao dreno de múltiplos documentos sem disparar ReadTimeout espúrio.
+_WAKEUP_TIMEOUT = httpx.Timeout(10.0, read=30.0)
 
 
 def _reconciliation_url() -> str | None:
@@ -83,7 +85,7 @@ async def wake_auto_review_reconciliation(
 
     owns_client = client is None
     if client is None:
-        client = httpx.AsyncClient(timeout=_WAKEUP_TIMEOUT_SECONDS)
+        client = httpx.AsyncClient(timeout=_WAKEUP_TIMEOUT)
 
     try:
         response = await client.post(
@@ -123,7 +125,7 @@ async def run_auto_review_reconciliation_wakeup_loop(
     *, interval_seconds: float = _WAKEUP_INTERVAL_SECONDS
 ) -> None:
     """Wake the frontend only while the durable outbox has due work."""
-    async with httpx.AsyncClient(timeout=_WAKEUP_TIMEOUT_SECONDS) as client:
+    async with httpx.AsyncClient(timeout=_WAKEUP_TIMEOUT) as client:
         while True:
             try:
                 has_due_request = await has_due_auto_review_reconciliation_request()

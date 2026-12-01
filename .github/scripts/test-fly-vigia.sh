@@ -278,6 +278,88 @@ if [[ -s "$CALLS_LOG.clock" ]]; then
   exit 1
 fi
 
+# App sob demanda (autostop ligado + min_machines_running == 0): quando TODAS
+# as Machines estão paradas/suspensas, o modo `probe` pula a sonda HTTP e o
+# relógio para não acordar a app de hora em hora. Aceita tanto `"stop"` quanto
+# booleano `true` (ambos emitidos pelo flyctl) e `min_machines_running` omitido.
+on_demand_machine() {
+  local id="$1" state="$2" autostop="${3:-\"stop\"}" min_running="${4:-0}" events="${5:-}"
+  if [[ "$min_running" == "omit" ]]; then
+    printf '{"id":"%s","state":"%s","region":"gru","config":{"services":[{"internal_port":8000,"autostop":%s,"autostart":true}]},"events":[%s]}' \
+      "$id" "$state" "$autostop" "$events"
+  else
+    printf '{"id":"%s","state":"%s","region":"gru","config":{"services":[{"internal_port":8000,"autostop":%s,"autostart":true,"min_machines_running":%s}]},"events":[%s]}' \
+      "$id" "$state" "$autostop" "$min_running" "$events"
+  fi
+}
+
+for MACHINES_JSON in \
+  "$(machines "$(on_demand_machine m1 stopped '"stop"' 0)" "$(on_demand_machine m2 stopped '"stop"' 0)")" \
+  "$(machines "$(on_demand_machine m1 stopped true omit)")" \
+  "$(machines "$(on_demand_machine m1 suspended '"suspend"' 0)")"
+do
+  PROBE_OK=0
+  expect_success probe
+  assert_calls ""
+  assert_no_probe
+  if [[ -s "$CALLS_LOG.clock" ]]; then
+    echo "sonda pulada sob demanda não pode conferir relógio" >&2
+    exit 1
+  fi
+  assert_contains "$CALLS_LOG.summary" "paradas sob demanda"
+done
+
+# Sob demanda com 1 Machine iniciada e 1 parada: roda sonda e confere o relógio
+# só da iniciada, sem acordar a parada.
+MACHINES_JSON="$(machines "$(on_demand_machine m1 started '"stop"' 0)" "$(on_demand_machine m2 stopped '"stop"' 0)")"
+PROBE_OK=1
+expect_success probe
+assert_calls ""
+if [[ ! -s "$CALLS_LOG.curl" ]]; then
+  echo "com Machine iniciada sob demanda, a sonda precisa rodar" >&2
+  exit 1
+fi
+if [[ "$(paste -sd' ' "$CALLS_LOG.clock")" != "m1" ]]; then
+  echo "só a Machine iniciada (m1) deve ter relógio conferido: $(cat "$CALLS_LOG.clock")" >&2
+  exit 1
+fi
+
+# Sob demanda com todas paradas, mas crash em loop em m2: a sonda inicial é
+# pulada, porém o conserto (clone + destroy) continua acontecendo.
+MACHINES_JSON="$(machines "$(on_demand_machine m1 stopped '"stop"' 0)" "$(on_demand_machine m2 stopped '"stop"' 0 "$recent_loop")")"
+PROBE_OK=1
+expect_failure probe
+assert_calls "machine clone m2 -a app-teste --region gru
+machine destroy m2 -a app-teste --force"
+
+# Sob demanda com todas paradas em `force-probe`: executa a sonda mesmo assim.
+MACHINES_JSON="$(machines "$(on_demand_machine m1 stopped '"stop"' 0)")"
+MACHINES_AFTER_PROBE_JSON="$(machines "$(on_demand_machine m1 started '"stop"' 0)")"
+PROBE_OK=1
+expect_success force-probe
+if [[ ! -s "$CALLS_LOG.curl" ]]; then
+  echo "force-probe precisa executar a sonda mesmo sob demanda" >&2
+  exit 1
+fi
+unset MACHINES_AFTER_PROBE_JSON
+
+# Fail-closed: `min_machines_running: 1` ou `autostop: false` com todas paradas
+# NÃO são scale-to-zero; a sonda precisa rodar.
+for MACHINES_JSON in \
+  "$(machines "$(on_demand_machine m1 stopped '"stop"' 1)")" \
+  "$(machines "$(on_demand_machine m1 stopped false 0)")"
+do
+  PROBE_OK=1
+  expect_failure probe
+  if [[ ! -s "$CALLS_LOG.curl" ]]; then
+    echo "app fora de scale-to-zero precisa executar a sonda" >&2
+    exit 1
+  fi
+done
+
+# Restaura estado base para os cenários de sonda vermelha abaixo.
+MACHINES_JSON="$(machines "$(machine m1)" "$(machine m2)" "$(machine m3 stopped)")"
+
 # Sonda vermelha e uma Machine suspensa que recusa o start: é a presa.
 PROBE_OK=0
 MACHINES_AFTER_PROBE_JSON="$(machines "$(machine m1)" "$(machine m2 suspended)")"
@@ -363,7 +445,9 @@ ruby -ryaml -e '
   # \x27 é a aspa simples, que não cabe literal dentro do script entre aspas
   # simples do bash.
   q = "\x27"
-  expected_mode = "${{ github.event.schedule != #{q}#{no_probe_cron}#{q} && #{q}probe#{q} || #{q}#{q} }}"
+  expected_mode = "${{ inputs.force_probe && #{q}force-probe#{q} || (github.event.schedule != #{q}#{no_probe_cron}#{q} && #{q}probe#{q} || #{q}#{q}) }}"
+  dispatch_input = trigger.fetch("workflow_dispatch").fetch("inputs").fetch("force_probe")
+  abort("force_probe precisa ter default false") unless dispatch_input.fetch("default") == false
   jobs = workflow.fetch("jobs")
   # A URL é comparada inteira, na posição do argumento: a sonda tem de ir ao
   # hostname .fly.dev de cada app, e não ao domínio próprio nem à outra app.

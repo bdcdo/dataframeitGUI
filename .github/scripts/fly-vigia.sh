@@ -20,14 +20,20 @@
 # pausa (auto_stop "suspend") voltou com o relógio quase 11 h atrás e assim
 # ficou por minutos; o health seguia verde, e o Clerk recusava toda sessão.
 # Relógio errado não se conserta recriando Machine, então o vigia só avisa.
+# No modo "probe", quando todas as Machines da app estão configuradas para
+# escalar a zero (`autostop` ligado com `min_machines_running == 0`) e já estão
+# paradas/suspensas, a sonda HTTP é pulada para não acordar a app toda hora;
+# estado `failed` e crash em loop continuam sendo detectados e consertados pela
+# API do Fly sem tráfego HTTP. O modo "force-probe" (execução manual) executa a
+# sonda mesmo nesse caso.
 set -euo pipefail
 
 app="${1:-}"
 health_url="${2:-}"
 mode="${3:-}"
 
-if [[ -z "$app" || -z "$health_url" || ( -n "$mode" && "$mode" != "probe" ) ]]; then
-  echo "uso: $0 <app> <url-de-health> [probe]" >&2
+if [[ -z "$app" || -z "$health_url" || ( -n "$mode" && "$mode" != "probe" && "$mode" != "force-probe" ) ]]; then
+  echo "uso: $0 <app> <url-de-health> [probe|force-probe]" >&2
   exit 64
 fi
 
@@ -49,6 +55,23 @@ summary() {
 
 list_machines() {
   flyctl machine list -a "$app" --json
+}
+
+# Verdadeiro somente quando há ao menos uma Machine, TODAS estão configuradas
+# para scale-to-zero (autostop ativo e min_machines_running == 0) e NENHUMA
+# está iniciada nem em falha. Falha fechado: app always-on, config ausente ou
+# lista vazia devolvem falso e mantêm a sonda HTTP ativa.
+all_stopped_on_demand() {
+  jq -e '
+    length > 0
+    and all(.[];
+      (.state == "stopped" or .state == "suspended")
+      and (.config.services | type) == "array"
+      and (.config.services | length) > 0
+      and all(.config.services[];
+        (.autostop == true or .autostop == "stop" or .autostop == "suspend")
+        and ((.min_machines_running // 0) == 0)))
+  ' >/dev/null <<<"$machines_json"
 }
 
 probe() {
@@ -126,7 +149,9 @@ stuck_ids="$(jq -r \
 ' <<<"$machines_json")"
 
 clock_failed=""
-if [[ "$mode" == "probe" ]]; then
+if [[ "$mode" == "probe" ]] && all_stopped_on_demand; then
+  summary "$app: todas as Machines estão paradas sob demanda (autostop); sonda HTTP pulada para não acordar a app."
+elif [[ "$mode" == "probe" || "$mode" == "force-probe" ]]; then
   if probe; then
     summary "$app: health respondeu."
     check_clocks || clock_failed=1
