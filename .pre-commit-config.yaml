@@ -128,12 +128,11 @@ repos:
         pass_filenames: false
         require_serial: true
 
-      # O frontend fica sempre ligado: o "stop" derrubou o site em 2026-08-10
-      # (Machine parada sem CPU livre no host para voltar) e o "suspend" em
-      # 2026-11-03 (Machine retomada com o relogio horas atras). Roda com duas
-      # Machines desde o #664. Cada deploy deve convergir para essa
-      # cardinalidade e validar forma, autostop desligado e saude das DUAS, no
-      # fly.toml e na config aplicada.
+      # O frontend roda sob demanda ("stop"), com duas Machines desde o #664:
+      # em 2026-08-10 a unica Machine parada nao voltou (host sem CPU livre), e
+      # o "suspend" voltou com o relogio horas atras em 2026-11-03. Cada deploy
+      # deve convergir para duas Machines, liga-las e validar forma, autostop
+      # "stop" e saude das DUAS, no fly.toml e na config aplicada.
       - id: frontend-fly-machine-contract
         name: frontend Fly machine contract
         entry: .github/scripts/test-frontend-fly-machine-contract.sh
