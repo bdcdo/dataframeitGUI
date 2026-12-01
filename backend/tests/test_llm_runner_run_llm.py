@@ -12,7 +12,6 @@ run comprometida (RuntimeError) e exceção não tratada persistida.
 Os testes de #828 atravessam o dataframeit instalado com cliente LLM local.
 """
 
-import inspect
 import logging
 import sys
 import warnings
@@ -27,7 +26,6 @@ import pytest
 from pydantic import BaseModel, Field
 from supabase import PostgrestAPIError
 
-from routes.llm_routes import StatusResponse
 from services.llm_runner import (
     _PROBE_DOC_ID,
     DEFAULT_LLM_CALL_TIMEOUT_SECONDS,
@@ -42,11 +40,8 @@ from services.llm_runner import (
     _row_from_result,
     _RowPublisher,
     _RunMetadata,
-    _status_from_row,
-    get_job_status,
     init_job,
     run_llm,
-    run_llm_fields,
 )
 
 JOB_ID = "job-1"
@@ -658,7 +653,7 @@ def _run_llm_sync(
         return True
 
     monkeypatch.setattr(
-        "services.llm_runner.wake_auto_review_reconciliation_sync", _fake_wakeup
+        "services.llm_runner.wake_auto_review_reconciliation", _fake_wakeup
     )
     init_job(JOB_ID, PROJECT_ID, "all")
     run_llm(JOB_ID, PROJECT_ID)
@@ -889,7 +884,7 @@ def test_run_llm_with_real_dataframeit_preserves_provider_kwargs_and_justificati
     )
     monkeypatch.setattr("services.llm_runner.get_supabase", lambda: sb)
     monkeypatch.setattr(
-        "services.llm_runner.wake_auto_review_reconciliation_sync", lambda: True
+        "services.llm_runner.wake_auto_review_reconciliation", lambda: True
     )
 
     init_job(JOB_ID, PROJECT_ID, "all")
@@ -1445,26 +1440,10 @@ def test_run_llm_fatal_do_publicador_prevalece_sobre_excecao_da_biblioteca(
     assert "biblioteca quebrou" not in erro
 
 
-def test_run_llm_e_run_llm_fields_sao_sincronas():
-    # `async def` com corpo bloqueante prendia o event loop durante a rodada e
-    # tirava o backend do ar. Síncronas, o Starlette as manda ao threadpool.
-    assert not inspect.iscoroutinefunction(run_llm)
-    assert not inspect.iscoroutinefunction(run_llm_fields)
-
-
-def test_get_job_status_devolve_copia_do_estado_vivo():
-    # A run escreve no dict numa thread enquanto a rota de status o serializa
-    # no event loop; a rota tem de receber uma cópia.
-    _jobs[JOB_ID] = {"status": "running", "progress": 1}
-    status = get_job_status(JOB_ID)
-    assert status == _jobs[JOB_ID]
-    assert status is not _jobs[JOB_ID]
-
-
 def test_progresso_nao_carrega_campos_de_lote(monkeypatch):
     # Com a fila contínua (#830) a rodada não se divide em lotes de documentos,
     # e `current_batch`/`total_batches` ficavam sempre em 0 (#832). Os dois
-    # saíram do estado vivo, do fallback de `llm_runs` e do contrato da rota.
+    # saíram do estado vivo.
     sb = _build_supabase(_project_row(), _docs(1))
     _run_llm_sync(
         monkeypatch, sb, {"doc-0": {"campo_a": "a", "campo_b": "b", "campo_c": "c"}}
@@ -1472,9 +1451,7 @@ def test_progresso_nao_carrega_campos_de_lote(monkeypatch):
 
     campos_de_lote = {"current_batch", "total_batches"}
     assert _jobs[JOB_ID]["status"] == "completed"
-    assert campos_de_lote.isdisjoint(get_job_status(JOB_ID))
-    assert campos_de_lote.isdisjoint(_status_from_row({"status": "running"}))
-    assert campos_de_lote.isdisjoint(StatusResponse.model_fields)
+    assert campos_de_lote.isdisjoint(_jobs[JOB_ID])
 
 
 def test_run_llm_zero_failure_threshold_allows_complete_run(monkeypatch):
@@ -2792,12 +2769,3 @@ def test_progresso_sem_fase_no_estado_ainda_renova_o_heartbeat(caplog):
     # Sem fase conhecida, a coluna fica como está, e o defeito vai para o log.
     assert "phase" not in payload
     assert "sem fase" in caplog.text
-
-
-@pytest.mark.parametrize(
-    ("status", "phase"),
-    [("running", "loading"), ("completed", "completed"), ("error", "error")],
-)
-def test_status_from_row_com_fase_nula_usa_padrao_explicito(status, phase):
-    # `llm_runs.phase` é anulável e `StatusResponse.phase` é `str`.
-    assert _status_from_row({"status": status, "phase": None})["phase"] == phase

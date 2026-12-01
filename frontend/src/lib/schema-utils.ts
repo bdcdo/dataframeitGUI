@@ -475,7 +475,7 @@ function sha256Hex(input: string): string {
 // definição da fórmula. As funções abaixo reproduzem esse `repr` inteiro, e
 // não só o caso comum: opção com apóstrofo, barra invertida, quebra de linha
 // ou espaço não separável (comum em texto colado de PDF) mudaria o hash de um
-// lado só, e o save no frontend e o `recover-fields` do backend carimbariam
+// lado só, e o save no frontend e o `compile_pydantic` do backend carimbariam
 // hashes diferentes para a mesma pergunta, derrubando os julgamentos presos a
 // ela. Os casos ficam em backend/tests/field_hash_parity_cases.json, que as
 // suítes dos dois lados leem.

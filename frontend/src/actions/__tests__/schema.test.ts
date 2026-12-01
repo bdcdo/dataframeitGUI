@@ -9,7 +9,6 @@ import {
   type WriteCall,
 } from "@/test-utils/supabase-mock";
 import { EMPTY_BASELINE, FIELD, projectRow } from "./schema-test-fixtures";
-import { ApiError } from "@/lib/api";
 import type { PydanticField } from "@/lib/types";
 import { LLM_AMBIGUITIES_FIELD } from "@/lib/standard-questions";
 import { revalidatePath } from "next/cache";
@@ -22,7 +21,6 @@ const state = vi.hoisted(() => ({
   queryErrors: {} as Record<string, QueryError>,
   rpcResults: {} as Record<string, RpcResult>,
 }));
-const fetchMock = vi.hoisted(() => vi.fn());
 // Espião na fronteira: a regra da ressincronização tem teste próprio
 // (compare-assignment-sync.test.ts); aqui só interessa QUE o save a dispara.
 const resyncMock = vi.hoisted(() => vi.fn(async () => ({ checked: 0, changes: [] })));
@@ -30,7 +28,6 @@ vi.mock("@/lib/compare-assignment-sync", () => ({ resyncProjectCompareAssignment
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ getAuthUser: async () => ({ id: "userCoord" }) }));
-vi.mock("@/lib/api-server", () => ({ fetchFastAPIServer: fetchMock }));
 vi.mock("@/lib/supabase/server", () => ({
   createSupabaseServer: async () =>
     makeFilterAwareSupabaseMock({
@@ -47,7 +44,6 @@ vi.mock("@/lib/supabase/server", () => ({
 import {
   backfillSchemaVersionHistory,
   publishMajorVersion,
-  recoverFieldsFromStoredCode,
   saveLlmConfig,
   savePrompt,
   saveSchemaFromGUI,
@@ -73,7 +69,6 @@ beforeEach(() => {
   state.tableData = {};
   state.queryErrors = {};
   state.rpcResults = {};
-  fetchMock.mockReset();
   resyncMock.mockClear();
   vi.mocked(revalidatePath).mockClear();
 });
@@ -747,35 +742,6 @@ describe("backfillSchemaVersionHistory", () => {
   });
 });
 
-describe("recoverFieldsFromStoredCode", () => {
-  it("recupera os campos usando apenas o project_id", async () => {
-    fetchMock.mockResolvedValueOnce({ valid: true, fields: [FIELD], model_name: "Analysis", errors: [] });
-    const result = await recoverFieldsFromStoredCode("p1");
-    expect(result).toEqual({ fields: [FIELD] });
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/pydantic/recover-fields",
-      expect.objectContaining({ body: JSON.stringify({ project_id: "p1" }) }),
-    );
-  });
-
-  // O backend diz `valid: true` sobre o PYTHON que compilou, não sobre o
-  // contrato de `PydanticField`. Era o único ponto do fluxo que entregava campos
-  // ao editor sem passar pelo Zod: o campo malformado entrava no estado, o
-  // rascunho local o gravava por cima do trabalho anterior, e o erro só aparecia
-  // no save seguinte, com a copy genérica de "schema enviado é inválido".
-  it("recusa campos que o backend reconstruiu fora do contrato", async () => {
-    fetchMock.mockResolvedValueOnce({
-      valid: true,
-      fields: [{ name: "q1", type: "tipo-que-nao-existe", options: null, description: "x" }],
-      model_name: "Analysis",
-      errors: [],
-    });
-    const result = await recoverFieldsFromStoredCode("p1");
-    expect(result.fields).toBeUndefined();
-    expect(result.error).toMatch(/não são válidos/i);
-  });
-});
-
 // O texto do Postgres e o da falha de rede iam crus, em inglês, ao toast pt-BR:
 // vão para o log, e o toast recebe a copy do fluxo.
 describe("erro de servidor não chega cru ao toast", () => {
@@ -800,48 +766,6 @@ describe("erro de servidor não chega cru ao toast", () => {
       // `updateOrThrow` o descartava, e o log saía com `code: undefined`.
       loggedLine(/\[schema\] save d[oa] (?:prompt|configuração do LLM) falhou/, { code: postgresError.code, message: postgresError.message }),
     );
-    consoleError.mockRestore();
-  });
-
-  // O 4xx do backend é copy pt-BR escrita para o usuário, e diz o que fazer.
-  it("recoverFieldsFromStoredCode mantém o detail do 4xx do backend", async () => {
-    fetchMock.mockRejectedValueOnce(
-      new ApiError("Projeto não possui código Pydantic armazenado", 404),
-    );
-
-    const result = await recoverFieldsFromStoredCode("p1");
-
-    expect(result).toEqual({ error: "Projeto não possui código Pydantic armazenado" });
-  });
-
-  it("recoverFieldsFromStoredCode com falha de rede loga e devolve copy pt-BR", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    const failure = new TypeError("fetch failed");
-    fetchMock.mockRejectedValueOnce(failure);
-
-    const result = await recoverFieldsFromStoredCode("p1");
-
-    expect(result).toEqual({
-      error: copyWithRef("Não foi possível recuperar os campos do código armazenado. Tente novamente."),
-    });
-    expect(consoleError).toHaveBeenCalledWith(
-      loggedLine("[schema] recuperação dos campos falhou", { message: failure.message }),
-    );
-    consoleError.mockRestore();
-  });
-
-  // O 5xx já foi para o log no fetchFastAPI, com o status e o detail; a
-  // mensagem do ApiError aqui é a copy dele, com o código daquela linha do log,
-  // e vai ao toast como está. Logá-la de novo só duplicaria.
-  it("recoverFieldsFromStoredCode com 5xx devolve a copy do fetchFastAPI, com o código, sem logar de novo", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    const copy = "Erro no servidor (HTTP 502). Tente novamente. — código 0f3k2a";
-    fetchMock.mockRejectedValueOnce(new ApiError(copy, 502));
-
-    const result = await recoverFieldsFromStoredCode("p1");
-
-    expect(result).toEqual({ error: copy });
-    expect(consoleError).not.toHaveBeenCalled();
     consoleError.mockRestore();
   });
 });

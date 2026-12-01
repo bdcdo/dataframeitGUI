@@ -22,7 +22,6 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { CopyLinkButton } from "@/components/ui/CopyLinkButton";
-import { RunLlmButton } from "@/components/shared/RunLlmButton";
 import { DocPager } from "@/components/shared/DocPager";
 import { CURRENT_FILTER_VALUE, isCurrentFilter, type DocRoundStatus } from "@/lib/rounds";
 import { cn } from "@/lib/utils";
@@ -49,8 +48,6 @@ export type DocSection =
       /** Save em voo: desabilita Voltar/Sortear para evitar disparo duplo. */
       submitting?: boolean;
       parecerUrl?: string;
-      projectId: string;
-      documentId: string;
     };
 
 interface CodingHeaderProps {
@@ -62,8 +59,6 @@ interface CodingHeaderProps {
   roundFilter?: RoundFilterData;
   doc?: DocSection;
   onToggleFullscreen: () => void;
-  /** Coordenador do projeto? Gate do botão "Rodar LLM" (#195). */
-  canRunLlm?: boolean;
 }
 
 export function CodingHeader({
@@ -75,7 +70,6 @@ export function CodingHeader({
   roundFilter,
   doc,
   onToggleFullscreen,
-  canRunLlm = false,
 }: CodingHeaderProps) {
   const showRound = mode === "assigned" && roundFilter !== undefined;
 
@@ -121,7 +115,6 @@ export function CodingHeader({
             <BrowseDocSection
               doc={doc}
               onToggleFullscreen={onToggleFullscreen}
-              canRunLlm={canRunLlm}
             />
           )}
         </>
@@ -290,11 +283,9 @@ function AssignedDocSection({
 function BrowseDocSection({
   doc,
   onToggleFullscreen,
-  canRunLlm,
 }: {
   doc: Extract<DocSection, { variant: "browse" }>;
   onToggleFullscreen: () => void;
-  canRunLlm: boolean;
 }) {
   return (
     <>
@@ -317,11 +308,6 @@ function BrowseDocSection({
           {doc.responseCount}{" "}
           {doc.responseCount === 1 ? "resposta" : "respostas"}
         </Badge>
-        <RunLlmButton
-          projectId={doc.projectId}
-          documentId={doc.documentId}
-          canRunLlm={canRunLlm}
-        />
         <Button
           variant="ghost"
           size="icon"

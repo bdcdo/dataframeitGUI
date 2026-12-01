@@ -40,13 +40,11 @@ Por padrão quem codificou um documento não recebe a comparação dele, e o ban
 
 A alternativa descartada foi uma opção do projeto em Configurações > Regras que deixasse os sorteios usarem o codificador quando não houvesse revisor neutro. A exceção por atribuição venceu porque o caso de uso é pontual (pesquisador comparando a própria codificação com a do LLM muito tempo depois, ou equipe pequena demais), porque cada liberação fica registrada com quem a deu e quando, e porque não muda o comportamento dos sorteios. Os vereditos de autocomparação contam no gabarito e nas métricas como os demais. O export apenas os marca na coluna `autocomparacao`.
 
-## O progresso da execução do LLM não mostra lote
+## A plataforma não dispara o LLM
 
-O rótulo "Lote x/y" que ficava ao lado da fase saiu do cartão de progresso, junto com os campos `current_batch` e `total_batches` do status da execução ([#832](https://github.com/bdcdo/dataframeitGUI/issues/832)). Nada entrou no lugar.
+A aba "Configurar LLM" guarda o prompt complementar e o modelo do projeto, mas não tem botão de executar, e os botões "Rodar LLM" da Codificação e da Comparação saíram. A execução roda fora da plataforma, pelo CLI local do backend, que lê a mesma configuração e publica as respostas pelas mesmas RPCs. As telas que leem respostas do LLM (Comparação, Auto-revisão, Gabarito, LLM Insights, Execuções e Respostas) não mudaram.
 
-O rótulo contava lotes de documentos, que deixaram de existir com a fila contínua do [#830](https://github.com/bdcdo/dataframeitGUI/pull/830), e os dois campos ficavam sempre em zero. Resta um caso de execução em etapas: quando o provider recusa o schema inteiro, os campos são divididos em grupos e há uma chamada por grupo. Esse caso é raro e já não alimentava o rótulo. Ali o progresso continua contado em documentos, na proporção das chamadas que já voltaram.
-
-As alternativas descartadas foram pôr no lugar os documentos em voo ou a latência média por documento. A contagem de processados e o tempo restante já respondem o que o coordenador acompanha (quanto falta e quando termina), e a latência média é só o insumo desse tempo restante. Documentos em voo, enquanto a fila tem o que processar, é o próprio paralelismo configurado na execução: um número que não muda e não informa andamento.
+O motivo é reduzir o que se mantém: só o coordenador principal roda LLM, e a API FastAPI no Fly existia para servir esse disparo, com autenticação, limite de taxa, keepalive de Machine e polling de progresso. Com ela saíram o cartão de progresso ao vivo e a prévia do prompt final. A prévia não foi portada para TypeScript porque seria uma segunda cópia da montagem do prompt do runner, sujeita a divergir; o CLI mostra o prompt montado. O desenvolvimento ligado a LLM pode trazer o disparo de volta depois, sem a camada HTTP atual.
 
 ## Onde procurar o que este arquivo não descreve
 

@@ -20,9 +20,6 @@ describe("SchemaEditorBanners", () => {
       <SchemaEditorBanners
         helpDismissed
         onDismissHelp={() => {}}
-        canRecover={false}
-        onRecover={() => {}}
-        isPending={false}
         storageBlocked
         staleDraftDiscarded={false}
       />,
@@ -38,9 +35,6 @@ describe("SchemaEditorBanners", () => {
       <SchemaEditorBanners
         helpDismissed
         onDismissHelp={() => {}}
-        canRecover={false}
-        onRecover={() => {}}
-        isPending={false}
         storageBlocked={false}
         staleDraftDiscarded
       />,
@@ -56,9 +50,6 @@ describe("SchemaEditorBanners", () => {
       <SchemaEditorBanners
         helpDismissed
         onDismissHelp={() => {}}
-        canRecover={false}
-        onRecover={() => {}}
-        isPending={false}
         storageBlocked={false}
         staleDraftDiscarded={false}
       />,

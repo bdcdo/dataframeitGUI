@@ -26,9 +26,6 @@ const compareMocks = vi.hoisted(() => ({
   unmarkEquivalencePair: vi.fn(async () => {}),
   createProjectComment: vi.fn(async () => ({ error: null })),
   createSchemaSuggestion: vi.fn(async () => ({ error: null })),
-  fetchFastAPI: vi.fn(async () => ({ job_id: "job-1" })),
-  requireSupabaseToken: vi.fn(async () => "test-token"),
-  getToken: vi.fn(async () => "test-token"),
   toast: {
     success: vi.fn(),
     error: vi.fn(),
@@ -43,7 +40,6 @@ const {
   unmarkEquivalencePair,
   createProjectComment,
   createSchemaSuggestion,
-  fetchFastAPI,
 } = compareMocks;
 
 vi.mock("@/actions/reviews", () => ({
@@ -59,10 +55,6 @@ vi.mock("@/actions/project-comments", () => ({
 vi.mock("@/actions/suggestions", () => ({
   createSchemaSuggestion: compareMocks.createSchemaSuggestion,
 }));
-vi.mock("@/lib/api", () => ({
-  fetchFastAPI: compareMocks.fetchFastAPI,
-  requireSupabaseToken: compareMocks.requireSupabaseToken,
-}));
 vi.mock("sonner", () => ({ toast: compareMocks.toast }));
 vi.mock("@/components/coding/DocumentReader", () => ({
   DocumentReader: ({ text }: { text: string }) => (
@@ -73,10 +65,6 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
   usePathname: () => "/projects/p1/analyze/compare",
-}));
-// A árvore real monta RunCard, que usa useAuth().getToken para anexar o JWT.
-vi.mock("@clerk/nextjs", () => ({
-  useAuth: () => ({ getToken: compareMocks.getToken }),
 }));
 
 import { ComparePage } from "@/components/compare/ComparePage";
@@ -264,7 +252,6 @@ function expectNoCompareWrites(): void {
   expect(unmarkEquivalencePair).not.toHaveBeenCalled();
   expect(createProjectComment).not.toHaveBeenCalled();
   expect(createSchemaSuggestion).not.toHaveBeenCalled();
-  expect(fetchFastAPI).not.toHaveBeenCalled();
 }
 
 // O primeiro teste deste arquivo pagava o carregamento a frio de React DOM,
@@ -427,16 +414,12 @@ describe("ComparePage — árvore real (smoke)", () => {
     const suggest = screen.getByRole("button", {
       name: "Sugerir",
     }) as HTMLButtonElement;
-    const runLlm = screen.getByRole("button", {
-      name: /Rodar LLM indisponível/i,
-    }) as HTMLButtonElement;
 
     expect(voteButton.disabled).toBe(true);
     expect(ambiguousButton.disabled).toBe(true);
     expect(comment.disabled).toBe(true);
     expect(addNote.disabled).toBe(true);
     expect(suggest.disabled).toBe(true);
-    expect(runLlm.disabled).toBe(true);
     expect(
       (screen.getAllByRole("checkbox")[0] as HTMLButtonElement).disabled,
     ).toBe(true);

@@ -7,7 +7,6 @@ import {
   saveSchemaFromGUI,
   publishMajorVersion,
   backfillSchemaVersionHistory,
-  recoverFieldsFromStoredCode,
 } from "@/actions/schema";
 import { validateGUIFields } from "@/lib/schema-utils";
 import {
@@ -25,25 +24,21 @@ import { actionErrorMessage } from "@/lib/server-error";
 import { formatHistoryVersion } from "@/lib/schema-change-format";
 
 /**
- * As quatro ações de servidor do SchemaEditor — salvar, publicar MAJOR,
- * reconstruir histórico, recuperar campos legados. Extraídas do corpo do
+ * As três ações de servidor do SchemaEditor — salvar, publicar MAJOR e
+ * reconstruir histórico. Extraídas do corpo do
  * componente (que passava de 300 linhas) para um hook co-localizado, no mesmo
  * espírito de `useSchemaDraft`/`useSchemaEditorDialogs`. A lógica é idêntica: o
  * hook só recebe do componente o estado do rascunho e os setters de diálogo de
  * que cada ação precisa, e devolve os handlers já embrulhados no `startTransition`.
  *
- * `isPending` sai daqui porque é o `useTransition` que envolve as quatro ações;
+ * `isPending` sai daqui porque é o `useTransition` que envolve as três ações;
  * o rodapé e os botões o consomem para desabilitar durante a escrita.
  */
 export interface SchemaEditorActionsDeps {
   projectId: string;
-  initialCode: string | null;
-  initialFields: PydanticField[];
-  fields: PydanticField[];
   isDirty: boolean;
   conflict: SchemaDraftConflict | null;
   baseline: SchemaBaselineIdentity;
-  setFields: (fields: PydanticField[]) => void;
   markSaved: (snapshot: SchemaSnapshot) => void;
   registerRemoteConflict: (current: SchemaSnapshot) => void;
   prepareSubmission: () => {
@@ -58,13 +53,9 @@ export interface SchemaEditorActionsDeps {
 
 export function useSchemaEditorActions({
   projectId,
-  initialCode,
-  initialFields,
-  fields,
   isDirty,
   conflict,
   baseline,
-  setFields,
   markSaved,
   registerRemoteConflict,
   prepareSubmission,
@@ -135,24 +126,6 @@ export function useSchemaEditorActions({
     });
   };
 
-  // Quando o projeto tem pydantic_code mas nenhum campo carregado, o editor
-  // abriria vazio e um "Salvar" apagaria o schema (barrado pela guarda em
-  // saveSchemaFromGUI). Recuperar reconstrói os campos a partir do código.
-  const canRecover =
-    initialFields.length === 0 && !!initialCode && fields.length === 0;
-
-  const handleRecover = () => {
-    startTransition(async () => {
-      const r = await recoverFieldsFromStoredCode(projectId);
-      if (r.error) {
-        toast.error(r.error);
-        return;
-      }
-      setFields(r.fields || []);
-      toast.success(`${r.fields?.length ?? 0} campos recuperados do código`);
-    });
-  };
-
   // A pergunta sobre a instrução alterada vem antes da transição, e não dentro
   // dela: ver `useInstructionChangeGuard`.
   const confirmSaveChoices = async (): Promise<InstructionChangeChoices | null> => {
@@ -220,10 +193,8 @@ export function useSchemaEditorActions({
 
   return {
     isPending,
-    canRecover,
     handlePublishMajor,
     handleBackfill,
-    handleRecover,
     handleSave,
     instructionDialogProps,
   };

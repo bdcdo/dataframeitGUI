@@ -7,11 +7,9 @@ import { Maximize2 } from "lucide-react";
 import { FieldFilterSelect } from "@/components/shared/FieldFilterSelect";
 import { CompareFilters } from "./CompareFilters";
 import { DocPager } from "@/components/shared/DocPager";
-import { RunLlmButton } from "@/components/shared/RunLlmButton";
 import type { PydanticField } from "@/lib/types";
 
 interface CompareNavProps {
-  readOnly: boolean;
   title: string;
   docIndex: number;
   totalDocs: number;
@@ -28,17 +26,12 @@ interface CompareNavProps {
   availableVersions: string[];
   latestMajorLabel: string | null;
   currentProjectVersion: string;
-  projectId?: string;
-  documentId?: string;
-  /** Coordenador do projeto? Gate do botão "Rodar LLM" (#195). */
-  canRunLlm?: boolean;
   /** Gate de navegação com rascunho pendente (#430) — repassado ao
    * CompareFilters, que faz o próprio push de URL. */
   guardNavigation?: () => boolean;
 }
 
 export function CompareNav({
-  readOnly,
   title,
   docIndex,
   totalDocs,
@@ -55,9 +48,6 @@ export function CompareNav({
   availableVersions,
   latestMajorLabel,
   currentProjectVersion,
-  projectId,
-  documentId,
-  canRunLlm = false,
   guardNavigation,
 }: CompareNavProps) {
   return (
@@ -92,16 +82,6 @@ export function CompareNav({
           className="h-8 w-[200px] text-xs"
         />
         <DocPager index={docIndex} total={totalDocs} onNavigate={onDocNavigate} />
-        {projectId && documentId && (
-          <RunLlmButton
-            projectId={projectId}
-            documentId={documentId}
-            canRunLlm={canRunLlm}
-            disabled={readOnly}
-            disabledReason="A execução de LLM fica indisponível ao visualizar como outro membro"
-            impersonating={readOnly}
-          />
-        )}
         <Button variant="ghost" size="icon" className="size-6" onClick={onToggleFullscreen} title="Tela cheia">
           <Maximize2 className="size-3.5" />
         </Button>

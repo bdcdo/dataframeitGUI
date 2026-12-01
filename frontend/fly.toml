@@ -14,7 +14,6 @@ primary_region = "gru"
   [build.args]
     NEXT_PUBLIC_SUPABASE_URL = "https://nryebmwlmxuwvynfuzsv.supabase.co"
     NEXT_PUBLIC_SUPABASE_ANON_KEY = "sb_publishable_nqJGyzUd0ackkC9jSDTo3w_0xjg1hDd"
-    NEXT_PUBLIC_API_URL = "https://gui-analise-sistematica-api.fly.dev"
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_test_aW5ub2NlbnQtZm94aG91bmQtODguY2xlcmsuYWNjb3VudHMuZGV2JA"
     NEXT_PUBLIC_CLERK_SIGN_IN_URL = "/auth/login"
     NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL = "/dashboard"

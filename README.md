@@ -4,17 +4,17 @@ Plataforma web para análise de conteúdo com IA, baseada na lib dataframeit.
 
 ## Funcionalidades
 
-- **Coordenadores:** definem perguntas via Pydantic, atribuem documentos, configuram e rodam LLM
+- **Coordenadores:** definem perguntas via Pydantic, atribuem documentos e configuram o LLM (prompt e modelo)
 - **Pesquisadores:** codificam documentos respondendo perguntas, revisam divergencias
 - **Comparacao automatica:** quando N+ respostas existem para um documento, divergencias sao identificadas
-- **Classificacao LLM:** usa `dataframeit` para classificar documentos automaticamente
+- **Classificacao LLM:** usa `dataframeit` para classificar documentos; a execução roda num CLI local (`backend/cli.py`), e o app lê e compara as respostas publicadas
 - **Exportacao:** CSV e Markdown
 
 ## Arquitetura
 
 - **Next.js 16** (App Router) — frontend + Server Actions
 - **Supabase** — Postgres + Row Level Security (autenticacao via Clerk, nao o Auth nativo)
-- **FastAPI** — backend leve para LLM e validacao Pydantic
+- **CLI local de LLM** (`backend/`, Python) — roda o `dataframeit` na máquina de quem executa e publica no Supabase com a service key; não há API publicada
 
 ## Instalacao
 
@@ -52,14 +52,22 @@ A fonte é canônica justamente porque worktree é efêmera: apontar o link de u
 
 Nunca adicione `.env.local`, `.env.e2e` ou seus symlinks ao Git. Somente os arquivos `.example`, mantidos sem valores reais, são versionados.
 
-### Backend
+### CLI de LLM (backend)
+
+O LLM roda localmente, pelo CLI em `backend/cli.py`, e não por uma API publicada. Prompt, provedor, modelo e parâmetros vêm do projeto (aba **LLM → Configurar**), e o resultado aparece no app como antes: respostas, aba Execuções, Comparação e auto-revisão.
 
 ```bash
 cd backend
 uv sync
-cp .env.example .env  # configurar SUPABASE_URL e SUPABASE_SERVICE_KEY
-uv run uvicorn main:app --reload
+cp .env.example .env  # SUPABASE_URL, SUPABASE_SERVICE_KEY, chaves dos provedores e o sinal da auto-revisão
+uv run --env-file .env python -m cli run --project <id>                  # todos os documentos
+uv run --env-file .env python -m cli run --project <id> --filter-mode pending
+uv run --env-file .env python -m cli run --project <id> --filter-mode random_sample --sample-size 20
+uv run --env-file .env python -m cli prompt --project <id>               # prompt final que a execução usa
+uv run --env-file .env python -m cli reconcile                           # repete o sinal da auto-revisão
 ```
+
+`--env-file` põe no ambiente também as chaves dos provedores (`GOOGLE_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`), que o LangChain lê de lá. A service key dá acesso a todos os projetos e ignora a RLS: o `.env` fica só na máquina de quem roda o LLM. Ao fim de cada execução o CLI chama `POST /api/internal/auto-review/reconcile` no app (`FRONTEND_INTERNAL_URL`, com `AUTO_REVIEW_RECONCILIATION_SECRET`); se a chamada falhar, nada se perde, porque o pedido fica na outbox do banco e o próximo save no app também a drena. Ctrl+C fecha a run como erro, e uma run cujo processo morreu sem fechar é marcada como abandonada na execução seguinte do mesmo projeto.
 
 ### Supabase Local
 
@@ -82,13 +90,9 @@ A partir daí, cada commit é varrido em busca de segredos antes de entrarem no 
 
 ## Deploy (Produção)
 
-Produção roda inteiramente no **Fly.io** (`gru`), com deploy **automático por CI** a partir de merge na `main`: `backend/**` dispara `fly-deploy.yml` (app `gui-analise-sistematica-api`) e `frontend/**` dispara `frontend-fly-deploy.yml` (app `gui-analise-sistematica-frontend`). Domínio: `dataframeit.com.br`.
-
-A imagem do backend instala o grafo de produção com `uv sync --locked --no-dev`; `backend/pyproject.toml` e `backend/uv.lock` são as únicas fontes das dependências e versões implantadas.
+Produção é o frontend no **Fly.io** (`gru`) mais o Supabase, com deploy **automático por CI** a partir de merge na `main`: `frontend/**` dispara `frontend-fly-deploy.yml` (app `gui-analise-sistematica-frontend`). Domínio: `dataframeit.com.br`. O backend não tem deploy: é o CLI local de LLM (seção "CLI de LLM").
 
 Se um deploy falhar, o workflow abre um incidente atribuído ao owner com a aplicação, o commit e o link da execução; novas falhas da mesma aplicação são adicionadas ao incidente aberto. Depois de confirmar a recuperação de produção, feche a issue para que uma falha futura abra outro incidente. Deploy verde não gera ruído.
-
-A reconciliação da auto-revisão tem uma ordem de rollout deliberada: configurar o mesmo `AUTO_REVIEW_RECONCILIATION_SECRET` nos dois apps, aplicar as migrations, implantar o frontend e, por fim, implantar o backend. O backend verifica a RPC de capability no startup e não substitui a versão anterior se o contrato do banco ainda não existir.
 
 ### 1. Supabase Cloud
 
@@ -97,35 +101,7 @@ A reconciliação da auto-revisão tem uma ordem de rollout deliberada: configur
 3. Auth é via **Clerk** (não o Auth nativo do Supabase); o RLS valida o JWT do Clerk
 4. Anotar: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_KEY`
 
-### 2. Backend (Fly.io — `gui-analise-sistematica-api`)
-
-Config em `backend/fly.toml`. Secrets de runtime via `fly secrets set` (nunca no toml):
-
-```bash
-cd backend
-fly secrets set SUPABASE_URL=https://xxx.supabase.co \
-  SUPABASE_SERVICE_KEY=your-key \
-  AUTO_REVIEW_RECONCILIATION_SECRET=the-same-long-random-secret \
-  -a gui-analise-sistematica-api
-# CORS_ORIGINS, CLERK_JWKS_URL e CLERK_JWT_ISSUER ficam em [env] no fly.toml:
-# nenhum é secret (o JWKS é endpoint público, o issuer é a URL da Frontend API),
-# e mantê-los no toml faz da troca de instância Clerk um diff revisável.
-fly deploy -c fly.toml --ha=false -a gui-analise-sistematica-api   # fallback; o normal é via CI
-```
-
-`CLERK_JWKS_URL` já existiu como secret deste app. Enquanto o secret existir, ele **sombreia o `[env]` homônimo** do `fly.toml` — o valor versionado é ignorado em silêncio (o mesmo já aconteceu aqui com `CORS_ORIGINS`). Depois do primeiro deploy que traz a variável para o `[env]`, remover o secret:
-
-```bash
-fly secrets unset CLERK_JWKS_URL -a gui-analise-sistematica-api
-```
-
-Enquanto os dois valores forem idênticos a ordem deploy → unset não tem downtime; a inversa teria. O risco de deixar o secret para trás aparece na *próxima* troca de instância Clerk: o `fly.toml` apontaria para o JWKS novo, o secret continuaria servindo o antigo, e o par JWKS/issuer divergiria — exatamente o modo de falha que a validação de `iss` existe para tornar diagnosticável.
-
-Verificar: `curl https://gui-analise-sistematica-api.fly.dev/health`
-
-O backend opera com exatamente uma Machine `shared-cpu-1x` de 512 MB, sempre ligada (`auto_stop_machines = "off"`). Com `stop` o cold start estourava o proxy, e com `suspend` a Machine retomada voltava com o relógio errado; o motivo está em `backend/fly.toml` e `frontend/fly.toml`, e os contratos do deploy reprovam qualquer uma delas. O `/health` informa `active_jobs` e `server_time`, o relógio da Machine, que o vigia agendado compara com o do runner. O workflow constrói e publica a imagem primeiro e só então espera as runs em curso terminarem (lê `active_jobs` no `/health`), para que a troca da Machine venha logo depois da espera, sem a janela do build; recusa deploy quando encontra mais de uma Machine e valida cardinalidade, região, tamanho e health depois da atualização; reduções remotas continuam sendo uma operação explícita, fora do deploy automático.
-
-### 3. Frontend (Fly.io — `gui-analise-sistematica-frontend`)
+### 2. Frontend (Fly.io — `gui-analise-sistematica-frontend`)
 
 Config em `frontend/fly.toml`. As `NEXT_PUBLIC_*` ficam em `[build.args]` (embutidas no bundle em build time, todas públicas por design); os secrets de runtime (`CLERK_SECRET_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `CLERK_WEBHOOK_SECRET`, `AUTO_REVIEW_RECONCILIATION_SECRET`) via `fly secrets set`:
 
@@ -150,7 +126,7 @@ Mudanças que dependem de RPCs, constraints ou colunas novas seguem ordem estrit
 
 O frontend opera com duas Machines `shared-cpu-1x` de 1 GB sob demanda (`auto_stop_machines = "stop"`, `min_machines_running = 0`): o proxy para a Machine ociosa e a religa no primeiro request. São duas porque, em 2026-08-10, com uma só em `stop`, o host de `gru` ficou sem CPU livre, a Machine parada não conseguiu voltar e o site ficou fora do ar até ser recriada à mão em outro host; com duas, o proxy acorda a outra. O `suspend` está fora: em 2026-11-03 uma Machine voltou da pausa com o relógio quase 11 h atrás, e o Clerk recusou as sessões. O workflow converge a topologia com `flyctl scale count 2` depois do preflight, recusa mais de duas Machines antes do deploy e, depois da atualização, liga as que estiverem paradas e valida cardinalidade, região, tamanho, autostop `stop` e health **de cada uma**. O vigia continua sondando de hora em hora, o que acorda uma Machine por alguns minutos (menos de US$ 1/mês): é essa sonda que descobre uma Machine parada que não consegue voltar.
 
-Para a Machine que mesmo assim não volte, o vigia agendado (`.github/workflows/fly-vigia.yml`) olha as duas apps a cada 15 minutos e, uma vez por hora, chama o health e confere o relógio de cada Machine iniciada; relógio a mais de 30 s do runner falha o job, sem recriar nada. Machine em estado `failed`, em crash loop ou que, com a sonda vermelha, recusa o start por falta de capacidade no host é clonada em `gru` (o scheduler escolhe outro host) e a original destruída; o job falha de propósito para gerar notificação. O clone recebe o nome `vigia-<id da original>`: se o destroy da original falhar, a app fica com uma Machine a mais, e a passada seguinte reconhece o clone pelo nome e só repete o destroy, sem clonar de novo. Se o clone não estiver de pé, o vigia não destrói nem clona nenhuma das duas e só avisa. Start que falha por outro motivo (erro da API, lease ocupado) não recria nada: o job só falha e avisa.
+Para a Machine que mesmo assim não volte, o vigia agendado (`.github/workflows/fly-vigia.yml`) olha a app a cada 15 minutos e, uma vez por hora, chama o health e confere o relógio de cada Machine iniciada; relógio a mais de 30 s do runner falha o job, sem recriar nada. Machine em estado `failed`, em crash loop ou que, com a sonda vermelha, recusa o start por falta de capacidade no host é clonada em `gru` (o scheduler escolhe outro host) e a original destruída; o job falha de propósito para gerar notificação. O clone recebe o nome `vigia-<id da original>`: se o destroy da original falhar, a app fica com uma Machine a mais, e a passada seguinte reconhece o clone pelo nome e só repete o destroy, sem clonar de novo. Se o clone não estiver de pé, o vigia não destrói nem clona nenhuma das duas e só avisa. Start que falha por outro motivo (erro da API, lease ocupado) não recria nada: o job só falha e avisa.
 
 A separação entre hosts é *best-effort* do scheduler do Fly e não é verificável pela CLI (nem `machine list --json` nem `machine status` expõem o host), então o contrato automatizado cobre a cardinalidade e a saúde, não a anti-afinidade. As duas Machines seguem em `gru`: isto não protege contra queda de região.
 
@@ -190,27 +166,23 @@ Rotacione quando a chave puder ter vazado, e não por rotina. Hoje ela só serve
 
 | Variável | Onde | Descrição |
 |----------|------|-----------|
-| `SUPABASE_URL` | Backend (Fly.io) | URL do projeto Supabase |
-| `SUPABASE_SERVICE_KEY` | Backend (Fly.io) | Service role key |
-| `CLERK_JWKS_URL` | Backend (`fly.toml [env]`) | URL do JWKS do Clerk (verificação RS256 do JWT) |
-| `CLERK_JWT_ISSUER` | Backend (`fly.toml [env]`) | Frontend API URL da instância Clerk; identifica o tenant. Obrigatório com `CLERK_JWKS_URL` — sem ele o backend não sobe |
-| `CORS_ORIGINS` | Backend (`fly.toml [env]`) | JSON array de origens permitidas |
+| `SUPABASE_URL` | CLI de LLM (`backend/.env`) | URL do projeto Supabase |
+| `SUPABASE_SERVICE_KEY` | CLI de LLM (`backend/.env`) | Service role key |
+| `FRONTEND_INTERNAL_URL` | CLI de LLM (`backend/.env`) | URL base do app, para o sinal da auto-revisão (ex.: `https://dataframeit.com.br`) |
+| `GOOGLE_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | CLI de LLM (`backend/.env`) | Chaves dos provedores, conforme o modelo do projeto |
 | `NEXT_PUBLIC_SUPABASE_URL` | Frontend (`fly.toml [build.args]`) | URL do projeto Supabase |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Frontend (`fly.toml [build.args]`) | Anon/publishable key |
-| `NEXT_PUBLIC_API_URL` | Frontend (`fly.toml [build.args]`) | URL do backend no Fly.io |
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Frontend (`fly.toml [build.args]`) | Publishable key do Clerk |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Frontend (secret do GitHub Actions, entregue ao build) | Chave AES-256 em base64, estável entre builds; sal dos IDs das Server Actions. Rotação em "Chave das Server Actions" |
 | `CLERK_SECRET_KEY` | Frontend (Fly secret) | Secret key do Clerk |
 | `SUPABASE_SERVICE_ROLE_KEY` | Frontend (Fly secret) | Service role (server actions) |
 | `CLERK_WEBHOOK_SECRET` | Frontend (Fly secret) | Signing secret do webhook do Clerk |
-| `AUTO_REVIEW_RECONCILIATION_SECRET` | Backend e frontend (Fly secret) | Segredo dedicado, idêntico nos dois apps, para o wakeup HTTP da outbox |
-| `LLM_RATE_LIMIT_REQUESTS` | Backend (`fly.toml [env]`) | Máximo compartilhado de disparos LLM por usuário efetivo e projeto em cada janela (default: `5`) |
-| `LLM_RATE_LIMIT_WINDOW_SECONDS` | Backend (`fly.toml [env]`) | Duração da janela atômica no Postgres, em segundos (default: `60`) |
+| `AUTO_REVIEW_RECONCILIATION_SECRET` | Frontend (Fly secret) e CLI de LLM (`backend/.env`) | Segredo dedicado, idêntico nos dois lados, para o sinal HTTP da outbox da auto-revisão |
 
 ## Estrutura do Projeto
 
 ```
 frontend/     # Next.js 16 + shadcn/ui + Tailwind v4
-backend/      # FastAPI + dataframeit
+backend/      # CLI local de LLM (dataframeit) + compilador Pydantic
 docs/         # Especificacoes tecnicas
 ```

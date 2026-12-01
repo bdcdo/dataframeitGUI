@@ -48,14 +48,6 @@
       },
       {
         "files": [
-          "src/hooks/useLlmRunProgress.ts"
-        ],
-        "rules": [
-          "react-doctor/effect-needs-cleanup"
-        ]
-      },
-      {
-        "files": [
           "src/lib/clerk-sync.ts",
           "src/lib/schema-utils.ts"
         ],

@@ -50,7 +50,7 @@ updates:
       - "dependencies"
       - "frontend"
 
-  # Backend (FastAPI) — uv (ecossistema nativo: le pyproject.toml + uv.lock e
+  # Backend (CLI local de LLM) — uv (ecossistema nativo: le pyproject.toml + uv.lock e
   # mantem o lockfile em dia; o ecossistema `pip` NAO atualiza uv.lock).
   - package-ecosystem: "uv"
     directory: "/backend"

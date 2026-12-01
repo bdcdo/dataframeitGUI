@@ -310,7 +310,6 @@ export function ComparePage({
         />
       ) : (
         <CompareNav
-          readOnly={readOnly}
           title={docTitle}
           docIndex={docIndex}
           totalDocs={documents.length}
@@ -327,9 +326,6 @@ export function ComparePage({
           availableVersions={availableVersions}
           latestMajorLabel={latestMajorLabel}
           currentProjectVersion={currentProjectVersion}
-          projectId={projectId}
-          documentId={currentDoc.id}
-          canRunLlm={canManageAnyPair}
           guardNavigation={nav.guardNavigation}
         />
       )}

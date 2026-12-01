@@ -1,7 +1,7 @@
 # O pre-commit que o ci.yml roda (`uv run --locked --project .github/ci-tools
 # pre-commit`). Projeto próprio para que o Dependabot de `uv` atualize o pino
 # pelo uv.lock ao lado, sem entrar no backend/uv.lock: lá, o virtualenv que o
-# pre-commit puxa subiria o `packaging` da imagem de produção.
+# pre-commit puxa subiria o `packaging` do CLI de LLM.
 [project]
 name = "dataframeit-gui-ci-tools"
 version = "0"

@@ -5,7 +5,6 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 notifier_workflow="$repo_root/.github/workflows/notify-deploy-failure.yml"
 caller_workflows=(
   "$repo_root/.github/workflows/frontend-fly-deploy.yml"
-  "$repo_root/.github/workflows/fly-deploy.yml"
 )
 workflows=("$notifier_workflow" "${caller_workflows[@]}")
 
@@ -45,8 +44,8 @@ ruby -ryaml -e '
 
     caller = workflow.fetch("jobs").fetch("notify-failure")
     # Todo job do caller, menos o próprio notificador, tem de estar no `needs`
-    # e na condição: no backend o deploy tem dois jobs, e a falha do primeiro
-    # deixa o segundo "skipped", que não é "failure".
+    # e na condição: num deploy com mais de um job, a falha do primeiro deixa
+    # o segundo "skipped", que não é "failure".
     watched = workflow.fetch("jobs").keys - ["notify-failure"]
     abort("caller sem dependência de todos os jobs do deploy: #{path}") unless Array(caller["needs"]) == watched
     # A expressão inteira é comparada: com `&&` no lugar de `||` cada nome de
@@ -57,7 +56,7 @@ ruby -ryaml -e '
     abort("caller não usa workflow canônico: #{path}") unless caller["uses"] == "./.github/workflows/notify-deploy-failure.yml"
     abort("caller precisa somente de issues: write: #{path}") unless caller.fetch("permissions") == { "issues" => "write" }
 
-    expected_app = File.basename(path).start_with?("frontend-") ? "gui-analise-sistematica-frontend" : "gui-analise-sistematica-api"
+    expected_app = "gui-analise-sistematica-frontend"
     abort("caller precisa passar somente a aplicação: #{path}") unless caller.fetch("with") == { "deploy_app" => expected_app }
 
     trigger = workflow["on"] || workflow[true]

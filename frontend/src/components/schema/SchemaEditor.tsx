@@ -178,21 +178,15 @@ function SchemaEditor({
 
   const {
     isPending,
-    canRecover,
     handlePublishMajor,
     handleBackfill,
-    handleRecover,
     handleSave,
     instructionDialogProps,
   } = useSchemaEditorActions({
     projectId,
-    initialCode,
-    initialFields,
-    fields,
     isDirty,
     conflict,
     baseline,
-    setFields,
     markSaved,
     registerRemoteConflict,
     prepareSubmission,
@@ -275,9 +269,6 @@ function SchemaEditor({
       <SchemaEditorBanners
         helpDismissed={helpDismissed}
         onDismissHelp={dismissHelp}
-        canRecover={canRecover}
-        onRecover={handleRecover}
-        isPending={isPending}
         storageBlocked={storageBlocked}
         staleDraftDiscarded={staleDraftDiscarded}
       />

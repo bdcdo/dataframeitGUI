@@ -6,8 +6,8 @@
   em ``# frozen: <tag>``, e não pela tag, que é ponteiro móvel (#555).
 - o pre-commit dos workflows é o de ``.github/ci-tools/uv.lock``, que o
   Dependabot atualiza, e não uma versão escrita no workflow.
-- ``.python-version`` == Python do ``Dockerfile`` == ``python_version`` do
-  mypy. Sem o pino, o ``uv`` local pegava o Python mais novo instalado (3.15),
+- ``.python-version`` == ``python_version`` do mypy, e o uv é o mesmo em
+  todo workflow. Sem o pino, o ``uv`` local pegava o Python mais novo instalado (3.15),
   para o qual o lock não tem wheel do tiktoken.
 """
 
@@ -191,32 +191,21 @@ def test_remote_rev_problems_flags_tag_pin() -> None:
     ], problems
 
 
-def test_python_version_matches_dockerfile_and_mypy() -> None:
+def test_python_version_matches_mypy() -> None:
     pinned = (BACKEND / ".python-version").read_text().strip()
-    match = re.search(
-        r"^FROM python:(\d+\.\d+)",
-        (BACKEND / "Dockerfile").read_text(),
-        re.MULTILINE,
-    )
-    assert match, "FROM python:X.Y não encontrado em backend/Dockerfile"
     pyproject = tomllib.loads((BACKEND / "pyproject.toml").read_text())
 
     pins = {
         "backend/.python-version": pinned,
-        "backend/Dockerfile": match.group(1),
         "[tool.mypy] python_version": pyproject["tool"]["mypy"]["python_version"],
     }
     assert len(set(pins.values())) == 1, f"pinos de Python do backend divergem: {pins}"
 
 
-def test_uv_version_matches_dockerfile() -> None:
-    """O uv de todo workflow (#674, #649) é o mesmo da imagem do backend."""
-    docker = re.search(
-        r"ghcr\.io/astral-sh/uv:(\S+)", (BACKEND / "Dockerfile").read_text()
-    )
-    assert docker, "uv não encontrado em backend/Dockerfile"
+def test_uv_version_is_the_same_in_every_workflow() -> None:
+    """Todo workflow (#674, #649) usa o mesmo uv, escrito em ``version``."""
     workflows = sorted((REPO / ".github/workflows").glob("*.yml"))
-    uses = 0
+    pinned: dict[str, set[str]] = {}
     for workflow in workflows:
         text = workflow.read_text()
         versions = re.findall(
@@ -224,12 +213,11 @@ def test_uv_version_matches_dockerfile() -> None:
             text,
         )
         count = text.count("astral-sh/setup-uv@")
-        uses += count
         assert len(versions) == count, f"setup-uv sem `version` em {workflow.name}"
-        assert set(versions) <= {docker.group(1)}, (
-            f"uv diverge: Dockerfile {docker.group(1)}, {workflow.name} {versions}"
-        )
-    assert uses, "nenhum workflow usa astral-sh/setup-uv"
+        for version in versions:
+            pinned.setdefault(version, set()).add(workflow.name)
+    assert pinned, "nenhum workflow usa astral-sh/setup-uv"
+    assert len(pinned) == 1, f"uv diverge entre workflows: {pinned}"
 
 
 _LOCKED_PRE_COMMIT = "uv run --locked --project .github/ci-tools pre-commit "

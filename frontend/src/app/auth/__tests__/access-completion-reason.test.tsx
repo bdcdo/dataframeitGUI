@@ -91,9 +91,9 @@ describe("AccessCompletionCard — motivos apresentados", () => {
   // Este caso afirmava o inverso — que a falha de renovação impedia a
   // navegação. Era um falso negativo: quando completeAccess devolve ok, o
   // vínculo JÁ está gravado, e a página de destino é um RSC que minta o próprio
-  // token no servidor a cada request (lib/supabase/server.ts). O token do
-  // cliente só serve às chamadas ao FastAPI (lib/api.ts), então usá-lo como
-  // portão anunciava fracasso sobre um acesso concluído.
+  // token no servidor a cada request (lib/supabase/server.ts), então usar a
+  // renovação do token do cliente como portão anunciava fracasso sobre um
+  // acesso concluído.
   it("navega mesmo se a renovação do token falhar: o acesso já foi concluído", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     completeAccess.mockResolvedValue({ ok: true });

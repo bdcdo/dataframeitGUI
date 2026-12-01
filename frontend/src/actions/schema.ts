@@ -3,8 +3,6 @@
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { getAuthUser } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
-import { fetchFastAPIServer } from "@/lib/api-server";
-import { ApiError } from "@/lib/api";
 import type {
   PydanticField,
   SchemaBaselineIdentity,
@@ -315,62 +313,6 @@ function revalidateSchemaConsumers(projectId: string): void {
   revalidatePath(`/projects/${projectId}/analyze/compare`);
   revalidatePath(`/projects/${projectId}/reviews`);
   revalidatePath(`/projects/${projectId}/llm/configure`);
-}
-
-// `fields` é o que o FastAPI devolveu, não um `PydanticField[]` provado: o
-// genérico de `fetchFastAPIServer` é uma afirmação sobre a resposta, e quem a
-// verifica é o parse abaixo. Tipar como `unknown` é o que impede o call site de
-// pular essa verificação.
-interface RecoverResponse {
-  valid: boolean;
-  fields: unknown;
-  model_name: string | null;
-  errors: string[];
-}
-
-// Repopula os campos a partir do `pydantic_code` ARMAZENADO do projeto (lido no
-// backend via service key, não enviado pelo cliente — logo sem vetor do #163).
-// Usado quando um projeto legado tem código mas o editor visual abre vazio.
-// fetchFastAPIServer (não fetchFastAPI): o endpoint /recover-fields passou a
-// exigir auth de coordenador (#195), então a server action injeta o token JWT.
-export async function recoverFieldsFromStoredCode(
-  projectId: string,
-): Promise<{ fields?: PydanticField[]; error?: string }> {
-  try {
-    const result = await fetchFastAPIServer<RecoverResponse>(
-      "/api/pydantic/recover-fields",
-      { method: "POST", body: JSON.stringify({ project_id: projectId }) },
-    );
-    if (!result.valid) {
-      return {
-        error:
-          result.errors[0] ||
-          "Não foi possível reconstruir os campos a partir do código armazenado.",
-      };
-    }
-    // A validação é aqui, na fronteira, e não no componente: era o único ponto
-    // do fluxo que entregava campos ao estado do editor sem passar pelo Zod, e
-    // um campo malformado só apareceria depois — no save, contra a copy genérica
-    // de "schema enviado é inválido", já com o rascunho local gravado por cima
-    // do trabalho anterior.
-    const fields = parsePydanticFields(result.fields);
-    if (!fields) {
-      return {
-        error:
-          "O código armazenado reconstruiu campos que não são válidos. Corrija o schema no banco antes de recuperar.",
-      };
-    }
-    return { fields };
-  } catch (e) {
-    // O 4xx do backend já vem com copy pt-BR acionável (projeto sem código,
-    // acesso negado). O 5xx o fetchFastAPI já levou ao log, com status e
-    // detail, e a mensagem dele traz o código daquela linha: vai como está.
-    // Falha de rede ("fetch failed") é diagnóstico que ainda não foi ao log e
-    // dá a copy pt-BR do fluxo.
-    const generic = "Não foi possível recuperar os campos do código armazenado. Tente novamente.";
-    if (e instanceof ApiError) return { error: e.message };
-    return { error: caughtErrorCopy("[schema] recuperação dos campos falhou", e, generic) };
-  }
 }
 
 // As actions tratam erros na fronteira: o Next mascara mensagens lançadas em
@@ -896,7 +838,7 @@ export async function toggleLlmField(
  * O `llm_model` gravado ia cru para o provider, sem validação em ponto algum do
  * caminho — foi assim que um ID inexistente queimou 26 chamadas em produção.
  * Recusar o que não está no registry, em vez de sanear em silêncio, mantém o
- * erro visível: `RunCard` já aborta a run quando esta action devolve `error`.
+ * erro visível na tela de configuração, antes de qualquer execução.
  */
 export async function saveLlmConfig(
   projectId: string,

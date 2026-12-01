@@ -65,7 +65,7 @@ describe("gate de regressão do render path autenticado", () => {
     // sobre `getToken({` proibiria esse uso junto com o legado.
     //
     // Casa a CHAMADA com objeto literal, nunca a passagem da referência
-    // (`requireSupabaseToken(getToken)`), e ignora testes: o contrato do session
+    // (`fn(getToken)`), e ignora testes: o contrato do session
     // token cita a forma legada de propósito, ao explicar por que ela não volta.
     const offenders = productionSourceFiles()
       .filter((file) =>

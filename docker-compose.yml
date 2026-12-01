@@ -1,19 +1,4 @@
 services:
-  backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    ports:
-      - "8000:8000"
-    env_file:
-      - ./backend/.env
-    volumes:
-      - ./backend:/app
-      - /app/.venv
-    command: >-
-      sh -c 'uv sync --locked --no-dev &&
-      exec uvicorn main:app --host 0.0.0.0 --port 8000 --reload'
-
   frontend:
     build:
       context: ./frontend
@@ -27,5 +12,3 @@ services:
       - /app/node_modules
       - /app/.next
     command: npm run dev
-    depends_on:
-      - backend

@@ -6,23 +6,18 @@ import { AlertTriangle, Info, X } from "lucide-react";
 interface SchemaEditorBannersProps {
   helpDismissed: boolean;
   onDismissHelp: () => void;
-  canRecover: boolean;
-  onRecover: () => void;
-  isPending: boolean;
   storageBlocked: boolean;
   staleDraftDiscarded: boolean;
 }
 
 /**
  * Banners do editor de schema: ajuda de versionamento (dispensável, persiste
- * em localStorage via hook do pai) e recuperação de campos de projeto legado.
+ * em localStorage via hook do pai), rascunho ilegível descartado e projeto
+ * aberto em outra aba.
  */
 export function SchemaEditorBanners({
   helpDismissed,
   onDismissHelp,
-  canRecover,
-  onRecover,
-  isPending,
   storageBlocked,
   staleDraftDiscarded,
 }: SchemaEditorBannersProps) {
@@ -50,27 +45,6 @@ export function SchemaEditorBanners({
             title="Dispensar"
           >
             <X className="size-3" />
-          </Button>
-        </div>
-      )}
-
-      {canRecover && (
-        <div className="flex items-start gap-2 border-b bg-amber-500/10 px-4 py-2 text-xs">
-          <Info className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
-          <div className="flex-1 text-muted-foreground">
-            <strong className="text-foreground">Editor visual vazio.</strong>{" "}
-            Este projeto tem código Pydantic armazenado, mas nenhum campo
-            carregado no editor. Salvar agora apagaria o schema — recupere os
-            campos a partir do código.
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 shrink-0 text-xs"
-            onClick={onRecover}
-            disabled={isPending}
-          >
-            Recuperar do código
           </Button>
         </div>
       )}

@@ -245,9 +245,9 @@ export interface SchemaChangeEntry {
 }
 
 // Configuração de execução do LLM (projects.llm_provider / llm_model /
-// llm_kwargs). Compartilhada pela orquestração `LlmConfigurePane` e pelos cards
-// `ModelConfigCard`/`RunCard` — tipo único aqui evita drift ao adicionar um
-// kwarg estrutural novo.
+// llm_kwargs). Compartilhada pela orquestração `LlmConfigurePane` e pelo card
+// `ModelConfigCard` — tipo único aqui evita drift ao adicionar um kwarg
+// estrutural novo.
 export interface LlmConfig {
   // `Provider`, e não `string`: enquanto era string, cada consumidor refazia um
   // `as Provider` por conta própria e nenhum deles validava nada. Com a união

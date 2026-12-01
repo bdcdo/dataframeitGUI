@@ -10,9 +10,8 @@
  *
  * A política de NÃO bloquear vem do #440 e é deliberada: o vínculo já está
  * gravado neste ponto e a página de destino minta o próprio token no servidor
- * (lib/supabase/server.ts). Quem depende deste cache é só o cliente ao chamar o
- * FastAPI. Barrar a navegação por um blip anunciaria falha sobre um acesso
- * concluído.
+ * (lib/supabase/server.ts), então a navegação não depende deste cache. Barrá-la
+ * por um blip anunciaria falha sobre um acesso concluído.
  */
 import { describe, it, expect, vi, afterEach, beforeEach, beforeAll } from "vitest";
 import { warmUpJsdom } from "@/test-utils/jsdom-warm-up";

@@ -48,7 +48,7 @@ describe("serverErrorCopy", () => {
     expect(ref(first)).not.toBe(ref(second));
   });
 
-  // No navegador (fetchFastAPI de componente cliente) o log vai para o console
+  // No navegador (componente cliente) o log vai para o console
   // de quem usa, e um código ali não acharia nada no log do servidor.
   it("no navegador devolve a copy sem código", () => {
     vi.stubGlobal("window", {});
