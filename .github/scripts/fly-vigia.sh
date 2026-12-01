@@ -58,9 +58,10 @@ list_machines() {
 }
 
 # Verdadeiro somente quando há ao menos uma Machine, TODAS estão configuradas
-# para scale-to-zero (autostop ativo e min_machines_running == 0) e NENHUMA
-# está iniciada nem em falha. Falha fechado: app always-on, config ausente ou
-# lista vazia devolvem falso e mantêm a sonda HTTP ativa.
+# para scale-to-zero (autostop ativo, autostart ligado e min_machines_running == 0)
+# e NENHUMA está iniciada nem em falha. Falha fechado: app always-on,
+# autostart desligado (a app não acordaria sozinha), config ausente ou lista
+# vazia devolvem falso e mantêm a sonda HTTP ativa.
 all_stopped_on_demand() {
   jq -e '
     length > 0
@@ -70,6 +71,7 @@ all_stopped_on_demand() {
       and (.config.services | length) > 0
       and all(.config.services[];
         (.autostop == true or .autostop == "stop" or .autostop == "suspend")
+        and .autostart == true
         and ((.min_machines_running // 0) == 0)))
   ' >/dev/null <<<"$machines_json"
 }

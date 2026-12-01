@@ -283,13 +283,13 @@ fi
 # relógio para não acordar a app de hora em hora. Aceita tanto `"stop"` quanto
 # booleano `true` (ambos emitidos pelo flyctl) e `min_machines_running` omitido.
 on_demand_machine() {
-  local id="$1" state="$2" autostop="${3:-\"stop\"}" min_running="${4:-0}" events="${5:-}"
+  local id="$1" state="$2" autostop="${3:-\"stop\"}" min_running="${4:-0}" events="${5:-}" autostart="${6:-true}"
   if [[ "$min_running" == "omit" ]]; then
-    printf '{"id":"%s","state":"%s","region":"gru","config":{"services":[{"internal_port":8000,"autostop":%s,"autostart":true}]},"events":[%s]}' \
-      "$id" "$state" "$autostop" "$events"
+    printf '{"id":"%s","state":"%s","region":"gru","config":{"services":[{"internal_port":8000,"autostop":%s,"autostart":%s}]},"events":[%s]}' \
+      "$id" "$state" "$autostop" "$autostart" "$events"
   else
-    printf '{"id":"%s","state":"%s","region":"gru","config":{"services":[{"internal_port":8000,"autostop":%s,"autostart":true,"min_machines_running":%s}]},"events":[%s]}' \
-      "$id" "$state" "$autostop" "$min_running" "$events"
+    printf '{"id":"%s","state":"%s","region":"gru","config":{"services":[{"internal_port":8000,"autostop":%s,"autostart":%s,"min_machines_running":%s}]},"events":[%s]}' \
+      "$id" "$state" "$autostop" "$autostart" "$min_running" "$events"
   fi
 }
 
@@ -343,11 +343,12 @@ if [[ ! -s "$CALLS_LOG.curl" ]]; then
 fi
 unset MACHINES_AFTER_PROBE_JSON
 
-# Fail-closed: `min_machines_running: 1` ou `autostop: false` com todas paradas
-# NÃO são scale-to-zero; a sonda precisa rodar.
+# Fail-closed: `min_machines_running: 1`, `autostop: false` ou `autostart: false`
+# com todas paradas NÃO são scale-to-zero saudável; a sonda precisa rodar.
 for MACHINES_JSON in \
   "$(machines "$(on_demand_machine m1 stopped '"stop"' 1)")" \
-  "$(machines "$(on_demand_machine m1 stopped false 0)")"
+  "$(machines "$(on_demand_machine m1 stopped false 0)")" \
+  "$(machines "$(on_demand_machine m1 stopped '"stop"' 0 "" false)")"
 do
   PROBE_OK=1
   expect_failure probe
