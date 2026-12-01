@@ -7,9 +7,9 @@
 -- docs/DATABASE.md ("Custo de RLS e índices de FK").
 --
 -- ========== Item 3 da #708: Índice para toda FK de public ==========
--- Os índices vêm antes das policies: CREATE INDEX trava a tabela só para
--- escrita, e o ALTER POLICY (AccessExclusiveLock até o commit) fica para o fim,
--- segurando as tabelas pelo menor tempo possível.
+-- Os índices vêm antes das policies: CREATE INDEX bloqueia só a escrita (até o
+-- commit), e o ALTER POLICY, que bloqueia também a leitura, fica para o fim,
+-- para que as leituras sigam até ali.
 -- Sem índice que comece pelas colunas da FK, cada DELETE (ou UPDATE da chave)
 -- na tabela referenciada varre a tabela filha inteira para checar o CASCADE /
 -- NO ACTION. As tabelas são pequenas hoje (~35 MB no total), por isso
@@ -17,8 +17,11 @@
 -- Nas FKs compostas que levam document_id/project_id junto da chave
 -- seletiva, a coluna seletiva vai na frente: o índice cobre a FK do mesmo
 -- jeito e também serve à busca só pela resposta/rodada/membro.
--- value_equivalences.project_id fica de fora: value_equivalences_unique_pair
--- já começa por project_id (20261112120000).
+-- Ficam de fora as FKs que um índice existente já cobre: value_equivalences
+-- (value_equivalences_unique_pair começa por project_id), rounds.source_batch_id
+-- (idx_rounds_source_batch) e member_email_links.linked_user_id
+-- (member_email_links_linked_user_project_idx); esses dois são parciais em
+-- `IS NOT NULL`, o que a busca da FK por igualdade já implica.
 CREATE INDEX idx_assignment_batches_created_by ON public.assignment_batches (created_by);  -- assignment_batches_created_by_fkey
 CREATE INDEX idx_assignments_batch_id ON public.assignments (batch_id);  -- assignments_batch_id_fkey
 CREATE INDEX idx_assignments_self_comparison_approved_by ON public.assignments (self_comparison_approved_by);  -- assignments_self_comparison_approved_by_fkey
@@ -36,7 +39,6 @@ CREATE INDEX idx_field_reviews_llm_response_id_document_id ON public.field_revie
 CREATE INDEX idx_field_reviews_self_reviewer_id ON public.field_reviews (self_reviewer_id);  -- field_reviews_self_reviewer_id_fkey
 CREATE INDEX idx_llm_runs_round_id_project_id ON public.llm_runs (round_id, project_id);  -- llm_runs_project_round_fk
 CREATE INDEX idx_member_email_links_created_by ON public.member_email_links (created_by);  -- member_email_links_created_by_fkey
-CREATE INDEX idx_member_email_links_linked_user_id ON public.member_email_links (linked_user_id);  -- member_email_links_linked_user_id_fkey
 CREATE INDEX idx_member_email_links_member_user_id_project_id ON public.member_email_links (member_user_id, project_id);  -- member_email_links_project_member_fkey
 CREATE INDEX idx_note_resolutions_resolved_by ON public.note_resolutions (resolved_by);  -- note_resolutions_resolved_by_fkey
 CREATE INDEX idx_project_comments_document_id ON public.project_comments (document_id);  -- project_comments_document_id_fkey
@@ -54,7 +56,6 @@ CREATE INDEX idx_reviews_chosen_response_id_document_id ON public.reviews (chose
 CREATE INDEX idx_reviews_document_id ON public.reviews (document_id);  -- reviews_document_id_fkey
 CREATE INDEX idx_reviews_resolved_by ON public.reviews (resolved_by);  -- reviews_resolved_by_fkey
 CREATE INDEX idx_reviews_reviewer_id ON public.reviews (reviewer_id);  -- reviews_reviewer_id_fkey
-CREATE INDEX idx_rounds_source_batch_id ON public.rounds (source_batch_id);  -- rounds_source_batch_id_fkey
 CREATE INDEX idx_schema_change_log_changed_by ON public.schema_change_log (changed_by);  -- schema_change_log_changed_by_fkey
 CREATE INDEX idx_schema_suggestions_resolved_by ON public.schema_suggestions (resolved_by);  -- schema_suggestions_resolved_by_fkey
 CREATE INDEX idx_schema_suggestions_suggested_by ON public.schema_suggestions (suggested_by);  -- schema_suggestions_suggested_by_fkey

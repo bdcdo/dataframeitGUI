@@ -5,27 +5,20 @@
 --
 -- Três invariantes de catálogo, sem lista de tabelas: valem para toda policy e
 -- toda FK de `public` que exista, então a próxima migration que reintroduzir o
--- padrão caro derruba o gate sem ninguém lembrar de incluí-la aqui. A regra
--- está em docs/DATABASE.md ("Custo de RLS e índices de FK").
+-- padrão caro derruba o gate sem ninguém lembrar de incluí-la aqui. O porquê
+-- de cada regra está em docs/DATABASE.md ("Custo de RLS e índices de FK").
 --
 --   1. Função sem argumento chamada numa policy (is_master(), clerk_uid(),
---      auth.uid(), auth.jwt()...) precisa estar em `(SELECT fn())`. Direto no
---      predicado, o Postgres a reavalia por linha; embrulhada, vira InitPlan e
---      roda uma vez por query. O deparse do catálogo escreve a forma boa como
---      `( SELECT fn() AS fn)`. `FROM fn()` dentro de subquery também é aceito:
---      é a função de conjunto como fonte de linhas, avaliada uma vez por
---      execução da subquery.
---   2. Policy não passa argumento a função dentro de subquery
---      (`IN (SELECT fn(<coluna da linha>))`, `FROM fn(...)`, `ARRAY(SELECT
---      fn(...))`): com coluna da linha como argumento, a subquery fica
---      correlacionada e o helper roda uma vez por linha varrida (~9x medido em
---      20260716155000). A forma certa é a tupla
---      `(project_id, col) IN (SELECT project_id, user_id FROM helper())`.
---   3. Toda FK de `public` tem índice cujo prefixo seja exatamente as colunas da
---      FK (em qualquer ordem), ou índice único cujas colunas estejam todas na FK
---      (a busca pela FK acha no máximo uma linha). Índice parcial ou inválido
---      não conta, nem coluna de INCLUDE; coluna de expressão só serve depois
---      do prefixo.
+--      auth.uid()...) só em `(SELECT fn())`, que o catálogo escreve
+--      `( SELECT fn() AS fn)`. `FROM fn()` dentro de subquery também passa: é a
+--      função de conjunto como fonte de linhas.
+--   2. Helper do app (função de `public` ou `auth`) não recebe argumento numa
+--      policy: o argumento é coluna da linha, e a chamada roda por linha, solta
+--      ou dentro de subquery correlacionada (`IN (SELECT fn(project_id))`).
+--   3. Toda FK de `public` tem índice válido cujas primeiras colunas-chave sejam
+--      as da FK (em qualquer ordem), ou índice único com todas as colunas na FK.
+--      Parcial só conta com filtro `<coluna da FK> IS NOT NULL`; coluna de
+--      INCLUDE não conta.
 --
 -- Exceções: nenhuma hoje. Uma exceção entra nas listas `excecoes_*` abaixo, com
 -- a justificativa escrita ao lado.
@@ -36,43 +29,40 @@
 
 BEGIN;
 
-CREATE FUNCTION pg_temp.chamadas_por_linha(expr text) RETURNS text[]
-LANGUAGE sql IMMUTABLE AS $$
-  SELECT coalesce(array_agg(DISTINCT match[1]), '{}')
-  FROM regexp_matches(
-    regexp_replace(
-      regexp_replace(
-        coalesce(expr, ''),
-        '\( SELECT (\w+\.)?\w+\(\) AS \w+\)', '', 'g'
-      ),
-      'FROM (\w+\.)?\w+\(\)', 'FROM', 'g'
-    ),
-    '((\w+\.)?\w+\(\))', 'g'
-  ) AS match
-$$;
-
-CREATE FUNCTION pg_temp.tem_funcao_correlacionada(expr text) RETURNS boolean
-LANGUAGE sql IMMUTABLE AS $$
-  SELECT coalesce(expr, '') ~ '(IN \( SELECT|FROM|ARRAY\( SELECT) (\w+\.)?\w+\([^)]'
-$$;
-
+-- Um achado por policy e regra; `expr` junta qual e with_check.
 CREATE FUNCTION pg_temp.policies_por_linha()
 RETURNS TABLE (tabela name, policy name, achado text)
 LANGUAGE sql STABLE AS $$
-  SELECT tablename, policyname, check_result.achado
-  FROM pg_policies
+  WITH policy AS (
+    SELECT tablename, policyname, concat_ws(' ', qual, with_check) AS expr
+    FROM pg_policies
+    WHERE schemaname = 'public'
+  )
+  SELECT policy.tablename, policy.policyname, finding.achado
+  FROM policy
   CROSS JOIN LATERAL (
-    SELECT 'chamada fora de (SELECT ...): ' || string_agg(DISTINCT call, ', ')
-    FROM unnest(
-      pg_temp.chamadas_por_linha(qual) || pg_temp.chamadas_por_linha(with_check)
+    -- Regra 1: tirando `( SELECT fn() AS fn)` e `FROM fn()`, não sobra fn().
+    SELECT 'chamada fora de (SELECT ...): ' || string_agg(DISTINCT call[1], ', ')
+    FROM regexp_matches(
+      regexp_replace(
+        policy.expr,
+        '\( SELECT (\w+\.)?\w+\(\) AS \w+\)|FROM (\w+\.)?\w+\(\)', '', 'g'
+      ),
+      '((\w+\.)?\w+\(\))', 'g'
     ) AS call
     HAVING count(*) > 0
     UNION ALL
-    SELECT 'função com argumento em subquery (correlacionada)'
-    WHERE pg_temp.tem_funcao_correlacionada(qual)
-       OR pg_temp.tem_funcao_correlacionada(with_check)
-  ) AS check_result(achado)
-  WHERE schemaname = 'public'
+    -- Regra 2: helper do app (schema public ou auth) recebendo argumento.
+    SELECT 'helper com argumento, avaliado por linha: '
+           || string_agg(DISTINCT call[1], ', ')
+    FROM regexp_matches(policy.expr, '(\w+)\([^)]', 'g') AS call
+    WHERE EXISTS (
+      SELECT 1 FROM pg_proc
+      WHERE pg_proc.proname = call[1]
+        AND pg_proc.pronamespace IN ('public'::regnamespace, 'auth'::regnamespace)
+    )
+    HAVING count(*) > 0
+  ) AS finding(achado)
 $$;
 
 CREATE FUNCTION pg_temp.fks_sem_indice()
@@ -92,7 +82,23 @@ LANGUAGE sql STABLE AS $$
       FROM pg_index AS idx
       WHERE idx.indrelid = fk.conrelid
         AND idx.indisvalid
-        AND idx.indpred IS NULL
+        -- Parcial só vale se o filtro for `<coluna da FK> IS NOT NULL`
+        -- (em conjunção): a busca da FK por igualdade já implica isso.
+        AND NOT EXISTS (
+          SELECT 1
+          FROM regexp_split_to_table(
+            coalesce(pg_get_expr(idx.indpred, idx.indrelid), ''), ' AND '
+          ) AS conjunct
+          WHERE conjunct <> ''
+            AND NOT EXISTS (
+              SELECT 1
+              FROM unnest(fk.conkey) AS key(attnum)
+              JOIN pg_attribute AS attribute
+                ON attribute.attrelid = fk.conrelid
+               AND attribute.attnum = key.attnum
+              WHERE conjunct ~ ('^\(*' || attribute.attname || ' IS NOT NULL\)*$')
+            )
+        )
         AND (
           (
             -- Só colunas-chave (INCLUDE não serve à busca); coluna de
@@ -128,6 +134,10 @@ CREATE POLICY guarda_from_correlacionada ON public.guarda_custo_filha
     SELECT 1 FROM public.auth_user_member_identity_ids(project_id) AS ids(id)
     WHERE ids.id = user_id
   ));
+CREATE FUNCTION public.guarda_custo_acessa(p_project_id uuid) RETURNS boolean
+LANGUAGE sql STABLE AS $$ SELECT p_project_id IS NOT NULL $$;
+CREATE POLICY guarda_direta ON public.guarda_custo_filha
+  FOR ALL USING (public.guarda_custo_acessa(project_id));
 CREATE POLICY guarda_boa ON public.guarda_custo_filha
   FOR DELETE USING (
     (project_id, user_id) IN (
@@ -145,8 +155,9 @@ BEGIN
   FROM pg_temp.policies_por_linha()
   WHERE tabela = 'guarda_custo_filha';
   IF achados IS DISTINCT FROM
-     'guarda_correlacionada: função com argumento em subquery (correlacionada); '
-     'guarda_from_correlacionada: função com argumento em subquery (correlacionada); '
+     'guarda_correlacionada: helper com argumento, avaliado por linha: auth_user_member_identity_ids; '
+     'guarda_direta: helper com argumento, avaliado por linha: guarda_custo_acessa; '
+     'guarda_from_correlacionada: helper com argumento, avaliado por linha: auth_user_member_identity_ids; '
      'guarda_por_linha: chamada fora de (SELECT ...): clerk_uid(), is_master()'
   THEN
     RAISE EXCEPTION 'FALHOU detector de policy: achou %', coalesce(achados, 'nada');
@@ -159,8 +170,9 @@ BEGIN
     RAISE EXCEPTION 'FALHOU detector de FK: achou %', coalesce(achados, 'nada');
   END IF;
 
-  -- Índice parcial, ou com a coluna da FK só no INCLUDE, não cobre a FK; o
-  -- completo cobre.
+  -- Índice parcial com outro filtro, ou com a coluna da FK só no INCLUDE, não
+  -- cobre a FK; o que começa pela FK, mesmo parcial em `pai_id IS NOT NULL`,
+  -- cobre.
   CREATE INDEX ON public.guarda_custo_filha (pai_id) WHERE project_id IS NOT NULL;
   CREATE INDEX ON public.guarda_custo_filha (project_id) INCLUDE (pai_id);
   IF NOT EXISTS (
@@ -169,12 +181,12 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'FALHOU detector de FK: aceitou índice parcial ou INCLUDE';
   END IF;
-  CREATE INDEX ON public.guarda_custo_filha (pai_id, project_id);
+  CREATE INDEX ON public.guarda_custo_filha (pai_id, project_id) WHERE pai_id IS NOT NULL;
   IF EXISTS (
     SELECT 1 FROM pg_temp.fks_sem_indice()
     WHERE tabela = 'public.guarda_custo_filha'::regclass
   ) THEN
-    RAISE EXCEPTION 'FALHOU detector de FK: recusou índice com prefixo da FK';
+    RAISE EXCEPTION 'FALHOU detector de FK: recusou índice com prefixo da FK';  -- (parcial em IS NOT NULL)
   END IF;
 
   RAISE NOTICE 'OK detectores acham os casos fabricados e aceitam a forma certa';
@@ -183,6 +195,7 @@ $$;
 
 DROP TABLE public.guarda_custo_filha;
 DROP TABLE public.guarda_custo_pai;
+DROP FUNCTION public.guarda_custo_acessa(uuid);
 
 -- ========== Invariantes do schema real ==========
 -- Num bloco só, para que o vermelho liste de uma vez tudo o que falta.
