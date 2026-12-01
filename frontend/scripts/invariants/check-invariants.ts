@@ -1262,7 +1262,13 @@ interface ReviewVerdictRow {
 
 async function main() {
   let failures = 0;
+  // No Actions (workflow db-vigia.yml) o log é público, porque o repositório é:
+  // lá saem só nome e contagem de cada invariante. Detalhe e mensagem de erro
+  // trazem ids, valores de resposta e textos de erro gravados no banco, e se
+  // leem rodando o script local.
+  const redact = process.env.GITHUB_ACTIONS === "true";
   console.log(`Invariantes contra ${SUPABASE_URL}\n`);
+  if (redact) console.log("(detalhes omitidos no Actions; rode `npm run invariants` localmente para vê-los)\n");
   for (const inv of invariants) {
     try {
       const violations = await inv.run();
@@ -1272,12 +1278,13 @@ async function main() {
         failures++;
         console.log(`FAIL  ${inv.name} — ${violations.length} violação(ões)`);
         console.log(`      motivação: ${inv.motivation}`);
+        if (redact) continue;
         for (const v of violations.slice(0, 10)) console.log(`      - [${v.key}] ${v.detail}`);
         if (violations.length > 10) console.log(`      ... e mais ${violations.length - 10}`);
       }
     } catch (err) {
       failures++;
-      console.log(`ERRO  ${inv.name} — ${err instanceof Error ? err.message : String(err)}`);
+      console.log(`ERRO  ${inv.name}${redact ? "" : ` — ${err instanceof Error ? err.message : String(err)}`}`);
     }
   }
   console.log(`\n${invariants.length - failures}/${invariants.length} invariantes OK`);

@@ -1,0 +1,137 @@
+name: Vigia do banco (Supabase)
+
+# Sinal automático de saúde do Postgres de produção e das invariantes de dado,
+# que antes dependiam de alguém rodar SQL ou o checker na mão: o incidente de
+# CPU de 2026-08-20 (#706, #708) só apareceu pelo alerta do Supabase, e o
+# drift de dado, quando um pesquisador reclamava (#516). Falha abre ou comenta
+# uma issue por tipo de alerta. O que se mede e os limites: docs/DATABASE.md.
+on:
+  schedule:
+    # Saúde do Postgres, de hora em hora.
+    - cron: '13 * * * *'
+    # Invariantes de dado, uma vez por dia (06:41 em Brasília).
+    - cron: '41 9 * * *'
+  workflow_dispatch:
+    inputs:
+      verificacao:
+        description: Qual verificação rodar
+        type: choice
+        options: [ambas, saude, invariantes]
+        default: ambas
+
+permissions:
+  contents: read
+
+env:
+  # Não é segredo: o ref do projeto já está no CLAUDE.md.
+  NEXT_PUBLIC_SUPABASE_URL: https://nryebmwlmxuwvynfuzsv.supabase.co
+
+jobs:
+  health:
+    name: Saúde do Postgres
+    if: github.event.schedule == '13 * * * *' || (github.event_name == 'workflow_dispatch' && inputs.verificacao != 'invariantes')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Uma passada por vez por verificação: duas ao mesmo tempo (dispatch na hora
+    # da agenda) poderiam abrir duas issues do mesmo tipo.
+    concurrency:
+      group: db-vigia-saude
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Instalar o frontend
+        working-directory: frontend
+        run: npm ci
+      # Leitura de pg_stat_database da passada anterior: sem ela, a janela de
+      # 60 s por hora deixaria passar um laço de rollbacks entre duas passadas.
+      # A chave muda a cada execução, e o restore pega a mais recente pelo
+      # prefixo.
+      - name: Restaurar a leitura da passada anterior
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/db-health-estado.json
+          key: db-health-estado-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: db-health-estado-
+      # O token só alcança o endpoint read-only da Management API (ver
+      # check-db-health.ts); o relatório sai sem texto de consulta.
+      - name: Medir
+        id: check
+        working-directory: frontend
+        # `shell: bash` explícito liga o pipefail: sem ele, o `tee` daria
+        # sucesso ao passo e a falha não chegaria ao alerta.
+        shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: npm run --silent db:health -- --estado "$RUNNER_TEMP/db-health-estado.json" 2>&1 | tee "$RUNNER_TEMP/relatorio.txt"
+      # Grava também quando a passada reprova: a próxima compara com esta.
+      - name: Guardar a leitura desta passada
+        if: always() && steps.check.outcome != 'skipped'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/db-health-estado.json
+          key: db-health-estado-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Resumo da execução
+        if: always() && steps.check.outcome != 'skipped'
+        run: |
+          { echo '```'; cat "$RUNNER_TEMP/relatorio.txt"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+      - name: Abrir ou comentar alerta
+        # Qualquer falha do job alerta, inclusive antes de medir (npm ci,
+        # checkout): senão o vigia pararia em silêncio.
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/vigia-banco-issue.sh "[Vigia do banco] saúde do Postgres" "$RUNNER_TEMP/relatorio.txt"
+
+  invariants:
+    name: Invariantes de dado
+    if: github.event.schedule == '41 9 * * *' || (github.event_name == 'workflow_dispatch' && inputs.verificacao != 'saude')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: db-vigia-invariantes
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Instalar o frontend
+        working-directory: frontend
+        run: npm ci
+      # O checker só faz SELECT; no Actions ele imprime nome e contagem de cada
+      # invariante, sem ids nem valores (o log é público).
+      - name: Conferir
+        id: check
+        working-directory: frontend
+        shell: bash
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: npm run --silent invariants 2>&1 | tee "$RUNNER_TEMP/relatorio.txt"
+      - name: Resumo da execução
+        if: always() && steps.check.outcome != 'skipped'
+        run: |
+          { echo '```'; cat "$RUNNER_TEMP/relatorio.txt"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+      - name: Abrir ou comentar alerta
+        # Qualquer falha do job alerta, inclusive antes de medir (npm ci,
+        # checkout): senão o vigia pararia em silêncio.
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/vigia-banco-issue.sh "[Vigia do banco] invariantes de dado" "$RUNNER_TEMP/relatorio.txt"
