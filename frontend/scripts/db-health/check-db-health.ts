@@ -12,17 +12,25 @@
  * in a read-only transaction". As consultas também só leem views de
  * estatística (`pg_stat_*`), nunca tabelas do app.
  *
+ * Com `--estado <arquivo>`, lê a leitura da passada anterior (se o arquivo
+ * existir) para avaliar também o delta desde ela, e grava ali a leitura desta.
+ * O workflow guarda o arquivo no cache do Actions entre as passadas.
+ *
  * Saída: 0 com tudo dentro dos limites, 1 com limite estourado, 2 quando não
  * foi possível medir (variável faltando, API fora, token inválido).
  */
+
+import { readFileSync, writeFileSync } from "node:fs";
 
 import { loadEnv } from "../comentarios-relatorio/load-env";
 import {
   evaluateHealth,
   formatReport,
   LIMITS,
+  parseConnections,
+  parseSample,
+  type HealthSnapshot,
   type Backend,
-  type Statement,
   type XactSample,
 } from "./health";
 
@@ -83,43 +91,23 @@ async function query<T>(ref: string, sql: string): Promise<T[]> {
 }
 
 async function xactSample(ref: string): Promise<XactSample> {
-  const [row] = await query<{ commits: number; rollbacks: number; at: string; exec_ms: number }>(ref, XACT_SQL);
-  if (!row) throw new MeasurementError("pg_stat_database não tem linha para o banco corrente.");
-  return {
-    commits: Number(row.commits),
-    rollbacks: Number(row.rollbacks),
-    at: new Date(row.at).toISOString(),
-    execMs: Number(row.exec_ms),
-  };
+  const [row] = await query<unknown>(ref, XACT_SQL);
+  const sample = parseSample(row);
+  if (!sample) throw new MeasurementError(`pg_stat_database devolveu linha inesperada: ${JSON.stringify(row)}`);
+  return sample;
 }
 
-async function main(): Promise<number> {
-  loadEnv();
-  const ref = projectRef();
-  const before = await xactSample(ref);
-  await new Promise((resolve) => setTimeout(resolve, LIMITS.windowSeconds * 1000));
-  const [after, backendRows, [connections], statementRows] = await Promise.all([
-    xactSample(ref),
-    query<{
-      pid: number;
-      usename: string | null;
-      application_name: string | null;
-      state: string;
-      query_id: string | null;
-      query: string;
-      seconds: number | null;
-    }>(ref, BACKENDS_SQL),
-    query<{ used: number; max: number }>(ref, CONNECTIONS_SQL),
-    query<{
-      query_id: string;
-      calls: number;
-      total_exec_time: number;
-      mean_exec_time: number;
-      query: string;
-      since: string | null;
-    }>(ref, STATEMENTS_SQL),
-  ]);
-  const backends: Backend[] = backendRows.map((b) => ({
+async function readBackends(ref: string): Promise<Backend[]> {
+  const rows = await query<{
+    pid: number;
+    usename: string | null;
+    application_name: string | null;
+    state: string;
+    query_id: string | null;
+    query: string;
+    seconds: number | null;
+  }>(ref, BACKENDS_SQL);
+  return rows.map((b) => ({
     pid: b.pid,
     usename: b.usename,
     applicationName: b.application_name,
@@ -128,21 +116,67 @@ async function main(): Promise<number> {
     queryId: b.query_id,
     query: b.query,
   }));
-  const statements: Statement[] = statementRows.map((s) => ({
-    queryId: s.query_id,
-    calls: Number(s.calls),
-    totalMs: Number(s.total_exec_time),
-    meanMs: Number(s.mean_exec_time),
-    query: s.query,
-  }));
-  const result = evaluateHealth({
-    before,
-    after,
-    backends,
-    connections: { used: Number(connections?.used), max: Number(connections?.max) },
-    statements,
-    statementsSince: statementRows[0]?.since ?? null,
-  });
+}
+
+async function readConnections(ref: string): Promise<HealthSnapshot["connections"]> {
+  const [row] = await query<unknown>(ref, CONNECTIONS_SQL);
+  const connections = parseConnections(row);
+  if (!connections) throw new MeasurementError(`contagem de conexões inesperada: ${JSON.stringify(row)}`);
+  return connections;
+}
+
+async function readStatements(ref: string): Promise<Pick<HealthSnapshot, "statements" | "statementsSince">> {
+  const rows = await query<{
+    query_id: string;
+    calls: number;
+    total_exec_time: number;
+    mean_exec_time: number;
+    query: string;
+    since: string | null;
+  }>(ref, STATEMENTS_SQL);
+  return {
+    statements: rows.map((s) => ({
+      queryId: s.query_id,
+      calls: Number(s.calls),
+      totalMs: Number(s.total_exec_time),
+      meanMs: Number(s.mean_exec_time),
+      query: s.query,
+    })),
+    statementsSince: rows[0]?.since ?? null,
+  };
+}
+
+/** Caminho de `--estado <arquivo>`, ou null sem a opção. */
+function statePathFromArgs(): string | null {
+  const index = process.argv.indexOf("--estado");
+  return index === -1 ? null : (process.argv[index + 1] ?? null);
+}
+
+/** Leitura da passada anterior; arquivo ausente (primeira passada) ou ilegível não é erro. */
+function readPrevious(path: string | null): XactSample | null {
+  if (!path) return null;
+  try {
+    return parseSample(JSON.parse(readFileSync(path, "utf-8")));
+  } catch {
+    return null;
+  }
+}
+
+async function main(): Promise<number> {
+  loadEnv();
+  const ref = projectRef();
+  const statePath = statePathFromArgs();
+  const previous = readPrevious(statePath);
+  const before = await xactSample(ref);
+  await new Promise((resolve) => setTimeout(resolve, LIMITS.windowSeconds * 1000));
+  const [after, backends, connections, statements] = await Promise.all([
+    xactSample(ref),
+    readBackends(ref),
+    readConnections(ref),
+    readStatements(ref),
+  ]);
+  if (statePath) writeFileSync(statePath, JSON.stringify(after));
+  const result = evaluateHealth({ previous, before, after, backends, connections, ...statements });
   // No Actions o log é público (repositório público): sem texto de consulta.
   console.log(formatReport(result, { redact: process.env.GITHUB_ACTIONS === "true" }));
   return result.ok ? 0 : 1;

@@ -40,15 +40,30 @@ ruby -ryaml -e '
     # transformaria a falha do vigia em sucesso.
     abort("#{name}: o passo check precisa de shell: bash (pipefail)") unless check["shell"] == "bash"
     abort("#{name}: o passo check precisa gravar o relatório") unless check.fetch("run").include?("| tee \"$RUNNER_TEMP/relatorio.txt\"")
+    abort("#{name}: concorrência deve ser uma passada por vez, sem cancelar") unless job.dig("concurrency", "cancel-in-progress") == false && job.dig("concurrency", "group").to_s.start_with?("db-vigia-")
 
     alert = steps.find { |s| s.fetch("run", "").include?("vigia-banco-issue.sh") } or abort("#{name}: falta o passo de alerta")
-    abort("#{name}: o alerta deve sair só da falha da verificação") unless alert["if"] == "failure() && steps.check.outcome == \u0027failure\u0027"
+    abort("#{name}: o alerta deve sair de qualquer falha do job, inclusive antes de medir") unless alert["if"] == "failure()"
     abort("#{name}: o alerta deve usar o token do workflow") unless alert.fetch("env") == { "GH_TOKEN" => "${{ github.token }}" }
     # Um segredo por job, e só o que ele usa.
     secrets = steps.flat_map { |s| s.fetch("env", {}).values }.grep(/secrets\./)
     want_secret = name == "health" ? "SUPABASE_ACCESS_TOKEN" : "SUPABASE_SERVICE_ROLE_KEY"
     abort("#{name}: segredos inesperados: #{secrets}") unless secrets == ["${{ secrets.#{want_secret} }}"]
   end
+
+  # Saúde: a leitura da passada anterior vem do cache e volta para ele com
+  # a mesma chave e o mesmo arquivo que o script recebe em --estado.
+  steps = jobs.fetch("health").fetch("steps")
+  restore = steps.find { |s| s.fetch("uses", "").start_with?("actions/cache/restore@") } or abort("health: falta restaurar o estado")
+  save = steps.find { |s| s.fetch("uses", "").start_with?("actions/cache/save@") } or abort("health: falta guardar o estado")
+  check = steps.find { |s| s["id"] == "check" }
+  state = "${{ runner.temp }}/db-health-estado.json"
+  abort("health: restore e save devem usar o mesmo arquivo de estado") unless [restore, save].all? { |s| s.dig("with", "path") == state }
+  abort("health: restore deve pegar a mais recente pelo prefixo") unless restore.dig("with", "restore-keys") == "db-health-estado-"
+  abort("health: save deve usar chave nova por execução") unless save.dig("with", "key") == restore.dig("with", "key") && save.dig("with", "key").include?("github.run_id")
+  abort("health: o script deve receber o arquivo de estado") unless check.fetch("run").include?("--estado \"$RUNNER_TEMP/db-health-estado.json\"")
+  abort("health: o estado deve ser salvo mesmo quando a passada reprova") unless save["if"] == "always() && steps.check.outcome != \u0027skipped\u0027"
+  abort("health: ordem restore, check, save") unless steps.index(restore) < steps.index(check) && steps.index(check) < steps.index(save)
 ' "$workflow"
 
 mkdir -p "$tmp_dir/bin"

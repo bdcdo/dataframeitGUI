@@ -32,6 +32,11 @@ jobs:
     if: github.event.schedule == '13 * * * *' || (github.event_name == 'workflow_dispatch' && inputs.verificacao != 'invariantes')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Uma passada por vez por verificação: duas ao mesmo tempo (dispatch na hora
+    # da agenda) poderiam abrir duas issues do mesmo tipo.
+    concurrency:
+      group: db-vigia-saude
+      cancel-in-progress: false
     permissions:
       contents: read
       issues: write
@@ -47,6 +52,16 @@ jobs:
       - name: Instalar o frontend
         working-directory: frontend
         run: npm ci
+      # Leitura de pg_stat_database da passada anterior: sem ela, a janela de
+      # 60 s por hora deixaria passar um laço de rollbacks entre duas passadas.
+      # A chave muda a cada execução, e o restore pega a mais recente pelo
+      # prefixo.
+      - name: Restaurar a leitura da passada anterior
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/db-health-estado.json
+          key: db-health-estado-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: db-health-estado-
       # O token só alcança o endpoint read-only da Management API (ver
       # check-db-health.ts); o relatório sai sem texto de consulta.
       - name: Medir
@@ -57,13 +72,22 @@ jobs:
         shell: bash
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-        run: npm run --silent db:health 2>&1 | tee "$RUNNER_TEMP/relatorio.txt"
+        run: npm run --silent db:health -- --estado "$RUNNER_TEMP/db-health-estado.json" 2>&1 | tee "$RUNNER_TEMP/relatorio.txt"
+      # Grava também quando a passada reprova: a próxima compara com esta.
+      - name: Guardar a leitura desta passada
+        if: always() && steps.check.outcome != 'skipped'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/db-health-estado.json
+          key: db-health-estado-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Resumo da execução
         if: always() && steps.check.outcome != 'skipped'
         run: |
           { echo '```'; cat "$RUNNER_TEMP/relatorio.txt"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
       - name: Abrir ou comentar alerta
-        if: failure() && steps.check.outcome == 'failure'
+        # Qualquer falha do job alerta, inclusive antes de medir (npm ci,
+        # checkout): senão o vigia pararia em silêncio.
+        if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/vigia-banco-issue.sh "[Vigia do banco] saúde do Postgres" "$RUNNER_TEMP/relatorio.txt"
@@ -73,6 +97,9 @@ jobs:
     if: github.event.schedule == '41 9 * * *' || (github.event_name == 'workflow_dispatch' && inputs.verificacao != 'saude')
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    concurrency:
+      group: db-vigia-invariantes
+      cancel-in-progress: false
     permissions:
       contents: read
       issues: write
@@ -102,7 +129,9 @@ jobs:
         run: |
           { echo '```'; cat "$RUNNER_TEMP/relatorio.txt"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
       - name: Abrir ou comentar alerta
-        if: failure() && steps.check.outcome == 'failure'
+        # Qualquer falha do job alerta, inclusive antes de medir (npm ci,
+        # checkout): senão o vigia pararia em silêncio.
+        if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/vigia-banco-issue.sh "[Vigia do banco] invariantes de dado" "$RUNNER_TEMP/relatorio.txt"

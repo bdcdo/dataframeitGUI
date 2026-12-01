@@ -4,6 +4,8 @@ import {
   evaluateHealth,
   formatReport,
   LIMITS,
+  parseConnections,
+  parseSample,
   type Backend,
   type HealthSnapshot,
 } from "../../../scripts/db-health/health";
@@ -44,8 +46,7 @@ describe("evaluateHealth", () => {
   it("passa com a leitura de um dia comum", () => {
     const result = evaluateHealth(calmSnapshot());
     expect(result.ok).toBe(true);
-    expect(result.windowSeconds).toBe(60);
-    expect(result.execCores).toBeCloseTo(0.005);
+    expect(result.execLoad).toEqual([{ label: "na janela de 60 s", cores: expect.closeTo(0.005) as number }]);
   });
 
   it("reprova o incidente de 2026-08-20: 1.695 rollbacks/s contra 0,2 commit/s", () => {
@@ -55,9 +56,9 @@ describe("evaluateHealth", () => {
     });
     const result = evaluateHealth(snapshot);
     expect(result.ok).toBe(false);
-    expect(failing(snapshot)).toEqual(["taxa de rollback"]);
+    expect(failing(snapshot)).toEqual(["taxa de rollback na janela"]);
     expect(result.checks[0].summary).toContain("1.695,00 rollback/s");
-    expect(result.execCores).toBeCloseTo(1.8);
+    expect(result.execLoad[0].cores).toBeCloseTo(1.8);
   });
 
   it("não reprova poucos rollbacks numa madrugada, mesmo sendo a maioria", () => {
@@ -83,17 +84,61 @@ describe("evaluateHealth", () => {
         execMs: 4_000_000,
       },
     });
-    expect(failing(snapshot)).toEqual(["taxa de rollback"]);
+    expect(failing(snapshot)).toEqual(["taxa de rollback na janela"]);
   });
 
   it("reprova a janela inválida em vez de passar com zero", () => {
     const reset = calmSnapshot({ after: { commits: 3, rollbacks: 0, at: T60, execMs: 0 } });
-    expect(failing(reset)).toEqual(["taxa de rollback"]);
+    expect(failing(reset)).toEqual(["taxa de rollback na janela"]);
     expect(evaluateHealth(reset).checks[0].summary).toContain("medição inválida");
-    expect(evaluateHealth(reset).execCores).toBe(0);
+    expect(evaluateHealth(reset).execLoad).toEqual([]);
 
     const frozenClock = calmSnapshot({ after: { ...calmSnapshot().after, at: T0 } });
-    expect(failing(frozenClock)).toEqual(["taxa de rollback"]);
+    expect(failing(frozenClock)).toEqual(["taxa de rollback na janela"]);
+  });
+
+  describe("desde a passada anterior", () => {
+    const HOUR_AGO = "2026-12-01T21:42:23.000Z";
+
+    it("reprova o laço de 20 min que caiu entre duas passadas, com a janela calma", () => {
+      // Passada anterior uma hora antes; o laço de 2026-08-20 (1.695/s por
+      // 20 min) acabou antes desta passada, cuja janela de 60 s está calma.
+      const calm = calmSnapshot();
+      const previous = {
+        commits: calm.before.commits - 2_000,
+        rollbacks: calm.before.rollbacks - 1_695 * 20 * 60,
+        at: HOUR_AGO,
+        execMs: 0,
+      };
+      const snapshot = calmSnapshot({ previous });
+      expect(failing(snapshot)).toEqual(["taxa de rollback desde a passada anterior"]);
+      const result = evaluateHealth(snapshot);
+      expect(result.checks[1].summary).toContain("em 61 min");
+      expect(result.execLoad.map((l) => l.label)).toEqual([
+        "na janela de 60 s",
+        "desde a passada anterior (2026-12-01 21:42 UTC)",
+      ]);
+    });
+
+    it("passa com uma hora comum", () => {
+      const calm = calmSnapshot();
+      const previous = { commits: calm.before.commits - 2_200, rollbacks: calm.before.rollbacks - 110, at: HOUR_AGO, execMs: 0 };
+      expect(failing(calmSnapshot({ previous }))).toEqual([]);
+    });
+
+    it("não reprova quando os contadores zeraram desde a passada (reset ou restart)", () => {
+      const previous = { commits: 99_000_000, rollbacks: 99_000_000, at: HOUR_AGO, execMs: 0 };
+      const result = evaluateHealth(calmSnapshot({ previous }));
+      expect(result.ok).toBe(true);
+      expect(result.checks[1].summary).toContain("contadores zerados");
+      expect(result.execLoad).toHaveLength(1);
+    });
+
+    it("sem passada anterior, avalia só a janela", () => {
+      expect(evaluateHealth(calmSnapshot({ previous: null })).checks.map((c) => c.name)).not.toContain(
+        "taxa de rollback desde a passada anterior",
+      );
+    });
   });
 
   it("reprova consulta ativa e transação ociosa acima do limite, listando da mais velha", () => {
@@ -117,16 +162,31 @@ describe("evaluateHealth", () => {
     expect(failing(calmSnapshot({ connections: { used: 96, max: 120 } }))).toEqual(["conexões"]);
     expect(failing(calmSnapshot({ connections: { used: 0, max: 0 } }))).toEqual(["conexões"]);
   });
+});
 
-  it("limita o top de pg_stat_statements ao configurado", () => {
-    const statements = Array.from({ length: 15 }, (_, i) => ({
-      queryId: String(i),
-      calls: 1,
-      totalMs: 1,
-      meanMs: 1,
-      query: "select 1",
-    }));
-    expect(evaluateHealth(calmSnapshot({ statements })).statements).toHaveLength(LIMITS.topStatements);
+describe("parseSample", () => {
+  it("lê a linha da API e o arquivo de estado gravado pelo próprio script", () => {
+    const fromApi = parseSample({ commits: 10, rollbacks: 2, at: "2026-12-01 22:42:23.238545+00", exec_ms: 5.5 });
+    expect(fromApi).toEqual({ commits: 10, rollbacks: 2, at: "2026-12-01T22:42:23.238Z", execMs: 5.5 });
+    expect(parseSample(JSON.parse(JSON.stringify(fromApi)))).toEqual(fromApi);
+  });
+
+  it("recusa forma inesperada em vez de inventar zero", () => {
+    expect(parseSample(null)).toBeNull();
+    expect(parseSample(undefined)).toBeNull();
+    expect(parseSample({ commits: 1, rollbacks: 1, at: "ontem", execMs: 0 })).toBeNull();
+    expect(parseSample({ commits: "x", rollbacks: 1, at: T0, execMs: 0 })).toBeNull();
+    expect(parseSample({ commits: 1, rollbacks: 1, at: T0 })).toBeNull();
+  });
+});
+
+describe("parseConnections", () => {
+  it("lê a contagem e recusa linha ausente ou sem max_connections", () => {
+    expect(parseConnections({ used: 17, max: 120 })).toEqual({ used: 17, max: 120 });
+    expect(parseConnections(undefined)).toBeNull();
+    expect(parseConnections({ used: 17 })).toBeNull();
+    expect(parseConnections({ used: "x", max: 120 })).toBeNull();
+    expect(parseConnections({ used: 1, max: 0 })).toBeNull();
   });
 });
 
