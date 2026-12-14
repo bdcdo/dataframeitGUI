@@ -94,29 +94,38 @@ GATE_SUITES=(
   rls_fk_cost_guards
 )
 
-# Suíte vermelha rastreada em issue própria. Roda e é reportada, mas NÃO
+# Suíte vermelha no formato "suíte:#N". Roda e é reportada, mas NÃO
 # derruba o gate até ser consertada. Isto NÃO é silenciamento: aparece no resumo
 # com sua issue; ao consertar, mover para GATE_SUITES (a guarda 2 força esse
 # passo). Vazia hoje: value_equivalences (#913) foi a última, e passou a rodar
 # como `supabase_admin` (diretiva no topo da suíte, lida pelo run-sql-test.sh).
-declare -A KNOWN_RED=()
+KNOWN_RED=()
+
+contains() {
+  local needle="$1" candidate
+  shift
+  for candidate in "$@"; do
+    [[ "$candidate" == "$needle" ]] && return 0
+  done
+  return 1
+}
 
 # ── Guarda 1: drift entre o runner e o disco (fecha a causa raiz da #557). ────
 # O conjunto classificado é a união dos três; a fonte da verdade de "quem é
 # suíte" é o glob *.test.sql. Divergência nos dois sentidos derruba o gate antes
 # de rodar qualquer coisa.
-declare -A CLASSIFIED=()
-for s in "${PGTAP_SUITES[@]}" "${GATE_SUITES[@]}" "${!KNOWN_RED[@]}"; do
-  CLASSIFIED["$s"]=1
+CLASSIFIED=("${PGTAP_SUITES[@]}" "${GATE_SUITES[@]}")
+for index in "${!KNOWN_RED[@]}"; do
+  CLASSIFIED+=("${KNOWN_RED[index]%%:*}")
 done
 
 drift=()
 for f in "${TESTS_DIR}"/*.test.sql; do
   [[ -e "$f" ]] || continue
   base="$(basename "$f" .test.sql)"
-  [[ -n "${CLASSIFIED[$base]:-}" ]] || drift+=("não classificada no runner: ${base}")
+  contains "$base" "${CLASSIFIED[@]}" || drift+=("não classificada no runner: ${base}")
 done
-for s in "${!CLASSIFIED[@]}"; do
+for s in "${CLASSIFIED[@]}"; do
   [[ -f "${TESTS_DIR}/${s}.test.sql" ]] || drift+=("listada mas ausente no disco: ${s}")
 done
 if [[ ${#drift[@]} -gt 0 ]]; then
@@ -128,15 +137,14 @@ fi
 
 # Suítes pedidas na linha de comando; nenhuma = todas. Nome fora das listas é
 # erro, e não um subconjunto vazio que passaria em silêncio.
-declare -A SELECTED=()
+SELECTED=("$@")
 for name in "$@"; do
-  if [[ -z "$name" ]] || [[ -z "${CLASSIFIED[$name]:-}" && "$name" != backend_integration ]]; then
+  if ! contains "$name" backend_integration "${CLASSIFIED[@]}"; then
     echo "suíte desconhecida: ${name} (veja GATE_SUITES/PGTAP_SUITES/KNOWN_RED)" >&2
     exit 2
   fi
-  SELECTED["$name"]=1
 done
-selected() { [[ ${#SELECTED[@]} -eq 0 || -n "${SELECTED[$1]:-}" ]]; }
+selected() { [[ ${#SELECTED[@]} -eq 0 ]] || contains "$1" "${SELECTED[@]}"; }
 
 pass=()
 fail_gate=()
@@ -172,9 +180,9 @@ run_psql() {
 # a saída inteira enquanto roda, e a falha de gate vira anotação.
 in_ci() { [[ ${GITHUB_ACTIONS:-} == true ]]; }
 
-# Roda uma suíte com a saída no log dela e a reporta: gate|known, suíte, comando.
+# Roda uma suíte com a saída no log dela e a reporta: gate|#N, suíte, comando.
 run_suite() {
-  local gated="$1" suite="$2" code
+  local policy="$1" suite="$2" code
   shift 2
   if in_ci; then
     echo "::group::${suite}"
@@ -185,7 +193,7 @@ run_suite() {
     "$@" >"${LOG_DIR}/${suite}.log" 2>&1
     code=$?
   fi
-  report "${suite}" "${code}" "${gated}"
+  report "${suite}" "${code}" "${policy}"
 }
 
 tail_log() {
@@ -194,18 +202,18 @@ tail_log() {
 }
 
 report() {
-  local suite="$1" code="$2" gated="$3"
+  local suite="$1" code="$2" policy="$3"
   if [[ ${code} -eq 0 ]]; then
-    if [[ ${gated} == known ]]; then
+    if [[ $policy != gate ]]; then
       # Guarda 2: órfã conhecida-vermelha passou — força a promoção.
       printf '  VERDE %s (era conhecida-vermelha %s — promova para GATE_SUITES)\n' \
-        "${suite}" "${KNOWN_RED[$suite]}"
+        "${suite}" "$policy"
       promote+=("${suite}")
     else
       printf '  PASS  %s\n' "${suite}"
       pass+=("${suite}")
     fi
-  elif [[ ${gated} == gate ]]; then
+  elif [[ $policy == gate ]]; then
     printf '  FAIL  %s\n' "${suite}"
     fail_gate+=("${suite}")
     if in_ci; then
@@ -214,7 +222,7 @@ report() {
       tail_log "${suite}"
     fi
   else
-    printf '  RED*  %s (conhecida, %s)\n' "${suite}" "${KNOWN_RED[$suite]}"
+    printf '  RED*  %s (conhecida, %s)\n' "${suite}" "$policy"
     fail_known+=("${suite}")
   fi
 }
@@ -224,8 +232,9 @@ report() {
 # exceção perdeu o dono. No CI o workflow dá o token ao `gh`.
 KNOWN_RED_REPO=bdcdo/dataframeitGUI
 fossil=()
-for s in "${!KNOWN_RED[@]}"; do
-  ref="${KNOWN_RED[$s]}"
+for index in "${!KNOWN_RED[@]}"; do
+  s="${KNOWN_RED[index]%%:*}"
+  ref="${KNOWN_RED[index]#*:}"
   if [[ ! "$ref" =~ ^#([0-9]+)$ ]]; then
     fossil+=("${s}: '${ref}' não é referência de issue (#N)")
     continue
@@ -251,7 +260,7 @@ fi
 if [[ ${#SELECTED[@]} -eq 0 ]]; then
   echo "▸ suítes de contrato do banco (varredura completa)"
 else
-  echo "▸ suítes de contrato do banco: ${!SELECTED[*]}"
+  echo "▸ suítes de contrato do banco: ${SELECTED[*]}"
 fi
 
 for s in "${PGTAP_SUITES[@]}"; do
@@ -260,8 +269,9 @@ done
 for s in "${GATE_SUITES[@]}"; do
   selected "$s" && run_suite gate "$s" run_psql "$s"
 done
-for s in "${!KNOWN_RED[@]}"; do
-  selected "$s" && run_suite known "$s" run_psql "$s"
+for index in "${!KNOWN_RED[@]}"; do
+  s="${KNOWN_RED[index]%%:*}"
+  selected "$s" && run_suite "${KNOWN_RED[index]#*:}" "$s" run_psql "$s"
 done
 # Contrato do llm_runner em `llm_runs` (#674), pytest contra este mesmo stack.
 if selected backend_integration; then

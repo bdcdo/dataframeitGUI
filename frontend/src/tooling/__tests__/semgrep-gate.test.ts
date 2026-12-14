@@ -56,7 +56,7 @@ describe("semgrep-gate.sh", () => {
         'dir="$(dirname "$0")"',
         'echo "$*" >>"$dir/calls"',
         'code="$(head -n 1 "$dir/plan")"',
-        'sed -i 1d "$dir/plan"',
+        'sed -i.bak 1d "$dir/plan"',
         'echo "saída do semgrep (exit $code)"',
         'exit "$code"',
         "",
@@ -112,8 +112,9 @@ describe("semgrep-gate.sh", () => {
   });
 
   it("achado numa nova tentativa reprova", () => {
-    const { status, calls } = gate([2, 1], { GATE_FAIL_OPEN: "0" });
+    const { status, stderr, calls } = gate([2, 1], { GATE_FAIL_OPEN: "0" });
     expect(status).toBe(1);
+    expect(stderr).toContain("saída do semgrep (exit 1)");
     expect(calls).toHaveLength(2);
   });
 

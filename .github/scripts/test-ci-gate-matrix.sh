@@ -103,7 +103,7 @@ echo '{"pesado": 3}' >"$shards"
 # Sem `default_stages`, hook sem `stages` roda em todo estágio, pre-push
 # inclusive.
 reset_fixture
-sed -i '/^default_stages:/d' "$config"
+sed -i.bak '/^default_stages:/d' "$config"
 [[ "$(cells "$config" "$exempt" "$shards" | paste -sd, -)" == "leve-remoto,leve,pesado" ]] ||
   fail "sem default_stages, hook sem stages deveria ser célula"
 
