@@ -103,13 +103,24 @@ interface Seed {
 function tables(seed: Seed): Record<string, unknown[]> {
   const responses = seed.responses ?? [];
   const docIds = [...new Set(responses.map((r) => r.document_id as string))];
+  const comparisons = new Map(seed.assignments
+    ?.filter((assignment) => assignment.type === "comparacao")
+    .map((assignment) => [assignment.document_id, assignment]));
   const withProject = (rows: Row[] = []) => rows.map((r, i) => ({ id: `row${String(i).padStart(5, "0")}`, project_id: PROJECT, ...r }));
   return {
     projects: [makeProjectRow({ pydantic_fields: seed.fields ?? [field({ name: "a" })], ...seed.project })],
     responses,
-    documents:
-      seed.documents ??
-      docIds.map((id) => ({ id, text: `texto ${id}`, excluded_at: null, exclusion_pending_at: null })),
+    documents: withProject(seed.documents ?? docIds.map((id) => ({
+      id, text: `texto ${id}`, excluded_at: null, exclusion_pending_at: null,
+    }))).map((doc) => {
+      const assignment = comparisons.get(doc.id);
+      return {
+        ...doc,
+        "assignments.project_id": assignment?.project_id ?? PROJECT,
+        "assignments.user_id": assignment?.user_id,
+        "assignments.type": assignment?.type,
+      };
+    }),
     schema_change_log: withProject(seed.versionLog),
     assignments: withProject(seed.assignments),
     value_equivalences: withProject(seed.equivalences),
@@ -242,7 +253,8 @@ describe("loadCompareQueue: a fila final", () => {
     // `low` tem mais divergências (3 contra 2) e vem antes nas respostas, mas
     // 2 delas já foram revisadas: sobra 1 pendente, contra 2 de `high`.
     expect(ids(props)).toEqual(["high", "low"]);
-    expect(props.documents[0]).toEqual({ id: "high", title: "T-high", external_id: null, text: "texto high" });
+    expect(props.documents[0]).toEqual({ id: "high", title: "T-high", external_id: null });
+    expect(props.initialText).toEqual({ id: "high", text: "texto high" });
     expect(props.divergentFields).toEqual({ low: ["a", "b", "c"], high: ["a", "b"] });
     expect(props.coverageByDoc).toEqual({
       low: {
@@ -262,6 +274,7 @@ describe("loadCompareQueue: a fila final", () => {
 
   it("sem respostas, a fila sai vazia", async () => {
     const props = await loadProps({});
+    expect(props.initialText).toBeNull();
     expect(props.documents).toEqual([]);
     expect(props.responses).toEqual({});
     expect(props.coverageByDoc).toEqual({});
@@ -280,15 +293,69 @@ describe("loadCompareQueue: a fila final", () => {
     expect(Object.keys(props.responses)).toEqual(["ativo"]);
   });
 
-  it("documento arquivado entre as duas buscas sai da lista: o texto ativo é o portão final", async () => {
+  it.each([
+    { excluded_at: "2026-06-01" },
+    { exclusion_pending_at: "2026-06-01" },
+    { project_id: "outro" },
+  ])("a segunda leitura retira o documento e seus dados: %o", async (change) => {
     const props = await loadProps({
       responses: [...divergentPair("doc1"), ...divergentPair("doc2")],
       documents: [
         { id: "doc1", text: "texto do doc1", excluded_at: null, exclusion_pending_at: null },
-        { id: "doc2", text: "texto do doc2", excluded_at: "2026-06-01T00:00:00Z", exclusion_pending_at: null },
+        { id: "doc2", text: "texto do doc2", excluded_at: null, exclusion_pending_at: null, ...change },
       ],
+      reviews: [review({ document_id: "doc2" })],
+      comments: [{ document_id: "doc2", field_name: "a", resolved_at: null }],
+    }, { searchParams: { ...ALL_QUEUE, doc: "doc2" } });
+    expect(ids(props)).toEqual(["doc1"]);
+    expect(props.initialText).toEqual({ id: "doc1", text: "texto do doc1" });
+    expect(props.responses.doc2).toBeUndefined();
+    expect(props.divergentFields.doc2).toBeUndefined();
+    expect(props.coverageByDoc.doc2).toBeUndefined();
+    expect(props.existingReviews.doc2).toBeUndefined();
+    expect(props.commentCountsByKey).toEqual({});
+  });
+
+  it.each([
+    { exclusion_pending_at: "2026-06-01" },
+    { "assignments.user_id": "outro" },
+  ])("remove o selecionado sem buscar em cascata se mudar antes da leitura do texto: %o", async (change) => {
+    const tableData = tables({
+      responses: [...divergentPair("doc1"), ...divergentPair("doc2")],
+      assignments: ["doc1", "doc2"].map((document_id) => ({ document_id, user_id: "me", type: "comparacao" })),
     });
-    expect(props.documents).toEqual([{ id: "doc1", title: "T-doc1", external_id: null, text: "texto do doc1" }]);
+    const readCalls: ReadCall[] = [];
+    const supabase = makeFilterAwareSupabaseMock({
+      tableData, writeCalls: [], readCalls, projectColumns: true,
+      afterRead(table) {
+        if (table === "documents") Object.assign(tableData.documents[0] as Row, change);
+      },
+    });
+    const result = await loadCompareQueue(supabase as never, PROJECT, Promise.resolve(COORDINATOR), { version: "all" });
+    if (!result.ok) throw new Error(result.error);
+    expect(ids(result.props)).toEqual(["doc2"]);
+    expect(result.props.initialText).toBeNull();
+    expect(result.props.responses.doc1).toBeUndefined();
+    expect(readCalls.filter(({ columns }) => /\btext\b/.test(columns))).toHaveLength(1);
+  });
+
+  it("falha na leitura do texto inicial não vira exclusão silenciosa", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const result = await load({ responses: divergentPair("doc1") }, {
+      queryErrors: { "documents:select:id, text": { message: "falha de rede", code: "XX000" } },
+    });
+    expect(result).toEqual({ ok: false, error: copyWithRef("Erro ao carregar a fila de comparação. Tente novamente.") });
+  });
+
+  it("não usa o link direto para sair das atribuições da fila pessoal", async () => {
+    const props = await loadProps({
+      responses: [...divergentPair("doc1"), ...divergentPair("doc2")],
+      assignments: [{ document_id: "doc1", user_id: "me", type: "comparacao" }],
+    }, {
+      searchParams: { ...ALL_QUEUE, doc: "doc2" },
+      identity: { ...COORDINATOR, isCoordinator: false },
+    });
+    expect(props.initialText).toEqual({ id: "doc1", text: "texto doc1" });
   });
 
   it("agrupa as respostas por documento; resposta sem o join `documents` não leva o documento à fila", async () => {
@@ -377,6 +444,7 @@ describe("loadCompareQueue: fila pessoal contra todos", () => {
     expect(props.coverageByDoc.doc3).toMatchObject({ assignmentStatus: "pendente", reviewedCount: 1 });
     expect(props.existingReviews.doc3.a.verdict).toBe("alpha");
     expect(props.currentUserId).toBe("me");
+    expect(props.viewAsUser).toBe("outro");
     expect(props.queueContext.isImpersonating).toBe(true);
   });
 });
@@ -732,11 +800,17 @@ describe("loadCompareQueue: leituras completas, acima do teto do PostgREST", () 
     expect(props.availableVersions).toEqual(["3.0.0", "0.1.0"]);
   });
 
-  it("textos vêm em lotes de até 100 documentos, cobrindo toda a fila", async () => {
+  it("confere a fila em lotes de 100 ids, mas só busca o texto do link direto", async () => {
     const readCalls: ReadCall[] = [];
-    await loadProps(big, { searchParams: MINE, readCalls });
+    const props = await loadProps(big, { searchParams: { ...MINE, doc: "doc0427" }, readCalls });
+    expect(ids(props)).toEqual(docIds);
+    expect(props.documents.some((doc) => "text" in doc)).toBe(false);
+    expect(props.initialText).toEqual({ id: "doc0427", text: "texto doc0427" });
+    const textReads = readCalls.filter((call) => /\btext\b/.test(call.columns));
+    expect(textReads).toHaveLength(1);
+    expect(textReads[0].filters).toContainEqual(["in", "id", ["doc0427"]]);
     const batches = readCalls
-      .filter((c) => c.table === "documents")
+      .filter((c) => c.table === "documents" && c.columns === "id")
       .map((c) => c.filters.find(([kind]) => kind === "in")?.[2] as string[]);
     expect(batches.length).toBeGreaterThan(1);
     expect(batches.every((batch) => batch.length <= 100)).toBe(true);
@@ -748,7 +822,7 @@ describe("loadCompareQueue: leituras completas, acima do teto do PostgREST", () 
     ["a segunda página das atribuições", "assignments", secondPage],
     ["a segunda página dos vereditos", "reviews", secondPage],
     ["a segunda página dos comentários", "project_comments", secondPage],
-    ["um lote do meio dos textos", "documents", batchWith("doc0250")],
+    ["um lote do meio dos ids ativos", "documents", batchWith("doc0250")],
   ])("falha n%s: erro, e não uma fila parcial", async (_label, table, when) => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const result = await load(big, { searchParams: MINE, wrap: failingRead(table, when) });

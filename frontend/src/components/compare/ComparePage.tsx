@@ -5,6 +5,7 @@ import { FullscreenNav } from "../coding/FullscreenNav";
 import { CompareNav } from "./CompareNav";
 import type { CompareQueueScope } from "./CompareQueueTabs";
 import { CompareDocList } from "./CompareDocList";
+import { CompareDocumentReader } from "./CompareDocumentReader";
 import { CompareFrame } from "./CompareFrame";
 import { CompareWorkspace } from "./CompareWorkspace";
 import { useCompareReviews } from "./useCompareReviews";
@@ -31,11 +32,13 @@ import { staleVerdictOf, type ReviewsByDoc, type StaleReviewsByDoc } from "@/lib
 import type { PydanticField } from "@/lib/types";
 import type { ValueEquivalence } from "@/lib/equivalence";
 import type { SplitLayout } from "@/lib/compare-split-layout";
-import type { CompareDocument, CompareResponse, DocCoverage } from "./compare-types";
+import type { CompareDocument, CompareDocumentText, CompareResponse, DocCoverage } from "./compare-types";
 
 interface ComparePageProps {
   projectId: string;
   documents: CompareDocument[];
+  initialText: CompareDocumentText | null;
+  viewAsUser?: string;
   responses: Record<string, CompareResponse[]>;
   divergentFields: Record<string, string[]>;
   fields: PydanticField[];
@@ -94,6 +97,8 @@ interface QueueContext {
 export function ComparePage({
   projectId,
   documents: serverDocuments,
+  initialText,
+  viewAsUser,
   responses,
   divergentFields,
   fields,
@@ -116,10 +121,9 @@ export function ComparePage({
   queueContext,
   savedSplit,
 }: ComparePageProps) {
-  const { showingAll: showingAllQueue, isImpersonating } = queueContext;
   // Impersonação master torna a Comparação somente-leitura (issue #428). Mesma
   // convenção `readOnly: boolean` do Codificar (`code/page.tsx`).
-  const readOnly = isImpersonating;
+  const { showingAll: showingAllQueue, isImpersonating: readOnly } = queueContext;
 
   // Ordem estável de montagem: o re-sort por pendências do servidor (a cada
   // veredito) não remexe a fila nem a sidebar — só mudança de composição
@@ -162,6 +166,7 @@ export function ComparePage({
     goPrevField,
   } = useCompareNavigation({
     documents,
+    initialDocumentId: initialText?.id,
     divergentFields,
     fields,
     localReviews,
@@ -336,7 +341,17 @@ export function ComparePage({
         onDocNavigate={nav.navigateDoc}
         listCollapsed={listCollapsed}
         onToggleList={toggleList}
-        documentText={currentDoc.text}
+        reader={
+          <CompareDocumentReader
+            key={`${projectId}:${currentUserId}:${viewAsUser}:${showingAllQueue}`}
+            projectId={projectId}
+            showingAll={showingAllQueue}
+            viewAsUser={viewAsUser}
+            documents={documents}
+            docIndex={docIndex}
+            initialText={initialText}
+          />
+        }
         savedSplit={savedSplit}
         comparisonPanel={{
           readOnly,
