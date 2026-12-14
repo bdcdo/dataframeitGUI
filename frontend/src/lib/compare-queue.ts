@@ -516,18 +516,16 @@ async function loadInitialDocument(
   projectId: string,
   documents: CompareDocument[],
   requestedId: string | undefined,
+  assignedTo: string | null,
 ) {
   const selected = documents.find(({ id }) => id === requestedId) ?? documents[0];
-  if (!selected) return { ok: true as const, documents, initialText: null };
+  if (!selected) return { documents, initialText: null, error: null };
 
-  const read = await readCompareTexts(supabase, projectId, [selected.id], null);
-  const error = firstReadError({ documents: read });
-  if (error) return error;
-  const initialText = read.texts[0] ?? null;
+  const { texts, error } = await readCompareTexts(supabase, projectId, [selected.id], assignedTo);
   return {
-    ok: true as const,
-    documents: initialText ? documents : documents.filter(({ id }) => id !== selected.id),
-    initialText,
+    documents: texts.length ? documents : documents.filter(({ id }) => id !== selected.id),
+    initialText: texts[0] ?? null,
+    error,
   };
 }
 
@@ -782,8 +780,6 @@ export async function loadCompareQueue(
   const commentCounts = commentsRead.data;
   const suggestionCounts = suggestionsRead.data;
 
-  const confirmedIds = new Set(activeDocsRead.data.map(({ id }) => id));
-
   // Reviews da identidade efetiva — na impersonação, o progresso exibido é o
   // do dono da fila, não o do master.
   const { existingReviews, staleReviews, coverageByDoc } = buildReviewsAndReviewedCounts(
@@ -794,12 +790,16 @@ export async function loadCompareQueue(
     new Map(fields.map((f) => [f.name, f])),
   );
 
+  const confirmedIds = new Set(activeDocsRead.data.map(({ id }) => id));
   const sortedDocuments = sortDocumentsByPendingDivergence(
     qualifiedDocIds.filter((id) => confirmedIds.has(id)).map((id) => docsMetaMap.get(id)!),
     coverageByDoc,
   );
-  const initial = await loadInitialDocument(supabase, projectId, sortedDocuments, searchParams.doc);
-  if (!initial.ok) return initial;
+  const initial = await loadInitialDocument(
+    supabase, projectId, sortedDocuments, searchParams.doc, showAllQueue ? null : queueUserId,
+  );
+  const textError = firstReadError({ documents: initial });
+  if (textError) return textError;
   const { documents, initialText } = initial;
   const activeIds = new Set(documents.map(({ id }) => id));
   pruneInactiveDocuments(qualifiedDocIds, activeIds, [

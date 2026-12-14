@@ -5,20 +5,23 @@ import { getCompareDocumentTexts } from "@/actions/compare-document-text";
 import { DocumentReader } from "@/components/coding/DocumentReader";
 import { Button } from "@/components/ui/button";
 import { ACTION_TIMEOUT_MESSAGE, ActionTimeoutError, withActionTimeout } from "@/lib/action-timeout";
-import type { CompareDocumentText } from "./compare-types";
+import type { CompareDocument, CompareDocumentText } from "./compare-types";
 
 interface ReaderProps {
   projectId: string;
   showingAll: boolean;
   viewAsUser?: string;
-  documentId: string;
-  previousId?: string;
-  nextId?: string;
+  documents: readonly CompareDocument[];
+  docIndex: number;
   initialText: CompareDocumentText | null;
 }
 
 type Entry = { status: "ready"; text: string } | { status: "unavailable" | "error" };
 type TextCache = Map<string, Entry>;
+
+function entriesFor(cache: TextCache, ids: ReadonlySet<string>) {
+  return [...cache].filter(([id]) => ids.has(id));
+}
 
 async function loadWindow(request: Parameters<typeof getCompareDocumentTexts>[0]): Promise<TextCache | null> {
   const entries: TextCache = new Map();
@@ -34,11 +37,14 @@ async function loadWindow(request: Parameters<typeof getCompareDocumentTexts>[0]
 }
 
 export function CompareDocumentReader({
-  projectId, showingAll, viewAsUser, documentId, previousId, nextId, initialText,
+  projectId, showingAll, viewAsUser, documents, docIndex, initialText,
 }: ReaderProps) {
   const [cache, setCache] = useState<TextCache>(() => new Map());
   const [timedOut, setTimedOut] = useState(false);
-  const pending = useRef(false);
+  const pending = useRef<Set<string> | null>(null);
+  const documentId = documents[docIndex].id;
+  const nextId = documents[docIndex + 1]?.id;
+  const previousId = documents[docIndex - 1]?.id;
   const seedId = initialText?.id;
   const wanted = useMemo(
     () => new Set([documentId, nextId, previousId].filter(
@@ -47,20 +53,26 @@ export function CompareDocumentReader({
     [documentId, nextId, previousId, seedId],
   );
 
-  if ([...cache.keys()].some((id) => !wanted.has(id))) {
-    setCache(new Map([...cache].filter(([id]) => wanted.has(id))));
-  }
+  const retained = entriesFor(cache, wanted);
+  if (retained.length !== cache.size) setCache(new Map(retained));
 
   useEffect(() => {
-    if (pending.current || timedOut) return;
+    if (pending.current) {
+      for (const id of pending.current) {
+        if (!wanted.has(id)) pending.current.delete(id);
+      }
+      return;
+    }
+    if (timedOut) return;
     const documentIds = [...wanted].filter((id) => !cache.has(id));
     if (!documentIds.length) return;
 
-    pending.current = true;
+    const accepted = new Set(documentIds);
+    pending.current = accepted;
     void loadWindow({ projectId, documentIds, showingAll, viewAsUser }).then((result) => {
-      pending.current = false;
+      pending.current = null;
       if (!result) setTimedOut(true);
-      else setCache((previous) => new Map([...previous, ...result]));
+      else setCache((previous) => new Map([...previous, ...entriesFor(result, accepted)]));
     });
   }, [projectId, showingAll, viewAsUser, wanted, cache, timedOut]);
 

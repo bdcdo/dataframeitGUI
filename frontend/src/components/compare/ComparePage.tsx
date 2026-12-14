@@ -94,14 +94,6 @@ interface QueueContext {
   isImpersonating: boolean;
 }
 
-function documentWindow(documents: CompareDocument[], index: number) {
-  return {
-    documentId: documents[index].id,
-    previousId: documents[index - 1]?.id,
-    nextId: documents[index + 1]?.id,
-  };
-}
-
 export function ComparePage({
   projectId,
   documents: serverDocuments,
@@ -129,10 +121,9 @@ export function ComparePage({
   queueContext,
   savedSplit,
 }: ComparePageProps) {
-  const { showingAll: showingAllQueue, isImpersonating } = queueContext;
   // Impersonação master torna a Comparação somente-leitura (issue #428). Mesma
   // convenção `readOnly: boolean` do Codificar (`code/page.tsx`).
-  const readOnly = isImpersonating;
+  const { showingAll: showingAllQueue, isImpersonating: readOnly } = queueContext;
 
   // Ordem estável de montagem: o re-sort por pendências do servidor (a cada
   // veredito) não remexe a fila nem a sidebar — só mudança de composição
@@ -175,7 +166,7 @@ export function ComparePage({
     goPrevField,
   } = useCompareNavigation({
     documents,
-    initialDocument: initialText,
+    initialDocumentId: initialText?.id,
     divergentFields,
     fields,
     localReviews,
@@ -311,16 +302,6 @@ export function ComparePage({
 
   const docTitle = docTitleOf(currentDoc);
   const reviewedFields = localReviews[currentDoc.id] ?? {};
-  const reader = (
-    <CompareDocumentReader
-      key={`${projectId}:${currentUserId}:${viewAsUser}:${showingAllQueue}`}
-      projectId={projectId}
-      showingAll={showingAllQueue}
-      viewAsUser={viewAsUser}
-      {...documentWindow(documents, docIndex)}
-      initialText={initialText}
-    />
-  );
 
   return (
     <CompareFrame fullscreen={isFullscreen} {...frame}>
@@ -360,7 +341,17 @@ export function ComparePage({
         onDocNavigate={nav.navigateDoc}
         listCollapsed={listCollapsed}
         onToggleList={toggleList}
-        reader={reader}
+        reader={
+          <CompareDocumentReader
+            key={`${projectId}:${currentUserId}:${viewAsUser}:${showingAllQueue}`}
+            projectId={projectId}
+            showingAll={showingAllQueue}
+            viewAsUser={viewAsUser}
+            documents={documents}
+            docIndex={docIndex}
+            initialText={initialText}
+          />
+        }
         savedSplit={savedSplit}
         comparisonPanel={{
           readOnly,

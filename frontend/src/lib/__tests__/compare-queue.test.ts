@@ -103,13 +103,24 @@ interface Seed {
 function tables(seed: Seed): Record<string, unknown[]> {
   const responses = seed.responses ?? [];
   const docIds = [...new Set(responses.map((r) => r.document_id as string))];
+  const comparisons = new Map(seed.assignments
+    ?.filter((assignment) => assignment.type === "comparacao")
+    .map((assignment) => [assignment.document_id, assignment]));
   const withProject = (rows: Row[] = []) => rows.map((r, i) => ({ id: `row${String(i).padStart(5, "0")}`, project_id: PROJECT, ...r }));
   return {
     projects: [makeProjectRow({ pydantic_fields: seed.fields ?? [field({ name: "a" })], ...seed.project })],
     responses,
     documents: withProject(seed.documents ?? docIds.map((id) => ({
       id, text: `texto ${id}`, excluded_at: null, exclusion_pending_at: null,
-    }))),
+    }))).map((doc) => {
+      const assignment = comparisons.get(doc.id);
+      return {
+        ...doc,
+        "assignments.project_id": assignment?.project_id ?? PROJECT,
+        "assignments.user_id": assignment?.user_id,
+        "assignments.type": assignment?.type,
+      };
+    }),
     schema_change_log: withProject(seed.versionLog),
     assignments: withProject(seed.assignments),
     value_equivalences: withProject(seed.equivalences),
@@ -305,16 +316,22 @@ describe("loadCompareQueue: a fila final", () => {
     expect(props.commentCountsByKey).toEqual({});
   });
 
-  it("se o selecionado sair na leitura do texto, remove-o sem buscar a fila em cascata", async () => {
-    const tableData = tables({ responses: [...divergentPair("doc1"), ...divergentPair("doc2")] });
+  it.each([
+    { exclusion_pending_at: "2026-06-01" },
+    { "assignments.user_id": "outro" },
+  ])("remove o selecionado sem buscar em cascata se mudar antes da leitura do texto: %o", async (change) => {
+    const tableData = tables({
+      responses: [...divergentPair("doc1"), ...divergentPair("doc2")],
+      assignments: ["doc1", "doc2"].map((document_id) => ({ document_id, user_id: "me", type: "comparacao" })),
+    });
     const readCalls: ReadCall[] = [];
     const supabase = makeFilterAwareSupabaseMock({
       tableData, writeCalls: [], readCalls, projectColumns: true,
       afterRead(table) {
-        if (table === "documents") Object.assign(tableData.documents[0] as Row, { exclusion_pending_at: "2026-06-01" });
+        if (table === "documents") Object.assign(tableData.documents[0] as Row, change);
       },
     });
-    const result = await loadCompareQueue(supabase as never, PROJECT, Promise.resolve(COORDINATOR), ALL_QUEUE);
+    const result = await loadCompareQueue(supabase as never, PROJECT, Promise.resolve(COORDINATOR), { version: "all" });
     if (!result.ok) throw new Error(result.error);
     expect(ids(result.props)).toEqual(["doc2"]);
     expect(result.props.initialText).toBeNull();

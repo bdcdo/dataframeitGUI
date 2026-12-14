@@ -8,6 +8,7 @@ import { ACTION_TIMEOUT_MESSAGE, ACTION_TIMEOUT_MS } from "@/lib/action-timeout"
 import { warmUpJsdom } from "@/test-utils/jsdom-warm-up";
 import { CompareDocumentReader } from "../CompareDocumentReader";
 import type { CompareDocumentText } from "../compare-types";
+import { doc } from "./compare-test-helpers";
 
 vi.mock("@/actions/compare-document-text", () => ({ getCompareDocumentTexts: vi.fn() }));
 vi.mock("@/components/coding/DocumentReader", () => ({
@@ -16,8 +17,9 @@ vi.mock("@/components/coding/DocumentReader", () => ({
 
 const fetchTexts = vi.mocked(getCompareDocumentTexts);
 const row = (id: string) => ({ id, text: `Texto ${id}` });
+const documents = Array.from({ length: 51 }, (_, index) => doc(String(index + 1)));
 const props = {
-  projectId: "projeto", showingAll: true, documentId: "2", previousId: "1", nextId: "3",
+  projectId: "projeto", showingAll: true, documents, docIndex: 1,
   initialText: row("2"),
 };
 
@@ -34,7 +36,7 @@ describe("CompareDocumentReader", () => {
     await act(async () => {});
     expect(fetchTexts).toHaveBeenCalledTimes(1);
     expect(fetchTexts.mock.calls[0][0].documentIds).toEqual(["3", "1"]);
-    rerender(<StrictMode><CompareDocumentReader {...props} documentId="3" previousId="2" nextId="4" /></StrictMode>);
+    rerender(<StrictMode><CompareDocumentReader {...props} docIndex={2} /></StrictMode>);
     expect(screen.getByTestId("reader").textContent).toBe("Texto 3");
     expect(fetchTexts.mock.calls[1][0].documentIds).toEqual(["4"]);
     await act(async () => {});
@@ -44,7 +46,7 @@ describe("CompareDocumentReader", () => {
   });
 
   it("não dispara leituras para uma fila de um item, mesmo com texto vazio", () => {
-    render(<CompareDocumentReader {...props} previousId={undefined} nextId={undefined} initialText={{ id: "2", text: "" }} />);
+    render(<CompareDocumentReader {...props} documents={[doc("2")]} docIndex={0} initialText={{ id: "2", text: "" }} />);
     expect(screen.getByTestId("reader").textContent).toBe("");
     expect(fetchTexts).not.toHaveBeenCalled();
   });
@@ -52,12 +54,27 @@ describe("CompareDocumentReader", () => {
   it("descarta o vizinho removido da fila mesmo sem outros textos para buscar", async () => {
     const { rerender } = render(<CompareDocumentReader {...props} />);
     await act(async () => {});
-    rerender(<CompareDocumentReader {...props} nextId={undefined} />);
+    rerender(<CompareDocumentReader {...props} documents={documents.slice(0, 2)} />);
     expect(fetchTexts).toHaveBeenCalledTimes(1);
     fetchTexts.mockResolvedValueOnce([{ id: "3", text: "Reintegrado" }]);
-    rerender(<CompareDocumentReader {...props} documentId="3" previousId="2" nextId={undefined} />);
+    rerender(<CompareDocumentReader {...props} documents={documents.slice(0, 3)} docIndex={2} />);
     expect(screen.queryByTestId("reader")).toBeNull();
     expect((await screen.findByTestId("reader")).textContent).toBe("Reintegrado");
+  });
+
+  it("relê o vizinho que saiu e voltou durante a antecipação", async () => {
+    const first = Promise.withResolvers<CompareDocumentText[]>();
+    const latest = Promise.withResolvers<CompareDocumentText[]>();
+    fetchTexts.mockReturnValueOnce(first.promise).mockReturnValueOnce(latest.promise);
+    const { rerender } = render(<CompareDocumentReader {...props} />);
+    rerender(<CompareDocumentReader {...props} documents={documents.slice(0, 2)} />);
+    rerender(<CompareDocumentReader {...props} documents={documents.slice(0, 3)} docIndex={2} />);
+    await act(async () => first.resolve([row("1"), { id: "3", text: "Anterior" }]));
+    expect(screen.queryByTestId("reader")).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("Carregando");
+    expect(fetchTexts.mock.calls[1][0].documentIds).toEqual(["3"]);
+    await act(async () => latest.resolve([{ id: "3", text: "Reintegrado" }]));
+    expect(screen.getByTestId("reader").textContent).toBe("Reintegrado");
   });
 
   it("aglutina saltos rápidos no último destino e não mostra o texto de uma resposta tardia", async () => {
@@ -65,10 +82,8 @@ describe("CompareDocumentReader", () => {
     const last = Promise.withResolvers<CompareDocumentText[]>();
     fetchTexts.mockReturnValueOnce(first.promise).mockReturnValueOnce(last.promise);
     const { rerender } = render(<CompareDocumentReader {...props} />);
-    for (let index = 3; index <= 50; index++) {
-      rerender(<CompareDocumentReader {...props}
-        documentId={String(index)} previousId={String(index - 1)} nextId={String(index + 1)}
-      />);
+    for (let index = 2; index < 50; index++) {
+      rerender(<CompareDocumentReader {...props} docIndex={index} />);
       expect(screen.queryByTestId("reader")).toBeNull();
     }
     expect(fetchTexts).toHaveBeenCalledTimes(1);
@@ -85,7 +100,7 @@ describe("CompareDocumentReader", () => {
     const first = Promise.withResolvers<CompareDocumentText[]>();
     fetchTexts.mockReturnValueOnce(first.promise);
     const { rerender } = render(<CompareDocumentReader {...props} />);
-    rerender(<CompareDocumentReader {...props} documentId="3" previousId="2" nextId={undefined} />);
+    rerender(<CompareDocumentReader {...props} documents={documents.slice(0, 3)} docIndex={2} />);
     expect(screen.queryByTestId("reader")).toBeNull();
     await act(async () => first.resolve([row("1")]));
     expect(screen.getByRole("alert").textContent).toContain("não está disponível");
@@ -113,7 +128,7 @@ describe("CompareDocumentReader", () => {
       const { rerender } = render(<CompareDocumentReader {...props} initialText={null} />);
       await act(async () => vi.advanceTimersByTimeAsync(ACTION_TIMEOUT_MS));
       expect(screen.getByRole("alert").textContent).toBe(ACTION_TIMEOUT_MESSAGE);
-      rerender(<CompareDocumentReader {...props} documentId="4" previousId="3" nextId="5" />);
+      rerender(<CompareDocumentReader {...props} docIndex={3} />);
       await act(async () => stalled.resolve([row("1"), row("2"), row("3")]));
       expect(fetchTexts).toHaveBeenCalledTimes(1);
       expect(screen.queryByTestId("reader")).toBeNull();
