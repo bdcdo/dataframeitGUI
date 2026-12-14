@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   isCodingComplete,
   isFieldAnswered,
+  missingRequiredHumanFields,
   requiredHumanFields,
 } from "@/lib/coding-completeness";
 import type { PydanticField } from "@/lib/types";
@@ -110,6 +111,25 @@ describe("isCodingComplete", () => {
 // schema depois (ex.: `medicamento`) tornaria toda codificação antiga
 // falsamente "incompleta" na avaliação retroativa do backlog.
 describe("isCodingComplete — staleness-aware", () => {
+  it("a decisão de envio coincide com a lista completa de pendências da época", () => {
+    const fields = [
+      field({ name: "nova" }),
+      field({ name: "pai" }),
+      field({ name: "filha", condition: { field: "pai", equals: "a" } }),
+      field({ name: "multi", type: "multi" }),
+    ];
+    const hashes = { pai: "v1", filha: null, multi: "v1" };
+    const cases = [
+      { answers: { pai: "a", multi: [] }, missing: ["filha", "multi"] },
+      { answers: { pai: "b", multi: ["a"] }, missing: [] },
+      { answers: { pai: "a", filha: "b", multi: [] }, missing: ["multi"] },
+    ];
+    for (const { answers, missing } of cases) {
+      expect(missingRequiredHumanFields(fields, answers, hashes).map((item) => item.name)).toEqual(missing);
+      expect(isCodingComplete(fields, answers, hashes)).toBe(missing.length === 0);
+    }
+  });
+
   it("campo obrigatório ausente do schema da época (não está nos hashes) → não exigido → true", () => {
     const fields = [field({ name: "q1" }), field({ name: "medicamento", type: "multi" })];
     // hashes da época só tinha q1 → medicamento não existia → não exigir

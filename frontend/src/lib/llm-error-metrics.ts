@@ -23,7 +23,7 @@ import {
 } from "@/lib/equivalence";
 import { isComparedField, isFieldApplicable } from "@/lib/compare-divergence";
 import {
-  multiSelectionSets,
+  multiSelectionSet,
   multiSelectionsAgree,
 } from "@/lib/compare-multi-options";
 import { isCodingComplete } from "@/lib/coding-completeness";
@@ -447,8 +447,8 @@ function textVerdictMatcher(verdict: string): VerdictMatcher {
 // a pergunta ainda era `single`) é o texto "A, C", lido como uma opção inteira
 // ou como partes separadas por ", ".
 function multiVerdictMatcher(verdict: string, options: string[]): VerdictMatcher {
-  const selection = verdictSelection(verdict, new Set(options));
-  return (answer) => multiSelectionsAgree(options, multiSelectionSets([answer, selection]));
+  const selection = new Set(verdictSelection(verdict, new Set(options)));
+  return (answer) => multiSelectionsAgree([multiSelectionSet(answer), selection]);
 }
 
 type MatcherField = Pick<PydanticField, "type" | "options">;
@@ -470,10 +470,11 @@ export function verdictMatchesAnswer(field: MatcherField, verdict: string, answe
  * o resto por `normalizeForComparison`. A classe de equivalência (par "=")
  * fica a cargo de quem chama.
  */
-export function answersAgree(field: Pick<PydanticField, "type" | "options">, a: unknown, b: unknown): boolean {
-  if (isBlankAnswer(a) || isBlankAnswer(b)) return isBlankAnswer(a) && isBlankAnswer(b);
+export function answersAgree(field: MatcherField, a: unknown, b: unknown): boolean {
+  if (isBlankAnswer(a)) return isBlankAnswer(b);
+  if (isBlankAnswer(b)) return false;
   if (field.type === "multi" && Array.isArray(a) && Array.isArray(b)) {
-    return multiSelectionsAgree(field.options ?? [], multiSelectionSets([a, b]));
+    return multiSelectionsAgree([multiSelectionSet(a), multiSelectionSet(b)]);
   }
   return normalizeForComparison(a) === normalizeForComparison(b);
 }

@@ -23,7 +23,7 @@ describe("comparableMultiOptions", () => {
     // A ordem importa: as opções do schema conservam a posição, e portanto o
     // atalho numérico da UI não muda quando surge uma opção stale.
     expect(
-      comparableMultiOptions(["x", "y"], multiSelectionSets([["z", "x"], ["w"]])),
+      comparableMultiOptions(["x", "y"], multiSelectionSets([["z", "x"], ["w", "z"]])),
     ).toEqual(["x", "y", "z", "w"]);
   });
 
@@ -44,26 +44,29 @@ describe("comparableMultiOptions", () => {
 
 describe("multiSelectionsAgree", () => {
   it("mesmo conjunto em ordem diferente concorda", () => {
-    expect(multiSelectionsAgree(["x", "y"], multiSelectionSets([["x", "y"], ["y", "x"]]))).toBe(
-      true,
-    );
+    expect(multiSelectionsAgree(multiSelectionSets([["x", "y"], ["y", "x"]]))).toBe(true);
   });
 
   it("seleções diferentes divergem", () => {
-    expect(multiSelectionsAgree(["x", "y"], multiSelectionSets([["x", "y"], ["x"]]))).toBe(false);
+    expect(multiSelectionsAgree(multiSelectionSets([["x", "y"], ["x"]]))).toBe(false);
   });
 
-  // O caminho que a união existe para cobrir e que não tinha teste em lugar
-  // nenhum: a opção saiu do schema mas alguém ainda a tem marcada.
-  it("opção fora do schema atual ainda diverge (#484)", () => {
-    expect(multiSelectionsAgree(["x"], multiSelectionSets([["x", "z"], ["x"]]))).toBe(false);
+  it("uma marca não é equivalente a uma seleção vazia ou ausente", () => {
+    expect(multiSelectionsAgree(multiSelectionSets([[], ["x"]]))).toBe(false);
+    expect(multiSelectionsAgree(multiSelectionSets([["x"], null]))).toBe(false);
   });
 
-  it("opção fora do schema marcada por TODOS concorda", () => {
-    expect(multiSelectionsAgree(["x"], multiSelectionSets([["x", "z"], ["x", "z"]]))).toBe(true);
+  it("detecta uma terceira seleção de mesmo tamanho mas com outra opção", () => {
+    const selections = multiSelectionSets([["x", "z"], ["z", "x"], ["x", "w"]]);
+    expect(multiSelectionsAgree(selections)).toBe(false);
+  });
+
+  it("ignora duplicatas e aceita uma única resposta", () => {
+    expect(multiSelectionsAgree(multiSelectionSets([["x"], ["x", "x"]]))).toBe(true);
+    expect(multiSelectionsAgree(multiSelectionSets([["x"]]))).toBe(true);
   });
 
   it("sem respostas, concorda vacuamente — o mínimo é dos chamadores", () => {
-    expect(multiSelectionsAgree(["x"], [])).toBe(true);
+    expect(multiSelectionsAgree([])).toBe(true);
   });
 });

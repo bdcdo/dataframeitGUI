@@ -25,9 +25,11 @@ export function fieldExistedWhenCoded(
   answerFieldHashes: AnswerFieldHashes | undefined,
   fieldName: string,
 ): boolean {
-  if (!answerFieldHashes) return true;
-  if (Object.keys(answerFieldHashes).length === 0) return true;
-  return Object.hasOwn(answerFieldHashes, fieldName);
+  return (
+    !answerFieldHashes ||
+    Object.hasOwn(answerFieldHashes, fieldName) ||
+    Object.keys(answerFieldHashes).length === 0
+  );
 }
 
 interface FieldStalenessInput {
@@ -54,15 +56,15 @@ export function isFieldStale({
   currentFieldHashes,
   projectPydanticHash,
 }: FieldStalenessInput): boolean {
-  if (answerFieldHashes && Object.keys(answerFieldHashes).length > 0) {
-    const saved = Object.hasOwn(answerFieldHashes, fieldName)
-      ? answerFieldHashes[fieldName]
-      : undefined;
-    const current = Object.hasOwn(currentFieldHashes, fieldName)
-      ? currentFieldHashes[fieldName]
-      : undefined;
-    return !saved || !current || saved !== current;
+  if (answerFieldHashes && Object.hasOwn(answerFieldHashes, fieldName)) {
+    const saved = answerFieldHashes[fieldName];
+    return (
+      !saved ||
+      !Object.hasOwn(currentFieldHashes, fieldName) ||
+      saved !== currentFieldHashes[fieldName]
+    );
   }
+  if (answerFieldHashes && Object.keys(answerFieldHashes).length > 0) return true;
   return !!projectPydanticHash && pydanticHash !== projectPydanticHash;
 }
 
