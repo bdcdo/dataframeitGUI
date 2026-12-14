@@ -375,7 +375,9 @@ function groupAgreement(
 ): (responses: ExportResponse[]) => boolean {
   if (field.type === "multi" && field.options?.length) {
     return (responses) =>
-      multiSelectionsAgree(responses.map((response) => multiSelectionSet(response.answers?.[field.name])));
+      multiSelectionsAgree(
+        responses.map((response) => multiSelectionSet(response.answers?.[field.name])),
+      );
   }
   const keys = answerGroupKeys(applicable.all, equivalences, field, field.name);
   return (responses) => new Set(responses.map((r) => keys.get(r.id))).size === 1;

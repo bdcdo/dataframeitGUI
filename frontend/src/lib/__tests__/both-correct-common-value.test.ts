@@ -122,6 +122,7 @@ describe("regras da métrica", () => {
     ["array em texto: normaliza os itens", textField, ["Ação"], ["acao"], true],
   ])("answersAgree %s", (_label, f, a, b, expected) => {
     expect(answersAgree(f, a, b)).toBe(expected);
+    expect(answersAgree(f, b, a)).toBe(expected);
   });
 
   it.each<[string, PydanticField, string, unknown, boolean]>([

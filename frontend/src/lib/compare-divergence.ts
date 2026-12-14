@@ -73,32 +73,19 @@ export function computeDivergentFieldNames(
     );
     if (applicable.length < 2) continue;
 
-    if (field.type === "multi" && field.options?.length) {
-      const responseSets = applicable.map((response) =>
-        multiSelectionSet(response.answers?.[field.name]),
-      );
-      if (!multiSelectionsAgree(responseSets)) {
-        divergent.push(field.name);
-      }
-      continue;
-    }
-
-    if (!scalarAnswersAgree(field, applicable, equivalencesByField?.get(field.name))) {
-      divergent.push(field.name);
-    }
+    const agree = field.type === "multi" && field.options?.length
+      ? multiSelectionsAgree(
+          applicable.map((response) => multiSelectionSet(response.answers?.[field.name])),
+        )
+      : scalarAnswersAgree(field, applicable, equivalencesByField?.get(field.name));
+    if (!agree) divergent.push(field.name);
   }
 
   return divergent;
 }
 
-// Non-multi path: free-text, date e single (com ou sem opções). Union-find
-// sobre equivalências de valor + arestas de mesma-resposta-
-// normalizada: respostas com a mesma resposta normalizada caem sempre no
-// mesmo grupo, e o revisor pode fundir respostas distintas — ex.: NI ≡ N/A ≡
-// "não informado" num single de opções (issue #247, ponto 5). Sem pares,
-// é equivalente a agrupar por resposta normalizada (comportamento antigo do
-// ramo scalar). multi tem seu próprio caminho (set de opções) acima, pois
-// sua UI de revisão (MultiOptionReview) não tem cards de equivalência.
+// Sem pares de equivalência, duas respostas concordam por ID ou valor
+// normalizado. Com mais respostas, um ID repetido pode ligar valores distintos.
 function scalarAnswersAgree(
   field: PydanticField,
   applicable: ResponseLike[],

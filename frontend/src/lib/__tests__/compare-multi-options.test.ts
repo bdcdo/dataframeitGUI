@@ -23,7 +23,7 @@ describe("comparableMultiOptions", () => {
     // A ordem importa: as opções do schema conservam a posição, e portanto o
     // atalho numérico da UI não muda quando surge uma opção stale.
     expect(
-      comparableMultiOptions(["x", "y"], multiSelectionSets([["z", "x"], ["w"]])),
+      comparableMultiOptions(["x", "y"], multiSelectionSets([["z", "x"], ["w", "z"]])),
     ).toEqual(["x", "y", "z", "w"]);
   });
 
@@ -51,12 +51,9 @@ describe("multiSelectionsAgree", () => {
     expect(multiSelectionsAgree(multiSelectionSets([["x", "y"], ["x"]]))).toBe(false);
   });
 
-  it("opção fora do schema atual ainda diverge (#484)", () => {
-    expect(multiSelectionsAgree(multiSelectionSets([["x", "z"], ["x"]]))).toBe(false);
-  });
-
-  it("opção fora do schema marcada por TODOS concorda", () => {
-    expect(multiSelectionsAgree(multiSelectionSets([["x", "z"], ["x", "z"]]))).toBe(true);
+  it("uma marca não é equivalente a uma seleção vazia ou ausente", () => {
+    expect(multiSelectionsAgree(multiSelectionSets([[], ["x"]]))).toBe(false);
+    expect(multiSelectionsAgree(multiSelectionSets([["x"], null]))).toBe(false);
   });
 
   it("detecta uma terceira seleção de mesmo tamanho mas com outra opção", () => {

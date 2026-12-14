@@ -447,7 +447,7 @@ function textVerdictMatcher(verdict: string): VerdictMatcher {
 // a pergunta ainda era `single`) é o texto "A, C", lido como uma opção inteira
 // ou como partes separadas por ", ".
 function multiVerdictMatcher(verdict: string, options: string[]): VerdictMatcher {
-  const selection = multiSelectionSet(verdictSelection(verdict, new Set(options)));
+  const selection = new Set(verdictSelection(verdict, new Set(options)));
   return (answer) => multiSelectionsAgree([multiSelectionSet(answer), selection]);
 }
 
@@ -470,8 +470,9 @@ export function verdictMatchesAnswer(field: MatcherField, verdict: string, answe
  * o resto por `normalizeForComparison`. A classe de equivalência (par "=")
  * fica a cargo de quem chama.
  */
-export function answersAgree(field: Pick<PydanticField, "type" | "options">, a: unknown, b: unknown): boolean {
-  if (isBlankAnswer(a) || isBlankAnswer(b)) return isBlankAnswer(a) && isBlankAnswer(b);
+export function answersAgree(field: MatcherField, a: unknown, b: unknown): boolean {
+  if (isBlankAnswer(a)) return isBlankAnswer(b);
+  if (isBlankAnswer(b)) return false;
   if (field.type === "multi" && Array.isArray(a) && Array.isArray(b)) {
     return multiSelectionsAgree([multiSelectionSet(a), multiSelectionSet(b)]);
   }

@@ -98,6 +98,15 @@ describe("computeDivergentFieldNames", () => {
     expect(computeDivergentFieldNames(fields, responses, pairs)).toEqual([]);
   });
 
+  it("um ID repetido liga valores diferentes ao mesmo grupo", () => {
+    const responses = [
+      { id: "1", answers: { a: "alpha" } },
+      { id: "1", answers: { a: "beta" } },
+      { id: "2", answers: { a: "BETA" } },
+    ];
+    expect(computeDivergentFieldNames([field({ name: "a" })], responses)).toEqual([]);
+  });
+
   it("free-text: pair fusing the only two distinct answers removes divergence", () => {
     const fields = [field({ name: "a", type: "text" })];
     const responses = [

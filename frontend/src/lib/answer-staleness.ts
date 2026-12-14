@@ -58,10 +58,11 @@ export function isFieldStale({
 }: FieldStalenessInput): boolean {
   if (answerFieldHashes && Object.hasOwn(answerFieldHashes, fieldName)) {
     const saved = answerFieldHashes[fieldName];
-    const current = Object.hasOwn(currentFieldHashes, fieldName)
-      ? currentFieldHashes[fieldName]
-      : undefined;
-    return !saved || !current || saved !== current;
+    return (
+      !saved ||
+      !Object.hasOwn(currentFieldHashes, fieldName) ||
+      saved !== currentFieldHashes[fieldName]
+    );
   }
   if (answerFieldHashes && Object.keys(answerFieldHashes).length > 0) return true;
   return !!projectPydanticHash && pydanticHash !== projectPydanticHash;
