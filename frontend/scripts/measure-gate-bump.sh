@@ -59,7 +59,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 sides=(antiga nova)
-declare -A rev_of=([antiga]="$base" [nova]="$head")
+commits=("$base" "$head")
 summary=()
 
 # Da config de um lado: os ids de hook (linha 1), o repo e o rev do hook
@@ -93,14 +93,15 @@ measure_pre_commit() {
   canary="ghp_$(od -An -N18 -tx1 /dev/urandom | tr -d ' \n')"
   printf 'token = "%s"\n' "$canary" >"$tree/gate-bump-canary.txt"
 
-  local side config hook hooks status repo_url rev label report config_gitleaks counts
-  for side in "${sides[@]}"; do
+  local index side config hook hooks status repo_url rev label report config_gitleaks counts canaries findings
+  for index in "${!sides[@]}"; do
+    side="${sides[index]}"
     config="$work/$side.pre-commit-config.yaml"
-    git show "${rev_of[$side]}:.pre-commit-config.yaml" >"$config"
+    git show "${commits[index]}:.pre-commit-config.yaml" >"$config"
     { read -r hooks; read -r repo_url; read -r rev; read -r label; } < <(read_hooks "$config") || die "$side: hook gitleaks irreconhecível"
 
     for hook in check-merge-conflict actionlint; do
-      echo "== $hook ($side, ${rev_of[$side]:0:9})"
+      echo "== $hook ($side, ${commits[index]:0:9})"
       # Um hook ausente faz o `pre-commit run` sair com 1, o mesmo status de um
       # hook que achou problema.
       if [[ " $hooks " != *" $hook "* ]]; then
@@ -130,10 +131,14 @@ EOF
       || die "gitleaks $label ($side) não rodou"
     [[ -s "$report" ]] || die "gitleaks $label ($side) não gravou o relatório: nada foi escaneado"
     # Canários achados e o resto dos achados.
-    mapfile -t counts < <(jq 'map(.File | endswith("/gate-bump-canary.txt")) | (map(select(.)) | length), (map(select(not)) | length)' "$report")
-    [[ "${counts[0]}" -ge 1 ]] \
+    counts="$(jq -er '
+      map(.File | endswith("/gate-bump-canary.txt"))
+      | [(map(select(.)) | length), (map(select(not)) | length)] | @tsv
+    ' "$report")" || die "gitleaks $label ($side) gravou relatório inválido"
+    read -r canaries findings <<<"$counts"
+    [[ "$canaries" -ge 1 ]] \
       || die "gitleaks $label ($side) não achou o canário plantado: a varredura não leu a árvore"
-    summary+=("gitleaks $label ($side): ${counts[1]} achado(s)")
+    summary+=("gitleaks $label ($side): $findings achado(s)")
   done
 }
 
@@ -149,13 +154,14 @@ run_backend_tool() {
 
 measure_uv() {
   command -v uv >/dev/null || die "uv ausente"
-  local side project file config
-  for side in "${sides[@]}"; do
+  local index side project file config
+  for index in "${!sides[@]}"; do
+    side="${sides[index]}"
     project="$work/$side.backend"
     config="$project/pyproject.toml"
     mkdir -p "$project"
     for file in pyproject.toml uv.lock .python-version; do
-      git show "${rev_of[$side]}:backend/$file" >"$project/$file"
+      git show "${commits[index]}:backend/$file" >"$project/$file"
     done
     uv sync --project "$project" --locked || die "uv sync ($side) falhou"
     echo "== $side: $(uv run --project "$project" --locked ruff --version), $(uv run --project "$project" --locked mypy --version)"
