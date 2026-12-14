@@ -14,7 +14,7 @@
 import type { AnswerFieldHashes, DocumentMetadata, PydanticField } from "@/lib/types";
 import { groupBy } from "@/lib/utils";
 import {
-  multiSelectionSets,
+  multiSelectionSet,
   multiSelectionsAgree,
 } from "@/lib/compare-multi-options";
 import {
@@ -374,9 +374,8 @@ function groupAgreement(
   equivalences: readonly ValueEquivalence[],
 ): (responses: ExportResponse[]) => boolean {
   if (field.type === "multi" && field.options?.length) {
-    const options = field.options;
     return (responses) =>
-      multiSelectionsAgree(options, multiSelectionSets(responses.map((r) => r.answers?.[field.name])));
+      multiSelectionsAgree(responses.map((response) => multiSelectionSet(response.answers?.[field.name])));
   }
   const keys = answerGroupKeys(applicable.all, equivalences, field, field.name);
   return (responses) => new Set(responses.map((r) => keys.get(r.id))).size === 1;

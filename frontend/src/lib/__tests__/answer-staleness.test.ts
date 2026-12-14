@@ -50,6 +50,17 @@ describe("isFieldStale", () => {
     expect(isFieldStale({ ...base, answerFieldHashes: { q: "h-old" } })).toBe(true);
   });
 
+  it("um hash próprio prevalece sobre o schema, mesmo com nome do protótipo", () => {
+    const input = {
+      ...base,
+      pydanticHash: "p-old",
+      fieldName: "constructor",
+      answerFieldHashes: { constructor: "hc" },
+    };
+    expect(isFieldStale({ ...input, currentFieldHashes: { constructor: "hc" } })).toBe(false);
+    expect(isFieldStale(input)).toBe(true);
+  });
+
   it("hash null ou chave própria ausente é stale", () => {
     expect(isFieldStale({ ...base, answerFieldHashes: { q: null } })).toBe(true);
     expect(

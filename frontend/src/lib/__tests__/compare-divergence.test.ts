@@ -78,6 +78,26 @@ describe("computeDivergentFieldNames", () => {
     expect(computeDivergentFieldNames(fields, responses)).toEqual(["a"]);
   });
 
+  it("sem pares, preserva a normalização, os tipos dos valores e a identidade da resposta", () => {
+    const fields = [field({ name: "a" }), field({ name: "b" }), field({ name: "c" })];
+    const first = { id: "1", answers: { a: "Não se aplica", b: "1", c: null } };
+    const second = { id: "2", answers: { a: " NAO  SE APLICA ", b: 1 } };
+    expect(computeDivergentFieldNames(fields, [first, second])).toEqual(["b", "c"]);
+    expect(computeDivergentFieldNames(fields, [first, { ...second, id: first.id }])).toEqual([]);
+  });
+
+  it("detecta divergência só na terceira resposta aplicável e respeita equivalências", () => {
+    const fields = [field({ name: "a" })];
+    const responses = [
+      { id: "1", answers: { a: "alpha" } },
+      { id: "2", answers: { a: "alpha" } },
+      { id: "3", answers: { a: "beta" } },
+    ];
+    expect(computeDivergentFieldNames(fields, responses)).toEqual(["a"]);
+    const pairs = new Map([["a", [eq("a", "alpha", "beta")]]]);
+    expect(computeDivergentFieldNames(fields, responses, pairs)).toEqual([]);
+  });
+
   it("free-text: pair fusing the only two distinct answers removes divergence", () => {
     const fields = [field({ name: "a", type: "text" })];
     const responses = [

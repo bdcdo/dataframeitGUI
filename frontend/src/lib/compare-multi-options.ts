@@ -16,13 +16,18 @@
 
 // Conjuntos de seleção por resposta. Valor não-array (ou ausente) vira conjunto
 // vazio: é "não marcou nada", não um erro.
+export function multiSelectionSet(answer: unknown): Set<string> {
+  const selection = new Set<string>();
+  if (Array.isArray(answer)) {
+    for (const option of answer) {
+      if (typeof option === "string") selection.add(option);
+    }
+  }
+  return selection;
+}
+
 export function multiSelectionSets(answers: unknown[]): Set<string>[] {
-  return answers.map(
-    (arr) =>
-      new Set(
-        Array.isArray(arr) ? arr.filter((v): v is string => typeof v === "string") : [],
-      ),
-  );
+  return answers.map(multiSelectionSet);
 }
 
 // União das opções do schema com as efetivamente marcadas. Preserva a ordem do
@@ -52,13 +57,14 @@ export function comparableMultiOptions(
 // True quando toda opção comparável tem seleção uniforme entre as respostas.
 // Sem respostas, concorda vacuamente — os chamadores é que aplicam o mínimo de
 // respondentes.
-export function multiSelectionsAgree(
-  options: string[],
-  selectionSets: Set<string>[],
-): boolean {
-  for (const opt of comparableMultiOptions(options, selectionSets)) {
-    const selections = selectionSets.map((s) => s.has(opt));
-    if (!selections.every((s) => s === selections[0])) return false;
+export function multiSelectionsAgree(selectionSets: Set<string>[]): boolean {
+  const first = selectionSets[0];
+  for (let index = 1; index < selectionSets.length; index++) {
+    const current = selectionSets[index];
+    if (current.size !== first.size) return false;
+    for (const option of first) {
+      if (!current.has(option)) return false;
+    }
   }
   return true;
 }

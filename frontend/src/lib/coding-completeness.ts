@@ -10,6 +10,21 @@ import {
 import { isSubfieldRecord } from "@/lib/subfield-value";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 
+function isRequiredHumanField(
+  field: PydanticField,
+  answers: Record<string, unknown>,
+  answerFieldHashes?: AnswerFieldHashes,
+): boolean {
+  const target = resolveTarget(field.target);
+  return (
+    target !== "llm_only" &&
+    target !== "none" &&
+    resolveRequired(field.required) &&
+    isFieldVisible(field, answers) &&
+    fieldExistedWhenCoded(answerFieldHashes, field.name)
+  );
+}
+
 // Campos que o humano precisa responder para a codificação contar como
 // completa: visíveis para humano, obrigatórios, com a condição de visibilidade
 // satisfeita pelas respostas atuais e — quando `answerFieldHashes` é fornecido —
@@ -23,14 +38,7 @@ export function requiredHumanFields(
   answers: Record<string, unknown>,
   answerFieldHashes?: AnswerFieldHashes,
 ): PydanticField[] {
-  return fields.filter(
-    (f) =>
-      resolveTarget(f.target) !== "llm_only" &&
-      resolveTarget(f.target) !== "none" &&
-      resolveRequired(f.required) &&
-      isFieldVisible(f, answers) &&
-      fieldExistedWhenCoded(answerFieldHashes, f.name),
-  );
+  return fields.filter((field) => isRequiredHumanField(field, answers, answerFieldHashes));
 }
 
 // Predicado por-campo: `true` quando o valor conta como resposta válida para
@@ -95,9 +103,20 @@ function isSubfieldFilled(value: unknown): boolean {
   return value !== undefined && value !== null;
 }
 
+function isMissingRequiredHumanField(
+  field: PydanticField,
+  answers: Record<string, unknown>,
+  answerFieldHashes?: AnswerFieldHashes,
+): boolean {
+  return (
+    isRequiredHumanField(field, answers, answerFieldHashes) &&
+    !isFieldAnswered(field, answers[field.name])
+  );
+}
+
 // Campos obrigatórios que ainda faltam — a régua de completude na forma que a UI
-// precisa (quantos e quais), com `isCodingComplete` derivado dela. A UI de
-// codificação e o feedback de save consomem esta primitiva em vez de reimplementar
+// precisa (quantos e quais). A UI de codificação e o feedback de save
+// consomem esta primitiva em vez de reimplementar
 // a regra: uma cópia paralela é o que deixava "o que o botão exige" divergir de "o
 // que o servidor considera concluído" sem nenhum gate reclamar (#519).
 export function missingRequiredHumanFields(
@@ -105,9 +124,7 @@ export function missingRequiredHumanFields(
   answers: Record<string, unknown>,
   answerFieldHashes?: AnswerFieldHashes,
 ): PydanticField[] {
-  return requiredHumanFields(fields, answers, answerFieldHashes).filter(
-    (f) => !isFieldAnswered(f, answers[f.name]),
-  );
+  return fields.filter((field) => isMissingRequiredHumanField(field, answers, answerFieldHashes));
 }
 
 // True quando todos os campos obrigatórios e visíveis para o humano estão
@@ -143,5 +160,5 @@ export function isCodingComplete(
   answers: Record<string, unknown>,
   answerFieldHashes?: AnswerFieldHashes,
 ): boolean {
-  return missingRequiredHumanFields(fields, answers, answerFieldHashes).length === 0;
+  return !fields.some((field) => isMissingRequiredHumanField(field, answers, answerFieldHashes));
 }

@@ -1,8 +1,13 @@
 import { isFieldVisible } from "@/lib/conditional";
-import { answerGroupKeys, type ValueEquivalencesByField } from "@/lib/equivalence";
+import {
+  answerGroupKeys,
+  equivalenceValueKey,
+  type ValueEquivalence,
+  type ValueEquivalencesByField,
+} from "@/lib/equivalence";
 import { fieldExistedWhenCoded } from "@/lib/answer-staleness";
 import {
-  multiSelectionSets,
+  multiSelectionSet,
   multiSelectionsAgree,
 } from "@/lib/compare-multi-options";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
@@ -69,33 +74,56 @@ export function computeDivergentFieldNames(
     if (applicable.length < 2) continue;
 
     if (field.type === "multi" && field.options?.length) {
-      const responseSets = multiSelectionSets(
-        applicable.map((r) => (r.answers as Record<string, unknown>)?.[field.name]),
+      const responseSets = applicable.map((response) =>
+        multiSelectionSet(response.answers?.[field.name]),
       );
-      if (!multiSelectionsAgree(field.options, responseSets)) {
+      if (!multiSelectionsAgree(responseSets)) {
         divergent.push(field.name);
       }
       continue;
     }
 
-    // Non-multi path: free-text, date e single (com ou sem opções). Union-find
-    // sobre equivalências de valor + arestas de mesma-resposta-
-    // normalizada: respostas com a mesma resposta normalizada caem sempre no
-    // mesmo grupo, e o revisor pode fundir respostas distintas — ex.: NI ≡ N/A ≡
-    // "não informado" num single de opções (issue #247, ponto 5). Sem pares,
-    // é equivalente a agrupar por resposta normalizada (comportamento antigo do
-    // ramo scalar). multi tem seu próprio caminho (set de opções) acima, pois
-    // sua UI de revisão (MultiOptionReview) não tem cards de equivalência.
-    const groupKeys = answerGroupKeys(
-      applicable.map((r) => ({ id: r.id, answers: r.answers, answer_field_hashes: r.answerFieldHashes })),
-      equivalencesByField?.get(field.name),
-      field,
-      field.name,
-    );
-    const keys = new Set<string>();
-    for (const r of applicable) keys.add(groupKeys.get(r.id) ?? r.id);
-    if (keys.size > 1) divergent.push(field.name);
+    if (!scalarAnswersAgree(field, applicable, equivalencesByField?.get(field.name))) {
+      divergent.push(field.name);
+    }
   }
 
   return divergent;
+}
+
+// Non-multi path: free-text, date e single (com ou sem opções). Union-find
+// sobre equivalências de valor + arestas de mesma-resposta-
+// normalizada: respostas com a mesma resposta normalizada caem sempre no
+// mesmo grupo, e o revisor pode fundir respostas distintas — ex.: NI ≡ N/A ≡
+// "não informado" num single de opções (issue #247, ponto 5). Sem pares,
+// é equivalente a agrupar por resposta normalizada (comportamento antigo do
+// ramo scalar). multi tem seu próprio caminho (set de opções) acima, pois
+// sua UI de revisão (MultiOptionReview) não tem cards de equivalência.
+function scalarAnswersAgree(
+  field: PydanticField,
+  applicable: ResponseLike[],
+  equivalences: readonly ValueEquivalence[] | undefined,
+): boolean {
+  const [first, second] = applicable;
+  const firstAnswer = first.answers?.[field.name];
+  if (applicable.every((response) => response.answers?.[field.name] === firstAnswer)) return true;
+  if (applicable.length === 2 && !equivalences?.length) {
+    return (
+      first.id === second.id ||
+      equivalenceValueKey(firstAnswer) === equivalenceValueKey(second.answers?.[field.name])
+    );
+  }
+
+  const groupKeys = answerGroupKeys(
+    applicable.map((response) => ({
+      id: response.id,
+      answers: response.answers,
+      answer_field_hashes: response.answerFieldHashes,
+    })),
+    equivalences,
+    field,
+    field.name,
+  );
+  const firstKey = groupKeys.get(first.id);
+  return applicable.every((response) => groupKeys.get(response.id) === firstKey);
 }
