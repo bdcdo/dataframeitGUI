@@ -10,6 +10,7 @@ import {
   fireEvent,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { getCompareDocumentTexts } from "@/actions/compare-document-text";
 // Import só de TIPO (apagado na compilação, então não colide com o `vi.mock`
 // da view): serve para o harness derivar as assinaturas reais em vez de
 // redigitá-las — ver `MockComparisonPanel` abaixo.
@@ -28,6 +29,12 @@ const { confirmEquivalentVerdict, unmarkEquivalencePair } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/actions/reviews", () => ({ submitVerdict }));
+vi.mock("@/actions/compare-document-text", () => ({
+  getCompareDocumentTexts: vi.fn(async () => [{ id: "d2", text: "Texto do documento 2" }]),
+}));
+vi.mock("@/components/coding/DocumentReader", () => ({
+  DocumentReader: ({ text }: { text: string }) => <span>{text}</span>,
+}));
 vi.mock("@/actions/equivalences", () => ({
   confirmEquivalentVerdict,
   unmarkEquivalencePair,
@@ -71,18 +78,18 @@ interface MockComparisonPanel {
 
 vi.mock("@/components/compare/CompareWorkspace", () => ({
   CompareWorkspace: ({
-    documentText,
+    reader,
     comparisonPanel,
     listCollapsed,
     onToggleList,
   }: {
-    documentText: string;
+    reader: React.ReactNode;
     comparisonPanel: MockComparisonPanel;
     listCollapsed: boolean;
     onToggleList: () => void;
   }) => (
     <div>
-      <span data-testid="doc-text">{documentText}</span>
+      <div data-testid="doc-text">{reader}</div>
       <span data-testid="list-collapsed">{String(listCollapsed)}</span>
       <button data-testid="toggle-list" onClick={onToggleList}>
         toggle list
@@ -261,8 +268,8 @@ const fields: PydanticField[] = [
 ];
 
 const documents = [
-  { id: "d1", title: "Doc 1", external_id: null, text: "Texto do documento 1" },
-  { id: "d2", title: "Doc 2", external_id: null, text: "Texto do documento 2" },
+  { id: "d1", title: "Doc 1", external_id: null },
+  { id: "d2", title: "Doc 2", external_id: null },
 ];
 
 const divergentFields: Record<string, string[]> = {
@@ -317,6 +324,7 @@ function makeProps(existingReviews: ReviewsByDoc = {}) {
   return {
     projectId: "p1",
     documents,
+    initialText: { id: "d1", text: "Texto do documento 1" },
     responses,
     divergentFields,
     fields,
@@ -481,6 +489,35 @@ describe("ComparePage — navegação e filtro", () => {
     // Só há campoB na fila filtrada → a tecla 'n' (goNextField) fica presa nele.
     await user.keyboard("n");
     expect(text("field-name")).toBe("campoB");
+  });
+
+  it("abre o link direto sem espera e mantém o documento após reordenação", async () => {
+    const props = makeProps();
+    const { rerender } = render(<ComparePage {...props} initialText={{ id: "d2", text: "Texto inicial" }} />);
+    expect(text("doc-text")).toBe("Texto inicial");
+    expect(text("nav-doc-index")).toBe("1");
+    rerender(<ComparePage {...props} documents={[documents[1], documents[0]]} />);
+    await waitFor(() => expect(text("doc-text")).toBe("Texto do documento 2"));
+    expect(text("nav-doc-index")).toBe("1");
+  });
+
+  it("descarta o cache e as respostas da identidade anterior na impersonação", async () => {
+    const user = userEvent.setup();
+    const props = makeProps();
+    const previous = deferred<{ id: string; text: string }[]>();
+    const latest = deferred<{ id: string; text: string }[]>();
+    const fetchTexts = vi.mocked(getCompareDocumentTexts);
+    fetchTexts.mockReturnValueOnce(previous.promise).mockReturnValueOnce(latest.promise);
+    const { rerender } = render(<ComparePage {...props} />);
+    await user.click(screen.getByTestId("nav-next-doc"));
+    rerender(<ComparePage {...props} viewAsUser="outro" queueContext={{ ...props.queueContext, isImpersonating: true }} />);
+    expect(fetchTexts).toHaveBeenLastCalledWith({
+      projectId: "p1", documentIds: ["d2"], showingAll: false, viewAsUser: "outro",
+    });
+    await act(async () => previous.resolve([{ id: "d2", text: "Sessão anterior" }]));
+    expect(text("doc-text")).toBe("Carregando documento…");
+    await act(async () => latest.resolve([{ id: "d2", text: "Outra identidade" }]));
+    expect(text("doc-text")).toBe("Outra identidade");
   });
 
   it("navegar de documento fixa o doc e cai no primeiro campo divergente dele", async () => {

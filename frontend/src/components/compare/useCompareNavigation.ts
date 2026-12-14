@@ -12,6 +12,7 @@ import type { CompareDocument } from "./compare-types";
 
 interface UseCompareNavigationParams {
   documents: CompareDocument[];
+  initialDocument?: Pick<CompareDocument, "id"> | null;
   divergentFields: Record<string, string[]>;
   fields: PydanticField[];
   localReviews: ReviewsByDoc;
@@ -49,6 +50,7 @@ export interface CompareNavigation {
  */
 export function useCompareNavigation({
   documents,
+  initialDocument,
   divergentFields,
   fields,
   localReviews,
@@ -59,7 +61,7 @@ export function useCompareNavigation({
   // "posição 0" faria o re-sort do servidor trocar o parecer sob o usuário
   // enquanto ele revisa o primeiro da fila.
   const [pinnedDocId, setPinnedDocId] = useState<string | null>(
-    () => documents[0]?.id ?? null,
+    () => (initialDocument ?? documents[0])?.id ?? null,
   );
   // `null` = "nenhum campo escolhido ainda neste recorte"; o guard de render
   // abaixo resolve para o primeiro campo da lista.

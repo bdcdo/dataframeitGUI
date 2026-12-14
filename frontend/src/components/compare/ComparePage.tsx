@@ -5,6 +5,7 @@ import { FullscreenNav } from "../coding/FullscreenNav";
 import { CompareNav } from "./CompareNav";
 import type { CompareQueueScope } from "./CompareQueueTabs";
 import { CompareDocList } from "./CompareDocList";
+import { CompareDocumentReader } from "./CompareDocumentReader";
 import { CompareFrame } from "./CompareFrame";
 import { CompareWorkspace } from "./CompareWorkspace";
 import { useCompareReviews } from "./useCompareReviews";
@@ -31,11 +32,13 @@ import { staleVerdictOf, type ReviewsByDoc, type StaleReviewsByDoc } from "@/lib
 import type { PydanticField } from "@/lib/types";
 import type { ValueEquivalence } from "@/lib/equivalence";
 import type { SplitLayout } from "@/lib/compare-split-layout";
-import type { CompareDocument, CompareResponse, DocCoverage } from "./compare-types";
+import type { CompareDocument, CompareDocumentText, CompareResponse, DocCoverage } from "./compare-types";
 
 interface ComparePageProps {
   projectId: string;
   documents: CompareDocument[];
+  initialText: CompareDocumentText | null;
+  viewAsUser?: string;
   responses: Record<string, CompareResponse[]>;
   divergentFields: Record<string, string[]>;
   fields: PydanticField[];
@@ -91,9 +94,19 @@ interface QueueContext {
   isImpersonating: boolean;
 }
 
+function documentWindow(documents: CompareDocument[], index: number) {
+  return {
+    documentId: documents[index].id,
+    previousId: documents[index - 1]?.id,
+    nextId: documents[index + 1]?.id,
+  };
+}
+
 export function ComparePage({
   projectId,
   documents: serverDocuments,
+  initialText,
+  viewAsUser,
   responses,
   divergentFields,
   fields,
@@ -162,6 +175,7 @@ export function ComparePage({
     goPrevField,
   } = useCompareNavigation({
     documents,
+    initialDocument: initialText,
     divergentFields,
     fields,
     localReviews,
@@ -297,6 +311,16 @@ export function ComparePage({
 
   const docTitle = docTitleOf(currentDoc);
   const reviewedFields = localReviews[currentDoc.id] ?? {};
+  const reader = (
+    <CompareDocumentReader
+      key={`${projectId}:${currentUserId}:${viewAsUser}:${showingAllQueue}`}
+      projectId={projectId}
+      showingAll={showingAllQueue}
+      viewAsUser={viewAsUser}
+      {...documentWindow(documents, docIndex)}
+      initialText={initialText}
+    />
+  );
 
   return (
     <CompareFrame fullscreen={isFullscreen} {...frame}>
@@ -336,7 +360,7 @@ export function ComparePage({
         onDocNavigate={nav.navigateDoc}
         listCollapsed={listCollapsed}
         onToggleList={toggleList}
-        documentText={currentDoc.text}
+        reader={reader}
         savedSplit={savedSplit}
         comparisonPanel={{
           readOnly,

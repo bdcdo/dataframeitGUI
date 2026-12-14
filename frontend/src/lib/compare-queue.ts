@@ -13,6 +13,7 @@ import {
   type ValueEquivalencesByField,
 } from "@/lib/equivalence";
 import { comparisonSet, type ComparisonSet } from "@/lib/comparison-set";
+import { readCompareTexts } from "@/lib/compare-document-text";
 import { readProfileNames, withProfileNames } from "@/lib/respondent-names";
 import {
   assignedCompareDocIds,
@@ -40,14 +41,7 @@ import { fetchAllAfterId, fetchByDocumentChunks } from "@/lib/supabase/fetch-all
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import type { PydanticField } from "@/lib/types";
 import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
-import type { CompareResponse, DocCoverage } from "@/components/compare/compare-types";
-
-interface CompareDoc {
-  id: string;
-  title: string | null;
-  external_id: string | null;
-  text: string;
-}
+import type { CompareDocument, CompareResponse, DocCoverage } from "@/components/compare/compare-types";
 
 // A row da fila é o tipo wire (`CompareResponse`, o mesmo que <ComparePage>
 // recebe na prop `responses`) mais o `document_id`, que a query traz e o
@@ -69,7 +63,7 @@ type QualifiedCoverage = Omit<DocCoverage, "reviewedCount">;
 
 // Row solta o suficiente para aceitar o resultado do select do Supabase (que
 // também traz o join `documents`, cujo tipo inferido não bate 1:1 com
-// Omit<CompareDoc, "text">) sem replicar seu tipo inferido — mesma pragmática
+// CompareDocument) sem replicar seu tipo inferido — mesma pragmática
 // do `as unknown as CompareQueueResponse` abaixo. Sem index signature de
 // propósito: bastam os campos abaixo (structural typing ignora os demais
 // campos da row), e um index signature exigiria o mesmo em qualquer valor
@@ -133,10 +127,10 @@ interface SuggestionCountRow {
 
 function indexResponsesByDoc(allResponses: readonly RawResponseRow[] | null): {
   responsesByDoc: Map<string, CompareQueueResponse[]>;
-  docsMetaMap: Map<string, Omit<CompareDoc, "text">>;
+  docsMetaMap: Map<string, CompareDocument>;
 } {
   const responsesByDoc = new Map<string, CompareQueueResponse[]>();
-  const docsMetaMap = new Map<string, Omit<CompareDoc, "text">>();
+  const docsMetaMap = new Map<string, CompareDocument>();
 
   allResponses?.forEach((r) => {
     const docId = r.document_id;
@@ -145,7 +139,7 @@ function indexResponsesByDoc(allResponses: readonly RawResponseRow[] | null): {
     // `documents` é 1:1 por doc (join pela FK document_id) — grava só na
     // primeira ocorrência em vez de sobrescrever a cada resposta do mesmo doc.
     if (r.documents && !docsMetaMap.has(docId)) {
-      docsMetaMap.set(docId, r.documents as unknown as Omit<CompareDoc, "text">);
+      docsMetaMap.set(docId, r.documents as CompareDocument);
     }
   });
 
@@ -341,7 +335,7 @@ function qualifyDocument(
 
 function qualifyDocumentsForCompare(
   responsesByDoc: Map<string, CompareQueueResponse[]>,
-  docsMetaMap: Map<string, Omit<CompareDoc, "text">>,
+  docsMetaMap: Map<string, CompareDocument>,
   ctx: QualifyDocumentsContext,
 ): QualifiedDocumentsResult {
   const qualifiedDocIds: string[] = [];
@@ -363,22 +357,6 @@ function qualifyDocumentsForCompare(
   }
 
   return { qualifiedDocIds, divergentFields, responsesMap, coverageByDoc };
-}
-
-// textMap só contém docs com excluded_at IS NULL (filtrado na query). Usar
-// como gate final garante que docs soft-deletados saiam da comparação por
-// completo, não apenas com texto vazio.
-function buildDocumentsForCompare(
-  qualifiedDocIds: string[],
-  textMap: Map<string, string>,
-  docsMetaMap: Map<string, Omit<CompareDoc, "text">>,
-): CompareDoc[] {
-  return qualifiedDocIds
-    .filter((docId) => textMap.has(docId))
-    .map((docId) => {
-      const meta = docsMetaMap.get(docId)!;
-      return { ...meta, text: textMap.get(docId) || "" };
-    });
 }
 
 // Vereditos da identidade efetiva e, a partir deles, a cobertura final de
@@ -483,9 +461,9 @@ function buildCountsByKey(
 
 // Sort docs: most unreviewed divergences first.
 function sortDocumentsByPendingDivergence(
-  documents: CompareDoc[],
+  documents: CompareDocument[],
   coverageByDoc: Record<string, DocCoverage>,
-): CompareDoc[] {
+): CompareDocument[] {
   return documents.toSorted((a, b) => {
     const ca = coverageByDoc[a.id];
     const cb = coverageByDoc[b.id];
@@ -531,6 +509,37 @@ function firstReadError(
     if (error) return { ok: false, error: queueReadError(`leitura de ${table}`, error, QUEUE_ERROR_COPY) };
   }
   return null;
+}
+
+async function loadInitialDocument(
+  supabase: Pick<SupabaseServerClient, "from">,
+  projectId: string,
+  documents: CompareDocument[],
+  requestedId: string | undefined,
+) {
+  const selected = documents.find(({ id }) => id === requestedId) ?? documents[0];
+  if (!selected) return { ok: true as const, documents, initialText: null };
+
+  const read = await readCompareTexts(supabase, projectId, [selected.id], null);
+  const error = firstReadError({ documents: read });
+  if (error) return error;
+  const initialText = read.texts[0] ?? null;
+  return {
+    ok: true as const,
+    documents: initialText ? documents : documents.filter(({ id }) => id !== selected.id),
+    initialText,
+  };
+}
+
+function pruneInactiveDocuments(
+  qualifiedDocIds: readonly string[],
+  activeIds: ReadonlySet<string>,
+  indexes: Record<string, unknown>[],
+) {
+  for (const id of qualifiedDocIds) {
+    if (activeIds.has(id)) continue;
+    for (const index of indexes) delete index[id];
+  }
 }
 
 export async function loadCompareQueue(
@@ -716,15 +725,14 @@ export async function loadCompareQueue(
       equivalencesByField,
     });
 
-  // Fetch text + reviews + comment counts. Texto só dos documentos da fila,
-  // em lotes: nada qualificado, nenhuma leitura.
-  const [textsRead, reviewsRead, commentsRead, suggestionsRead] = await Promise.all([
+  const [activeDocsRead, reviewsRead, commentsRead, suggestionsRead] = await Promise.all([
     fetchByDocumentChunks(qualifiedDocIds, (ids) =>
-      fetchAllAfterId<{ id: string; text: string }>(
+      fetchAllAfterId<{ id: string }>(
         () =>
           supabase
             .from("documents")
-            .select("id, text")
+            .select("id")
+            .eq("project_id", projectId)
             .in("id", ids)
             .is("excluded_at", null)
             .is("exclusion_pending_at", null),
@@ -764,7 +772,7 @@ export async function loadCompareQueue(
   ]);
 
   const secondReadError = firstReadError({
-    documents: textsRead,
+    documents: activeDocsRead,
     reviews: reviewsRead,
     project_comments: commentsRead,
     schema_suggestions: suggestionsRead,
@@ -774,7 +782,7 @@ export async function loadCompareQueue(
   const commentCounts = commentsRead.data;
   const suggestionCounts = suggestionsRead.data;
 
-  const textMap = new Map(textsRead.data.map((d) => [d.id, d.text]));
+  const confirmedIds = new Set(activeDocsRead.data.map(({ id }) => id));
 
   // Reviews da identidade efetiva — na impersonação, o progresso exibido é o
   // do dono da fila, não o do master.
@@ -786,19 +794,30 @@ export async function loadCompareQueue(
     new Map(fields.map((f) => [f.name, f])),
   );
 
+  const sortedDocuments = sortDocumentsByPendingDivergence(
+    qualifiedDocIds.filter((id) => confirmedIds.has(id)).map((id) => docsMetaMap.get(id)!),
+    coverageByDoc,
+  );
+  const initial = await loadInitialDocument(supabase, projectId, sortedDocuments, searchParams.doc);
+  if (!initial.ok) return initial;
+  const { documents, initialText } = initial;
+  const activeIds = new Set(documents.map(({ id }) => id));
+  pruneInactiveDocuments(qualifiedDocIds, activeIds, [
+    responsesMap, divergentFields, coverageByDoc, existingReviews, staleReviews,
+  ]);
+
   const { commentCountsByKey, suggestionCountsByField } = buildCountsByKey(
     commentCounts,
     suggestionCounts,
-    new Set(qualifiedDocIds),
+    activeIds,
   );
 
   return {
     ok: true as const,
     props: {
-      documents: sortDocumentsByPendingDivergence(
-        buildDocumentsForCompare(qualifiedDocIds, textMap, docsMetaMap),
-        coverageByDoc,
-      ),
+      documents,
+      initialText,
+      viewAsUser: isImpersonating ? queueUserId : undefined,
       responses: responsesMap,
       divergentFields,
       fields,

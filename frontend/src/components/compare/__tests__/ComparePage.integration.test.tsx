@@ -56,6 +56,7 @@ vi.mock("@/actions/suggestions", () => ({
   createSchemaSuggestion: compareMocks.createSchemaSuggestion,
 }));
 vi.mock("sonner", () => ({ toast: compareMocks.toast }));
+vi.mock("@/actions/compare-document-text", () => ({ getCompareDocumentTexts: vi.fn() }));
 vi.mock("@/components/coding/DocumentReader", () => ({
   DocumentReader: ({ text }: { text: string }) => (
     <div data-testid="doc-reader">{text}</div>
@@ -91,7 +92,7 @@ const fields: PydanticField[] = [
 ];
 
 const documents = [
-  { id: "d1", title: "Doc 1", external_id: null, text: "Texto do documento 1" },
+  { id: "d1", title: "Doc 1", external_id: null },
 ];
 
 function resp(
@@ -121,6 +122,7 @@ function resp(
 const props = {
   projectId: "p1",
   documents,
+  initialText: { id: "d1", text: "Texto do documento 1" },
   responses: {
     d1: [
       resp("r1", "humano", "Ana", { campoA: "Deferido", campoB: "Sim" }),

@@ -39,7 +39,7 @@ const mockSubmitVerdict = vi.mocked(submitVerdict);
 const mockConfirmEquivalent = vi.mocked(confirmEquivalentVerdict);
 const mockUnmarkPair = vi.mocked(unmarkEquivalencePair);
 
-const DOC = doc("doc1", "Doc 1", "texto");
+const DOC = doc("doc1", "Doc 1");
 /** Origem que CASA com (currentDoc, currentFieldName) do `setup` abaixo. */
 const ORIGIN = { documentId: "doc1", fieldName: "q1" };
 

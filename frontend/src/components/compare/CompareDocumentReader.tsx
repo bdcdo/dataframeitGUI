@@ -1,0 +1,92 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { getCompareDocumentTexts } from "@/actions/compare-document-text";
+import { DocumentReader } from "@/components/coding/DocumentReader";
+import { Button } from "@/components/ui/button";
+import { ACTION_TIMEOUT_MESSAGE, ActionTimeoutError, withActionTimeout } from "@/lib/action-timeout";
+import type { CompareDocumentText } from "./compare-types";
+
+interface ReaderProps {
+  projectId: string;
+  showingAll: boolean;
+  viewAsUser?: string;
+  documentId: string;
+  previousId?: string;
+  nextId?: string;
+  initialText: CompareDocumentText | null;
+}
+
+type Entry = { status: "ready"; text: string } | { status: "unavailable" | "error" };
+type TextCache = Map<string, Entry>;
+
+async function loadWindow(request: Parameters<typeof getCompareDocumentTexts>[0]): Promise<TextCache | null> {
+  const entries: TextCache = new Map();
+  try {
+    const rows = await withActionTimeout(getCompareDocumentTexts(request));
+    for (const id of request.documentIds) entries.set(id, { status: "unavailable" });
+    for (const { id, text } of rows) entries.set(id, { status: "ready", text });
+  } catch (error) {
+    if (error instanceof ActionTimeoutError) return null;
+    for (const id of request.documentIds) entries.set(id, { status: "error" });
+  }
+  return entries;
+}
+
+export function CompareDocumentReader({
+  projectId, showingAll, viewAsUser, documentId, previousId, nextId, initialText,
+}: ReaderProps) {
+  const [cache, setCache] = useState<TextCache>(() => new Map());
+  const [timedOut, setTimedOut] = useState(false);
+  const pending = useRef(false);
+  const seedId = initialText?.id;
+  const wanted = useMemo(
+    () => new Set([documentId, nextId, previousId].filter(
+      (id): id is string => id !== undefined && id !== seedId,
+    )),
+    [documentId, nextId, previousId, seedId],
+  );
+
+  if ([...cache.keys()].some((id) => !wanted.has(id))) {
+    setCache(new Map([...cache].filter(([id]) => wanted.has(id))));
+  }
+
+  useEffect(() => {
+    if (pending.current || timedOut) return;
+    const documentIds = [...wanted].filter((id) => !cache.has(id));
+    if (!documentIds.length) return;
+
+    pending.current = true;
+    void loadWindow({ projectId, documentIds, showingAll, viewAsUser }).then((result) => {
+      pending.current = false;
+      if (!result) setTimedOut(true);
+      else setCache((previous) => new Map([...previous, ...result]));
+    });
+  }, [projectId, showingAll, viewAsUser, wanted, cache, timedOut]);
+
+  const current = initialText?.id === documentId
+    ? { status: "ready" as const, text: initialText.text }
+    : cache.get(documentId);
+  if (current?.status === "ready") return <DocumentReader key={documentId} text={current.text} />;
+  if (timedOut) return <p role="alert" className="p-6 text-sm">{ACTION_TIMEOUT_MESSAGE}</p>;
+  if (!current) {
+    return <p role="status" className="p-6 text-sm text-muted-foreground">Carregando documento…</p>;
+  }
+
+  function retry() {
+    const remaining = new Map(cache);
+    remaining.delete(documentId);
+    setCache(remaining);
+  }
+
+  return (
+    <div className="space-y-3 p-6 text-sm">
+      <p role="alert">
+        {current.status === "unavailable"
+          ? "Este documento não está disponível para comparação."
+          : "Não foi possível carregar o texto do documento."}
+      </p>
+      <Button type="button" variant="outline" size="sm" onClick={retry}>Tentar novamente</Button>
+    </div>
+  );
+}
