@@ -74,6 +74,7 @@ describe("disparo pelo diff do push", () => {
       encoding: "utf8",
       env: {
         ...isolatedGitEnvironment(),
+        PATH: `${repo}:${process.env.PATH}`,
         PRE_COMMIT_FROM_REF: from,
         PRE_COMMIT_TO_REF: to,
         VITEST_BIN: path.join(repo, "fake-vitest"),
@@ -106,6 +107,41 @@ describe("disparo pelo diff do push", () => {
     const { status, stdout } = push(base, removed);
     expect(status).toBe(0);
     expect(stdout).toContain("vitest run src/lib/__tests__/le-migration.test.ts");
+  });
+
+  it("passa cada caminho inteiro, inclusive com espaços e colchetes", () => {
+    const extra = "src/lib/[id]/outra suíte.test.tsx";
+    write(`frontend/${extra}`, 'readFileSync("supabase/tests/example.sql");\n');
+    write("fake-vitest", '#!/usr/bin/env bash\nprintf "<%s>\\n" "$@"\n');
+    const base = commit("base");
+    write("backend/example.py", "x = 1\n");
+    const result = push(base, commit("backend"));
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain(`<${extra}>\n`);
+    expect(result.stdout).toContain("<src/lib/__tests__/le-migration.test.ts>\n");
+  });
+
+  it("sem suítes correspondentes, falha sem rodar o vitest inteiro", () => {
+    const base = commit("base");
+    write("frontend/src/lib/__tests__/le-migration.test.ts", 'readFileSync("README.md");\n');
+    write("backend/example.py", "x = 1\n");
+    const result = push(base, commit("sem referência"));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("não achou nenhuma suíte");
+    expect(result.stdout).not.toContain("vitest run");
+  });
+
+  it.each(["-qE", "-lE"])("propaga erro do grep %s sem pular nem rodar lista parcial", (option) => {
+    const base = commit("base");
+    write("backend/example.py", "x = 1\n");
+    const head = commit("backend");
+    write("grep", `#!/usr/bin/env bash
+if [[ $1 == ${option} ]]; then echo parcial.test.ts; exit 2; fi
+exec /usr/bin/grep "$@"\n`);
+    fs.chmodSync(path.join(repo, "grep"), 0o755);
+    const result = push(base, head);
+    expect(result.status).toBe(2);
+    expect(result.stdout).not.toMatch(/pulado|vitest run/);
   });
 
   // Com `git diff | grep -q` sob pipefail, o grep sai no primeiro acerto, o

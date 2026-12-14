@@ -134,6 +134,16 @@ describe("measure-gate-bump.sh pre-commit", () => {
     expect(stderr).toContain("hook gitleaks fora do repo gitleaks/gitleaks");
   });
 
+  it.each([
+    ["error", "não rodou"],
+    ["invalid", "relatório inválido"],
+  ])("não conta achados se o gitleaks falha (%s)", (mode, message) => {
+    const { status, stderr, stdout } = measure(["pre-commit", base], { FAKE_GITLEAKS: mode });
+    expect(status).toBe(2);
+    expect(stderr).toContain(message);
+    expect(stdout).not.toContain("achado(s)");
+  });
+
   // O `pre-commit run` de um hook que não existe sai com 1, como o de um hook
   // que achou problema: o resumo não pode registrar isso como medição.
   it("registra o hook ausente num dos lados como ausente, sem rodá-lo", () => {

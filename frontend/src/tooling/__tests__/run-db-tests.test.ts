@@ -36,7 +36,8 @@ case "$1" in
       *Networks*) echo 172.17.0.2 ;;
     esac ;;
   exec)
-    input="$(mktemp -p "$FAKE_BIN")"; cat >"$input"
+    input="$(mktemp "$FAKE_BIN/input.XXXXXX")" || exit 1
+    cat >"$input"
     # Cada chamada registra no log o usuário (-U), se o preâmbulo do dblink
     # veio por -c, e a primeira linha da suíte que entrou por stdin.
     user="$(printf '%s\n' "$@" | grep -A1 -x -- -U | tail -1)"
@@ -51,8 +52,8 @@ esac
 case "$*" in
   "supabase status -o env") printf 'API_URL="http://127.0.0.1:54321"\\nSERVICE_ROLE_KEY="chave"\\n' ;;
   "supabase test db "*)
-    suite="$(realpath "$4")"
-    same_suite() { [[ $suite == "$1" ]]; }
+    suite="$4"
+    same_suite() { [[ $suite -ef "$1" ]]; }
     ${failIfListed("same_suite")} ;;
   *) echo "npx inesperado: $*" >&2; exit 64 ;;
 esac
@@ -110,14 +111,16 @@ function run(
 
 
 // A varredura inteira, sem falha, uma vez para os casos que a conferem.
-let sweep: { status: number | null; stdout: string; log: string };
+let sweep: { status: number | null; stdout: string; stderr: string; log: string };
 
 beforeAll(() => {
   const dir = makeBin();
   try {
-    const result = run([], {}, [], { dir });
-    const log = fs.readFileSync(path.join(dir, "psql.log"), "utf8");
-    sweep = { status: result.status, stdout: result.stdout, log };
+    const { status, stdout, stderr, error } = run([], {}, [], { dir });
+    if (error) throw error;
+    const logPath = path.join(dir, "psql.log");
+    const log = fs.existsSync(logPath) ? fs.readFileSync(logPath, "utf8") : "";
+    sweep = { status, stdout, stderr, log };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -125,9 +128,9 @@ beforeAll(() => {
 
 describe("run-db-tests.sh", () => {
   it("sem falha, aprova a varredura inteira", () => {
+    expect(sweep.status, sweep.stderr || sweep.stdout).toBe(0);
     expect(sweep.stdout).toContain("OK: todas as suítes de gate passaram.");
     expect(sweep.stdout).toContain("RED*(conhecida)=0");
-    expect(sweep.status).toBe(0);
   });
 
   // value_equivalences saiu de KNOWN_RED (#913): conecta como supabase_admin,
@@ -166,7 +169,7 @@ describe("run-db-tests.sh", () => {
   });
 
   it("com nomes, roda só as suítes pedidas; nome desconhecido é erro", () => {
-    const only = run([], {}, ["rls_audit", "responses_llm_actor_integrity"]);
+    const only = run([], {}, ["rls_audit", "responses_llm_actor_integrity", "rls_audit"]);
     expect(only.status).toBe(0);
     expect(only.stdout).toContain("  PASS  rls_audit");
     expect(only.stdout).toContain("  PASS  responses_llm_actor_integrity");
@@ -178,6 +181,7 @@ describe("run-db-tests.sh", () => {
     expect(unknown.status).toBe(2);
     expect(unknown.stderr).toContain("suíte desconhecida: nao_existe");
     expect(run([], {}, [""]).status).toBe(2);
+    expect(run([], {}, ["rls_*"]).status).toBe(2);
   });
 
   it("reprova a suíte de gate que falha, com a cauda da saída", () => {
@@ -220,18 +224,18 @@ describe("run-db-tests.sh", () => {
   // Guarda 4 (#650): KNOWN_RED está vazia na main, então o caso roda uma cópia
   // do runner com rls_audit movida de GATE_SUITES para KNOWN_RED, ao lado de
   // links para os outros scripts e para supabase/.
-  describe("KNOWN_RED só com issue aberta", () => {
+  describe("classificação das suítes e issues de KNOWN_RED", () => {
     let root: string;
 
     // Escreve a cópia do runner com rls_audit em KNOWN_RED e devolve o caminho.
     function writePatchedRunner(ref: string): string {
       const source = fs.readFileSync(runner, "utf8");
       const patched = source
-        .replace("declare -A KNOWN_RED=()", `declare -A KNOWN_RED=([rls_audit]="${ref}")`)
+        .replace("KNOWN_RED=()", `KNOWN_RED=("rls_audit:${ref}")`)
         .replace(/^  rls_audit\n/m, "");
       // Se o runner mudar e as trocas não pegarem, o caso falha em vez de
       // conferir o runner sem a entrada.
-      expect(patched).toContain(`[rls_audit]="${ref}"`);
+      expect(patched).toContain(`"rls_audit:${ref}"`);
       expect(patched.split("\n")).not.toContain("  rls_audit");
       const script = path.join(root, "scripts/run-db-tests.sh");
       fs.writeFileSync(script, patched);
@@ -263,11 +267,29 @@ describe("run-db-tests.sh", () => {
       fs.rmSync(root, { recursive: true, force: true });
     });
 
+    it("reprova divergências nos dois sentidos antes de consultar issues ou rodar suítes", () => {
+      const script = writePatchedRunner("#123");
+      fs.writeFileSync(script, fs.readFileSync(script, "utf8").replace("rls_audit:#123", "ausente:#123"));
+      const result = run([], {}, [], { script });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("não classificada no runner: rls_audit");
+      expect(result.stderr).toContain("listada mas ausente no disco: ausente");
+      expect(ghCalls()).toEqual([]);
+      expect(suitesRan()).toBe(false);
+    });
+
     it("com a issue aberta, a suíte vermelha é reportada sem reprovar", () => {
       const { status, stdout } = runWithKnownRed("#123", "OPEN");
       expect(ghCalls()).toEqual(["issue view 123 --repo bdcdo/dataframeitGUI --json state -q .state"]);
       expect(stdout).toContain("  RED*  rls_audit (conhecida, #123)");
       expect(status).toBe(0);
+    });
+
+    it("reprova quando a suíte conhecida passa e exige promoção", () => {
+      const result = run([], { FAKE_GH_STATE: "OPEN" }, ["rls_audit"], { script: writePatchedRunner("#123") });
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain("VERDE rls_audit (era conhecida-vermelha #123");
+      expect(result.stderr).toContain("PROMOVER: rls_audit");
     });
 
     it("com a issue fechada, reprova antes de rodar qualquer suíte", () => {

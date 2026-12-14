@@ -24,18 +24,24 @@ cd "$(dirname "$0")/.."
 # Caminhos de entrada, relativos à raiz do repositório, e o mesmo padrão como
 # aparece no código dos testes (literal de caminho ou argumentos de join).
 INPUTS='^(frontend/supabase/(migrations|tests)/|backend/|\.pre-commit-config\.yaml$)'
-REFERENCE='"supabase", "(migrations|tests)"|supabase/(migrations|tests)\b|backend/|"backend"|pre-commit-config|@vitest-non-ts-inputs'
+REFERENCE='"supabase", "(migrations|tests)"|supabase/(migrations|tests)([^[:alnum:]_]|$)|backend/|"backend"|pre-commit-config|@vitest-non-ts-inputs'
 
 derive_suites() {
   # Duas etapas, e não um pipe numa substituição de processo, para que uma falha
   # do grep derrube o script em vez de virar lista vazia.
+  local readers matches file code
+  local files=()
   readers="$(grep -rlE --include='*.test.ts' --include='*.test.tsx' 'readFileSync|readdirSync' src)"
-  mapfile -t suites < <(grep -lE "${REFERENCE}" ${readers} | sort)
-  if [[ ${#suites[@]} -eq 0 ]]; then
+  while IFS= read -r file; do files+=("$file"); done <<<"$readers"
+  matches="$(grep -lE "$REFERENCE" "${files[@]}" | sort)" || {
+    code=$?
+    [[ $code -eq 1 ]] || exit "$code"
     # Sem arquivo, o vitest rodaria a suíte inteira, o custo que o hook evita.
     echo "a varredura não achou nenhuma suíte que leia esses caminhos" >&2
     exit 1
-  fi
+  }
+  suites=()
+  while IFS= read -r file; do suites+=("$file"); done <<<"$matches"
 }
 
 if [[ "${1:-}" == --list ]]; then
@@ -53,10 +59,12 @@ fi
 # pontos, como o pre-commit: só o que o push traz.
 if [[ -n "${PRE_COMMIT_FROM_REF:-}" && -n "${PRE_COMMIT_TO_REF:-}" ]]; then
   changed="$(git diff --no-relative --name-only "${PRE_COMMIT_FROM_REF}...${PRE_COMMIT_TO_REF}")"
-  if ! grep -qE "${INPUTS}" <<<"${changed}"; then
+  grep -qE "${INPUTS}" <<<"${changed}" || {
+    code=$?
+    [[ $code -eq 1 ]] || exit "$code"
     echo "nenhuma migration, suíte SQL, arquivo do backend ou config de hooks no push: pulado"
     exit 0
-  fi
+  }
 fi
 
 derive_suites
