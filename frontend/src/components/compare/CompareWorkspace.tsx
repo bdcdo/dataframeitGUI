@@ -6,7 +6,6 @@ import {
   type Layout,
   type LayoutChangedMeta,
 } from "react-resizable-panels";
-import { DocumentReader } from "../coding/DocumentReader";
 import {
   ResizablePanelGroup,
   ResizablePanel,
@@ -33,7 +32,7 @@ interface CompareWorkspaceProps {
   onDocNavigate: (index: number) => void;
   listCollapsed: boolean;
   onToggleList: () => void;
-  documentText: string;
+  reader: React.ReactNode;
   comparisonPanel: React.ComponentProps<typeof ComparisonPanel>;
   /** Divisão salva, lida do cookie pela página no servidor; `null` = 50/50. */
   savedSplit: SplitLayout | null;
@@ -101,7 +100,7 @@ export function CompareWorkspace({
   onDocNavigate,
   listCollapsed,
   onToggleList,
-  documentText,
+  reader,
   comparisonPanel,
   savedSplit,
 }: CompareWorkspaceProps) {
@@ -130,7 +129,7 @@ export function CompareWorkspace({
       >
         {/* `id` explícito: é a chave do painel no layout salvo. */}
         <ResizablePanel id={READER_PANEL_ID} defaultSize="50%" minSize={MIN_PANEL_SIZE}>
-          <DocumentReader text={documentText} />
+          {reader}
         </ResizablePanel>
         <ResizableHandle withHandle />
         <ResizablePanel id={REVIEW_PANEL_ID} defaultSize="50%" minSize={MIN_PANEL_SIZE}>

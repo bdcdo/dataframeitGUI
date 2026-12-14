@@ -42,6 +42,10 @@ export interface CompareDocument {
   id: string;
   title: string | null;
   external_id: string | null;
+}
+
+export interface CompareDocumentText {
+  id: string;
   text: string;
 }
 

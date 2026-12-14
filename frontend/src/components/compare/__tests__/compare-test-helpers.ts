@@ -9,12 +9,11 @@ import type { PydanticField } from "@/lib/types";
  * compare/ — evita reimplementar a mesma forma em cada arquivo (useStableDocOrder,
  * useCompareNavigation, useCompareVerdicts).
  */
-export function doc(id: string, title?: string, text = ""): CompareDocument {
+export function doc(id: string, title?: string): CompareDocument {
   return {
     id,
     title: title ?? `Doc ${id}`,
     external_id: null,
-    text,
   };
 }
 
