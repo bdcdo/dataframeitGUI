@@ -37,9 +37,9 @@ CREATE EXTENSION IF NOT EXISTS dblink WITH SCHEMA extensions;
 -- O arquivo roda fora de BEGIN/ROLLBACK (as sessões concorrentes precisam de
 -- fixtures commitadas), então um RAISE no meio aborta antes do teardown final e
 -- deixa resíduo no container local compartilhado entre worktrees. Limpar aqui,
--- no topo, garante que a próxima rodada comece de um estado limpo. O DELETE do projeto
--- cascateia para project_members e schema_change_log (FK ON DELETE CASCADE); o
--- mapeamento de identidade é apagado explicitamente por garantia (também
+-- no topo, garante que a próxima rodada comece de um estado limpo. O DELETE do
+-- projeto cascateia para project_members e schema_change_log (FK ON DELETE
+-- CASCADE); o mapeamento de identidade é apagado explicitamente por garantia (também
 -- cascatearia via `profiles`, que herda a exclusão de `auth.users` — a FK de
 -- clerk_user_mapping.supabase_user_id aponta para profiles ON DELETE CASCADE).
 DELETE FROM public.projects WHERE id = '86000000-0000-0000-0000-000000000001';
