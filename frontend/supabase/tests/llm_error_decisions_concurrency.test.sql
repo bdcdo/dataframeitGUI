@@ -14,9 +14,9 @@ INSERT INTO public.projects (id, name, created_by, automation_mode, pydantic_fie
   ('b9b00000-0000-0000-0000-000000000001', 'Concurrent decisions test', 'b9a00000-0000-0000-0000-000000000001', 'compare_llm', '[{"id":"b9f00000-0000-4000-8000-000000000001","name":"q","type":"text"}]');
 INSERT INTO public.documents (id, project_id, title, text) VALUES
   ('b9c00000-0000-0000-0000-000000000001', 'b9b00000-0000-0000-0000-000000000001', 'Documento', 'Texto');
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers) VALUES
-  ('b9d00000-0000-0000-0000-000000000001', 'b9b00000-0000-0000-0000-000000000001', 'b9c00000-0000-0000-0000-000000000001', NULL, 'llm', '{"q":"LLM"}'),
-  ('b9d00000-0000-0000-0000-000000000002', 'b9b00000-0000-0000-0000-000000000001', 'b9c00000-0000-0000-0000-000000000001', 'b9a00000-0000-0000-0000-000000000002', 'humano', '{"q":"Humano"}');
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch) VALUES
+  ('b9d00000-0000-0000-0000-000000000001', 'b9b00000-0000-0000-0000-000000000001', 'b9c00000-0000-0000-0000-000000000001', NULL, 'llm', '{"q":"LLM"}', 0, 1, 0),
+  ('b9d00000-0000-0000-0000-000000000002', 'b9b00000-0000-0000-0000-000000000001', 'b9c00000-0000-0000-0000-000000000001', 'b9a00000-0000-0000-0000-000000000002', 'humano', '{"q":"Humano"}', 0, 1, 0);
 INSERT INTO public.reviews (id, project_id, document_id, field_name, reviewer_id, verdict, chosen_response_id) VALUES
   ('b9e00000-0000-0000-0000-000000000001', 'b9b00000-0000-0000-0000-000000000001', 'b9c00000-0000-0000-0000-000000000001', 'q', 'b9a00000-0000-0000-0000-000000000001', 'Humano', 'b9d00000-0000-0000-0000-000000000002');
 COMMIT;

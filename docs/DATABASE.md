@@ -157,7 +157,7 @@ O formato de cada item de `projects.pydantic_fields` é o schema Zod `PydanticFi
 
 | Tabela | Para que serve |
 |---|---|
-| `responses` | respostas de humanos e do LLM por documento; `is_latest` marca a vigente, e `answer_field_hashes` a versão de cada pergunta respondida |
+| `responses` | respostas de humanos e do LLM por documento; `is_latest` marca a vigente, `answer_field_hashes` a versão de cada pergunta respondida, e `schema_version_*` a versão do schema inteiro, obrigatória na vigente |
 | `llm_runs` | execuções do CLI de LLM (status, progresso, erro) |
 
 **Comparação**

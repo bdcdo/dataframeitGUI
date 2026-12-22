@@ -3,8 +3,6 @@ import {
   versionGte,
   parseVersionStr,
   formatVersion,
-  comparisonResponseVersionLabel,
-  lenientStoredVersion,
   responseVersionLabel,
   storedVersion,
   compareVersions,
@@ -77,23 +75,9 @@ describe("storedVersion / responseVersionLabel", () => {
       schema_version_patch: patch,
     });
     expect(responseVersionLabel(row(0, 3, 1))).toBe("0.3.1");
-    // Leitura estrita (fila de versões, métricas do LLM, rodadas): sem uma das
-    // colunas, não há versão. A Comparação lê tolerante (`lenientStoredVersion`).
     expect(responseVersionLabel(row(1, null, null))).toBeNull();
     expect(responseVersionLabel(row(null, null, null))).toBeNull();
     expect(responseVersionLabel({})).toBeNull();
-  });
-
-  it("leitura tolerante: o major decide, minor/patch ausentes valem 0", () => {
-    expect(lenientStoredVersion(1, null, null)).toEqual(v(1, 0, 0));
-    expect(lenientStoredVersion(null, 2, 3)).toBeNull();
-    expect(
-      comparisonResponseVersionLabel({
-        schema_version_major: 2,
-        schema_version_minor: 1,
-        schema_version_patch: null,
-      }),
-    ).toBe("2.1.0");
   });
 });
 

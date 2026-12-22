@@ -131,45 +131,45 @@ SELECT ('7a200000-0000-0000-0000-00000000000' || n)::UUID, '7a100000-0000-0000-0
 FROM generate_series(1, 6) AS n;
 
 -- LLM …0n, humano …1n, segundo humano …2n (so no documento 6).
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, justifications, answer_field_hashes, is_partial)
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, justifications, answer_field_hashes, is_partial, schema_version_major, schema_version_minor, schema_version_patch)
 SELECT ('7a300000-0000-0000-0000-00000000000' || n)::UUID, '7a100000-0000-0000-0000-000000000001',
   ('7a200000-0000-0000-0000-00000000000' || n)::UUID, NULL, 'llm',
   '{"a":"llm","q":"llm","e":"llm","r":"llm","x":"llm"}', '{"a":"porque"}',
-  '{"a":"a00000000001","q":"q00000000001","e":"e00000000001","r":"r00000000001","x":"x00000000001"}', false
+  '{"a":"a00000000001","q":"q00000000001","e":"e00000000001","r":"r00000000001","x":"x00000000001"}', false, 0, 1, 0
 FROM generate_series(1, 6) AS n;
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial)
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial, schema_version_major, schema_version_minor, schema_version_patch)
 SELECT ('7a300000-0000-0000-0000-00000000001' || n)::UUID, '7a100000-0000-0000-0000-000000000001',
   ('7a200000-0000-0000-0000-00000000000' || n)::UUID, '7a000000-0000-0000-0000-000000000002', 'humano',
   '{"a":"humano","q":"humano","e":"humano","r":"humano","x":"humano"}',
-  '{"a":"a00000000001","q":"q00000000001","e":"e00000000001","r":"r00000000001","x":"x00000000001"}', false
+  '{"a":"a00000000001","q":"q00000000001","e":"e00000000001","r":"r00000000001","x":"x00000000001"}', false, 0, 1, 0
 FROM generate_series(1, 6) AS n;
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial) VALUES
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial, schema_version_major, schema_version_minor, schema_version_patch) VALUES
   ('7a300000-0000-0000-0000-000000000026', '7a100000-0000-0000-0000-000000000001',
    '7a200000-0000-0000-0000-000000000006', '7a000000-0000-0000-0000-000000000003', 'humano',
-   '{"a":"outro","q":"outro","e":"outro"}', '{"a":"a00000000001","q":"q00000000001","e":"e00000000001"}', false);
+   '{"a":"outro","q":"outro","e":"outro"}', '{"a":"a00000000001","q":"q00000000001","e":"e00000000001"}', false, 0, 1, 0);
 
 -- Documento 7: geracao LLM legada, com mapa de hashes vazio.
 INSERT INTO public.documents (id, project_id, title, text) VALUES
   ('7a200000-0000-0000-0000-000000000007', '7a100000-0000-0000-0000-000000000001', 'Doc 7', 'Texto');
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial) VALUES
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial, schema_version_major, schema_version_minor, schema_version_patch) VALUES
   ('7a300000-0000-0000-0000-000000000007', '7a100000-0000-0000-0000-000000000001',
-   '7a200000-0000-0000-0000-000000000007', NULL, 'llm', '{"a":"llm"}', '{}', false),
+   '7a200000-0000-0000-0000-000000000007', NULL, 'llm', '{"a":"llm"}', '{}', false, 0, 1, 0),
   ('7a300000-0000-0000-0000-000000000017', '7a100000-0000-0000-0000-000000000001',
-   '7a200000-0000-0000-0000-000000000007', '7a000000-0000-0000-0000-000000000002', 'humano', '{"a":"llm"}', '{}', false);
+   '7a200000-0000-0000-0000-000000000007', '7a000000-0000-0000-0000-000000000002', 'humano', '{"a":"llm"}', '{}', false, 0, 1, 0);
 
 -- Documento 8: LLM e humano divergem so em `q`, e uma equivalencia "=" funde
 -- os valores, entao nao ha ciclo. Nenhum ciclo arquivado o levaria de volta ao reconciliador.
 INSERT INTO public.documents (id, project_id, title, text) VALUES
   ('7a200000-0000-0000-0000-000000000008', '7a100000-0000-0000-0000-000000000001', 'Doc 8', 'Texto');
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial) VALUES
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial, schema_version_major, schema_version_minor, schema_version_patch) VALUES
   ('7a300000-0000-0000-0000-000000000008', '7a100000-0000-0000-0000-000000000001',
    '7a200000-0000-0000-0000-000000000008', NULL, 'llm',
    '{"a":"v","q":"sim","e":"v","r":"v","x":"v"}',
-   '{"a":"a00000000001","q":"q00000000001","e":"e00000000001","r":"r00000000001","x":"x00000000001"}', false),
+   '{"a":"a00000000001","q":"q00000000001","e":"e00000000001","r":"r00000000001","x":"x00000000001"}', false, 0, 1, 0),
   ('7a300000-0000-0000-0000-000000000018', '7a100000-0000-0000-0000-000000000001',
    '7a200000-0000-0000-0000-000000000008', '7a000000-0000-0000-0000-000000000002', 'humano',
    '{"a":"v","q":"yes","e":"v","r":"v","x":"v"}',
-   '{"a":"a00000000001","q":"q00000000001","e":"e00000000001","r":"r00000000001","x":"x00000000001"}', false);
+   '{"a":"a00000000001","q":"q00000000001","e":"e00000000001","r":"r00000000001","x":"x00000000001"}', false, 0, 1, 0);
 
 -- Os INSERTs enfileiraram reconciliacao; a fixture parte do estado reconciliado.
 DELETE FROM public.auto_review_reconciliation_requests WHERE project_id = '7a100000-0000-0000-0000-000000000001';
@@ -278,16 +278,16 @@ $$;
 
 -- Respostas extras do documento 1: uma de rodada anterior (nao vigente) na
 -- pergunta atual, uma de outra versao de `a`, e uma sem hash (legado).
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_latest, is_partial) VALUES
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_latest, is_partial, schema_version_major, schema_version_minor, schema_version_patch) VALUES
   ('7a300000-0000-0000-0000-000000000031', '7a100000-0000-0000-0000-000000000001',
    '7a200000-0000-0000-0000-000000000001', '7a000000-0000-0000-0000-000000000003', 'humano',
-   '{"a":"antiga"}', '{"a":"a00000000001"}', false, false),
+   '{"a":"antiga"}', '{"a":"a00000000001"}', false, false, 0, 1, 0),
   ('7a300000-0000-0000-0000-000000000032', '7a100000-0000-0000-0000-000000000001',
    '7a200000-0000-0000-0000-000000000001', '7a000000-0000-0000-0000-000000000003', 'humano',
-   '{"a":"outra versao"}', '{"a":"a0000000000f"}', false, false),
+   '{"a":"outra versao"}', '{"a":"a0000000000f"}', false, false, 0, 1, 0),
   ('7a300000-0000-0000-0000-000000000033', '7a100000-0000-0000-0000-000000000001',
    '7a200000-0000-0000-0000-000000000001', '7a000000-0000-0000-0000-000000000003', 'humano',
-   '{"a":"sem hash"}', '{}', false, false);
+   '{"a":"sem hash"}', '{}', false, false, 0, 1, 0);
 
 CREATE FUNCTION pg_temp.pair_row(p_a TEXT, p_b TEXT) RETURNS JSONB LANGUAGE sql AS $$
   SELECT jsonb_build_object(
@@ -747,13 +747,13 @@ RESET ROLE;
 -- Nao e codificacao da celula `a`: o rascunho do dono, que responde `a`, e a
 -- codificacao completa de um quarto codificador que nao responde `a`. A
 -- decisao de `a` continua valendo.
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial) VALUES
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial, schema_version_major, schema_version_minor, schema_version_patch) VALUES
   ('7a300000-0000-0000-0000-000000000036', '7a100000-0000-0000-0000-000000000001',
    '7a200000-0000-0000-0000-000000000006', '7a000000-0000-0000-0000-000000000001', 'humano',
-   '{"a":"rascunho"}', '{"a":"a00000000002"}', true),
+   '{"a":"rascunho"}', '{"a":"a00000000002"}', true, 0, 1, 0),
   ('7a300000-0000-0000-0000-000000000046', '7a100000-0000-0000-0000-000000000001',
    '7a200000-0000-0000-0000-000000000006', '7a000000-0000-0000-0000-000000000004', 'humano',
-   '{"q":"quarto"}', '{"q":"q00000000003"}', false);
+   '{"q":"quarto"}', '{"q":"q00000000003"}', false, 0, 1, 0);
 
 SET LOCAL ROLE authenticated;
 DO $$
@@ -817,15 +817,15 @@ INSERT INTO public.project_members (project_id, user_id, role) VALUES
 INSERT INTO public.documents (id, project_id, title, text)
 SELECT ('7a200000-0000-0000-0000-0000000000' || n)::UUID, '7a100000-0000-0000-0000-000000000002', 'Doc ' || n, 'Texto'
 FROM generate_series(21, 23) AS n;
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial)
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial, schema_version_major, schema_version_minor, schema_version_patch)
 SELECT ('7a300000-0000-0000-0000-0000000000' || (n + 30))::UUID, '7a100000-0000-0000-0000-000000000002',
   ('7a200000-0000-0000-0000-0000000000' || n)::UUID, NULL, 'llm',
-  '{"r":"sim","x":"sim"}', '{"r":"r00000000001","x":"x00000000001"}', false
+  '{"r":"sim","x":"sim"}', '{"r":"r00000000001","x":"x00000000001"}', false, 0, 1, 0
 FROM generate_series(21, 23) AS n;
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial)
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial, schema_version_major, schema_version_minor, schema_version_patch)
 SELECT ('7a300000-0000-0000-0000-0000000000' || (n + 40))::UUID, '7a100000-0000-0000-0000-000000000002',
   ('7a200000-0000-0000-0000-0000000000' || n)::UUID, '7a000000-0000-0000-0000-000000000002', 'humano',
-  '{"r":"nao","x":"nao"}', '{"r":"r00000000001","x":"x00000000001"}', false
+  '{"r":"nao","x":"nao"}', '{"r":"r00000000001","x":"x00000000001"}', false, 0, 1, 0
 FROM generate_series(21, 23) AS n;
 DELETE FROM public.auto_review_reconciliation_requests WHERE project_id = '7a100000-0000-0000-0000-000000000002';
 INSERT INTO public.field_reviews (project_id, document_id, field_name, human_response_id, llm_response_id,

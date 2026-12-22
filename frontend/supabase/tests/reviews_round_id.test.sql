@@ -97,11 +97,11 @@ INSERT INTO public.documents (id, project_id, title, text) VALUES
   ('7d200000-0000-0000-0000-000000000001', '7d100000-0000-0000-0000-000000000001',
    'Documento', 'Texto');
 
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers) VALUES
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch) VALUES
   ('7d300000-0000-0000-0000-000000000001', '7d100000-0000-0000-0000-000000000001',
-   '7d200000-0000-0000-0000-000000000001', NULL, 'llm', '{"q":"LLM"}'),
+   '7d200000-0000-0000-0000-000000000001', NULL, 'llm', '{"q":"LLM"}', 0, 1, 0),
   ('7d300000-0000-0000-0000-000000000002', '7d100000-0000-0000-0000-000000000001',
-   '7d200000-0000-0000-0000-000000000001', '7d000000-0000-0000-0000-000000000002', 'humano', '{"q":"Humano"}');
+   '7d200000-0000-0000-0000-000000000001', '7d000000-0000-0000-0000-000000000002', 'humano', '{"q":"Humano"}', 0, 1, 0);
 
 -- (b) Replay do primeiro `submitVerdict`: o payload nao traz `round_id`.
 INSERT INTO public.reviews (id, project_id, document_id, field_name, reviewer_id, verdict, chosen_response_id, comment, response_snapshot)

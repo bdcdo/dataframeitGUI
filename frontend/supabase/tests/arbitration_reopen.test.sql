@@ -52,14 +52,14 @@ VALUES
    '82a00000-0000-0000-0000-000000000003', 'pesquisador', true);
 
 INSERT INTO public.responses
-  (id, project_id, document_id, respondent_id, respondent_type, answers)
+  (id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch)
 VALUES
   ('82d00000-0000-0000-0000-000000000001', '82b00000-0000-0000-0000-000000000001',
    '82c00000-0000-0000-0000-000000000001', '82a00000-0000-0000-0000-000000000001',
-   'humano', '{"q1":"a","q2":"a","q3":"a"}'),
+   'humano', '{"q1":"a","q2":"a","q3":"a"}', 0, 1, 0),
   ('82d00000-0000-0000-0000-000000000003', '82b00000-0000-0000-0000-000000000001',
    '82c00000-0000-0000-0000-000000000001', NULL,
-   'llm', '{"q1":"llm","q2":"llm","q3":"llm"}');
+   'llm', '{"q1":"llm","q2":"llm","q3":"llm"}', 0, 1, 0);
 
 -- fr1 (q1): contestação com o voto cego do modelo de duas fases e sem final — é
 -- o ciclo que X vai fechar, com voto diferente do cego. fr2 (q2): auto-revisão ainda sem veredito próprio.

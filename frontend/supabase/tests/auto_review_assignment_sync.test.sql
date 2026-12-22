@@ -37,28 +37,28 @@ INSERT INTO public.project_members (project_id, user_id, role) VALUES
   ('b0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000002', 'pesquisador');
 
 INSERT INTO public.responses
-  (id, project_id, document_id, respondent_id, respondent_type, answers)
+  (id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch)
 VALUES
   ('d0000000-0000-0000-0000-000000000001', 'b0000000-0000-0000-0000-000000000001',
    'c0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001',
-   'humano', '{"q1":"x","q2":"y","q3":"z"}'),
+   'humano', '{"q1":"x","q2":"y","q3":"z"}', 0, 1, 0),
   ('d0000000-0000-0000-0000-000000000007', 'b0000000-0000-0000-0000-000000000001',
-   'c0000000-0000-0000-0000-000000000001', NULL, 'llm', '{"q1":"a","q2":"b","q3":"c"}'),
+   'c0000000-0000-0000-0000-000000000001', NULL, 'llm', '{"q1":"a","q2":"b","q3":"c"}', 0, 1, 0),
   ('d0000000-0000-0000-0000-000000000003', 'b0000000-0000-0000-0000-000000000001',
    'c0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000002',
-   'humano', '{"q1":"x"}'),
+   'humano', '{"q1":"x"}', 0, 1, 0),
   ('d0000000-0000-0000-0000-000000000004', 'b0000000-0000-0000-0000-000000000001',
-   'c0000000-0000-0000-0000-000000000002', NULL, 'llm', '{"q1":"a"}');
+   'c0000000-0000-0000-0000-000000000002', NULL, 'llm', '{"q1":"a"}', 0, 1, 0);
 
 -- Versões antigas do doc 2, para os lotes inválidos.
 INSERT INTO public.responses
-  (id, project_id, document_id, respondent_id, respondent_type, answers, is_latest)
+  (id, project_id, document_id, respondent_id, respondent_type, answers, is_latest, schema_version_major, schema_version_minor, schema_version_patch)
 VALUES
   ('d0000000-0000-0000-0000-000000000005', 'b0000000-0000-0000-0000-000000000001',
    'c0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000002',
-   'humano', '{"q1":"antes"}', false),
+   'humano', '{"q1":"antes"}', false, 0, 1, 0),
   ('d0000000-0000-0000-0000-000000000006', 'b0000000-0000-0000-0000-000000000001',
-   'c0000000-0000-0000-0000-000000000002', NULL, 'llm', '{"q1":"antes"}', false);
+   'c0000000-0000-0000-0000-000000000002', NULL, 'llm', '{"q1":"antes"}', false, 0, 1, 0);
 
 -- Um grupo do lote, com as versões correntes, como o worker monta.
 CREATE FUNCTION pg_temp.grupo(p_human uuid, p_llm uuid, p_divergent jsonb) RETURNS jsonb

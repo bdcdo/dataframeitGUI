@@ -32,9 +32,9 @@ INSERT INTO public.clerk_user_mapping
 VALUES
   ('texto-julgado-clerk', 'a7777777-7777-7777-7777-777777777777', 1);
 
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers) VALUES
-  ('a5555555-5555-5555-5555-555555555551', 'a1111111-1111-1111-1111-111111111111', 'a2222222-2222-2222-2222-222222222222', 'a7777777-7777-7777-7777-777777777777', 'humano', '{"campo":"x"}'),
-  ('a5555555-5555-5555-5555-555555555552', 'a1111111-1111-1111-1111-111111111111', 'a3333333-3333-3333-3333-333333333333', 'a7777777-7777-7777-7777-777777777777', 'humano', '{"campo":"y"}');
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch) VALUES
+  ('a5555555-5555-5555-5555-555555555551', 'a1111111-1111-1111-1111-111111111111', 'a2222222-2222-2222-2222-222222222222', 'a7777777-7777-7777-7777-777777777777', 'humano', '{"campo":"x"}', 0, 1, 0),
+  ('a5555555-5555-5555-5555-555555555552', 'a1111111-1111-1111-1111-111111111111', 'a3333333-3333-3333-3333-333333333333', 'a7777777-7777-7777-7777-777777777777', 'humano', '{"campo":"y"}', 0, 1, 0);
 
 -- ----- (1) manter respostas + texto diferente: recusa, e a chamada inteira é desfeita -----
 -- O lote leva também D3 (sem resposta, texto diferente) e um documento novo:

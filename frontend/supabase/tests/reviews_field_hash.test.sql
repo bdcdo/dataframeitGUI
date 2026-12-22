@@ -141,19 +141,19 @@ INSERT INTO public.documents (id, project_id, title, text) VALUES
   ('5e200000-0000-0000-0000-000000000004', '5e100000-0000-0000-0000-000000000001', 'Doc 4', 'Texto');
 
 -- Um LLM (…01..04) e um humano (…11..14) por documento, na rodada corrente.
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes)
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, schema_version_major, schema_version_minor, schema_version_patch)
 SELECT
   ('5e300000-0000-0000-0000-0000000000' || lpad(n::TEXT, 2, '0'))::UUID,
   '5e100000-0000-0000-0000-000000000001',
   ('5e200000-0000-0000-0000-00000000000' || n)::UUID,
-  NULL, 'llm', '{"q":"Sim","t":"LLM"}', '{"q":"aaaaaaaaaaaa","t":"cccccccccccc"}'
+  NULL, 'llm', '{"q":"Sim","t":"LLM"}', '{"q":"aaaaaaaaaaaa","t":"cccccccccccc"}', 0, 1, 0
 FROM generate_series(1, 4) AS n;
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes)
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, schema_version_major, schema_version_minor, schema_version_patch)
 SELECT
   ('5e300000-0000-0000-0000-0000000000' || (10 + n)::TEXT)::UUID,
   '5e100000-0000-0000-0000-000000000001',
   ('5e200000-0000-0000-0000-00000000000' || n)::UUID,
-  '5e000000-0000-0000-0000-000000000002', 'humano', '{"q":"Não","t":"Humano"}', '{"q":"aaaaaaaaaaaa","t":"cccccccccccc"}'
+  '5e000000-0000-0000-0000-000000000002', 'humano', '{"q":"Não","t":"Humano"}', '{"q":"aaaaaaaaaaaa","t":"cccccccccccc"}', 0, 1, 0
 FROM generate_series(1, 4) AS n;
 
 -- (c) Carimbo. Replay do upsert de `submitVerdict`: o payload nao traz

@@ -212,7 +212,7 @@ INSERT INTO public.responses (
   respondent_type,
   answers,
   version_inferred_from,
-  is_latest
+  is_latest, schema_version_major, schema_version_minor, schema_version_patch
 ) VALUES
   (
     '84000000-0000-0000-0000-000000000001',
@@ -222,7 +222,7 @@ INSERT INTO public.responses (
     'llm',
     '{}',
     'created_at',
-    true
+    true, 0, 1, 0
   ),
   (
     '84000000-0000-0000-0000-000000000002',
@@ -232,7 +232,7 @@ INSERT INTO public.responses (
     'llm',
     '{}',
     'live_save',
-    false
+    false, 0, 1, 0
   );
 
 GRANT SELECT, UPDATE ON public.projects TO authenticated;
@@ -1484,7 +1484,7 @@ INSERT INTO public.responses (
   respondent_type,
   answers,
   version_inferred_from,
-  is_latest
+  is_latest, schema_version_major, schema_version_minor, schema_version_patch
 ) VALUES (
   '84000000-0000-0000-0000-000000000003',
   '82000000-0000-0000-0000-000000000001',
@@ -1493,7 +1493,7 @@ INSERT INTO public.responses (
   'llm',
   '{}',
   'created_at',
-  false
+  false, 0, 1, 0
 );
 
 SELECT set_config(
