@@ -42,7 +42,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # Mesmo uv dos outros workflows (backend/tests/test_toolchain_pins.py).
-          version: "0.9.18"
+          version: "0.13.15"
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
       - name: Suítes de contrato do banco (run-db-tests.sh)
