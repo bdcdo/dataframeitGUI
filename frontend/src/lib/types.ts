@@ -16,7 +16,8 @@ export type RoundStrategy = "schema_version" | "manual";
 // Modo de automação de revisão do projeto (projects.automation_mode). Define o
 // "mínimo necessário para liberar a revisão" + quem revê, e governa quais abas
 // de revisão aparecem. Mutuamente exclusivo. Ver lib/auto-review-reconciler.ts
-// (auto_review_llm) e lib/auto-comparison.ts (compare_*).
+// (auto_review_llm). Os modos compare_* não criam comparação: definem os limiares
+// da fila e do sorteio, feito pelo coordenador em Atribuições.
 export type AutomationMode =
   | "none"
   | "auto_review_llm"
@@ -46,13 +47,13 @@ export const AUTOMATION_MODES: ReadonlyArray<{
     value: "compare_humans",
     label: "Comparação humano-vs-humano",
     description:
-      "Quando duas pessoas codificam o mesmo documento e divergem, um revisor é sorteado para comparar as codificações.",
+      "Um revisor compara as codificações de duas ou mais pessoas no mesmo documento. O coordenador sorteia ou atribui os revisores em Atribuições.",
   },
   {
     value: "compare_llm",
     label: "Comparação pessoa-vs-LLM",
     description:
-      "Quando uma pessoa codifica e diverge do LLM, um revisor é sorteado para comparar a codificação humana contra a do LLM.",
+      "Um revisor compara a codificação humana com a do LLM. O coordenador sorteia ou atribui os revisores em Atribuições.",
   },
 ];
 
@@ -82,9 +83,6 @@ export interface Project {
   round_strategy: RoundStrategy;
   current_round_id: string | null;
   automation_mode: AutomationMode;
-  // Só relevante em automation_mode = "compare_humans": inclui a resposta do LLM
-  // (quando existe) no cálculo de divergência que dispara a comparação.
-  comparison_includes_llm: boolean;
   // Mostra a pergunta "Documento fora do escopo?" no topo do formulário de
   // codificação. Desligar só esconde a pergunta; pedidos pendentes continuam
   // valendo até decisão do coordenador.
@@ -122,8 +120,6 @@ export interface ProjectMember {
   role: "coordenador" | "pesquisador";
   can_arbitrate: boolean;
   can_resolve: boolean;
-  // Elegível para receber comparações automáticas (assignComparisonReviewer).
-  can_compare: boolean;
   // Carga relativa no sorteio (1 = normal, 0.5 = metade). Ver distributeDocs.
   // Opcional: nem toda query de project_members seleciona estas colunas.
   assignment_weight?: number;

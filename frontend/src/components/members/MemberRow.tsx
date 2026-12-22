@@ -18,10 +18,8 @@ interface MemberRowProps {
   onEditingEmailChange: (memberId: string | null) => void;
   pendingArbitrateId: string | null;
   pendingResolveId: string | null;
-  pendingCompareId: string | null;
   onToggleArbitrate: (memberId: string, value: boolean) => void;
   onToggleResolve: (memberId: string, value: boolean) => void;
-  onToggleCompare: (memberId: string, value: boolean) => void;
   onChangeRole: (
     memberId: string,
     newRole: "coordenador" | "pesquisador",
@@ -37,10 +35,8 @@ export function MemberRow({
   onEditingEmailChange,
   pendingArbitrateId,
   pendingResolveId,
-  pendingCompareId,
   onToggleArbitrate,
   onToggleResolve,
-  onToggleCompare,
   onChangeRole,
   onRequestRemove,
 }: MemberRowProps) {
@@ -99,10 +95,8 @@ export function MemberRow({
           member={member}
           pendingArbitrateId={pendingArbitrateId}
           pendingResolveId={pendingResolveId}
-          pendingCompareId={pendingCompareId}
           onToggleArbitrate={onToggleArbitrate}
           onToggleResolve={onToggleResolve}
-          onToggleCompare={onToggleCompare}
         />
         <MemberRoleControls
           member={member}

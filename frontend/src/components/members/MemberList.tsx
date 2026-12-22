@@ -6,7 +6,6 @@ import {
   changeRole,
   setCanArbitrate,
   setCanResolve,
-  setCanCompare,
 } from "@/actions/members";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { toast } from "sonner";
@@ -86,7 +85,7 @@ export function MemberList({
     {
       memberId: string;
       patch: Partial<
-        Pick<MemberRowData, "can_arbitrate" | "can_resolve" | "can_compare">
+        Pick<MemberRowData, "can_arbitrate" | "can_resolve">
       >;
     }
   >(members, (current, update) =>
@@ -101,7 +100,6 @@ export function MemberList({
     (value, retried) =>
       buildRetriableToggleMessage(
         `Arbitragem ${value ? "habilitada" : "desabilitada"}`,
-        "árbitro",
         retried,
       ),
     applyOptimistic,
@@ -114,18 +112,6 @@ export function MemberList({
       value
         ? "Permissão para resolver habilitada."
         : "Permissão para resolver desabilitada.",
-    applyOptimistic,
-    startTransition,
-  );
-  const compare = useTogglePermission(
-    setCanCompare,
-    (value) => ({ can_compare: value }),
-    (value, retried) =>
-      buildRetriableToggleMessage(
-        `Comparação ${value ? "habilitada" : "desabilitada"}`,
-        "revisor",
-        retried,
-      ),
     applyOptimistic,
     startTransition,
   );
@@ -147,10 +133,8 @@ export function MemberList({
           onEditingEmailChange={setEditingEmailMemberId}
           pendingArbitrateId={arbitrate.pendingId}
           pendingResolveId={resolve.pendingId}
-          pendingCompareId={compare.pendingId}
           onToggleArbitrate={arbitrate.toggle}
           onToggleResolve={resolve.toggle}
-          onToggleCompare={compare.toggle}
           onChangeRole={(memberId, newRole) =>
             void changeRoleWithToast(memberId, newRole)
           }

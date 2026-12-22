@@ -683,8 +683,7 @@ export async function loadCompareQueue(
   const filters = readCompareFilters(searchParams, compareDefaults);
 
   // Versão do projeto pelo helper compartilhado (compare-version.ts) — a MESMA
-  // fonte e fallback {0,1,0} do fecho (compare-assignment-sync.ts) e do gatilho
-  // (auto-comparison.ts). A fila resolve seu `minVersion` a partir da URL
+  // fonte e fallback {0,1,0} do fecho (compare-assignment-sync.ts). A fila resolve seu `minVersion` a partir da URL
   // (`filters.version`, que pode ser uma lente manual), não da constante.
   const projectVersion = projectSchemaVersion(project ?? {});
   const minVersion = resolveMinVersion(filters.version, projectVersion);
