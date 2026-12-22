@@ -19,8 +19,8 @@ import type {
   FieldResponse,
 } from "./compare-types";
 import {
-  comparisonResponseVersion,
-  comparisonResponseVersionLabel,
+  responseVersion,
+  responseVersionLabel,
   type SchemaVersion,
 } from "@/lib/compare-version";
 
@@ -74,7 +74,7 @@ export function useCompareFieldData({
         const provenance = parseAnswerProvenance(r.answer_field_hashes);
         const stale = isFieldStale({
           provenance,
-          responseVersion: comparisonResponseVersion(r),
+          responseVersion: responseVersion(r),
           fieldName: currentFieldName,
           currentFieldHashes,
           projectVersion,
@@ -94,7 +94,7 @@ export function useCompareFieldData({
           is_latest: r.is_latest,
           isFieldStale: stale,
           answersCurrentQuestion: answersCurrentQuestion(provenance, currentField),
-          schemaVersion: comparisonResponseVersionLabel(r),
+          schemaVersion: responseVersionLabel(r),
         };
       }),
     [docResponses, currentFieldName, currentField, currentFieldHashes, projectVersion],

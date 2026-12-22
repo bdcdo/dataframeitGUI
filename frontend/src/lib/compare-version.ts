@@ -84,11 +84,8 @@ export function formatVersion(v: SchemaVersion): string {
 }
 
 // Versão gravada em três colunas que podem vir nulas (`schema_version_*` de
-// responses, `version_*` do schema_change_log), na leitura estrita: só existe
-// com as três. É a regra da fila de versões, das métricas do LLM e das
-// rodadas. A Comparação e o backfill leem de outro jeito
-// (`lenientStoredVersion`), e a versão do PROJETO tem default próprio
-// (`projectSchemaVersion`).
+// responses, `version_*` do schema_change_log): só existe com as três. A versão
+// do PROJETO tem default próprio (`projectSchemaVersion`).
 export function storedVersion(
   major: number | null | undefined,
   minor: number | null | undefined,
@@ -98,50 +95,25 @@ export function storedVersion(
   return { major, minor, patch };
 }
 
-// A mesma versão em três colunas, na leitura tolerante: o major decide se há
-// versão, e minor/patch ausentes valem 0. É a regra da Comparação (gate e
-// rótulo do card) e do backfill do schema_change_log, que sempre leram assim.
-export function lenientStoredVersion(
-  major: number | null,
-  minor: number | null,
-  patch: number | null,
-): SchemaVersion | null {
-  if (major === null) return null;
-  return { major, minor: minor ?? 0, patch: patch ?? 0 };
-}
-
-// A versão de uma resposta como a Comparação a lê, no gate de qualificação
-// (`responseQualifiesForVersion`), no rótulo do card e em `isFieldStale`.
-export function comparisonResponseVersion(
-  r: Pick<VersionedResponse, "schema_version_major" | "schema_version_minor" | "schema_version_patch">,
-): SchemaVersion | null {
-  return lenientStoredVersion(
-    r.schema_version_major,
-    r.schema_version_minor,
-    r.schema_version_patch,
-  );
-}
-
-// O rótulo do card da Comparação, que segue o gate.
-export function comparisonResponseVersionLabel(
-  r: Pick<VersionedResponse, "schema_version_major" | "schema_version_minor" | "schema_version_patch">,
-): string | null {
-  const v = comparisonResponseVersion(r);
-  return v ? formatVersion(v) : null;
-}
-
-// O rótulo da versão em que uma resposta foi gravada, na leitura estrita, ou
-// null sem ela.
-export function responseVersionLabel(row: {
+// A versão do schema contra a qual a resposta foi dada. Toda resposta vigente
+// tem uma, e nenhuma tem versão pela metade: o banco recusa os dois casos
+// (`responses_latest_has_schema_version_check`). null é resposta antiga, que não
+// é mais a vigente.
+export function responseVersion(row: {
   schema_version_major?: number | null;
   schema_version_minor?: number | null;
   schema_version_patch?: number | null;
-}): string | null {
-  const v = storedVersion(
+}): SchemaVersion | null {
+  return storedVersion(
     row.schema_version_major,
     row.schema_version_minor,
     row.schema_version_patch,
   );
+}
+
+// O rótulo "X.Y.Z" de `responseVersion`, ou null sem ela.
+export function responseVersionLabel(row: Parameters<typeof responseVersion>[0]): string | null {
+  const v = responseVersion(row);
   return v ? formatVersion(v) : null;
 }
 
@@ -260,6 +232,6 @@ export function responseQualifiesForVersion(
   if (!r.is_latest) return false;
   if (!isSubmittedResponse(r)) return false;
   if (!minVersion) return true;
-  const version = comparisonResponseVersion(r);
+  const version = responseVersion(r);
   return version !== null && versionGte(version, minVersion);
 }

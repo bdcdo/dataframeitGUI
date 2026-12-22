@@ -36,15 +36,15 @@ FROM generate_series(1, 5) AS n;
 -- Pesquisador …02 responde os documentos 1 a 5 (resposta …0n); no documento 1
 -- o pesquisador …03 também responde (resposta …11). Toda resposta traz
 -- anotação, e toda anotação está resolvida.
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, justifications, answer_field_hashes, is_partial)
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, justifications, answer_field_hashes, is_partial, schema_version_major, schema_version_minor, schema_version_patch)
 SELECT ('c7630000-0000-0000-0000-00000000000' || n)::UUID, 'c7610000-0000-0000-0000-000000000001',
   ('c7620000-0000-0000-0000-00000000000' || n)::UUID, 'c7600000-0000-0000-0000-000000000002', 'humano',
-  '{"q":"sim"}', jsonb_build_object('_notes', 'nota original ' || n), '{"q":"q00000000001"}', false
+  '{"q":"sim"}', jsonb_build_object('_notes', 'nota original ' || n), '{"q":"q00000000001"}', false, 0, 1, 0
 FROM generate_series(1, 5) AS n;
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, justifications, answer_field_hashes, is_partial) VALUES
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, justifications, answer_field_hashes, is_partial, schema_version_major, schema_version_minor, schema_version_patch) VALUES
   ('c7630000-0000-0000-0000-000000000011', 'c7610000-0000-0000-0000-000000000001',
    'c7620000-0000-0000-0000-000000000001', 'c7600000-0000-0000-0000-000000000003', 'humano',
-   '{"q":"não"}', '{"_notes":"nota do colega"}', '{"q":"q00000000001"}', false);
+   '{"q":"não"}', '{"_notes":"nota do colega"}', '{"q":"q00000000001"}', false, 0, 1, 0);
 
 INSERT INTO public.note_resolutions (project_id, response_id, resolved_by, note)
 SELECT 'c7610000-0000-0000-0000-000000000001', response.id, 'c7600000-0000-0000-0000-000000000001', 'vista'

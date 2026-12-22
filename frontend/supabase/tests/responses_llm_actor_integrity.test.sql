@@ -5,7 +5,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
-SELECT plan(10);
+SELECT plan(14);
 
 CREATE OR REPLACE FUNCTION pg_temp.rejected_sqlstate(statement TEXT)
 RETURNS TEXT
@@ -102,6 +102,11 @@ INSERT INTO public.documents (id, project_id, title, text, text_hash) VALUES
     '48330000-0000-0000-0000-000000000003',
     '48320000-0000-0000-0000-000000000001',
     'alias response', 'texto', 'hash-483-3'
+  ),
+  (
+    '48330000-0000-0000-0000-000000000004',
+    '48320000-0000-0000-0000-000000000001',
+    'schema version', 'texto', 'hash-483-4'
   );
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.responses TO authenticated;
@@ -109,11 +114,11 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.responses TO authenticated;
 SELECT lives_ok(
   $sql$
     INSERT INTO public.responses (
-      project_id, document_id, respondent_type, respondent_name, answers
+      project_id, document_id, respondent_type, respondent_name, answers, schema_version_major, schema_version_minor, schema_version_patch
     ) VALUES (
       '48320000-0000-0000-0000-000000000001',
       '48330000-0000-0000-0000-000000000001',
-      'llm', 'openai/gpt-5', '{"q1":"backend"}'
+      'llm', 'openai/gpt-5', '{"q1":"backend"}', 0, 1, 0
     )
   $sql$,
   'backend privilegiado grava LLM sem respondent_id'
@@ -123,12 +128,12 @@ SELECT is(
   pg_temp.rejected_constraint(
     $sql$
       INSERT INTO public.responses (
-        project_id, document_id, respondent_id, respondent_type, answers
+        project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch
       ) VALUES (
         '48320000-0000-0000-0000-000000000001',
         '48330000-0000-0000-0000-000000000001',
         '48310000-0000-0000-0000-000000000002',
-        'llm', '{"q1":"forjado"}'
+        'llm', '{"q1":"forjado"}', 0, 1, 0
       )
     $sql$
   ),
@@ -145,13 +150,13 @@ SET LOCAL ROLE authenticated;
 SELECT lives_ok(
   $sql$
     INSERT INTO public.responses (
-      id, project_id, document_id, respondent_id, respondent_type, answers
+      id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch
     ) VALUES (
       '48340000-0000-0000-0000-000000000001',
       '48320000-0000-0000-0000-000000000001',
       '48330000-0000-0000-0000-000000000002',
       '48310000-0000-0000-0000-000000000002',
-      'humano', '{"q1":"legitimo"}'
+      'humano', '{"q1":"legitimo"}', 0, 1, 0
     )
   $sql$,
   'pesquisador grava a própria resposta humana'
@@ -160,11 +165,11 @@ SELECT is(
   pg_temp.rejected_sqlstate(
     $sql$
       INSERT INTO public.responses (
-        project_id, document_id, respondent_type, answers
+        project_id, document_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch
       ) VALUES (
         '48320000-0000-0000-0000-000000000001',
         '48330000-0000-0000-0000-000000000001',
-        'llm', '{"q1":"forjado"}'
+        'llm', '{"q1":"forjado"}', 0, 1, 0
       )
     $sql$
   ),
@@ -183,11 +188,11 @@ SELECT is(
   pg_temp.rejected_sqlstate(
     $sql$
       INSERT INTO public.responses (
-        project_id, document_id, respondent_type, answers
+        project_id, document_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch
       ) VALUES (
         '48320000-0000-0000-0000-000000000001',
         '48330000-0000-0000-0000-000000000001',
-        'llm', '{"q1":"coordenador"}'
+        'llm', '{"q1":"coordenador"}', 0, 1, 0
       )
     $sql$
   ),
@@ -206,11 +211,11 @@ SELECT is(
   pg_temp.rejected_sqlstate(
     $sql$
       INSERT INTO public.responses (
-        project_id, document_id, respondent_type, answers
+        project_id, document_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch
       ) VALUES (
         '48320000-0000-0000-0000-000000000001',
         '48330000-0000-0000-0000-000000000001',
-        'llm', '{"q1":"criador"}'
+        'llm', '{"q1":"criador"}', 0, 1, 0
       )
     $sql$
   ),
@@ -229,11 +234,11 @@ SELECT is(
   pg_temp.rejected_sqlstate(
     $sql$
       INSERT INTO public.responses (
-        project_id, document_id, respondent_type, answers
+        project_id, document_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch
       ) VALUES (
         '48320000-0000-0000-0000-000000000001',
         '48330000-0000-0000-0000-000000000001',
-        'llm', '{"q1":"master"}'
+        'llm', '{"q1":"master"}', 0, 1, 0
       )
     $sql$
   ),
@@ -252,12 +257,12 @@ SELECT is(
   pg_temp.rejected_sqlstate(
     $sql$
       INSERT INTO public.responses (
-        project_id, document_id, respondent_id, respondent_type, answers
+        project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch
       ) VALUES (
         '48320000-0000-0000-0000-000000000001',
         '48330000-0000-0000-0000-000000000002',
         '48310000-0000-0000-0000-000000000005',
-        'humano', '{"q1":"outsider"}'
+        'humano', '{"q1":"outsider"}', 0, 1, 0
       )
     $sql$
   ),
@@ -275,12 +280,12 @@ SET LOCAL ROLE authenticated;
 SELECT lives_ok(
   $sql$
     INSERT INTO public.responses (
-      project_id, document_id, respondent_id, respondent_type, answers
+      project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch
     ) VALUES (
       '48320000-0000-0000-0000-000000000001',
       '48330000-0000-0000-0000-000000000003',
       '48310000-0000-0000-0000-000000000002',
-      'humano', '{"q1":"alias"}'
+      'humano', '{"q1":"alias"}', 0, 1, 0
     )
   $sql$,
   'conta-alias grava com a identidade canônica do projeto'
@@ -305,6 +310,62 @@ SELECT is(
   'pesquisador não converte sua resposta humana em LLM anônima'
 );
 RESET ROLE;
+
+-- Versão do schema na resposta (#657): a vigente tem as três colunas, e nenhuma
+-- linha tem versão pela metade.
+SELECT is(
+  pg_temp.rejected_constraint(
+    $sql$
+      INSERT INTO public.responses (
+        project_id, document_id, respondent_type, answers
+      ) VALUES (
+        '48320000-0000-0000-0000-000000000001',
+        '48330000-0000-0000-0000-000000000004',
+        'llm', '{}'
+      )
+    $sql$
+  ),
+  'responses_latest_has_schema_version_check',
+  'resposta vigente sem versão é recusada'
+);
+SELECT is(
+  pg_temp.rejected_constraint(
+    $sql$
+      INSERT INTO public.responses (
+        project_id, document_id, respondent_type, answers, is_latest, schema_version_major
+      ) VALUES (
+        '48320000-0000-0000-0000-000000000001',
+        '48330000-0000-0000-0000-000000000004',
+        'llm', '{}', false, 1
+      )
+    $sql$
+  ),
+  'responses_latest_has_schema_version_check',
+  'versão pela metade é recusada até em resposta que não é a vigente'
+);
+SELECT lives_ok(
+  $sql$
+    INSERT INTO public.responses (
+      id, project_id, document_id, respondent_type, answers, is_latest
+    ) VALUES (
+      '48340000-0000-0000-0000-000000000009',
+      '48320000-0000-0000-0000-000000000001',
+      '48330000-0000-0000-0000-000000000004',
+      'llm', '{}', false
+    )
+  $sql$,
+  'resposta antiga pode seguir sem versão'
+);
+SELECT is(
+  pg_temp.rejected_constraint(
+    $sql$
+      UPDATE public.responses SET is_latest = true
+      WHERE id = '48340000-0000-0000-0000-000000000009'
+    $sql$
+  ),
+  'responses_latest_has_schema_version_check',
+  'resposta sem versão não volta a ser a vigente'
+);
 
 SELECT * FROM finish();
 

@@ -19,7 +19,7 @@ import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
 import type { ValueEquivalence } from "@/lib/equivalence";
 import { stableStringify } from "@/lib/schema-utils";
 import { isComparedField } from "@/lib/compare-divergence";
-import { comparisonResponseVersion, projectSchemaVersion, type SchemaVersion } from "@/lib/compare-version";
+import { responseVersion, projectSchemaVersion, type SchemaVersion } from "@/lib/compare-version";
 import { fetchProfileNames, respondentDisplayName } from "@/lib/respondent-names";
 
 /* ── Raw row shapes ── */
@@ -378,7 +378,7 @@ export function computeReviewedDocuments(ctx: ReviewComputationContext): Reviewe
         const answer = r.answers[review.field_name];
         const stale = isFieldStale({
           provenance: parseAnswerProvenance(r.answer_field_hashes),
-          responseVersion: comparisonResponseVersion(r),
+          responseVersion: responseVersion(r),
           fieldName: review.field_name,
           currentFieldHashes: ctx.currentFieldHashes,
           projectVersion: ctx.projectVersion,

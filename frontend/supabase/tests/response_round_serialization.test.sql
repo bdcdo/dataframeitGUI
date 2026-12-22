@@ -51,12 +51,12 @@ SELECT extensions.dblink_exec(
 
       INSERT INTO public.responses (
         project_id, document_id, respondent_id, respondent_type,
-        respondent_name, answers, is_latest, is_partial, round_id
+        respondent_name, answers, is_latest, is_partial, round_id, schema_version_major, schema_version_minor, schema_version_patch
       ) VALUES (
         '69000000-0000-0000-0000-000000000001',
         '69000000-0000-0000-0000-000000000003',
         '69000000-0000-0000-0000-000000000002', 'humano', 'Writer',
-        '{"q1":"stale"}'::jsonb, true, true, v_old_round
+        '{"q1":"stale"}'::jsonb, true, true, v_old_round, 0, 1, 0
       );
       RETURN 'unexpected-success';
     -- P0R01: recusa terminal, nao conflito transitorio (20260820170000).
@@ -119,12 +119,12 @@ SELECT extensions.dblink_exec(
   'round_writer',
   $$INSERT INTO public.responses (
       project_id, document_id, respondent_id, respondent_type,
-      respondent_name, answers, is_latest, is_partial, round_id
+      respondent_name, answers, is_latest, is_partial, round_id, schema_version_major, schema_version_minor, schema_version_patch
     )
     SELECT '69000000-0000-0000-0000-000000000001',
            '69000000-0000-0000-0000-000000000003',
            '69000000-0000-0000-0000-000000000002', 'humano', 'Writer',
-           '{"q1":"before-switch"}'::jsonb, true, true, project.current_round_id
+           '{"q1":"before-switch"}'::jsonb, true, true, project.current_round_id, 0, 1, 0
     FROM public.projects AS project
     WHERE project.id = '69000000-0000-0000-0000-000000000001'$$
 );
