@@ -6,7 +6,5 @@ node_modules
 npm-debug.log*
 *.log
 coverage
-playwright-report
-test-results
 .DS_Store
 README.md

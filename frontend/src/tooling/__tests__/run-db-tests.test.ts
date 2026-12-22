@@ -58,6 +58,7 @@ esac
 `,
   npx: `#!/usr/bin/env bash
 case "$*" in
+  "vitest run --config vitest.db.config.ts") exit "\${FAKE_VITEST_EXIT:-0}" ;;
   "supabase status -o env") printf 'API_URL="http://127.0.0.1:54321"\\nSERVICE_ROLE_KEY="chave"\\n' ;;
   "supabase test db "*)
     echo "$*" >>"$FAKE_BIN/npx.log"
@@ -147,6 +148,13 @@ describe("run-db-tests.sh", () => {
     expect(sweep.status, sweep.stderr || sweep.stdout).toBe(0);
     expect(sweep.stdout).toContain("OK: todas as suítes de gate passaram.");
     expect(sweep.stdout).toContain("RED*(conhecida)=0");
+    expect(sweep.stdout).toContain("  PASS  frontend_integration");
+  });
+
+  it("propaga a falha da integração das Server Actions", () => {
+    const result = run([], { FAKE_VITEST_EXIT: "1" }, ["frontend_integration"]);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("  FAIL  frontend_integration");
   });
 
   // value_equivalences saiu de KNOWN_RED (#913): conecta como supabase_admin,
@@ -191,6 +199,7 @@ describe("run-db-tests.sh", () => {
     expect(only.stdout).toContain("  PASS  responses_llm_actor_integrity");
     expect(only.stdout).toMatch(/PASS=2 {2}FAIL\(gate\)=0/);
     expect(only.stdout).not.toContain("backend_integration");
+    expect(only.stdout).not.toContain("frontend_integration");
     expect(only.stdout).toContain("OK: as suítes pedidas passaram (execução parcial).");
 
     const unknown = run([], {}, ["nao_existe"]);

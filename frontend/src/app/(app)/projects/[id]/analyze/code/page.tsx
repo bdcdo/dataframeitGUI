@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { createSupabaseServer } from "@/lib/supabase/server";
+import { createSupabaseServer, type SupabaseServerClient } from "@/lib/supabase/server";
 import {
   getProjectAccessContext,
   resolveProjectQueueIdentity,
@@ -9,6 +9,8 @@ import { requireResolvedProjectAccess } from "@/lib/project-access";
 import { CodingPage } from "@/components/coding/CodingPage";
 import { sanitizeStoredAnswers } from "@/lib/response-snapshot";
 import { sortByAssignmentStatus } from "@/lib/coding-sort";
+import { byUploadOrder } from "@/lib/document-order";
+import { fetchAllAfterId, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type {
   Document,
   Assignment,
@@ -24,6 +26,105 @@ import {
   type ResponseRoundFields,
   type DocRoundStatus,
 } from "@/lib/rounds";
+
+// As atribuições de codificação e as respostas da pessoa na rodada.
+async function loadCodingQueue(
+  supabase: SupabaseServerClient,
+  projectId: string,
+  userId: string,
+  roundId: string | null,
+) {
+  const round = roundId ?? "00000000-0000-0000-0000-000000000000";
+  const [assignmentsRead, responsesRead] = await Promise.all([
+    fetchAllAfterId(() =>
+      supabase
+        .from("assignments")
+        // Sem `text`: a fila é metadado. O texto do documento aberto vem por
+        // `getDocumentText` (ver `AssignedCodingView`). Trazê-lo aqui serializava
+        // o texto de TODOS os atribuídos no payload RSC e respondia por 126s dos
+        // 214s de CPU de query medidos em produção em 2026-08-20.
+        .select("id, status, document_id, round_id, documents!inner(id, external_id, title, created_at)")
+        .eq("project_id", projectId)
+        .eq("user_id", userId)
+        .eq("type", "codificacao")
+        .eq("round_id", round)
+        .is("documents.excluded_at", null),
+    ),
+    fetchAllAfterId(() =>
+      supabase
+        .from("responses")
+        .select(
+          "id, document_id, answers, justifications, round_id, schema_version_major, schema_version_minor, schema_version_patch, is_partial, updated_at",
+        )
+        .eq("project_id", projectId)
+        .eq("respondent_id", userId)
+        // Resposta de LLM tem respondent_id NULL; o filtro explícito alinha com
+        // saveResponse.
+        .eq("respondent_type", "humano")
+        .eq("round_id", round),
+    ),
+  ]);
+  const assignments = rowsOrThrow("[code] atribuições", assignmentsRead);
+  const responses = rowsOrThrow("[code] respostas", responsesRead);
+  return { assignments, responses };
+}
+
+// Separa os pedidos de exclusão pendentes entre os da própria pessoa e os alheios.
+function splitPendingExclusions(
+  requests: { document_id: string | null; author_id: string | null; body: string }[],
+  ownUserIds: ReadonlySet<string>,
+) {
+  const pendingExclusionByDoc: Record<string, string> = {};
+  const pendingByOthers = new Set<string>();
+  for (const pc of requests) {
+    if (!pc.document_id) continue;
+    // Pedidos preservam autoria da conta bruta, mas a fila é da identidade
+    // canônica: o pedido criado pela conta-irmã da MESMA fila (canônica vs.
+    // alias, ou o pesquisador visto sob viewAsUser) é "próprio" para efeito
+    // de exibição — sem o id da fila em `ownUserIds`, o doc sumia da única fila do
+    // membro em vez de aparecer bloqueado com opção de desfazer (regressão
+    // sobre o comportamento da main, que casava o effectiveUserId).
+    if (pc.author_id && ownUserIds.has(pc.author_id)) {
+      pendingExclusionByDoc[pc.document_id] = pc.body as string;
+    } else {
+      pendingByOthers.add(pc.document_id);
+    }
+  }
+  return { pendingExclusionByDoc, pendingByOthers };
+}
+
+// Por documento, a resposta e quando ela foi salva (`updated_at`), que alimenta a
+// ordenação "codificados recentemente" (#108). A unificação de membros pode
+// deixar duas respostas do mesmo documento na rodada: vale a mais recente, e não
+// a de maior id.
+function indexResponses(
+  responses: Awaited<ReturnType<typeof loadCodingQueue>>["responses"],
+) {
+  const responseByDoc = new Map<
+    string,
+    ResponseRoundFields & {
+      answers: Record<string, unknown>;
+      justifications: Record<string, unknown> | null;
+    }
+  >();
+  const codedAtByDoc: Record<string, string> = {};
+  const oldestFirst = responses.toSorted((a, b) =>
+    (a.updated_at ?? "") < (b.updated_at ?? "") ? -1 : 1,
+  );
+  for (const r of oldestFirst) {
+    responseByDoc.set(r.document_id, {
+      answers: (r.answers as Record<string, unknown>) ?? {},
+      justifications: (r.justifications as Record<string, unknown> | null) ?? null,
+      round_id: r.round_id,
+      schema_version_major: r.schema_version_major,
+      schema_version_minor: r.schema_version_minor,
+      schema_version_patch: r.schema_version_patch,
+      is_partial: r.is_partial,
+    });
+    if (r.updated_at) codedAtByDoc[r.document_id] = r.updated_at;
+  }
+  return { responseByDoc, codedAtByDoc };
+}
 
 export default async function CodePage({
   params,
@@ -54,7 +155,7 @@ export default async function CodePage({
 
   const supabase = await createSupabaseServer();
 
-  const [{ data: project }, { data: rounds }, { data: pendingExclusions }] = await Promise.all([
+  const [{ data: project }, { data: rounds }, pendingExclusionsRead] = await Promise.all([
     supabase
       .from("projects")
       .select(
@@ -70,14 +171,17 @@ export default async function CodePage({
     // Sinalizações "fora do escopo" pendentes do projeto: as do próprio
     // usuário mantêm o doc na fila (bloqueado, com opção de desfazer);
     // as de outros escondem o doc até o coordenador decidir.
-    supabase
-      .from("project_comments")
-      .select("document_id, author_id, body")
-      .eq("project_id", id)
-      .eq("kind", "exclusion_request")
-      .is("resolved_at", null)
-      .is("rejected_at", null),
+    fetchAllAfterId(() =>
+      supabase
+        .from("project_comments")
+        .select("id, document_id, author_id, body")
+        .eq("project_id", id)
+        .eq("kind", "exclusion_request")
+        .is("resolved_at", null)
+        .is("rejected_at", null),
+    ),
   ]);
+  const pendingExclusions = rowsOrThrow("[code] pedidos de exclusão", pendingExclusionsRead);
 
   const ctx: RoundContext = {
     strategy: "manual",
@@ -92,57 +196,25 @@ export default async function CodePage({
   const selectedRoundId =
     effectiveRound === CURRENT_FILTER_VALUE ? ctx.currentRoundId : effectiveRound;
 
-  const [{ data: assignments }, { data: responses }] = await Promise.all([
-    supabase
-      .from("assignments")
-      // Sem `text`: a fila é metadado. O texto do documento aberto vem por
-      // `getDocumentText` (ver `AssignedCodingView`). Trazê-lo aqui serializava
-      // o texto de TODOS os atribuídos no payload RSC e respondia por 126s dos
-      // 214s de CPU de query medidos em produção em 2026-08-20.
-      .select("id, status, document_id, round_id, documents!inner(id, external_id, title)")
-      .eq("project_id", id)
-      .eq("user_id", queueUserId)
-      .eq("type", "codificacao")
-      .eq("round_id", selectedRoundId ?? "00000000-0000-0000-0000-000000000000")
-      .is("documents.excluded_at", null),
-    supabase
-      .from("responses")
-      .select(
-        "document_id, answers, justifications, round_id, schema_version_major, schema_version_minor, schema_version_patch, is_partial, updated_at",
-      )
-      .eq("project_id", id)
-      .eq("respondent_id", queueUserId)
-      .eq("respondent_type", "humano")
-      .eq("round_id", selectedRoundId ?? "00000000-0000-0000-0000-000000000000"),
-  ]);
+  const { assignments, responses } = await loadCodingQueue(supabase, id, queueUserId, selectedRoundId);
 
-  const pendingExclusionByDoc: Record<string, string> = {};
-  const pendingByOthers = new Set<string>();
-  for (const pc of pendingExclusions ?? []) {
-    if (!pc.document_id) continue;
-    // Pedidos preservam autoria da conta bruta, mas a fila é da identidade
-    // canônica: o pedido criado pela conta-irmã da MESMA fila (canônica vs.
-    // alias, ou o pesquisador visto sob viewAsUser) é "próprio" para efeito
-    // de exibição — sem o braço queueUserId, o doc sumia da única fila do
-    // membro em vez de aparecer bloqueado com opção de desfazer (regressão
-    // sobre o comportamento da main, que casava o effectiveUserId).
-    if (pc.author_id === user.id || pc.author_id === queueUserId) {
-      pendingExclusionByDoc[pc.document_id] = pc.body as string;
-    } else {
-      pendingByOthers.add(pc.document_id);
-    }
-  }
+  const { pendingExclusionByDoc, pendingByOthers } = splitPendingExclusions(
+    pendingExclusions,
+    new Set([user.id, queueUserId]),
+  );
 
   // A ordem da fila é decidida aqui, não no `ORDER BY`: ver
-  // `sortByAssignmentStatus`. Esta é a ordem que o modo "Ordem de atribuição"
+  // `sortByAssignmentStatus`, que mantém a ordem do envio entre documentos do
+  // mesmo estado. Esta é a ordem que o modo "Ordem de atribuição"
   // preserva (`?sort=default`) e a base sobre a qual "Codificados recentemente"
   // reordena no cliente.
   const allDocuments = sortByAssignmentStatus(
-    (assignments || [])
+    assignments
       .map((a) => ({
         ...(a.documents as unknown as Document),
         assignment: { id: a.id, status: a.status } as Pick<Assignment, "id" | "status">,
       }))
+      .toSorted(byUploadOrder)
       // Doc em revisão de escopo por OUTRO pesquisador sai da fila; com pedido
       // do próprio usuário permanece (o formulário fica bloqueado).
       .filter(
@@ -150,34 +222,7 @@ export default async function CodePage({
       ),
   );
 
-  // Responses incluem agora round_id e schema_version para classificacao por rodada.
-  // Filtra respondent_type=humano: respostas LLM usam respondent_id NULL, mas o
-  // filtro explícito alinha com saveResponse e protege contra colisões futuras.
-  const responseByDoc = new Map<
-    string,
-    ResponseRoundFields & {
-      answers: Record<string, unknown>;
-      justifications: Record<string, unknown> | null;
-    }
-  >();
-  responses?.forEach((r) => {
-    responseByDoc.set(r.document_id, {
-      answers: (r.answers as Record<string, unknown>) ?? {},
-      justifications: (r.justifications as Record<string, unknown> | null) ?? null,
-      round_id: r.round_id,
-      schema_version_major: r.schema_version_major,
-      schema_version_minor: r.schema_version_minor,
-      schema_version_patch: r.schema_version_patch,
-      is_partial: r.is_partial,
-    });
-  });
-
-  // Quando o pesquisador codificou cada documento (responses.updated_at) —
-  // alimenta a ordenacao "codificados recentemente" da navegacao (issue #108).
-  const codedAtByDoc: Record<string, string> = {};
-  responses?.forEach((r) => {
-    if (r.updated_at) codedAtByDoc[r.document_id] = r.updated_at;
-  });
+  const { responseByDoc, codedAtByDoc } = indexResponses(responses);
 
   // Estado por documento, capturado do MESMO `classifyDocStatus` que decide o
   // filtro: a tela precisa dizer à pesquisadora por que o documento à sua frente

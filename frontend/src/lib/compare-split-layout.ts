@@ -6,8 +6,8 @@
 // atributo divergente na hidratação, e o painel ficava preso no estilo do
 // servidor até a pessoa arrastar o divisor de novo.
 //
-// Módulo puro, sem `next/headers` nem `document`: a página (RSC), o componente
-// e o e2e importam daqui o nome do cookie e a validação.
+// Módulo puro, sem `next/headers` nem `document`: a página (RSC) e o componente
+// importam daqui o nome do cookie e a validação.
 
 /** `id` de cada painel: são as chaves do layout salvo. */
 export const READER_PANEL_ID = "compare-reader";

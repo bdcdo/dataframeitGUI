@@ -3,7 +3,7 @@ import {
   buildReviewQueueDocumentMap,
   loadReviewQueueRows,
 } from "@/lib/review-queue";
-import { fetchAllAfterId } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllIn } from "@/lib/supabase/fetch-all-paged";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import {
   makeFilterAwareSupabaseMock,
@@ -169,8 +169,8 @@ describe("loadReviewQueueRows", () => {
         readCalls,
         queryErrorForCall,
       }) as unknown as SupabaseServerClient;
-      const result = loadReviewQueueRows(client, ids, (chunk) =>
-        fetchAllAfterId<{ id: string; document_id: string }>(() =>
+      const result = loadReviewQueueRows(client, ids, (all) =>
+        fetchAllIn<{ id: string; document_id: string }>(all, (chunk) =>
           client
             .from("field_reviews")
             .select("id, document_id")

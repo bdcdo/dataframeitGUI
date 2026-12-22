@@ -35,7 +35,7 @@ const ELEMENT_STUBS = [
   "releasePointerCapture",
 ] as const;
 
-// O Select e o Popper do Radix usam APIs que o jsdom não implementa. O hook as
+// O Select e o Popper do Radix usam APIs que o jsdom pode não ter. O hook as
 // instala só enquanto roda e remove apenas as que ele mesmo instalou: um stub
 // que sobrevivesse ao aquecimento esconderia a dependência que
 // src/test-utils/radix-jsdom.ts pede que cada arquivo declare.

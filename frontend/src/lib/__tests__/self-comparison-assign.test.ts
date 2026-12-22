@@ -181,6 +181,17 @@ describe("assignSelfComparisons", () => {
     expect(plan).toEqual({ assign: ["d1"], skipped: [] });
   });
 
+  it("acima de 1000 documentos, planeja todos e vê a comparação ativa que passa do corte", async () => {
+    const ids = Array.from({ length: 1001 }, (_, i) => `d${String(i).padStart(4, "0")}`);
+    const fixture = tables();
+    fixture.tableData.documents = ids.map((id) => document(id));
+    fixture.tableData.responses = ids.map((id) => response(id, { id: `r-${id}` }));
+    fixture.tableData.assignments = ids.map((id) => assignment(id, "outro", "comparacao", "pendente", { id: `a-${id}` }));
+    const { plan } = await run(fixture, args({ source: { kind: "documents", ids }, dryRun: true }));
+    expect(plan.assign).toEqual([]);
+    expect(new Set(plan.skipped.map((s) => s.reason))).toEqual(new Set(["comparação ativa na rodada"]));
+  });
+
   it("--backlog recusa projeto fora dos modos de comparação, e projeto sem rodada é erro claro", async () => {
     await expect(
       run(tables({ automation_mode: "auto_review_llm", current_round_id: "r1" }), args({ source: { kind: "backlog" } })),
