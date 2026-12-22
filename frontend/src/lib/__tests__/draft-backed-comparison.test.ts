@@ -9,14 +9,14 @@ import {
 function input(overrides: Partial<DraftBackedComparisonInput> = {}): DraftBackedComparisonInput {
   return {
     comparisons: [
-      { id: "cmp-rascunho", document_id: "doc-rascunho" },
-      { id: "cmp-submetido", document_id: "doc-submetido" },
+      { id: "cmp-rascunho", document_id: "doc-rascunho", round_id: "R1" },
+      { id: "cmp-submetido", document_id: "doc-submetido", round_id: "R1" },
     ],
     activeDocIds: new Set(["doc-rascunho", "doc-submetido"]),
     humanLatest: [
-      { document_id: "doc-rascunho", is_partial: true },
-      { document_id: "doc-submetido", is_partial: true },
-      { document_id: "doc-submetido", is_partial: false },
+      { document_id: "doc-rascunho", round_id: "R1", is_partial: true },
+      { document_id: "doc-submetido", round_id: "R1", is_partial: true },
+      { document_id: "doc-submetido", round_id: "R1", is_partial: false },
     ],
     exceptions: new Map(),
     ...overrides,
@@ -50,8 +50,8 @@ describe("draftBackedComparisonViolations", () => {
       keys(
         input({
           humanLatest: [
-            { document_id: "doc-rascunho", is_partial: true },
-            { document_id: "doc-rascunho", is_partial: null },
+            { document_id: "doc-rascunho", round_id: "R1", is_partial: true },
+            { document_id: "doc-rascunho", round_id: "R1", is_partial: null },
           ],
         }),
       ),
@@ -65,13 +65,13 @@ describe("draftBackedComparisonViolations", () => {
   it("violação fora da lista continua acusada", () => {
     const i = input({
       comparisons: [
-        { id: "cmp-rascunho", document_id: "doc-rascunho" },
-        { id: "cmp-outro", document_id: "doc-outro" },
+        { id: "cmp-rascunho", document_id: "doc-rascunho", round_id: "R1" },
+        { id: "cmp-outro", document_id: "doc-outro", round_id: "R1" },
       ],
       activeDocIds: new Set(["doc-rascunho", "doc-outro"]),
       humanLatest: [
-        { document_id: "doc-rascunho", is_partial: true },
-        { document_id: "doc-outro", is_partial: true },
+        { document_id: "doc-rascunho", round_id: "R1", is_partial: true },
+        { document_id: "doc-outro", round_id: "R1", is_partial: true },
       ],
       exceptions: new Map([["cmp-rascunho", "NT-1-SP"]]),
     });
@@ -83,14 +83,32 @@ describe("draftBackedComparisonViolations", () => {
   it("a exceção não cobre outra comparação do mesmo doc", () => {
     const i = input({
       comparisons: [
-        { id: "cmp-listada", document_id: "doc-rascunho" },
-        { id: "cmp-nova", document_id: "doc-rascunho" },
+        { id: "cmp-listada", document_id: "doc-rascunho", round_id: "R1" },
+        { id: "cmp-nova", document_id: "doc-rascunho", round_id: "R1" },
       ],
       activeDocIds: new Set(["doc-rascunho"]),
-      humanLatest: [{ document_id: "doc-rascunho", is_partial: true }],
+      humanLatest: [{ document_id: "doc-rascunho", round_id: "R1", is_partial: true }],
       exceptions: new Map([["cmp-listada", "NT-1-SP"]]),
     });
     expect(keys(i)).toEqual(["cmp-nova"]);
+  });
+
+  // A troca de rodada deixa as linhas da rodada anterior no lugar: a
+  // comparação de uma rodada só se apoia nas codificações da mesma rodada.
+  it("cruza comparação e codificação pela rodada", () => {
+    const comparisons = [{ id: "cmp-r1", document_id: "doc-rascunho", round_id: "R1" }];
+    // Rascunho só na rodada nova: a comparação da rodada anterior não é dele.
+    expect(keys(input({ comparisons, humanLatest: [{ document_id: "doc-rascunho", round_id: "R2", is_partial: true }] }))).toEqual([]);
+    // Submetida de outra rodada não sustenta a comparação apoiada em rascunho.
+    expect(
+      keys(input({
+        comparisons,
+        humanLatest: [
+          { document_id: "doc-rascunho", round_id: "R1", is_partial: true },
+          { document_id: "doc-rascunho", round_id: "R2", is_partial: false },
+        ],
+      })),
+    ).toEqual(["cmp-r1"]);
   });
 
   describe("exceção obsoleta vira violação", () => {

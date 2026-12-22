@@ -5,16 +5,20 @@
  * violação.
  */
 
+import { roundKey } from "@/lib/assignment-status-invariants";
+
 interface ConcludedCodingAssignment {
   id: string;
   document_id: string;
   user_id: string;
+  round_id: string;
   completed_at: string | null;
 }
 
 interface HumanLatestResponse {
   document_id: string;
   respondent_id: string | null;
+  round_id: string;
   is_partial: boolean | null;
   /** NOT NULL com DEFAULT now() desde 20260514010000_responses_updated_at. */
   updated_at: string;
@@ -61,19 +65,19 @@ export function concludedCodingDraftViolations({
   activeDocIds,
   humanLatest,
 }: ConcludedCodingDraftInput): Violation[] {
-  // Response is_latest do par (única por (doc, respondente), garantida por
-  // 'responses-is-latest-unica'). O script já filtra is_partial=true no banco
-  // só para trafegar menos; a regra fica aqui. Só `is_partial === true` é candidato:
-  // `undefined` (sem response) é caso de 'concluida-tem-response', `false` é
-  // submetida e `null` é linha legada sem o sinal — conservador, para não
-  // falso-positivar sem prova de rascunho.
+  // Response is_latest da rodada da atribuição (lib/assignment-status-invariants
+  // explica por que a rodada entra na chave). O script já
+  // filtra is_partial=true no banco só para trafegar menos; a regra fica aqui.
+  // Só `is_partial === true` é candidato: `undefined` (sem response) é caso de
+  // 'concluida-tem-response', `false` é submetida e `null` é linha legada sem
+  // o sinal — conservador, para não falso-positivar sem prova de rascunho.
   const latestOf = new Map(
-    humanLatest.map((r) => [`${r.document_id}|${r.respondent_id}`, r]),
+    humanLatest.map((r) => [roundKey(r.document_id, r.respondent_id, r.round_id), r]),
   );
   return assignments
     .filter((a) => {
       if (!activeDocIds.has(a.document_id)) return false;
-      const response = latestOf.get(`${a.document_id}|${a.user_id}`);
+      const response = latestOf.get(roundKey(a.document_id, a.user_id, a.round_id));
       return (
         response?.is_partial === true &&
         !resubmittedAfterConclusion(a.completed_at, response.updated_at)

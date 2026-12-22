@@ -8,12 +8,19 @@
 interface ComparisonAssignment {
   id: string;
   document_id: string;
+  round_id: string;
 }
 
 interface HumanLatestResponse {
   document_id: string;
+  round_id: string;
   is_partial: boolean | null;
 }
+
+// A comparação de uma rodada se apoia nas codificações vivas da mesma rodada:
+// as duas são únicas por rodada, e a troca de rodada deixa as anteriores no
+// lugar (ver lib/assignment-status-invariants).
+const docRoundKey = (r: { document_id: string; round_id: string }) => `${r.document_id}|${r.round_id}`;
 
 interface Violation {
   key: string;
@@ -40,7 +47,7 @@ export function draftBackedComparisonViolations({
   humanLatest,
   exceptions,
 }: DraftBackedComparisonInput): Violation[] {
-  // Conta, por documento, quantas codificações humanas SUBMETIDAS existem.
+  // Conta, por (documento, rodada), quantas codificações humanas SUBMETIDAS existem.
   // `is_partial === true` é o único estado excluído: `null` é linha legada
   // sem o sinal e conta como submetida, mesma escolha conservadora de
   // 'codificacao-concluida-response-so-rascunho': não falso-positivar sem
@@ -49,7 +56,8 @@ export function draftBackedComparisonViolations({
   const draftOnlyByDoc = new Map<string, number>();
   for (const r of humanLatest) {
     const bucket = r.is_partial === true ? draftOnlyByDoc : submittedByDoc;
-    bucket.set(r.document_id, (bucket.get(r.document_id) ?? 0) + 1);
+    const key = docRoundKey(r);
+    bucket.set(key, (bucket.get(key) ?? 0) + 1);
   }
   // Violação: existe comparação para o documento, mas NENHUMA codificação
   // humana submetida a sustenta, e há ao menos um rascunho, que é o que
@@ -59,14 +67,14 @@ export function draftBackedComparisonViolations({
   const draftBacked = comparisons.filter(
     (a) =>
       activeDocIds.has(a.document_id) &&
-      (submittedByDoc.get(a.document_id) ?? 0) === 0 &&
-      (draftOnlyByDoc.get(a.document_id) ?? 0) > 0,
+      (submittedByDoc.get(docRoundKey(a)) ?? 0) === 0 &&
+      (draftOnlyByDoc.get(docRoundKey(a)) ?? 0) > 0,
   );
   const violations: Violation[] = draftBacked
     .filter((a) => !exceptions.has(a.id))
     .map((a) => ({
       key: a.id,
-      detail: `comparação apoiada só em rascunho: doc ${a.document_id} tem ${draftOnlyByDoc.get(a.document_id)} codificação(ões) humana(s) nunca submetida(s) e nenhuma submetida`,
+      detail: `comparação apoiada só em rascunho: doc ${a.document_id} tem ${draftOnlyByDoc.get(docRoundKey(a))} codificação(ões) humana(s) nunca submetida(s) e nenhuma submetida`,
     }));
 
   // Exceção que não viola mais é entrada a remover, e vira violação para a
@@ -74,10 +82,10 @@ export function draftBackedComparisonViolations({
   // uma recaída futura na mesma atribuição. O motivo vai no detalhe porque
   // muda o que conferir antes de apagar a linha.
   const stillDraftBacked = new Set(draftBacked.map((a) => a.id));
-  const docOf = new Map(comparisons.map((a) => [a.id, a.document_id]));
+  const comparisonOf = new Map(comparisons.map((a) => [a.id, a]));
   for (const [id, label] of exceptions) {
     if (stillDraftBacked.has(id)) continue;
-    const reason = obsoleteReason(docOf.get(id), activeDocIds, submittedByDoc);
+    const reason = obsoleteReason(comparisonOf.get(id), activeDocIds, submittedByDoc);
     violations.push({
       key: id,
       detail: `exceção obsoleta (${label}): ${reason}; remover a entrada da lista de exceções`,
@@ -87,12 +95,13 @@ export function draftBackedComparisonViolations({
 }
 
 function obsoleteReason(
-  docId: string | undefined,
+  comparison: ComparisonAssignment | undefined,
   activeDocIds: ReadonlySet<string>,
   submittedByDoc: ReadonlyMap<string, number>,
 ): string {
-  if (docId === undefined) return "a atribuição de comparação não existe mais";
+  if (comparison === undefined) return "a atribuição de comparação não existe mais";
+  const docId = comparison.document_id;
   if (!activeDocIds.has(docId)) return `o doc ${docId} foi excluído`;
-  if ((submittedByDoc.get(docId) ?? 0) > 0) return `o doc ${docId} já tem codificação humana submetida`;
+  if ((submittedByDoc.get(docRoundKey(comparison)) ?? 0) > 0) return `o doc ${docId} já tem codificação humana submetida`;
   return `o doc ${docId} não tem mais codificação humana em rascunho`;
 }
