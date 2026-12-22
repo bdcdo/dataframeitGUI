@@ -106,7 +106,9 @@ export async function getExportDataset(
         .eq("type", "comparacao"),
     ),
     readProfileNames(supabase, projectId),
-    reviewsRead.then(({ data }) => readReviewerNames(supabase, data.map((review) => review.reviewer_id))),
+    reviewsRead.then(({ data, error }) =>
+      error ? { data: new Map<string, string>(), error } : readReviewerNames(supabase, data.map((review) => review.reviewer_id)),
+    ),
   ]);
 
   const error = [

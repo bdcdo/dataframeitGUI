@@ -21,6 +21,7 @@ let rpcCalls: RpcCall[];
 let readCalls: ReadCall[];
 let tableData: Record<string, unknown[]>;
 let queryErrors: Record<string, QueryError>;
+let queryErrorForCall: Parameters<typeof makeFilterAwareSupabaseMock>[0]["queryErrorForCall"];
 let serverRpcResults: Record<string, RpcResult>;
 
 // vi.fn() (não arrow fixa) para permitir override por teste nos guards de
@@ -67,6 +68,7 @@ vi.mock("@/lib/supabase/server", () => ({
     makeFilterAwareSupabaseMock({
       tableData,
       queryErrors,
+      queryErrorForCall,
       writeCalls,
       readCalls,
       rpcCalls,
@@ -81,6 +83,7 @@ beforeEach(() => {
   readCalls = [];
   tableData = {};
   queryErrors = {};
+  queryErrorForCall = undefined;
   serverRpcResults = {};
   hoisted.getUser.mockResolvedValue({ id: "userCoord" });
   hoisted.isCoord.mockResolvedValue(true);
@@ -804,6 +807,79 @@ describe("hardDeleteDocuments", () => {
       table: "documents", op: "delete",
       filters: [["eq", "project_id", "proj-1"], ["in", "id", ["doc1"]]],
     });
+  });
+});
+
+// "Selecionar todos" manda milhares de ids, e o `.in` viaja na URL.
+describe("ações em massa em lotes", () => {
+  const ids = Array.from({ length: 650 }, (_, i) => `doc${i}`);
+  const chunkOf = (call: { filters?: [string, string, unknown][] }) =>
+    call.filters?.find(([kind]) => kind === "in")?.[2] as string[];
+  const actions = [
+    ["excludeDocuments", "update", async () => (await loadExclude())("proj-1", ids, "motivo")],
+    ["restoreDocuments", "update", async () => (await loadRestore())("proj-1", ids)],
+    ["hardDeleteDocuments", "delete", async () => (await loadHardDelete())("proj-1", ids)],
+  ] as const;
+
+  it.each(actions)("%s: nenhum lote passa de 100, e nenhum id escapa", async (_name, op, run) => {
+    expect(await run()).toEqual({ count: 650 });
+    expect(writeCalls.every((call) => call.op === op && chunkOf(call).length <= 100)).toBe(true);
+    expect(writeCalls.flatMap(chunkOf)).toEqual(ids);
+  });
+
+  it.each(actions)("%s: falha no meio para, diz quantos foram e atualiza a lista", async (_name, _op, run) => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    queryErrorForCall = ({ filters }) =>
+      filters.some(([kind, , value]) => kind === "in" && (value as string[]).includes("doc250"))
+        ? { message: "timeout" }
+        : undefined;
+
+    expect(await run()).toEqual({
+      error: copyWithRef(
+        "A operação parou no meio: 200 de 650 documentos foram processados. Tente novamente para concluir os demais.",
+      ),
+    });
+    expect(writeCalls).toHaveLength(3);
+    expect(hoisted.revalidatePath).toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+});
+
+describe("restoreDocuments — identificador já ativo no projeto", () => {
+  it("diz o que fazer, em vez de mandar repetir o que falharia igual", async () => {
+    queryErrors["documents:update"] = { code: "23505", message: "duplicate key value violates unique constraint" };
+    const result = await (await loadRestore())("proj-1", ["doc1"]);
+    expect(result).toEqual({ error: expect.stringContaining("mesmo identificador de outro já ativo") });
+  });
+});
+
+describe("getDocumentForCoding — dois pedidos de exclusão pendentes do mesmo autor", () => {
+  it("abre o documento como sinalizado por ele", async () => {
+    const request = {
+      project_id: "proj-1", document_id: "doc1", author_id: "userCoord", kind: "exclusion_request",
+      resolved_at: null, rejected_at: null, body: "fora do tema",
+    };
+    tableData = {
+      documents: [{ id: "doc1", project_id: "proj-1", excluded_at: null, exclusion_pending_at: "2026-01-01" }],
+      projects: [{ id: "proj-1", pydantic_fields: [] }],
+      project_comments: [{ id: "c1", ...request }, { id: "c2", ...request }],
+      responses: [],
+    };
+    const { getDocumentForCoding } = await import("@/actions/documents");
+    const { document } = await getDocumentForCoding("proj-1", "doc1");
+    expect(document.exclusionPending).toEqual({ mine: true, reason: "fora do tema" });
+  });
+});
+
+describe("getDocumentForCoding — leitura que falha", () => {
+  it.each(["documents", "projects", "project_comments"])("falha em %s é erro da leitura", async (table) => {
+    tableData = {
+      documents: [{ id: "doc1", project_id: "proj-1", excluded_at: null, exclusion_pending_at: null }],
+      projects: [{ id: "proj-1", pydantic_fields: [] }],
+    };
+    queryErrors[`${table}:select`] = { message: `falhou ${table}` };
+    const { getDocumentForCoding } = await import("@/actions/documents");
+    await expect(getDocumentForCoding("proj-1", "doc1")).rejects.toThrow(`falhou ${table}`);
   });
 });
 

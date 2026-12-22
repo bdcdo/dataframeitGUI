@@ -368,3 +368,24 @@ describe("submitVerdict: falha do sync pós-commit", () => {
     errorSpy.mockRestore();
   });
 });
+
+describe("submitVerdict: leitura que falha", () => {
+  // Sem o schema, o voto copiado passaria sem a conferência das opções; sem os
+  // comentários, sairia um segundo aviso de ambiguidade.
+  it.each([
+    ["projects", 0],
+    ["project_comments", 1],
+  ])("falha em %s devolve erro, sem comentário automático", async (table, upserts) => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    tableData = { reviews: [], projects: [], project_comments: [] };
+    queryErrors = { [`${table}:select`]: { message: "timeout" } };
+    const submitVerdict = await loadSubmit();
+
+    const result = await submitVerdict({ projectId: "p1", documentId: "doc1", fieldName: "q1", verdict: "ambiguo" });
+
+    expect(result).toEqual({ error: copyWithRef("Não foi possível salvar o veredito. Tente novamente.") });
+    expect(opCalls.filter((c) => c.op === "upsert")).toHaveLength(upserts);
+    expect(opCalls.filter((c) => c.op === "insert")).toEqual([]);
+    consoleError.mockRestore();
+  });
+});

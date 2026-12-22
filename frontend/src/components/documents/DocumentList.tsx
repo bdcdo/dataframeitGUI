@@ -92,7 +92,7 @@ function DocumentTableHead({
   columns: ColumnFlags;
   allSelected: boolean;
   someSelected: boolean;
-  onToggleAll?: (checked: boolean) => void;
+  onToggleAll: (checked: boolean) => void;
 }) {
   return (
     <thead>
@@ -104,7 +104,7 @@ function DocumentTableHead({
               checked={
                 allSelected ? true : someSelected ? "indeterminate" : false
               }
-              onCheckedChange={(checked) => onToggleAll?.(!!checked)}
+              onCheckedChange={(checked) => onToggleAll(!!checked)}
             />
           </th>
         )}
@@ -303,7 +303,8 @@ interface DocumentListProps {
   projectId?: string;
   selectedIds?: Set<string>;
   onToggleSelect?: (docId: string) => void;
-  onToggleAll?: (checked: boolean) => void;
+  /** Marca ou desmarca os documentos à vista: a busca esconde os demais. */
+  onToggleMany?: (docIds: string[], checked: boolean) => void;
   onRequestDelete?: (doc: DocumentSummary) => void;
   onRequestRestore?: (doc: DocumentSummary) => void;
   onRequestHardDelete?: (doc: DocumentSummary) => void;
@@ -317,7 +318,7 @@ export function DocumentList({
   projectId,
   selectedIds,
   onToggleSelect,
-  onToggleAll,
+  onToggleMany,
   onRequestDelete,
   onRequestRestore,
   onRequestHardDelete,
@@ -364,7 +365,7 @@ export function DocumentList({
             columns={columns}
             allSelected={allFilteredSelected}
             someSelected={someFilteredSelected}
-            onToggleAll={onToggleAll}
+            onToggleAll={(checked) => onToggleMany?.(filtered.map((d) => d.id), checked)}
           />
           <tbody>
             {filtered.map((doc) => (

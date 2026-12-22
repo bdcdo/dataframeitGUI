@@ -1,4 +1,5 @@
 import type { SupabaseServerClient } from "@/lib/supabase/server";
+import type { ServerError } from "@/lib/server-error";
 import { profileDisplayName } from "@/lib/respondent-names";
 
 /**
@@ -10,7 +11,7 @@ import { profileDisplayName } from "@/lib/respondent-names";
 export async function readReviewerNames(
   supabase: Pick<SupabaseServerClient, "from">,
   reviewerIds: readonly (string | null | undefined)[],
-): Promise<{ data: Map<string, string>; error: { message: string } | null }> {
+): Promise<{ data: Map<string, string>; error: ServerError | null }> {
   const ids = [...new Set(reviewerIds.filter((id) => id != null))];
   if (ids.length === 0) return { data: new Map(), error: null };
   const { data, error } = await supabase.from("profiles").select("id, email, first_name, last_name").in("id", ids);

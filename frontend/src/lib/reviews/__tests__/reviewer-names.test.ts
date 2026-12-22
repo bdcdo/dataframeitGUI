@@ -19,8 +19,8 @@ function load(ids: (string | null)[], queryErrors = {}) {
   const client = makeFilterAwareSupabaseMock({
     tableData: { profiles },
     writeCalls: [],
-    readCalls,
     queryErrors,
+    readCalls,
     // Como o PostgREST: coluna fora do select não chega.
     projectColumns: true,
   }) as never;
@@ -36,11 +36,11 @@ describe("loadReviewerNames", () => {
     ]);
   });
 
-  it("falha na leitura: a tela segue sem os nomes, e o erro vai para o log", async () => {
+  it("leitura que falha deixa a aba sem os nomes, e fica no log", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    const { names } = load(["ana"], { "profiles:select": { message: "boom" } });
+    const { names } = load(["ana"], { "profiles:select": { message: "timeout" } });
     expect((await names).size).toBe(0);
-    expect(consoleError).toHaveBeenCalledWith(expect.stringContaining("loadReviewerNames"), "boom");
+    expect(consoleError).toHaveBeenCalledWith(expect.stringContaining("loadReviewerNames"), "timeout");
     consoleError.mockRestore();
   });
 

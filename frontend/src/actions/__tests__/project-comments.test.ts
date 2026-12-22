@@ -86,6 +86,7 @@ beforeEach(() => {
   hoisted.revalidateProjectDocumentsCache.mockClear();
 });
 
+type Actions = Awaited<ReturnType<typeof loadActions>>;
 async function loadActions() {
   return import("@/actions/project-comments");
 }
@@ -122,6 +123,17 @@ describe("requestDocumentExclusion — guardas", () => {
     const r = await requestDocumentExclusion("p1", "d1", "fora do tema");
     expect(r.error).toContain("removido");
     expect(writeCalls).toHaveLength(0);
+  });
+
+  it("dois pedidos pendentes do mesmo autor (clique duplo) → a mesma recusa, e não falha", async () => {
+    tableData = {
+      documents: [doc({ exclusion_pending_at: "2026-01-01" })],
+      project_comments: [comment("c1"), comment("c2")],
+      projects: project(),
+    };
+    const { requestDocumentExclusion } = await loadActions();
+    const r = await requestDocumentExclusion("p1", "d1", "fora do tema");
+    expect(r.error).toContain("já tem uma sugestão pendente");
   });
 
   it("duplicata: já existe pedido pendente do MESMO autor → erro", async () => {
@@ -350,5 +362,26 @@ describe("rejectExclusionRequest", () => {
     expect(r).not.toHaveProperty("success");
     expect(r.error).toBeTruthy();
     expect(hoisted.revalidateProjectDocumentsCache).not.toHaveBeenCalled();
+  });
+});
+
+describe("leitura que falha antes da decisão de escopo", () => {
+  it.each([
+    ["projects", "registrar", (a: Actions) => a.requestDocumentExclusion("p1", "d1", "fora do tema")],
+    ["documents", "registrar", (a: Actions) => a.requestDocumentExclusion("p1", "d1", "fora do tema")],
+    ["project_comments", "registrar", (a: Actions) => a.requestDocumentExclusion("p1", "d1", "fora do tema")],
+    ["project_comments", "carregar", (a: Actions) => a.approveExclusionRequest("c1", "p1")],
+    ["project_comments", "carregar", (a: Actions) => a.rejectExclusionRequest("c1", "p1", "está no escopo")],
+  ])("falha em %s: não foi possível %s, sem efeito", async (table, verb, run) => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    tableData = { project_comments: pendingComments() };
+    queryErrors = { [`${table}:select`]: { message: "timeout" } };
+
+    const result = await run(await loadActions());
+
+    expect(result).toEqual({ error: copyWithRef(`Não foi possível ${verb} o pedido de exclusão. Tente novamente.`) });
+    expect(writeCalls).toEqual([]);
+    expect(hoisted.excludeDocuments).not.toHaveBeenCalled();
+    consoleError.mockRestore();
   });
 });

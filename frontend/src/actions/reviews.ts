@@ -138,7 +138,7 @@ async function ensureAmbiguityComment(
 ): Promise<void> {
   // Idempotente: um único comentário por (projeto, documento, campo) — o
   // índice único parcial idx_pc_ambiguity_unique é o backstop contra corrida.
-  const { data: existingAmbiguity } = await supabase
+  const { data: existingAmbiguity, error: readError } = await supabase
     .from("project_comments")
     .select("id")
     .eq("project_id", projectId)
@@ -146,6 +146,7 @@ async function ensureAmbiguityComment(
     .eq("field_name", fieldName)
     .eq("kind", "ambiguity")
     .maybeSingle();
+  if (readError) throw new PostgrestWriteError(readError);
   if (existingAmbiguity) return;
 
   const { error: commentError } = await supabase

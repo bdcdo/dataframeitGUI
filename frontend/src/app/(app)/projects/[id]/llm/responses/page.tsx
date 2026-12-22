@@ -1,4 +1,5 @@
 import { createSupabaseServer } from "@/lib/supabase/server";
+import { rowOrThrow } from "@/lib/supabase/fetch-all-paged";
 import {
   getLlmResponsesForProject,
   getLlmRuns,
@@ -19,15 +20,17 @@ export default async function LlmResponsesPage({
     createSupabaseServer(),
   ]);
 
-  const [{ data: project }, responses, runs] = await Promise.all([
+  const [projectRead, responses, runs] = await Promise.all([
     supabase
       .from("projects")
       .select("pydantic_fields")
       .eq("id", id)
-      .single(),
+      .maybeSingle(),
     getLlmResponsesForProject(id, { jobId: job, limit: 500 }),
     getLlmRuns(id, 50),
   ]);
+
+  const project = rowOrThrow("[llm] projeto", projectRead);
 
   const fieldLabels: Record<string, string> = {};
   const fields = (project?.pydantic_fields as PydanticField[] | null) ?? [];

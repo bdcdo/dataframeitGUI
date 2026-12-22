@@ -1,4 +1,5 @@
 import { createSupabaseServer } from "@/lib/supabase/server";
+import { rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import { SchemaHistoryView } from "@/components/schema/SchemaHistoryView";
 import type {
   PydanticField,
@@ -17,12 +18,12 @@ export default async function SchemaHistoryPage({
 
   const HISTORY_LIMIT = 200;
 
-  const [{ data: project }, { data: changes }] = await Promise.all([
+  const [projectRead, changesRead] = await Promise.all([
     supabase
       .from("projects")
       .select("pydantic_fields")
       .eq("id", id)
-      .single(),
+      .maybeSingle(),
     supabase
       .from("schema_change_log")
       .select(
@@ -33,13 +34,16 @@ export default async function SchemaHistoryPage({
       .limit(HISTORY_LIMIT),
   ]);
 
+  const project = rowOrThrow("[history] projeto", projectRead);
+  const changes = rowsOrThrow("[history] alterações do schema", changesRead);
+
   const fields = (project?.pydantic_fields || []) as PydanticField[];
   const fieldOptions = fields.map((f) => ({
     name: f.name,
     description: f.description || f.name,
   }));
 
-  const entries: SchemaChangeEntry[] = (changes || []).map((c) => {
+  const entries: SchemaChangeEntry[] = changes.map((c) => {
     const p = c.profiles as unknown as {
       first_name: string | null;
       last_name: string | null;
