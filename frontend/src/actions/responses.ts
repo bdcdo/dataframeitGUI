@@ -53,6 +53,8 @@ interface ExistingResponseRow {
   answer_field_hashes: AnswerFieldHashes;
 }
 
+type SaveReadErrors = Array<[step: string, error: ServerError | null]>;
+
 // Fetch profile, existing response, and project config in parallel.
 // O lookup de existing filtra is_latest: após uma unificação de membros o
 // conjunto fundido pode ter respostas antigas (is_latest=false) no mesmo
@@ -65,8 +67,6 @@ interface ExistingResponseRow {
 // construir o snapshot com storedAnswers indefinido, apagando os valores
 // brutos que buildPersistedResponseSnapshot preserva (#484) — e, antes do
 // índice, a criar uma linha duplicada por cima.
-type SaveReadErrors = Array<[step: string, error: ServerError | null]>;
-
 async function fetchSaveContext(
   supabase: SupabaseServerClient,
   projectId: string,
