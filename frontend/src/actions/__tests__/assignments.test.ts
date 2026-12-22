@@ -687,6 +687,73 @@ describe("sorteio de comparação: um revisor por documento (#490)", () => {
 // (documento codificado pelo Explorar, antes de existir atribuição) nascia
 // 'pendente' e ficava eternamente pendente na fila — syncCodingAssignmentStatus
 // só roda no save, que já tinha acontecido.
+// O PostgREST corta em 1000 linhas sem erro, e o mock também: o sorteio tem de
+// enxergar a linha que passa do corte.
+describe("sorteio em projeto com mais de 1000 linhas", () => {
+  const pad = (i: number) => String(i).padStart(4, "0");
+  const docStats = (id: string) => ({
+    id, project_id: "p1", external_id: id, title: null, human_coding_count: 2, has_llm_response: false,
+    active_codificacao: 0, active_comparacao: 0, has_assignment_in_current_round: false, batch_ids: [],
+  });
+  const fixture = (docIds: string[]): Record<string, unknown[]> => ({
+    ...ROUND_RESULTS,
+    projects: [{ id: "p1", min_responses_for_comparison: 2, automation_mode: null, current_round_id: "round-1" }],
+    project_members: [{ project_id: "p1", user_id: "u1" }],
+    lottery_doc_stats: docIds.map(docStats),
+    assignment_batches: [],
+    assignments: [],
+    responses: [],
+  });
+  const params: LotteryParams = {
+    projectId: "p1", type: "codificacao", mode: "append", balancing: "round", researchersPerDoc: 1, participantIds: ["u1"],
+  };
+  // Mil linhas de documento fora do sorteio e, depois do corte, a que decide.
+  const afterThousand = <T,>(make: (n: string, documentId: string) => T): T[] =>
+    Array.from({ length: 1001 }, (_, i) => make(pad(i), i === 1000 ? "alvo" : `outro-${i}`));
+
+  it("não sorteia de novo o par cuja atribuição passa da linha 1000", async () => {
+    tableData = fixture(["alvo"]);
+    tableData.assignments = afterThousand((n, document_id) => ({
+      id: `a${n}`, project_id: "p1", document_id, user_id: "u1", status: "pendente", type: "codificacao", round_id: "round-1",
+    }));
+
+    const { error, preview } = await previewLottery(params);
+
+    expect(error).toBeUndefined();
+    expect(preview).toMatchObject({ totalNew: 0, totalPreserved: 1, emptyReason: "all_slots_filled" });
+  });
+
+  it("não dá a comparação ao codificador cuja resposta passa da linha 1000", async () => {
+    tableData = fixture(["alvo"]);
+    tableData.responses = afterThousand((n, document_id) => ({
+      id: `r${n}`, project_id: "p1", document_id, respondent_type: "humano", is_latest: true, respondent_id: "u1", round_id: "round-1",
+    }));
+
+    const { error, preview } = await previewLottery({
+      projectId: "p1", type: "comparacao", mode: "append", balancing: "round", participantIds: ["u1"],
+    });
+
+    expect(error).toBeUndefined();
+    expect(preview).toMatchObject({ totalNew: 0, emptyReason: "no_available_pairs" });
+  });
+
+  it("sorteia todos os documentos, e a semente repete a prévia mesmo se o banco mudar a ordem", async () => {
+    const docIds = Array.from({ length: 1001 }, (_, i) => `d${pad(i)}`);
+    tableData = { ...fixture(docIds), project_members: [{ project_id: "p1", user_id: "u1" }, { project_id: "p1", user_id: "u2" }] };
+    rpcResults = { apply_lottery_assignments: { data: { inserted: 1001 } } };
+    const seeded = { ...params, participantIds: ["u1", "u2"], seed: 7 };
+    const drawn = () => (rpcCalls.at(-1)?.args as { p_assignments: unknown[] }).p_assignments;
+
+    await smartRandomize(seeded);
+    const first = drawn();
+    tableData.lottery_doc_stats = docIds.map(docStats).reverse();
+    await smartRandomize(seeded);
+
+    expect(first).toHaveLength(1001);
+    expect(drawn()).toEqual(first);
+  });
+});
+
 describe("status inicial do assignment de codificação (#521)", () => {
   const FIELDS = [
     { name: "q1", type: "single", options: ["a", "b"], description: "" },

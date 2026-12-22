@@ -3,70 +3,34 @@ import { Button } from "@/components/ui/button";
 import { DocPager } from "@/components/shared/DocPager";
 
 interface ArbitrationPageHeaderProps {
-  phase: "blind" | "reveal";
   docIndex: number;
   docsLength: number;
   submitting: boolean;
-  allBlindChosen: boolean;
-  allFinalChosen: boolean;
+  /** Todos os campos do documento têm voto. */
+  complete: boolean;
   onNavigate: (index: number) => void;
-  onBackToBlind: () => void;
-  onBlindSubmit: () => void;
-  onFinalSubmit: () => void;
+  onSubmit: () => void;
 }
 
 export function ArbitrationPageHeader({
-  phase,
   docIndex,
   docsLength,
   submitting,
-  allBlindChosen,
-  allFinalChosen,
+  complete,
   onNavigate,
-  onBackToBlind,
-  onBlindSubmit,
-  onFinalSubmit,
+  onSubmit,
 }: ArbitrationPageHeaderProps) {
   return (
     <div className="flex h-10 shrink-0 items-center justify-between border-b px-4 text-sm">
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="truncate font-medium">Arbitragem humano vs LLM</span>
-        <Badge variant={phase === "blind" ? "default" : "secondary"}>
-          {phase === "blind" ? "Cega" : "Revelação"}
-        </Badge>
-      </div>
+      <span className="truncate font-medium">Arbitragem humano vs LLM</span>
       <div className="flex shrink-0 items-center gap-2">
         <Badge variant="secondary" className="text-xs">
           {docsLength} doc{docsLength === 1 ? "" : "s"}
         </Badge>
         <DocPager index={docIndex} total={docsLength} onNavigate={onNavigate} />
-        {phase === "reveal" ? (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onBackToBlind}
-            title="Voltar à fase cega (sua decisão fica registrada)"
-          >
-            Voltar à cega
-          </Button>
-        ) : null}
-        {phase === "blind" ? (
-          <Button
-            size="sm"
-            onClick={onBlindSubmit}
-            disabled={!allBlindChosen || submitting}
-          >
-            {submitting ? "Salvando…" : "Avançar para revelação"}
-          </Button>
-        ) : (
-          <Button
-            size="sm"
-            onClick={onFinalSubmit}
-            disabled={!allFinalChosen || submitting}
-          >
-            {submitting ? "Enviando…" : "Enviar arbitragem"}
-          </Button>
-        )}
+        <Button size="sm" onClick={onSubmit} disabled={!complete || submitting}>
+          {submitting ? "Enviando…" : "Enviar arbitragem"}
+        </Button>
       </div>
     </div>
   );

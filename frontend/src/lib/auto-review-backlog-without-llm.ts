@@ -1,4 +1,4 @@
-import { fetchAllAfterId, fetchByDocumentChunks } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, fetchAllIn } from "@/lib/supabase/fetch-all-paged";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 
 type DataClient = Pick<SupabaseServerClient, "from">;
@@ -99,15 +99,12 @@ async function countDocsWithoutLlm(
   const reviewedCandidates = (
     table: "field_reviews" | "field_review_cycle_history_entries",
   ) =>
-    fetchByDocumentChunks(candidates, (ids) =>
-      fetchAllAfterId<DocRow>(
-        () =>
-          client
-            .from(table)
-            .select("id, document_id")
-            .eq("project_id", projectId)
-            .in("document_id", ids),
-      ),
+    fetchAllIn<DocRow>(candidates, (ids) =>
+      client
+        .from(table)
+        .select("id, document_id")
+        .eq("project_id", projectId)
+        .in("document_id", ids),
     );
   const [reviewsResult, historyResult] = await Promise.all([
     reviewedCandidates("field_reviews"),

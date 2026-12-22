@@ -44,7 +44,7 @@ export function AutoReviewJustificationInput({
         placeholder={
           choice === "ambiguo"
             ? "Por que este campo é ambíguo? Isto será incluído no comentário de discussão."
-            : "Por que você acha que sua resposta está correta? O árbitro verá isto."
+            : "Por que você acha que sua resposta está correta? O árbitro verá isto sem saber qual resposta é a sua: não cite o LLM."
         }
         className={cn(
           justificationMissing &&

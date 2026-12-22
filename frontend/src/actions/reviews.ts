@@ -1,7 +1,7 @@
 "use server";
 
 import { createSupabaseServer } from "@/lib/supabase/server";
-import { resolveProjectMemberActor } from "@/lib/auth";
+import { resolveActor } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import { syncCompareAssignment } from "@/lib/compare-sync";
 import { errorMessage } from "@/lib/utils";
@@ -41,15 +41,12 @@ export async function submitVerdict({
   comment,
   responseSnapshot,
 }: SubmitVerdictInput): Promise<{ error?: string }> {
-  // Identidade de trabalho no projeto: conta vinculada por e-mail revisa
-  // como o membro canônico em reviewer_id e no sync do assignment. Autoria de
-  // comentários permanece ligada à conta autenticada.
   const [actor, supabase] = await Promise.all([
-    resolveProjectMemberActor(projectId),
+    resolveActor(),
     createSupabaseServer(),
   ]);
   if (!actor.ok) return { error: actor.error };
-  const { user, memberUserId: effectiveId } = actor;
+  const userId = actor.user.id;
 
   try {
     const field = await fetchFieldDefinition(supabase, projectId, fieldName);
@@ -67,7 +64,7 @@ export async function submitVerdict({
         project_id: projectId,
         document_id: documentId,
         field_name: fieldName,
-        reviewer_id: effectiveId,
+        reviewer_id: userId,
         verdict,
         chosen_response_id: chosenResponseId || null,
         comment: comment || null,
@@ -80,7 +77,7 @@ export async function submitVerdict({
 
     if (error) throw new PostgrestWriteError(error);
 
-    await syncAmbiguityComment(supabase, { projectId, documentId, fieldName, field, verdict, comment, authorId: user.id });
+    await syncAmbiguityComment(supabase, { projectId, documentId, fieldName, field, verdict, comment, authorId: userId });
   } catch (e) {
     // O texto do Postgres (do upsert, da leitura de "ainda ambíguo" ou do
     // comentário de ambiguidade) vai para o log; o toast recebe a copy (#502).
@@ -92,7 +89,7 @@ export async function submitVerdict({
   // veria "falha ao salvar" e tentaria de novo, reescrevendo o mesmo dado (e o
   // estado local em ComparePage já reflete o veredito). Loga e segue.
   try {
-    await syncCompareAssignment(supabase, projectId, documentId, effectiveId);
+    await syncCompareAssignment(supabase, projectId, documentId, userId);
   } catch (e) {
     console.error(
       `[submitVerdict] falha ao sincronizar o assignment pós-veredito: ${errorMessage(e)}`,
@@ -151,9 +148,6 @@ async function ensureAmbiguityComment(
     .maybeSingle();
   if (existingAmbiguity) return;
 
-  // author_id é a conta autenticada, não o id efetivo: a policy de INSERT
-  // de project_comments exige author_id = clerk_uid() — com effectiveId,
-  // uma conta-alias (e-mail vinculado a outro membro) tomaria 42501 aqui.
   const { error: commentError } = await supabase
     .from("project_comments")
     .insert({

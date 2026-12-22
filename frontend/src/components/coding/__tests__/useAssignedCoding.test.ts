@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act, cleanup } from "@testing-library/react";
 import { saveResponse } from "@/actions/responses";
 import { toast } from "sonner";
-import { CODING_SAVE_TRANSPORT_ERROR } from "@/lib/coding-save";
+import { CODING_SAVE_TRANSPORT_ERROR } from "@/hooks/coding-save";
 import { useAssignedCoding } from "../useAssignedCoding";
 import type { Document, Assignment, PydanticField } from "@/lib/types";
 

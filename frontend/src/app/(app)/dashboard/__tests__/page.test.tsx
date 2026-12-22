@@ -19,7 +19,7 @@ function makeSupabaseMock() {
         builder[method] = () => builder;
       }
       builder.single = async () => ({
-        data: table === "profiles" ? { first_name: "Conta Alias" } : null,
+        data: table === "profiles" ? { first_name: "Ana Souza" } : null,
         error: null,
       });
       builder.then = (resolve: (value: unknown) => unknown) =>
@@ -29,7 +29,7 @@ function makeSupabaseMock() {
               ? [
                   {
                     id: "project-1",
-                    name: "Projeto canônico",
+                    name: "Projeto Um",
                     description: "Visível via RLS",
                     created_by: "another-account",
                   },
@@ -51,11 +51,11 @@ function makeSupabaseMock() {
 
 vi.mock("@/lib/page-auth", () => ({
   requirePageAuthUser: async () => ({
-    id: "linked-account",
-    email: "alias@example.com",
-    firstName: "Conta",
-    lastName: "Alias",
-    clerkId: "clerk-alias",
+    id: "member-1",
+    email: "ana@example.com",
+    firstName: "Ana",
+    lastName: "Souza",
+    clerkId: "clerk-1",
     isMaster: false,
   }),
 }));
@@ -101,13 +101,13 @@ beforeAll(async () => {
   await import("@/app/(app)/dashboard/page");
 }, 30_000);
 
-describe("DashboardPage — memberships canônicas", () => {
-  it("lista via RLS o projeto sem filtrar pelo id bruto e exibe o papel canônico", async () => {
+describe("DashboardPage — projetos e papéis", () => {
+  it("lista via RLS o projeto sem filtrar pela membership e exibe o papel", async () => {
     const page = await loadPage();
 
     render(await page());
 
-    expect(screen.getByText("Projeto canônico")).toBeTruthy();
+    expect(screen.getByText("Projeto Um")).toBeTruthy();
     expect(screen.getByText("coordenador")).toBeTruthy();
     expect(state.fromTables).toContain("projects");
     expect(state.fromTables).not.toContain("project_members");
@@ -124,6 +124,6 @@ describe("DashboardPage — memberships canônicas", () => {
       screen.getByText("Não foi possível carregar seus projetos agora."),
     ).toBeTruthy();
     expect(screen.queryByText("pesquisador")).toBeNull();
-    expect(screen.queryByText("Projeto canônico")).toBeNull();
+    expect(screen.queryByText("Projeto Um")).toBeNull();
   });
 });

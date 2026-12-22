@@ -477,7 +477,7 @@ describe("ComparePage — árvore real (smoke)", () => {
   // asserções valerem alguma coisa é o fixture ter conjuntos de resposta
   // DISJUNTOS por campo (campoA: Deferido/Indeferido; campoB: Sim/Não): assim
   // "gravou valor de outro campo" é inequívoco, sem depender de qual card foi
-  // clicado. É a mesma propriedade que o fixture E2E preserva de propósito.
+  // clicado.
   it("após navegar, a tela mostra só os cards do campo atual", async () => {
     const user = userEvent.setup();
     renderReal();

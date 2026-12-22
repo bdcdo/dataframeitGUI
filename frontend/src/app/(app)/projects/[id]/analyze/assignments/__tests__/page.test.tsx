@@ -11,7 +11,7 @@ function makeClient() {
   return {
     from: () => {
       const builder: Record<string, unknown> = {};
-      for (const method of ["select", "eq", "is", "order"]) {
+      for (const method of ["select", "eq", "is", "order", "limit"]) {
         builder[method] = () => builder;
       }
       builder.single = async () => ({ data: { current_round_id: null }, error: null });

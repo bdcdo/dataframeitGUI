@@ -3,6 +3,8 @@ import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { getProjectAccessContext } from "@/lib/auth";
 import { requirePageAuthUser } from "@/lib/page-auth";
 import { requireResolvedProjectAccess } from "@/lib/project-access";
+import { fetchAllAfterId, readAllOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { byUploadOrder } from "@/lib/document-order";
 import { AssignmentTable } from "@/components/assignments/AssignmentTable";
 import { LotteryDialog } from "@/components/assignments/LotteryDialog";
 import { ClearPendingButton } from "@/components/assignments/ClearPendingButton";
@@ -10,79 +12,79 @@ import type { ProjectMember } from "@/lib/types";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import {
-  activeAliasMemberIds,
   clerkMappingAccessStatesByUserId,
-  isMemberEmailLinkAccessReady,
   projectMemberAccessState,
-  type MemberActivationLink,
 } from "@/components/members/member-list-utils";
 
 // Leitura direta, sem unstable_cache: o cache do Next vive no processo, e
 // invalidá-lo por tag numa Server Action só alcança a instância que a atendeu. Com
 // duas Machines (#664), a outra continuaria servindo a lista antiga por até
 // 5 min — um documento excluído seguiria aparecendo como atribuível. A query
-// lê três colunas com filtro indexado por project_id; não cachear custa menos
+// lê poucas colunas com filtro indexado por project_id; não cachear custa menos
 // que servir dado errado.
 async function listAssignableDocuments(projectId: string) {
   const supabase = createSupabaseAdmin();
-  const { data, error } = await supabase
-    .from("documents")
-    .select("id, external_id, title")
-    .eq("project_id", projectId)
-    .is("excluded_at", null)
-    .is("exclusion_pending_at", null)
-    .order("created_at", { ascending: true });
-  if (error) {
-    console.error(
-      `[assignments] listAssignableDocuments falhou (projeto ${projectId}): ${error.message}`,
-    );
-  }
-  return data || [];
-}
-
-function requireQueryRows<T>(result: {
-  data: T[] | null;
-  error: { message: string } | null;
-}): T[] {
-  if (result.error) throw new Error(result.error.message);
-  return result.data ?? [];
+  const read = await fetchAllAfterId(() =>
+    supabase
+      .from("documents")
+      .select("id, external_id, title, created_at")
+      .eq("project_id", projectId)
+      .is("excluded_at", null)
+      .is("exclusion_pending_at", null),
+  );
+  return rowsOrThrow("[assignments] documentos atribuíveis", read).toSorted(byUploadOrder);
 }
 
 async function getMembers(
   supabase: Awaited<ReturnType<typeof createSupabaseServer>>,
   projectId: string,
 ) {
-  const [membersResult, linksResult] = await Promise.all([
-    supabase
+  const members = rowsOrThrow(
+    "[assignments] membros",
+    await supabase
       .from("project_members")
       .select(
         "user_id, role, project_id, assignment_weight, assignment_cap, profiles(first_name, email, activated_at)",
       )
       .eq("project_id", projectId),
-    supabase
-      .from("member_email_links")
-      .select(
-        "member_user_id, linked_user_id, linked_profile:profiles!member_email_links_linked_user_id_fkey(activated_at)",
-      )
-      .eq("project_id", projectId),
-  ]);
-  const members = requireQueryRows(membersResult);
-  const links = requireQueryRows(linksResult);
-  const identityUserIds = new Set(members.map((member) => member.user_id));
-  for (const link of links) {
-    if (link.linked_user_id) identityUserIds.add(link.linked_user_id);
-  }
-  const mappingResult = identityUserIds.size
+  );
+  const mappingResult = members.length
     ? await createSupabaseAdmin()
         .from("clerk_user_mapping")
         .select("supabase_user_id, access_sync_version, clerk_deleted")
-        .in("supabase_user_id", [...identityUserIds])
+        .in("supabase_user_id", members.map((member) => member.user_id))
     : { data: [], error: null };
   return {
     members,
-    links,
-    mappings: clerkMappingAccessStatesByUserId(requireQueryRows(mappingResult)),
+    mappings: clerkMappingAccessStatesByUserId(rowsOrThrow("[assignments] acesso dos membros", mappingResult)),
   };
+}
+
+async function getRoundAssignments(
+  supabase: Awaited<ReturnType<typeof createSupabaseServer>>,
+  projectId: string,
+  requestedRoundId: string | undefined,
+) {
+  const [{ data: project }, { data: rounds }] = await Promise.all([
+    supabase.from("projects").select("current_round_id").eq("id", projectId).single(),
+    supabase.from("rounds").select("id, label, created_at").eq("project_id", projectId).order("created_at", { ascending: false }),
+  ]);
+  const selectedRoundId = (rounds ?? []).some((round) => round.id === requestedRoundId)
+    ? requestedRoundId!
+    : project?.current_round_id;
+  const assignments = await readAllOrThrow(
+    "[assignments] atribuições da rodada",
+    fetchAllAfterId(() =>
+      supabase
+        .from("assignments")
+        .select(
+          "id, project_id, document_id, user_id, status, type, batch_id, completed_at, round_id, self_comparison_approved_by",
+        )
+        .eq("project_id", projectId)
+        .eq("round_id", selectedRoundId ?? "00000000-0000-0000-0000-000000000000"),
+    ),
+  );
+  return { project, rounds, selectedRoundId, assignments };
 }
 
 export default async function AssignmentsPage({
@@ -104,25 +106,13 @@ export default async function AssignmentsPage({
 
   const supabase = await createSupabaseServer();
 
-  const [documents, memberState, { data: project }, { data: rounds }] = await Promise.all([
+  // As atribuições só esperam a rodada: os documentos são lidos página a página.
+  const [documents, memberState, { project, rounds, selectedRoundId, assignments }] = await Promise.all([
     listAssignableDocuments(id),
     getMembers(supabase, id),
-    supabase.from("projects").select("current_round_id").eq("id", id).single(),
-    supabase.from("rounds").select("id, label, created_at").eq("project_id", id).order("created_at", { ascending: false }),
+    getRoundAssignments(supabase, id, query.round),
   ]);
-  const selectedRoundId = (rounds ?? []).some((round) => round.id === query.round)
-    ? query.round!
-    : project?.current_round_id;
   const isCurrentRound = selectedRoundId === project?.current_round_id;
-  const { data: assignments } = await (
-    supabase
-      .from("assignments")
-      .select(
-        "id, project_id, document_id, user_id, status, type, batch_id, completed_at, round_id, self_comparison_approved_by",
-      )
-      .eq("project_id", id)
-      .eq("round_id", selectedRoundId ?? "00000000-0000-0000-0000-000000000000")
-  );
 
   type TypedMember = ProjectMember & {
     profiles: {
@@ -134,53 +124,31 @@ export default async function AssignmentsPage({
 
   const allResearchersForTable =
     memberState.members as unknown as TypedMember[];
-  type EmailLinkQueryRow = {
-    member_user_id: string;
-    linked_user_id: string | null;
-    linked_profile: { activated_at: string | null } | null;
-  };
-  const activeAliasIds = activeAliasMemberIds(
-    (memberState.links as unknown as EmailLinkQueryRow[]).map(
-      (link): MemberActivationLink => ({
-        member_user_id: link.member_user_id,
-        accessReady: isMemberEmailLinkAccessReady(
-          link.linked_user_id,
-          link.linked_profile?.activated_at,
-          link.linked_user_id
-            ? memberState.mappings.get(link.linked_user_id)
-            : undefined,
-        ),
-      }),
-    ),
-  );
-
   const lotteryMembers = allResearchersForTable.map((m) => ({
     userId: m.user_id,
     name: m.profiles.first_name || m.profiles.email,
     role: m.role as "pesquisador" | "coordenador",
     pending:
       projectMemberAccessState(
-        m.user_id,
         m.profiles.activated_at,
         memberState.mappings.get(m.user_id),
-        activeAliasIds,
       ) !== "ready",
     weight: m.assignment_weight ?? 1,
     cap: m.assignment_cap ?? null,
   }));
 
-  const assignedDocIds = new Set((assignments || []).map((a) => a.document_id));
-  const sortedDocuments = (documents || []).toSorted((a, b) => {
+  const assignedDocIds = new Set(assignments.map((a) => a.document_id));
+  const sortedDocuments = documents.toSorted((a, b) => {
     const aHas = assignedDocIds.has(a.id) ? 0 : 1;
     const bHas = assignedDocIds.has(b.id) ? 0 : 1;
     return aHas - bHas;
   });
 
   const pendingByType = {
-    codificacao: (assignments || []).filter(
+    codificacao: assignments.filter(
       (a) => a.status === "pendente" && a.type === "codificacao",
     ).length,
-    comparacao: (assignments || []).filter(
+    comparacao: assignments.filter(
       (a) => a.status === "pendente" && a.type === "comparacao",
     ).length,
   };
@@ -220,7 +188,7 @@ export default async function AssignmentsPage({
         projectId={id}
         documents={sortedDocuments}
         researchers={allResearchersForTable}
-        assignments={assignments || []}
+        assignments={assignments}
         readOnly={!access.isCoordinator || !isCurrentRound}
       />
     </div>

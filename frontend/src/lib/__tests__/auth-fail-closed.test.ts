@@ -7,7 +7,7 @@ import { makeFakeSession, type FakeSession } from "./auth-test-helpers";
 // nem `null` ambíguo — vira um estado recuperável explícito, para o layout
 // redirecionar à conclusão de acesso em vez de mostrar dados protegidos.
 
-// Sessão mutável lida pelos mocks (mesmo padrão de auth-effective-member).
+// Sessão mutável lida pelos mocks (mesmo padrão de auth-project-access).
 let session: FakeSession;
 
 vi.mock("@clerk/nextjs/server", () => ({

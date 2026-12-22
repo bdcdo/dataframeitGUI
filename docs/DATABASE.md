@@ -18,7 +18,7 @@ Três regras de identidade que o banco impõe:
 
 - **O vínculo Clerk↔profile é permanente.** O trigger de `clerk_user_mapping` recusa trocar qualquer dos dois lados; excluir a conta no Clerk marca `clerk_deleted`, revoga o acesso e não libera o UUID para outra conta.
 - **Membro convidado existe antes da conta.** Adicionar alguém por e-mail cria, pela service key, um usuário em `auth.users` e o profile placeholder dele (`activated_at` nulo). No primeiro login, `claim_clerk_supabase_identity` liga a conta Clerk a esse UUID pelo e-mail verificado, e nunca reatribui um profile já ativado.
-- **Conta-alias herda a identidade do membro-alvo.** `member_email_links` liga uma segunda conta (`linked_user_id`) a um membro (`member_user_id`) num projeto. Nesse projeto a conta-alias age como o membro: herda acesso, papel e flags dele (identidade canônica, `20260716155000_canonical_project_identity_rls.sql`). A conta bruta continua sendo a autora global (comentários, sugestões, log de schema) e a dona em `projects.created_by`.
+- **Conta-alias está em retirada.** `member_email_links` ligaria uma segunda conta (`linked_user_id`) a um membro (`member_user_id`) num projeto. A tabela está vazia, e o app não cria nem lê vínculo: a conta logada é a única identidade. As funções e policies do banco ainda resolvem o vínculo (`20260716155000_canonical_project_identity_rls.sql`), o que, sem linhas, devolve sempre a própria conta.
 
 ## Papéis e flags
 
@@ -67,6 +67,37 @@ A policy roda em toda linha que a query varre, então o que ela chama por linha 
 
 Exceção a qualquer das três só com justificativa escrita na própria suíte (listas `excecoes_*`). Origem: issue #708, itens 1 a 3.
 
+## Leitura acima de 1.000 linhas
+
+O PostgREST corta toda resposta em `max_rows` (1.000, em `frontend/supabase/config.toml`) **sem erro**. Uma leitura que cresce com o projeto passa a decidir ou exibir com dado cortado: o sorteio repete par já atribuído, a nota resolvida volta como aberta. Conferido no PostgREST 16.7 do Supabase local, com 1.500 linhas:
+
+| Forma | Volta |
+|---|---|
+| `select` | 1.000 |
+| `select` com `.limit(5000)` | 1.000 |
+| RPC que devolve linhas | 1.000 |
+| embed para-muitos (`pai(filhos(...))`), por linha do pai | 1.000 |
+| retorno de escrita (`update(...).select()`) | todas |
+
+**Definição de pronto.** A área está fechada enquanto os cinco pontos valerem:
+
+1. **Leitura que cresce com documentos, respostas ou pessoas×documentos é paginada** por `fetchAllAfterId` (`frontend/src/lib/supabase/fetch-all-paged.ts`): cursor na PK, que não repete nem pula linha com escrita no meio. O `select` precisa de `id`.
+2. **Lista longa em `.in(...)` passa por `fetchAllIn`**, que divide a lista em lotes, porque ela viaja na URL, e pagina cada lote: cem documentos podem ter mais de mil respostas.
+3. **A ordem da tela é decidida no TS**, depois da leitura: o cursor devolve a ordem da PK, que é aleatória. Documentos usam `byUploadOrder` (`frontend/src/lib/document-order.ts`).
+4. **Página que falha não vira lista curta.** O helper devolve o que já leu junto com o erro; quem exibe ou decide usa `rowsOrThrow` ou trata o `error`.
+5. **A leitura que não cresce mostra isso na própria expressão**: `.single()`, `.maybeSingle()`, `.limit()`, `.range()`, `head: true`, `.eq("id", ...)` ou `.eq("document_id", ...)`.
+
+**A guarda** é a regra de ESLint `supabase-reads/require-bounded-read` (`frontend/eslint-rules/supabase-bounded-reads.mjs`), que roda no `npm run lint` e no CI sobre `src/` e `scripts/`. Ela reprova a leitura que não é paginada nem mostra o teto, e o helper de que só se lê o `data`. Não há lista de leituras isentas; a única lista é a das tabelas em que a linha é uma pessoa, um projeto, uma rodada ou um sorteio, e tabela nova começa fora dela. Duas convenções de nome fecham o que a sintaxe não vê: função que monta a query e a devolve termina em `Query`, e o teto é cobrado de quem a chama; RPC que devolve linhas do projeto começa com `read_`.
+
+**Limites conhecidos**
+
+- `frontend/src/lib/auto-comparison.ts` está fora da regra, com cinco leituras por corrigir, até o [#999](https://github.com/bdcdo/dataframeitGUI/pull/999) mesclar.
+- A regra não vê embed para-muitos com mais de 1.000 filhos por linha (hoje o único é `responses(count)`, que volta agregado) nem RPC de linhas sem o prefixo `read_`.
+- Páginas são statements separados, sem snapshot: linha que muda de estado entre duas páginas pode sair no estado antigo. Para as respostas vigentes, `fetchLatestResponses` trata a troca.
+- O CLI de LLM (`backend/services/llm_runner.py`) pagina por conta própria e não passa pela regra.
+
+Origem: issues #708 (item 4) e #505.
+
 ## Tabelas e views
 
 Mapa do que existe e para que serve, conferido contra as migrations por `frontend/src/tooling/__tests__/database-doc.test.ts`.
@@ -79,7 +110,7 @@ Mapa do que existe e para que serve, conferido contra as migrations por `fronten
 | `clerk_user_mapping` | vínculo permanente conta Clerk ↔ profile, lido por `clerk_uid()`; sem policy |
 | `master_users` | quem é master; sem policy |
 | `project_members` | papel e flags de cada membro em cada projeto |
-| `member_email_links` | contas-alias: outra conta que age como um membro num projeto |
+| `member_email_links` | contas-alias: outra conta que age como um membro num projeto; vazia e em retirada, porque o app não cria nem lê vínculo |
 
 **Projeto, schema e rodadas**
 
@@ -124,7 +155,7 @@ A divergência que põe um documento na fila da Comparação não é query: é c
 
 | Tabela | Para que serve |
 |---|---|
-| `field_reviews` | auto-revisão (humano diante do LLM) e arbitragem em duas fases, uma linha por documento e campo divergente |
+| `field_reviews` | auto-revisão (humano diante do LLM) e arbitragem em voto único (`blind_*` só nos vereditos do modelo antigo, de duas fases), uma linha por documento e campo divergente. Só as RPCs escrevem |
 | `field_review_cycle_history_entries` | ciclos de `field_reviews` superados |
 | `auto_review_reconciliation_requests` | fila de reconciliação da auto-revisão após nova resposta do LLM; sem policy |
 

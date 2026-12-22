@@ -153,7 +153,7 @@ VALUES
    '93000000-0000-0000-0000-000000000018', '93000000-0000-0000-0000-000000000011');
 
 GRANT SELECT, UPDATE, DELETE ON public.project_members TO authenticated;
-GRANT SELECT, UPDATE ON public.field_reviews TO authenticated;
+GRANT SELECT ON public.field_reviews TO authenticated;
 GRANT SELECT, DELETE ON public.assignments TO authenticated;
 GRANT SELECT, DELETE ON public.member_email_links TO authenticated;
 GRANT SELECT, UPDATE ON public.project_members TO service_role;

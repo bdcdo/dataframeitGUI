@@ -37,11 +37,11 @@ import type { resolveProjectQueueIdentity } from "@/lib/auth";
 import type { ReviewsByDoc, StaleReviewsByDoc } from "@/lib/compare-reviews";
 import { reviewValidity } from "@/lib/review-validity";
 import { serverErrorScope } from "@/lib/server-error";
-import { fetchAllAfterId, fetchByDocumentChunks } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, fetchAllIn } from "@/lib/supabase/fetch-all-paged";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import type { PydanticField } from "@/lib/types";
 import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
-import type { CompareDocument, CompareResponse, DocCoverage } from "@/components/compare/compare-types";
+import type { CompareDocument, CompareResponse, DocCoverage } from "@/lib/compare-types";
 
 // A row da fila é o tipo wire (`CompareResponse`, o mesmo que <ComparePage>
 // recebe na prop `responses`) mais o `document_id`, que a query traz e o
@@ -724,17 +724,14 @@ export async function loadCompareQueue(
     });
 
   const [activeDocsRead, reviewsRead, commentsRead, suggestionsRead] = await Promise.all([
-    fetchByDocumentChunks(qualifiedDocIds, (ids) =>
-      fetchAllAfterId<{ id: string }>(
-        () =>
-          supabase
-            .from("documents")
-            .select("id")
-            .eq("project_id", projectId)
-            .in("id", ids)
-            .is("excluded_at", null)
-            .is("exclusion_pending_at", null),
-      ),
+    fetchAllIn<{ id: string }>(qualifiedDocIds, (ids) =>
+      supabase
+        .from("documents")
+        .select("id")
+        .eq("project_id", projectId)
+        .in("id", ids)
+        .is("excluded_at", null)
+        .is("exclusion_pending_at", null),
     ),
     // Só os reviews da identidade efetiva: a revisão é por revisor e este
     // fetch alimenta exclusivamente existingReviews/reviewedCount (ver
@@ -748,16 +745,13 @@ export async function loadCompareQueue(
           .eq("project_id", projectId)
           .eq("reviewer_id", queueUserId),
     ),
-    fetchByDocumentChunks(qualifiedDocIds, (ids) =>
-      fetchAllAfterId<CommentCountRow>(
-        () =>
-          supabase
-            .from("project_comments")
-            .select("id, document_id, field_name")
-            .eq("project_id", projectId)
-            .in("document_id", ids)
-            .is("resolved_at", null),
-      ),
+    fetchAllIn<CommentCountRow>(qualifiedDocIds, (ids) =>
+      supabase
+        .from("project_comments")
+        .select("id, document_id, field_name")
+        .eq("project_id", projectId)
+        .in("document_id", ids)
+        .is("resolved_at", null),
     ),
     fetchAllAfterId<SuggestionCountRow>(
       () =>

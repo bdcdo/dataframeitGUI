@@ -154,7 +154,8 @@ async function fetchByIds<T>(
     const { data, error } = await supabase
       .from(table)
       .select(columns)
-      .in("id", batch);
+      .in("id", batch)
+      .limit(batch.length);
     if (error) {
       throw new Error(`${table} por id (lote de ${batch.length}): ${error.message}`);
     }
@@ -383,25 +384,12 @@ const invariants: Invariant[] = [
 
       // Fase 2 (campos pesados só dos candidatos): answers/hashes para o replay
       // da regra real de completude do produto — a mesma que gateia o submit.
-      // Em lote, não uma consulta por candidato. O bloco é pequeno porque o
-      // filtro `in` viaja na query string e cada id é um UUID de 36 caracteres:
-      // com 500 a URL passa de 18 mil chars e o fetch falha (medido em
-      // 2026-07-23, mutando o filtro de candidatos para exercitar este caminho).
-      // 100 ids ≈ 3,7 kB de URL, com folga confortável.
-      const CHUNK = 100;
-      const heavyOf = new Map<
-        string,
-        { answers: unknown; answer_field_hashes: unknown }
-      >();
-      for (let i = 0; i < candidates.length; i += CHUNK) {
-        const ids = candidates.slice(i, i + CHUNK).map((c) => c.id);
-        const { data, error } = await supabase
-          .from("responses")
-          .select("id, answers, answer_field_hashes")
-          .in("id", ids);
-        if (error) throw new Error(`responses(lote de ${ids.length}): ${error.message}`);
-        for (const row of data ?? []) heavyOf.set(row.id as string, row);
-      }
+      const heavy = await fetchByIds<{ id: string; answers: unknown; answer_field_hashes: unknown }>(
+        "responses",
+        "id, answers, answer_field_hashes",
+        candidates.map((c) => c.id),
+      );
+      const heavyOf = new Map(heavy.map((row) => [row.id, row]));
 
       const violations: Violation[] = [];
       for (const c of candidates) {
@@ -721,7 +709,8 @@ const invariants: Invariant[] = [
         const { data, error } = await supabase
           .from("responses")
           .select("id, project_id, document_id, respondent_id, answers, answer_field_hashes")
-          .in("id", ids);
+          .in("id", ids)
+          .limit(ids.length);
         if (error) throw new Error(`responses(lote de ${ids.length}): ${error.message}`);
         for (const row of data ?? []) {
           const provenance = parseAnswerProvenance(row.answer_field_hashes as AnswerFieldHashes);
@@ -858,21 +847,6 @@ const invariants: Invariant[] = [
         }
       }
       return violations;
-    },
-  },
-  {
-    name: "arbitragem-perdida-exige-sugestao",
-    motivation:
-      "regra de fluxo da migration 20260513000001: final_verdict='llm' (humano perdeu) exige question_improvement_suggestion; violação = canal de escrita pulando a regra da UI (família 'regra duplicada por fronteira', #486)",
-    run: async () => {
-      const rows = await fetchAll<{ id: string; question_improvement_suggestion: string | null }>(
-        "field_reviews",
-        "id, question_improvement_suggestion",
-        (q) => q.eq("final_verdict", "llm"),
-      );
-      return rows
-        .filter((r) => !r.question_improvement_suggestion?.trim())
-        .map((r) => ({ key: r.id, detail: "final_verdict=llm sem question_improvement_suggestion" }));
     },
   },
   {

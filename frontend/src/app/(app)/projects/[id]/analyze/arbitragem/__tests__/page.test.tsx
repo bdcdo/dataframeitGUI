@@ -6,6 +6,9 @@ import {
   type ReadCall,
 } from "@/test-utils/supabase-mock";
 
+import type { ArbitrationField } from "@/lib/arbitration-types";
+import { verdictOfSide } from "@/lib/arbitration-order";
+
 const createSupabaseServer = vi.hoisted(() => vi.fn());
 const authMocks = vi.hoisted(() => ({
   getAuthUser: vi.fn(),
@@ -18,8 +21,8 @@ vi.mock("@/lib/auth", () => ({
     authMocks.getAuthUser,
     authMocks.getProjectAccessContext,
   ),
-  resolveProjectQueueIdentity: (access: { memberUserId: string }) => ({
-    queueUserId: access.memberUserId,
+  resolveProjectQueueIdentity: (access: { userId: string }) => ({
+    queueUserId: access.userId,
   }),
 }));
 vi.mock("@/lib/page-auth", () => ({
@@ -44,8 +47,7 @@ function seedQueue(documents: number) {
       {
         id: "project-1",
         name: "Projeto",
-        pydantic_fields: [],
-        arbitration_blind: true,
+        pydantic_fields: [{ name: "outcome", description: "Qual o desfecho?" }],
       },
     ],
     project_members: [],
@@ -76,34 +78,18 @@ function seedQueue(documents: number) {
       self_verdict: "contesta_llm",
       superseded_at: null,
       final_verdict: null,
-      blind_verdict: "humano",
-      human_response_id: `human-${docId(i)}`,
-      llm_response_id: `llm-${docId(i)}`,
+      human_answer_snapshot: "do humano",
+      self_justification: "porque humano",
+      llm_answer_snapshot: "do llm",
+      llm_justification_snapshot: "porque llm",
     })),
-    responses: indexes.flatMap((i) => [
-      {
-        id: `human-${docId(i)}`,
-        respondent_type: "humano",
-        respondent_id: "ana",
-        respondent_name: "Ana",
-      },
-      {
-        id: `llm-${docId(i)}`,
-        respondent_type: "llm",
-        respondent_id: null,
-        respondent_name: "modelo",
-      },
-    ]),
   };
 }
 
 type ArbitrationProps = {
   docs: Array<{
     docId: string;
-    fields: Array<{
-      fieldReviewId: string;
-      reveal: { humanName: string | null; llmName: string | null } | null;
-    }>;
+    fields: ArbitrationField[];
   }>;
 };
 
@@ -133,8 +119,7 @@ beforeEach(() => {
   authMocks.getAuthUser.mockResolvedValue({ id: "arbitrator", isMaster: false });
   authMocks.getProjectAccessContext.mockResolvedValue({
     status: "resolved",
-    accountUserId: "arbitrator",
-    memberUserId: "arbitrator",
+    userId: "arbitrator",
     project: { id: "project-1", name: "Projeto", created_by: "coordinator" },
     membershipRole: "pesquisador",
     isMaster: false,
@@ -148,25 +133,35 @@ beforeAll(async () => {
 }, 30_000);
 
 describe("ArbitrationRoute — leitura da fila", () => {
-  it("monta o documento com o campo contestado e os nomes das duas respostas", async () => {
+  it("o campo vai como A e B, com a justificativa de cada um e sem dizer quem é o LLM", async () => {
     seedQueue(1);
 
     const { docs } = await renderRoute();
 
-    expect(docs).toEqual([
-      expect.objectContaining({
-        docId: "doc-000",
-        fields: [
-          expect.objectContaining({
-            fieldReviewId: "review-doc-000",
-            reveal: expect.objectContaining({
-              humanName: "Ana",
-              llmName: "modelo",
-            }),
-          }),
-        ],
-      }),
+    // O id do campo sorteia os lados (lib/arbitration-order.ts).
+    const human = { answer: "do humano", justification: "porque humano" };
+    const llm = { answer: "do llm", justification: "porque llm" };
+    const humanIsA = verdictOfSide("review-doc-000", "a") === "humano";
+    expect(docs[0].fields).toEqual([
+      {
+        fieldReviewId: "review-doc-000",
+        fieldName: "outcome",
+        description: "Qual o desfecho?",
+        a: humanIsA ? human : llm,
+        b: humanIsA ? llm : human,
+      },
     ]);
+  });
+
+  // Campos parados entre os dois votos do modelo anterior são votados de novo.
+  it("campo com voto cego antigo e sem final entra na fila, sem levar o cego ao navegador", async () => {
+    seedQueue(1);
+    Object.assign(tableData.field_reviews[0] as object, { blind_verdict: "llm" });
+
+    const { docs } = await renderRoute();
+
+    expect(docs[0].fields).toHaveLength(1);
+    expect(JSON.stringify(docs)).not.toContain("blind");
   });
 
   it("deixa de fora assignment concluído e documento excluído", async () => {
@@ -188,9 +183,7 @@ describe("ArbitrationRoute — leitura da fila", () => {
     const { docs } = await renderRoute();
 
     expect(docs).toHaveLength(250);
-    expect(docs.every((doc) => doc.fields[0].reveal?.humanName === "Ana")).toBe(
-      true,
-    );
+    expect(docs.every((doc) => doc.fields.length === 1)).toBe(true);
     const inSizes = readCalls.flatMap((call) =>
       call.filters
         .filter(([kind]) => kind === "in")
@@ -212,7 +205,7 @@ describe("ArbitrationRoute — leitura da fila", () => {
     expect(docs[0].fields).toHaveLength(1);
   });
 
-  it.each(["assignments", "documents", "field_reviews", "responses"])(
+  it.each(["assignments", "documents", "field_reviews"])(
     "leitura de %s que falha derruba a página em vez de abrir a fila vazia",
     async (table) => {
       seedQueue(1);

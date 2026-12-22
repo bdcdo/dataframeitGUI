@@ -25,6 +25,7 @@ import { createClient } from "@supabase/supabase-js";
 import type { PydanticField } from "../../src/lib/types";
 import { invalidReasonOf } from "../../src/lib/review-validity";
 import { acknowledgmentIsCurrent } from "../../src/lib/reviews/verdict-acknowledgment";
+import { fetchAllAfterId, fetchAllIn, readAllOrThrow, type PagedRead } from "../../src/lib/supabase/fetch-all-paged";
 import { loadEnv } from "./load-env";
 
 loadEnv();
@@ -46,14 +47,13 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
 
-// Lança em vez de deixar `data=null` virar `[]` silencioso — supabase-js não
-// rejeita a promise em erro de query.
-function must<T>(
+// Fonte lida inteira, página a página: cortada no `max_rows` do PostgREST, item
+// já resolvido reapareceria como aberto.
+function rows(
   label: string,
-  res: { data: T | null; error: { message: string } | null },
-): T {
-  if (res.error) throw new Error(`query ${label}: ${res.error.message}`);
-  return (res.data ?? []) as T;
+  read: PagedRead<unknown>,
+): Promise<Record<string, unknown>[]> {
+  return readAllOrThrow(`query ${label}`, read) as Promise<Record<string, unknown>[]>;
 }
 
 // ----------------------- Tipos -----------------------
@@ -157,88 +157,93 @@ async function fetchOpenComments(projectId: string, fields: PydanticField[]) {
     noteResolutions,
   ] = await Promise.all([
     // Reviews abertos (com comentário e não resolvidos)
-    supabase
-      .from("reviews")
-      .select(
-        "id, document_id, field_name, verdict, comment, chosen_response_id, resolved_at, reviewer_id, created_at, response_snapshot, field_hash",
-      )
-      .eq("project_id", projectId)
-      .not("comment", "is", null)
-      .is("resolved_at", null)
-      .order("created_at", { ascending: false })
-      .then((r) => must<Record<string, unknown>[]>("reviews", r)),
-    supabase
-      .from("documents")
-      .select("id, title, external_id")
-      .eq("project_id", projectId)
-      .then((r) => must<Record<string, unknown>[]>("documents", r)),
+    rows("reviews", fetchAllAfterId(() =>
+      supabase
+        .from("reviews")
+        .select(
+          "id, document_id, field_name, verdict, comment, chosen_response_id, resolved_at, reviewer_id, created_at, response_snapshot, field_hash",
+        )
+        .eq("project_id", projectId)
+        .not("comment", "is", null)
+        .is("resolved_at", null),
+    )),
+    rows("documents", fetchAllAfterId(() =>
+      supabase
+        .from("documents")
+        .select("id, title, external_id")
+        .eq("project_id", projectId),
+    )),
     // Notas de pesquisador (humano) — só a chave _notes do jsonb, não o
     // objeto de justificativas inteiro
-    supabase
-      .from("responses")
-      .select(
-        "id, document_id, respondent_id, respondent_name, created_at, notes:justifications->>_notes",
-      )
-      .eq("project_id", projectId)
-      .eq("respondent_type", "humano")
-      .not("justifications->>_notes", "is", null)
-      .then((r) => must<Record<string, unknown>[]>("responses (notas)", r)),
+    rows("responses (notas)", fetchAllAfterId(() =>
+      supabase
+        .from("responses")
+        .select(
+          "id, document_id, respondent_id, respondent_name, created_at, notes:justifications->>_notes",
+        )
+        .eq("project_id", projectId)
+        .eq("respondent_type", "humano")
+        .not("justifications->>_notes", "is", null),
+    )),
     // Sugestões pendentes
-    supabase
-      .from("schema_suggestions")
-      .select(
-        "id, field_name, suggested_changes, reason, status, resolved_at, created_at, suggested_by, profiles!suggested_by(email)",
-      )
-      .eq("project_id", projectId)
-      .eq("status", "pending")
-      .order("created_at", { ascending: false })
-      .then((r) => must<Record<string, unknown>[]>("schema_suggestions", r)),
+    rows("schema_suggestions", fetchAllAfterId(() =>
+      supabase
+        .from("schema_suggestions")
+        .select(
+          "id, field_name, suggested_changes, reason, status, resolved_at, created_at, suggested_by, profiles!suggested_by(email)",
+        )
+        .eq("project_id", projectId)
+        .eq("status", "pending"),
+    )),
     // Respostas LLM ativas — só a chave llm_ambiguidades do answers
-    supabase
-      .from("responses")
-      .select(
-        "id, document_id, respondent_name, created_at, llm_ambiguidades:answers->>llm_ambiguidades",
-      )
-      .eq("project_id", projectId)
-      .eq("respondent_type", "llm")
-      .eq("is_latest", true)
-      .then((r) => must<Record<string, unknown>[]>("responses (llm)", r)),
+    rows("responses (llm)", fetchAllAfterId(() =>
+      supabase
+        .from("responses")
+        .select(
+          "id, document_id, respondent_name, created_at, llm_ambiguidades:answers->>llm_ambiguidades",
+        )
+        .eq("project_id", projectId)
+        .eq("respondent_type", "llm")
+        .eq("is_latest", true),
+    )),
     // Dificuldades já resolvidas → filtrar fora
-    supabase
-      .from("difficulty_resolutions")
-      .select("response_id")
-      .eq("project_id", projectId)
-      .then((r) => must<Record<string, unknown>[]>("difficulty_resolutions", r)),
+    rows("difficulty_resolutions", fetchAllAfterId(() =>
+      supabase
+        .from("difficulty_resolutions")
+        .select("id, response_id")
+        .eq("project_id", projectId),
+    )),
     // project_comments abertos (root, não resolvidos) — `kind` separa anotação
     // comum de pedido de exclusão de documento
-    supabase
-      .from("project_comments")
-      .select(
-        "id, document_id, field_name, author_id, body, parent_id, kind, resolved_at, created_at, profiles!author_id(email)",
-      )
-      .eq("project_id", projectId)
-      .is("parent_id", null)
-      .is("resolved_at", null)
-      .order("created_at", { ascending: false })
-      .then((r) => must<Record<string, unknown>[]>("project_comments", r)),
+    rows("project_comments", fetchAllAfterId(() =>
+      supabase
+        .from("project_comments")
+        .select(
+          "id, document_id, field_name, author_id, body, parent_id, kind, resolved_at, created_at, profiles!author_id(email)",
+        )
+        .eq("project_id", projectId)
+        .is("parent_id", null)
+        .is("resolved_at", null),
+    )),
     // Dúvidas abertas
-    supabase
-      .from("verdict_acknowledgments")
-      .select(
-        "review_id, respondent_id, comment, resolved_at, created_at, acknowledged_verdict, reviews!inner(id, project_id, document_id, field_name, verdict)",
-      )
-      .eq("status", "questioned")
-      .is("resolved_at", null)
-      .not("comment", "is", null)
-      .eq("reviews.project_id", projectId)
-      .order("created_at", { ascending: false })
-      .then((r) => must<Record<string, unknown>[]>("verdict_acknowledgments", r)),
+    rows("verdict_acknowledgments", fetchAllAfterId(() =>
+      supabase
+        .from("verdict_acknowledgments")
+        .select(
+          "id, review_id, respondent_id, comment, resolved_at, created_at, acknowledged_verdict, reviews!inner(id, project_id, document_id, field_name, verdict)",
+        )
+        .eq("status", "questioned")
+        .is("resolved_at", null)
+        .not("comment", "is", null)
+        .eq("reviews.project_id", projectId),
+    )),
     // Notas já resolvidas → filtrar fora
-    supabase
-      .from("note_resolutions")
-      .select("response_id")
-      .eq("project_id", projectId)
-      .then((r) => must<Record<string, unknown>[]>("note_resolutions", r)),
+    rows("note_resolutions", fetchAllAfterId(() =>
+      supabase
+        .from("note_resolutions")
+        .select("id, response_id")
+        .eq("project_id", projectId),
+    )),
   ]);
 
   const fieldMap = new Map(fields.map((f) => [f.name, f]));
@@ -264,14 +269,13 @@ async function fetchOpenComments(projectId: string, fields: PydanticField[]) {
 
   const profileMap = new Map<string, string>();
   if (profileIds.size > 0) {
-    const profiles = must<Record<string, unknown>[]>(
-      "profiles",
-      await supabase
+    const profiles = await rows("profiles", fetchAllIn([...profileIds], (ids) =>
+      supabase
         .from("profiles")
         .select("id, email, first_name, last_name")
-        .in("id", Array.from(profileIds)),
-    );
-    (profiles ?? []).forEach((p) => {
+        .in("id", ids),
+    ));
+    profiles.forEach((p) => {
       const name =
         [p.first_name, p.last_name].filter(Boolean).join(" ") ||
         (p.email as string | null)?.split("@")[0] ||

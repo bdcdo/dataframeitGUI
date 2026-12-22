@@ -17,6 +17,7 @@
 //
 // Puro e client-safe.
 import type { PydanticField, SelfVerdict } from "@/lib/types";
+import { documentCollator } from "@/lib/document-order";
 import { fieldReviewIsCurrent } from "@/lib/review-validity";
 import { profileDisplayName } from "@/lib/respondent-names";
 import { formatExportValue } from "./format";
@@ -174,9 +175,6 @@ export const AUTO_REVIEW_COLUMN_WIDTHS: Record<string, number> = Object.fromEntr
   ...EDITABLE_COLUMNS,
 ]);
 
-// Um só collator: com locale e opções, `localeCompare` monta um por chamada.
-const collator = new Intl.Collator("pt-BR", { numeric: true });
-
 /**
  * Monta as duas abas a partir das linhas e dos filtros. Documento fora da base
  * (excluído) e verdito fora de `filters.verdicts` saem; ciclo que não vale
@@ -201,7 +199,7 @@ export function buildAutoReviewVerdictSheets(
   // Ordem da pergunta no formulário; pergunta fora dele vai ao fim, por nome.
   const compareField = (a: string, b: string) =>
     (fieldOrder.get(a) ?? data.fields.length) - (fieldOrder.get(b) ?? data.fields.length) ||
-    collator.compare(a, b);
+    documentCollator.compare(a, b);
 
   const rows = data.reviews.flatMap((review) => {
     const doc = documentById.get(review.document_id);
@@ -217,10 +215,10 @@ export function buildAutoReviewVerdictSheets(
     (a, b) =>
       verdictRank.get(a.review.self_verdict)! - verdictRank.get(b.review.self_verdict)! ||
       compareField(a.review.field_name, b.review.field_name) ||
-      collator.compare(documentKey(a.doc), documentKey(b.doc)) ||
+      documentCollator.compare(documentKey(a.doc), documentKey(b.doc)) ||
       Number(b.current) - Number(a.current) ||
       b.review.cycle_no - a.review.cycle_no ||
-      collator.compare(a.review.id, b.review.id),
+      documentCollator.compare(a.review.id, b.review.id),
   );
 
   const columns = [...BASE_COLUMNS, ...ifArchived(STATUS_COLUMN), ...EDITABLE_COLUMNS];

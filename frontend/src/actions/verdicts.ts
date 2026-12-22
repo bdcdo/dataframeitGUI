@@ -1,7 +1,7 @@
 "use server";
 
 import { createSupabaseServer } from "@/lib/supabase/server";
-import { resolveProjectMemberActor } from "@/lib/auth";
+import { resolveActor } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 
 /**
@@ -16,9 +16,9 @@ export async function acknowledgeVerdict(
   acknowledgedVerdict: string,
   comment?: string,
 ): Promise<{ error?: string }> {
-  const actor = await resolveProjectMemberActor(projectId);
+  const actor = await resolveActor();
   if (!actor.ok) return { error: actor.error };
-  const respondentId = actor.memberUserId;
+  const respondentId = actor.user.id;
 
   const supabase = await createSupabaseServer();
 

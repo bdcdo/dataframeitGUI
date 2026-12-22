@@ -15,7 +15,7 @@ import type { PydanticField } from "@/lib/types";
 import { requireResolvedProjectAccess } from "@/lib/project-access";
 import { profileFullName } from "@/lib/respondent-names";
 import { pendingAutoReviewsQuery } from "@/lib/auto-review-pending";
-import { fetchAllAfterId } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, fetchAllIn } from "@/lib/supabase/fetch-all-paged";
 import { fetchDocsWithoutLlmCount } from "@/lib/auto-review-backlog-without-llm";
 
 interface MemberRow {
@@ -111,11 +111,10 @@ export default async function AutoReviewRoute({
     getProjectAccessContext(id, user),
   ]);
   const access = requireResolvedProjectAccess(accessResult);
-  const { isCoordinator, memberUserId: ownQueueUserId } = access;
+  const { isCoordinator, userId: ownQueueUserId } = access;
 
   // O viewAs desta tela pertence ao coordenador e tem precedência sobre a
-  // identidade canônica. Sem ele, a fila pessoal resolve contas-alias como as
-  // demais filas.
+  // própria conta.
   const queueUserId = isCoordinator && viewAs ? viewAs : ownQueueUserId;
 
   const [{ data: project }, pendingRead, { data: memberRows }] =
@@ -152,14 +151,14 @@ export default async function AutoReviewRoute({
     supabase,
     docIds,
     (ids) =>
-      fetchAllAfterId<AutoReviewFieldReviewRow>(() =>
+      fetchAllIn<AutoReviewFieldReviewRow>(ids, (chunk) =>
         supabase
           .from("field_reviews")
           .select(
             "id, document_id, field_name, human_answer_snapshot, llm_answer_snapshot, llm_justification_snapshot, self_verdict, self_justification",
           )
           .eq("project_id", id)
-          .in("document_id", ids)
+          .in("document_id", chunk)
           .eq("self_reviewer_id", queueUserId)
           .is("superseded_at", null),
       ),
