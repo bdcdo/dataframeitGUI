@@ -109,6 +109,14 @@ describe("disparo pelo diff do push", () => {
     expect(stdout).toContain("vitest run src/lib/__tests__/le-migration.test.ts");
   });
 
+  it("push só do docs/DATABASE.md dispara as suítes", () => {
+    const base = commit("base");
+    write("docs/DATABASE.md", "mapa\n");
+    const { status, stdout } = push(base, commit("doc"));
+    expect(status).toBe(0);
+    expect(stdout).toContain("vitest run src/lib/__tests__/le-migration.test.ts");
+  });
+
   it("passa cada caminho inteiro, inclusive com espaços e colchetes", () => {
     const extra = "src/lib/[id]/outra suíte.test.tsx";
     write(`frontend/${extra}`, 'readFileSync("supabase/tests/example.sql");\n');

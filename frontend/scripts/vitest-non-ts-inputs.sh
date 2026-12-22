@@ -2,8 +2,9 @@
 #
 # Hook de pre-push `vitest-non-ts-inputs`: roda as suítes do vitest que leem
 # arquivos que não são TS e mudam fora do frontend/src — migrations e suítes
-# SQL do Supabase, o backend e o .pre-commit-config.yaml. O hook do vitest casa
-# só por extensão TS, então um push só de migration não as rodava.
+# SQL do Supabase, o backend, o .pre-commit-config.yaml e o docs/DATABASE.md.
+# O hook do vitest casa só por extensão TS, então um push só de migration não
+# as rodava.
 #
 # Duas decisões, cada uma contra um furo do desenho anterior (lista à mão no
 # `files:` e no `entry` do .pre-commit-config.yaml):
@@ -23,7 +24,7 @@ cd "$(dirname "$0")/.."
 
 # Caminhos de entrada, relativos à raiz do repositório, e o mesmo padrão como
 # aparece no código dos testes (literal de caminho ou argumentos de join).
-INPUTS='^(frontend/supabase/(migrations|tests)/|backend/|\.pre-commit-config\.yaml$)'
+INPUTS='^(frontend/supabase/(migrations|tests)/|backend/|\.pre-commit-config\.yaml$|docs/DATABASE\.md$)'
 REFERENCE='"supabase", "(migrations|tests)"|supabase/(migrations|tests)([^[:alnum:]_]|$)|backend/|"backend"|pre-commit-config|@vitest-non-ts-inputs'
 
 derive_suites() {

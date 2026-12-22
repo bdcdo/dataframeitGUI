@@ -1,6 +1,6 @@
 # Banco de dados
 
-Este arquivo guarda **o modelo e as regras** do banco: como a identidade chega à RLS, para que serve cada helper de policy, que papel e que flag dão acesso a quê, e o que uma migration nova precisa respeitar. Ele não copia DDL nem o SQL das policies. Esse texto envelhecia a cada migration, e a versão anterior deste arquivo ainda ensinava as policies da migration `001`, com `auth.uid()`, que hoje quebram a requisição (mesmo precedente do `docs/UI.md`, [#611](https://github.com/bdcdo/dataframeitGUI/issues/611)).
+Este arquivo guarda **o modelo e as regras** do banco: como a identidade chega à RLS, para que serve cada helper de policy, que papel e que flag dão acesso a quê, e o que uma migration nova precisa respeitar. Ele não copia DDL nem o SQL das policies, que envelhecem a cada migration: a versão anterior deste arquivo ainda ensinava as policies da migration `001` (mesmo precedente do `docs/UI.md`, [#611](https://github.com/bdcdo/dataframeitGUI/issues/611)).
 
 A fonte viva é o banco com as migrations aplicadas:
 
@@ -12,7 +12,7 @@ A fonte viva é o banco com as migrations aplicadas:
 
 A autenticação é do Clerk, e o Supabase Auth só guarda as linhas de `auth.users` que ancoram os `profiles`. O app manda ao PostgREST o session token do Clerk, que carrega o `sub` (id do usuário no Clerk) e dois custom claims: `supabase_uid` (o UUID do profile) e `role: "authenticated"`. O contrato está em `frontend/src/lib/supabase/server.ts`, e a sincronização Clerk↔Supabase em `frontend/src/lib/clerk-sync.ts`.
 
-**Na RLS, a identidade da sessão é sempre `public.clerk_uid()`.** Ela devolve o UUID do profile só quando `clerk_user_mapping` liga aquele `sub` àquele `supabase_uid`, com o mapping sincronizado (`access_sync_version >= 1`) e a conta não excluída no Clerk. Em qualquer outro caso devolve `NULL`, e as policies simplesmente não casam: a falha é fechada e silenciosa, então um claim faltando aparece como "sem permissão", não como erro. Não use `auth.uid()`: ele converte o `sub` para UUID, e o `sub` do Clerk (`user_...`) não é UUID, então a requisição inteira falha com `invalid input syntax for type uuid`.
+**Na RLS, a identidade da sessão é sempre `public.clerk_uid()`.** Ela devolve o UUID do profile só quando `clerk_user_mapping` liga aquele `sub` àquele `supabase_uid`, com o mapping sincronizado (`access_sync_version >= 1`) e a conta não excluída no Clerk. Em qualquer outro caso devolve `NULL`, e as policies simplesmente não casam: a falha é fechada e silenciosa, então um claim faltando aparece como "sem permissão", não como erro. Não use `auth.uid()`: ele converte o `sub` para UUID, e o `sub` do Clerk (`user_...`) não é UUID, então a requisição inteira falha com `invalid input syntax for type uuid`. A regra de custo mais abaixo ainda o cita porque a suíte de custo cobre qualquer função de identidade, não porque ele sirva aqui.
 
 Três regras de identidade que o banco impõe:
 
@@ -27,20 +27,20 @@ Três regras de identidade que o banco impõe:
 - **Master** é quem está em `master_users` (`is_master()`). Não há bypass automático: o master só alcança a tabela cuja policy traz `OR (SELECT public.is_master())`, e cada policy decide se o traz.
 - **Flags de membro** em `project_members`:
   - `can_resolve`: resolve pendências (erros do LLM, notas, dificuldades, comentários). Entra na RLS via `auth_user_resolver_project_ids()`;
-  - `can_arbitrate` e `can_compare`: tornam o membro elegível para arbitragem e para o sorteio de comparação. Não entram em policy: as RPCs que atribuem a tarefa ou gravam o veredito (`assign_arbitration_cycles_if_eligible`, `assign_comparison_if_eligible`, `submit_auto_review_verdicts`) revalidam a flag sob lock na mesma transação que grava;
-  - `assignment_weight` e `assignment_cap`: peso e teto do membro no sorteio de atribuições, lidos pelo TS (`frontend/src/lib/lottery-utils.ts`).
+  - `can_arbitrate` e `can_compare`: tornam o membro elegível para arbitragem e para o sorteio de comparação. Não entram em policy, e sim nas RPCs que atribuem a tarefa ou gravam o veredito (`assign_arbitration_cycles_if_eligible`, `assign_comparison_if_eligible`, `submit_auto_review_verdicts`; ver as regras abaixo);
+  - `assignment_weight` e `assignment_cap`: peso e teto do membro no sorteio de atribuições. O banco só guarda; quem grava é `frontend/src/actions/assignments.ts`, e o default e a aplicação no sorteio ficam em `frontend/src/lib/lottery-utils.ts`.
 
-  Quem gere o projeto muda papel e flags dos membros (`can_arbitrate` e `can_compare` pelas RPCs `set_member_*_permission`), mas ninguém muda a própria linha de `project_members`, nem por alias: o trigger `enforce_project_members_column_guard` recusa, salvo para o master.
+  Quem gere o projeto muda papel e flags dos membros (`can_arbitrate` e `can_compare` pelas RPCs `set_member_*_permission`), inclusive as flags da própria linha. Duas coisas ninguém faz sobre a própria identidade de membro, nem por alias, salvo o master: mudar o próprio papel (trigger `enforce_project_members_column_guard`) e apagar a própria linha (policy restritiva "Members cannot remove their own identity").
 
 ## Helpers de policy
 
-Os helpers são funções `SECURITY DEFINER STABLE` com `search_path` vazio. O `SECURITY DEFINER` deixa o helper ler `project_members` sem passar pela RLS dela, o que quebra a recursão de uma policy de `project_members` que consulta a própria tabela (origem: `003_fix_rls_recursion.sql`). Todos derivam de `clerk_uid()` e, salvo indicação, já incluem as identidades de alias.
+Os helpers são funções `SECURITY DEFINER STABLE` com `search_path` vazio. O `SECURITY DEFINER` deixa o helper ler `project_members` sem passar pela RLS dela, o que quebra a recursão de uma policy de `project_members` que consulta a própria tabela (origem: `003_fix_rls_recursion.sql`). Os `auth_user_*` derivam de `clerk_uid()` e já incluem as identidades de alias; `clerk_uid()` e `is_master()` olham só a conta bruta, então uma conta-alias não herda o master de ninguém.
 
 | Helper | Devolve | Uso em policy |
 |---|---|---|
 | `clerk_uid()` | UUID do profile da sessão, ou `NULL` | autoria global: `author_id`, `suggested_by`, `changed_by`, `resolved_by`, `created_by` |
 | `is_master()` | se a sessão é master | `OR (SELECT public.is_master())` onde o master deve entrar |
-| `auth_user_project_memberships()` | uma linha `(project_id, user_id, role, can_arbitrate, can_resolve, can_compare)` por identidade de membro da sessão, própria ou via alias | linha "do próprio membro", na forma de tupla: `(project_id, respondent_id) IN (SELECT m.project_id, m.user_id FROM public.auth_user_project_memberships() AS m)` |
+| `auth_user_project_memberships()` | uma linha por identidade de membro da sessão, própria ou via alias, com papel e flags | linha que pertence a um membro, na forma de tupla (ver o custo abaixo) |
 | `auth_user_project_ids()` | projetos em que a sessão é membro | leitura restrita a membros, sem o criador que não é membro |
 | `auth_user_accessible_project_ids()` | projetos em que é membro mais os que criou | **padrão para ler** dado de projeto |
 | `auth_user_coordinator_project_ids()` | projetos em que é coordenador | coordenação sem o criador |
@@ -51,9 +51,9 @@ Os helpers são funções `SECURITY DEFINER STABLE` com `search_path` vazio. O `
 ## Regras para tabela e policy novas
 
 - **RLS na mesma migration que cria a tabela**, com policies por papel e índice nas colunas que elas usam (regra do `CLAUDE.md`). A suíte `rls_audit` reprova, sem lista de nomes: tabela de `public` sem RLS, tabela sem policy que ainda dá privilégio a `anon`/`authenticated`, policy `USING (true)`, view sem `security_invoker`, função `SECURITY DEFINER` sem `search_path` vazio e função de trigger executável pelo cliente.
-- **Escolha do helper pelo que a policy autoriza**: ler dado do projeto → `auth_user_accessible_project_ids()`; gerir → `auth_user_coordinator_or_creator_project_ids()`; linha que pertence a um membro (`respondent_id`, `reviewer_id`, `user_id` de atribuição, `self_reviewer_id`, `arbitrator_id`) → tupla com `auth_user_project_memberships()`. Comparar a coluna de membro com `clerk_uid()` deixa de fora a conta-alias; usar o helper de membro numa coluna de autoria atribuiria à conta-alias o que a conta bruta escreveu.
+- **Coluna de membro e coluna de autoria pedem helpers diferentes.** Coluna que aponta um membro do projeto (`respondent_id`, `reviewer_id`, `user_id` de atribuição, `self_reviewer_id`, `arbitrator_id`) → tupla com `auth_user_project_memberships()`; coluna de autoria → `clerk_uid()`. Comparar a coluna de membro com `clerk_uid()` deixa de fora a conta-alias; usar o helper de membro numa coluna de autoria atribuiria à conta-alias o que a conta bruta escreveu.
 - **Escrita que depende de flag ou de invariante entre linhas vai por RPC `SECURITY DEFINER`**, que revalida sob lock e grava na mesma transação, em vez de policy. A policy cuida de quem vê e de quem mexe na própria linha.
-- **Tabela sem nenhuma policy nega tudo ao cliente** e só é lida ou escrita por RPC ou pela service key. É o desenho deliberado das tabelas de infraestrutura (hoje `clerk_user_mapping`, `master_users`, `auto_review_reconciliation_requests` e `llm_rate_limit_buckets`). O uso da service key segue a regra de segurança do `CLAUDE.md` e o inventário de `supabase-admin-boundary.test.ts`.
+- **Tabela sem nenhuma policy nega tudo ao cliente** e só é lida ou escrita por RPC ou pela service key. É o desenho deliberado das tabelas de infraestrutura, marcadas "sem policy" no mapa abaixo. O uso da service key segue a regra de segurança do `CLAUDE.md` e o inventário de `supabase-admin-boundary.test.ts`.
 - **Teste em par**: a suíte SQL da policy nova prova o que cada papel consegue e o que não consegue, inclusive a conta-alias. Uma asserção só de acesso permitido passa por vácuo.
 
 ### Custo de RLS e índices de FK
@@ -68,7 +68,7 @@ Exceção a qualquer das três só com justificativa escrita na própria suíte 
 
 ## Tabelas e views
 
-Mapa do que existe e para que serve. As colunas, constraints e índices de cada tabela ficam no banco (`\d public.<tabela>`) e nas migrations que a criaram e alteraram, não aqui. O teste `frontend/src/tooling/__tests__/database-doc.test.ts` reprova quando uma tabela ou view criada pelas migrations fica fora deste mapa, ou quando o mapa cita uma que não existe mais.
+Mapa do que existe e para que serve; colunas, constraints e índices ficam no banco e nas migrations. O teste `frontend/src/tooling/__tests__/database-doc.test.ts` reprova quando uma tabela ou view criada pelas migrations fica fora deste mapa, e quando este arquivo cita tabela, view, função ou trigger que uma migration já removeu.
 
 **Identidade e acesso**
 
@@ -120,6 +120,8 @@ O formato de cada item de `projects.pydantic_fields` é o schema Zod `PydanticFi
 | `response_equivalences` | equivalência entre duas respostas, modelo anterior ao de valor; o app não grava mais nela |
 | `response_equivalence_history_entries` | histórico das equivalências entre respostas |
 
+A divergência que põe um documento na fila da Comparação não é query: é calculada no TS, em `computeDivergentFieldNames` (`frontend/src/lib/compare-divergence.ts`), porque depende do schema (versão e visibilidade de cada pergunta) e das equivalências de valor.
+
 **Auto-revisão e arbitragem**
 
 | Tabela | Para que serve |
@@ -141,13 +143,8 @@ O formato de cada item de `projects.pydantic_fields` é o schema Zod `PydanticFi
 
 | View | Para que serve |
 |---|---|
-| `final_answers` | gabarito por documento e campo, com a proveniência (consenso, auto-corrigido, arbitrado etc.) |
+| `final_answers` | gabarito por documento e campo, com a proveniência (consenso, auto-corrigido, arbitrado etc.); consumida pelos exports e painéis |
 | `lottery_doc_stats` | situação de cada documento na rodada atual (codificações, resposta do LLM, atribuições abertas), para o sorteio |
 | `lottery_round_work_counts` | atribuições abertas por rodada e tipo, para o sorteio |
 | `auto_review_cycle_history` | ciclos de auto-revisão, vigentes e superados |
 | `response_equivalence_history` | equivalências entre respostas, vigentes e superadas |
-
-## Regras de leitura fora do SQL
-
-- **Divergência da Comparação**: calculada no TS, em `computeDivergentFieldNames` (`frontend/src/lib/compare-divergence.ts`), e não por query. Ela considera se o campo existia quando a resposta foi codificada, a condição de visibilidade, o `target` do campo, as equivalências de valor e a regra própria das perguntas de múltipla escolha.
-- **Gabarito**: a view `final_answers`, consumida pelos exports e painéis.
