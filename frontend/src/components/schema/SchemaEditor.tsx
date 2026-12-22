@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import dynamic from "next/dynamic";
 import {
   generatePydanticCode,
   validateGUIFields,
@@ -24,11 +23,6 @@ import {
 import type { PydanticField } from "@/lib/types";
 import { parsePydanticFields } from "@/lib/pydantic-field";
 import { unresolvedSchemaConflicts } from "@/lib/schema-merge";
-
-const MonacoEditor = dynamic(
-  () => import("@monaco-editor/react").then((m) => m.default),
-  { ssr: false }
-);
 
 interface SchemaEditorSessionProps {
   projectId: string;
@@ -162,9 +156,9 @@ function SchemaEditor({
   // projeto sem campos mas com código armazenado (legado, anterior ao #197),
   // mostra o código original.
   //
-  // Só é computado no modo "código" (único lugar que o consome, no Monaco): em
+  // Só é computado no modo "código" (único lugar que o consome): em
   // modo visual cada edição muda `fields`, e regenerar o código a cada keystroke
-  // seria trabalho desperdiçado já que o editor de código nem está montado.
+  // seria trabalho desperdiçado já que o código nem está na tela.
   const code = generatedSchemaCode(mode, fields, initialCode);
   const [validationAttempted, setValidationAttempted] = useState(false);
   const {
@@ -284,21 +278,15 @@ function SchemaEditor({
               Somente leitura — o código é gerado a partir do editor visual.
               Para editar o schema, use o modo Visual.
             </div>
-            <div className="flex-1 overflow-hidden">
-              <MonacoEditor
-                height="100%"
-                language="python"
-                theme="vs-light"
-                value={code}
-                options={{
-                  readOnly: true,
-                  domReadOnly: true,
-                  minimap: { enabled: false },
-                  fontSize: 14,
-                  wordWrap: "on",
-                }}
-              />
-            </div>
+            {/* tabIndex: sem foco, quem usa só o teclado não rola o bloco. */}
+            <pre
+              role="region"
+              aria-label="Código Pydantic do schema"
+              tabIndex={0}
+              className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words px-4 py-3 font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            >
+              {code}
+            </pre>
           </div>
         )}
       </div>

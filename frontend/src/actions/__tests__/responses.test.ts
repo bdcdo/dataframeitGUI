@@ -474,8 +474,8 @@ describe("saveResponse — gravação pelo envio explícito", () => {
 
   it("response legacy preserva a proveniencia de schema ja gravada (#520)", async () => {
     // Conservar o legado (NULL) joga a leitura de staleness no fallback do
-    // schema inteiro (`isFieldStale`), que compara `pydantic_hash`. Promover a
-    // coluna no mesmo save tornaria esse fallback permissivo — a codificacao
+    // schema inteiro (`isFieldStale`), que compara a versao. Promover as
+    // colunas no mesmo save tornaria esse fallback permissivo — a codificacao
     // antiga passaria a ser lida como feita contra o schema de hoje, e nenhum
     // campo apareceria stale. Omitir as colunas preserva o que esta na linha.
     //
@@ -511,7 +511,7 @@ describe("saveResponse — gravação pelo envio explícito", () => {
 
   it("response com proveniencia per-campo promove as colunas ao REVISAR um valor", async () => {
     // Com o mapa herdado nao vazio, a leitura de staleness usa o snapshot
-    // per-campo (nao `pydantic_hash`), entao promover as colunas de versao aqui
+    // per-campo (nao a versao), entao promover as colunas de versao aqui
     // e seguro. E `q1` mudou de "a" para "b": houve revisao real, entao as
     // colunas avancam para o schema de hoje.
     state.pydanticFields = [
@@ -582,9 +582,9 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     // Critério de aceite da #548, acoplando saveResponse a
     // responseQualifiesForVersion: uma response legacy (sentinela) recodificada
     // por inteiro num submit explícito precisa (a) estampar a proveniência
-    // corrente, (b) promover pydantic_hash + schema_version e (c) voltar a
+    // corrente, (b) promover schema_version e (c) voltar a
     // qualificar para o piso `latest_major`. Antes do #548 o mapa saía vazio, as
-    // colunas eram omitidas e o gate curto-circuitava em `pydantic_hash === null`.
+    // colunas eram omitidas e a linha ficava abaixo do piso.
     state.pydanticFields = [
       { name: "q1", type: "single", required: true, options: ["a", "b"], hash: "h1" },
     ];
@@ -616,7 +616,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
       // predicado (#678). Fixar `false` aqui tornaria a asserção vácua quanto
       // a isso.
       is_partial: payload.is_partial as boolean,
-      pydantic_hash: payload.pydantic_hash as string,
       schema_version_major: payload.schema_version_major as number,
       schema_version_minor: payload.schema_version_minor as number,
       schema_version_patch: payload.schema_version_patch as number,
@@ -625,7 +624,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
       responseQualifiesForVersion(
         versioned,
         { major: 1, minor: 0, patch: 0 },
-        { pydanticHash: "hash-1", version: { major: 1, minor: 0, patch: 0 } },
       ),
     ).toBe(true);
   });

@@ -489,9 +489,8 @@ def _pydantic_code_hash(pydantic_code: str) -> str:
 
     É a mesma regra que `commit_project_schema` aplica no banco ao salvar o
     schema. As duas precisam bater: o runner regrava `projects.pydantic_hash` ao
-    fim da run e carimba o hash em cada resposta LLM, e resposta legada sem
-    `answer_field_hashes` só se liga ao schema por ele. O contrato está em
-    tests/integration/test_pydantic_hash_contract.py.
+    fim da run, e a reconciliação da auto-revisão usa o hash como trava. O
+    contrato está em tests/integration/test_pydantic_hash_contract.py.
     """
     return hashlib.sha256(pydantic_code.encode()).hexdigest()[:16]
 

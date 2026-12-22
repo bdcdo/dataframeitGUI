@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle } from "lucide-react";
+import { WarningNote } from "@/components/shared/WarningNote";
 import {
   Select,
   SelectContent,
@@ -80,17 +80,11 @@ export function AutoReviewEmptyState({
 
 function DocsWithoutLlmNote({ count }: { count: number }) {
   return (
-    <div
-      role="note"
-      className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs text-amber-800 dark:text-amber-200"
-    >
-      <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-      <p>
-        No projeto, {count} documento(s) com codificação humana estão fora da
-        auto-revisão por não ter geração LLM corrente (por exemplo, depois de
-        reiniciar o round, que arquiva as gerações LLM). Rode o LLM neles para
-        que as divergências entrem na auto-revisão.
-      </p>
-    </div>
+    <WarningNote>
+      No projeto, {count} documento(s) com codificação humana estão fora da
+      auto-revisão por não ter geração LLM corrente (por exemplo, depois de
+      reiniciar o round, que arquiva as gerações LLM). Rode o LLM neles para que
+      as divergências entrem na auto-revisão.
+    </WarningNote>
   );
 }

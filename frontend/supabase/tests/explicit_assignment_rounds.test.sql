@@ -198,13 +198,13 @@ VALUES
 -- humana continua is_latest=true de proposito: so o filtro por round_id pode
 -- impedi-la de contaminar lottery_doc_stats.
 INSERT INTO public.responses (
-  project_id, document_id, respondent_id, respondent_type, answers
+  project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch
 ) VALUES (
   '71000000-0000-0000-0000-000000000003',
   '72000000-0000-0000-0000-000000000003',
   '70000000-0000-0000-0000-000000000001',
   'humano',
-  '{}'::jsonb
+  '{}'::jsonb, 0, 1, 0
 );
 INSERT INTO public.assignments (project_id, document_id, type, status)
 VALUES (
@@ -226,13 +226,13 @@ SET current_round_id = '73000000-0000-0000-0000-000000000003',
 WHERE id = '71000000-0000-0000-0000-000000000003';
 
 INSERT INTO public.responses (
-  project_id, document_id, respondent_type, respondent_name, answers
+  project_id, document_id, respondent_type, respondent_name, answers, schema_version_major, schema_version_minor, schema_version_patch
 ) VALUES (
   '71000000-0000-0000-0000-000000000003',
   '72000000-0000-0000-0000-000000000003',
   'llm',
   'scope-contract/test',
-  '{}'::jsonb
+  '{}'::jsonb, 0, 1, 0
 );
 INSERT INTO public.assignments (project_id, document_id, type, status, completed_at) VALUES
   ('71000000-0000-0000-0000-000000000003', '72000000-0000-0000-0000-000000000003', 'codificacao', 'em_andamento', NULL),
@@ -590,11 +590,11 @@ BEGIN
   BEGIN
     INSERT INTO public.responses (
       project_id, document_id, respondent_type, answers, is_latest,
-      is_partial, round_id
+      is_partial, round_id, schema_version_major, schema_version_minor, schema_version_patch
     ) VALUES (
       '71000000-0000-0000-0000-000000000001',
       '72000000-0000-0000-0000-000000000001',
-      'humano', '{}'::jsonb, true, true, v_old_round
+      'humano', '{}'::jsonb, true, true, v_old_round, 0, 1, 0
     );
   -- P0R01, nao serialization_failure: a recusa por rodada encerrada e terminal.
   -- 40001 faria drivers e schedulers retentarem sozinhos, e a condicao so sai
@@ -692,7 +692,7 @@ INSERT INTO public.documents (id, project_id, text) VALUES (
 );
 INSERT INTO public.responses (
   project_id, document_id, respondent_id, respondent_type, answers, is_latest,
-  is_partial, round_id
+  is_partial, round_id, schema_version_major, schema_version_minor, schema_version_patch
 )
 SELECT
   '71000000-0000-0000-0000-000000000006',
@@ -702,7 +702,7 @@ SELECT
   '{"q1":"a"}'::jsonb,
   true,
   false,
-  project.current_round_id
+  project.current_round_id, 0, 1, 0
 FROM public.projects AS project
 CROSS JOIN (VALUES
   ('70000000-0000-0000-0000-000000000001'::uuid, 'humano'),
@@ -852,7 +852,7 @@ INSERT INTO public.documents (id, project_id, text) VALUES (
 -- e e ela que reprovaria no WITH CHECK se a transicao voltasse a ser INVOKER.
 INSERT INTO public.responses (
   project_id, document_id, respondent_id, respondent_type, answers, is_latest,
-  is_partial, round_id
+  is_partial, round_id, schema_version_major, schema_version_minor, schema_version_patch
 )
 SELECT
   '71000000-0000-0000-0000-000000000007',
@@ -862,7 +862,7 @@ SELECT
   '{"q1":"a"}'::jsonb,
   true,
   false,
-  project.current_round_id
+  project.current_round_id, 0, 1, 0
 FROM public.projects AS project
 WHERE project.id = '71000000-0000-0000-0000-000000000007';
 
@@ -963,12 +963,12 @@ END $$;
 INSERT INTO public.documents (id, project_id, text) VALUES
   ('72000000-0000-0000-0000-00000000000a', '71000000-0000-0000-0000-000000000003', 'partial coding doc');
 INSERT INTO public.responses (
-  project_id, document_id, respondent_id, respondent_type, answers, is_partial
+  project_id, document_id, respondent_id, respondent_type, answers, is_partial, schema_version_major, schema_version_minor, schema_version_patch
 ) VALUES
   ('71000000-0000-0000-0000-000000000003', '72000000-0000-0000-0000-00000000000a',
-   '70000000-0000-0000-0000-000000000001', 'humano', '{}'::jsonb, true),
+   '70000000-0000-0000-0000-000000000001', 'humano', '{}'::jsonb, true, 0, 1, 0),
   ('71000000-0000-0000-0000-000000000003', '72000000-0000-0000-0000-00000000000a',
-   '70000000-0000-0000-0000-000000000002', 'humano', '{"q": "a"}'::jsonb, false);
+   '70000000-0000-0000-0000-000000000002', 'humano', '{"q": "a"}'::jsonb, false, 0, 1, 0);
 
 DO $$
 DECLARE v_human_count integer;

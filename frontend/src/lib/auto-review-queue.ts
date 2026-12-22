@@ -11,7 +11,7 @@ import {
 import { fetchAutoReviewDecisions } from "@/lib/auto-review-query";
 import { isSubmittedResponse } from "@/lib/compare-version";
 import { groupValueEquivalencesByField } from "@/lib/equivalence";
-import { pickValidCellReviews, type OrderableReview, type ValidatableReview } from "@/lib/review-validity";
+import { reviewIsValid, type ValidatableReview } from "@/lib/review-validity";
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { fetchAllAfterId, readAllOrThrow, rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import { fetchLatestResponses } from "@/lib/supabase/fetch-latest-responses";
@@ -32,7 +32,7 @@ export interface AutoReviewQueue {
   documentsWithoutLlm: number;
 }
 
-type ComparisonReview = ValidatableReview & OrderableReview & { document_id: string };
+type ComparisonReview = ValidatableReview & { id: string; document_id: string };
 
 const QUEUE = "Não foi possível carregar a fila de auto-revisão";
 
@@ -71,7 +71,7 @@ export async function loadAutoReviewQueue(
     readAllOrThrow(QUEUE, fetchAllAfterId<ComparisonReview>(() =>
       client
         .from("reviews")
-        .select("id, document_id, field_name, verdict, chosen_response_id, field_hash, created_at")
+        .select("id, document_id, field_name, verdict, chosen_response_id, field_hash")
         .match({ project_id: projectId, document_id: documentId }),
     )),
     readAllOrThrow(QUEUE, fetchProjectValueEquivalences(client, projectId)),
@@ -111,9 +111,11 @@ function withoutComparisonVerdict(
   reviews: readonly ComparisonReview[],
   fields: readonly PydanticField[],
 ): AutoReviewCell[] {
-  const judged = pickValidCellReviews(
-    reviews.filter((review) => review.verdict !== "pular"),
-    new Map(fields.map((field) => [field.name, field])),
+  const fieldByName = new Map(fields.map((field) => [field.name, field]));
+  const judged = new Set(
+    reviews
+      .filter((review) => review.verdict !== "pular" && reviewIsValid(review, fieldByName.get(review.field_name)))
+      .map((review) => `${review.document_id}:${review.field_name}`),
   );
   return cells.filter((cell) => !judged.has(`${cell.documentId}:${cell.fieldName}`));
 }

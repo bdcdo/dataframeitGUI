@@ -40,7 +40,7 @@ Nao ha API publicada: o app nao dispara LLM. O CLI le prompt e configuracao do p
   - (e) o schema Zod fail-closed em `frontend/src/lib/pydantic-field.ts`, que define `PydanticField`, valida os dados persistidos e recupera rascunhos locais sem aceitar propriedades desconhecidas. A propriedade nova deve ser declarada uma unica vez nesse schema e ganhar teste de round-trip do draft.
   - (f) o gerador de casos `FieldSpec` em `frontend/src/lib/__tests__/pydantic-field-arbitrary.ts`, e depois regenerar `backend/tests/schema_roundtrip_cases.json` (comando no topo de `schema-roundtrip.property.test.ts`). E o teste de propriedade do round-trip (#525) que verifica (a) e (b): ele reprova quando uma propriedade so vai ou so volta, e tambem quando o gerador de casos nao a sorteia.
 
-  **Cuidado com o `pydantic_hash`**: `projects.pydantic_hash` e sha256 do **texto** do codigo gerado, entao emitir uma chave nova em `json_schema_extra` muda o hash de todo projeto afetado no proximo save — e respostas LLM legadas (sem `answer_field_hashes` e sem semver gravado) tem esse hash como unico vinculo com o schema, logo saem da fila de Comparacao (ver `20260505000001_revive_orphan_llm_responses.sql`). Por isso o padrao e **emitir apenas o caso nao-default**: assim o texto fica byte-identico para quem nao usa a propriedade. `computeFieldHash` (`name|type|options|description`, mais `|r<n>` so quando o campo tem `question_revision`) nao e afetado.
+  **`pydantic_hash` nao diz a versao**: `projects.pydantic_hash` e sha256 do **texto** do codigo gerado, entao muda sem o schema mudar. A versao de uma resposta vem de `answer_field_hashes` (por campo) e de `schema_version_*` (o schema inteiro); nao volte a decidir com o hash do texto (#657). Ele segue como trava da reconciliacao da auto-revisao (`expected_project_pydantic_hash`), e por isso o padrao continua sendo **emitir apenas o caso nao-default**: o texto fica byte-identico para quem nao usa a propriedade. `computeFieldHash` (`name|type|options|description`, mais `|r<n>` so quando o campo tem `question_revision`) nao e afetado.
 
   **Direcao registrada**: por seguranca, a representacao canonica do schema deve migrar de codigo Pydantic (Python compilado no backend a partir de texto editavel por usuario) para JSON declarativo. Ate essa migracao acontecer, todas as regras (a)–(f) acima valem integralmente; qualquer migracao deve preservar o round-trip completo e o versionamento em `schema_change_log`.
 - Testes: **Vitest** (frontend), **pytest** (backend)
@@ -121,7 +121,7 @@ O `test:db` usa Supabase local via Docker e roda no CI em todo PR. Para testar s
 
 **Commits e PRs**: mensagem no formato `tipo(escopo): descrição em português` (`feat`, `fix`, `perf`, `ci`, `test`, `refactor`, `chore`, `build`, `docs`), branch com o mesmo prefixo (`feat/...`, `fix/...`), os PRs recentes entram por squash, com o número do PR no título.
 
-Os demais comandos estão em `frontend/package.json`. O `scan` precisa de `npm run dev` rodando. Para selecionar uma suíte do banco, use `npm run test:db -- <suíte>`.
+Os demais comandos estão em `frontend/package.json`. O React Scan não é dependência: rode `npx react-scan@0.5.7 http://localhost:3000` com o `npm run dev` no ar. Para selecionar uma suíte do banco, use `npm run test:db -- <suíte>`.
 
 A stack de qualidade cobre quatro eixos — react-doctor (React no arquivo), **fallow** (grafo do codebase), **typescript-eslint type-checked** (tipos), **React Scan** (runtime) — mais **ruff** no backend Python, **actionlint** e o teste comportamental dos workflows de deploy, **Vitest/pytest** (testes) e **Dependabot + semgrep** (segurança, sobre o gitleaks já existente). O princípio é que **nada depende de lembrar de rodar**: os hooks de `.pre-commit-config.yaml` disparam sozinhos, divididos em dois estágios — pre-commit (leve/file-scoped: gitleaks, ruff, actionlint, deploy notifier, react-doctor) e pre-push (pesado/grafo: typecheck, vitest, db-tests, lint:types, fallow audit, semgrep, backend-pytest, mypy). Setup (1x): `cd frontend && npm install && uv tool install pre-commit && pre-commit install` (instala os dois estágios). Cada gate grandfathers o débito legado quando aplicável (new-only no fallow/semgrep, file-scoped no ruff/lint:types/mypy, line-scoped no react-doctor); vitest, db-tests e backend-pytest rodam como gates de teste. Decisão completa, baselines e o que foi diferido (tsgo, Biome) em **`docs/CODE_QUALITY_TOOLING.md`**; baseline e regras silenciadas do react-doctor em `docs/LINT_CONFIG.md`.
 
@@ -151,7 +151,7 @@ Cada query de Server Action ou RSC e uma ida e volta HTTP ao PostgREST do Supaba
 - **Fetch em 2 fases para dados pesados**: primeiro os metadados leves para filtrar, depois os campos pesados (ex: `text`) so do que sobrou.
 
 ### Componentes pesados
-- **Dependencias pesadas (Monaco, markdown renderers) so via `dynamic()`**: sao megabytes de JS que, importados direto, entram no bundle da rota mesmo para quem nunca abre o editor.
+- **Dependencias pesadas (markdown renderers, gerador de XLSX) so via `dynamic()` ou `import()`**: importadas direto, entram no bundle da rota mesmo para quem nunca usa o recurso.
 - **Manter `'use client'` o mais baixo possivel** na arvore: todo modulo importado a partir da fronteira entra no bundle do cliente e roda no browser.
 
 ### Supabase indexes

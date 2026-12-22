@@ -27,8 +27,10 @@ import Link from "next/link";
 import { AddNoteButton } from "@/components/shared/AddNoteButton";
 import { FieldFilterSelect } from "@/components/shared/FieldFilterSelect";
 import { JustificationToggle } from "@/components/shared/JustificationToggle";
+import { WarningNote } from "@/components/shared/WarningNote";
 import type { PydanticField } from "@/lib/types";
 import type { ReviewedDocument } from "@/lib/reviews/types";
+import type { VerdictDivergence } from "@/lib/reviews/verdict-divergence";
 
 const PAGE_SIZE = 10;
 
@@ -351,10 +353,29 @@ function FieldRow({
         {!isSpecialVerdict && field.resolutionLabel && <span className="text-xs">{field.resolutionLabel}</span>}
       </div>
 
+      {field.divergence && <DivergenceNote divergence={field.divergence} />}
+
       {field.respondentAnswers.map((ra) => (
         <RespondentRow key={ra.respondentKey} ra={ra} isSpecialVerdict={isSpecialVerdict} />
       ))}
     </div>
+  );
+}
+
+/* ── Divergence Note ── */
+
+function DivergenceNote({ divergence: { applied, overruled } }: { divergence: VerdictDivergence }) {
+  return (
+    <WarningNote className="px-2 py-1">
+      <p>Vereditos divergentes. Vale o de {applied.author}.</p>
+      <ul>
+        {overruled.map((other) => (
+          <li key={other.reviewId}>
+            <span className="font-medium">{other.verdict}</span>, de {other.author}
+          </li>
+        ))}
+      </ul>
+    </WarningNote>
   );
 }
 

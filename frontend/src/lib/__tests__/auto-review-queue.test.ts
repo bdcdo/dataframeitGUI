@@ -29,7 +29,7 @@ const document = (id: string, overrides: Row = {}) => ({
 });
 const comparison = (overrides: Row = {}) => ({
   id: "rv1", project_id: "p1", document_id: "d1", field_name: "q1", field_hash: "h1",
-  verdict: "sim", chosen_response_id: "ana-d1", created_at: "2026-12-01T00:00:00Z", ...overrides,
+  verdict: "sim", chosen_response_id: "ana-d1", ...overrides,
 });
 const decision = (overrides: Row = {}) => ({
   id: "fr1", project_id: "p1", document_id: "d1", field_name: "q1", field_hash: "h1",

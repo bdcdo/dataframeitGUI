@@ -30,10 +30,10 @@ import {
 import type { AutoReviewCell, AutoReviewDecision, AutoReviewProvenance } from "@/lib/auto-review-computed";
 import { formatAnswer } from "@/lib/reviews/queries";
 import { formatCardAnswer } from "@/lib/verdict-display";
-import { pickValidCellReviews, reviewValidity, verdictSelection, type ReviewInvalidReason } from "@/lib/review-validity";
+import { resolveValidCells, reviewValidity, type CellDecision, verdictSelection, type ReviewerRole, type ReviewInvalidReason } from "@/lib/review-validity";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import {
-  blankAnswerFor, effectiveErrorResolution, hasResolutionValue, isBlankAnswer, isConditionalField,
+  blankAnswerFor, decisionUnderVerdict, effectiveErrorResolution, hasResolutionValue, isBlankAnswer, isConditionalField,
   type EffectiveErrorResolution, type ErrorResolutionRow,
 } from "@/lib/error-resolution";
 import { responseVersionLabel } from "@/lib/compare-version";
@@ -140,7 +140,8 @@ export interface MetricsReview {
   verdict: string;
   chosen_response_id: string | null;
   comment: string | null;
-  created_at: string;
+  reviewer_role: ReviewerRole | null;
+  decided_at: string;
   /** `reviews.field_hash`: o hash do campo quando a arbitragem foi feita. */
   field_hash: string | null;
 }
@@ -551,16 +552,16 @@ function resolutionIsError(resolution: EffectiveErrorResolution, measured: boole
 }
 
 /* ── Fonte A: Comparação (`reviews`) ── */
-// Uma review por célula, entre as que valem (`pickValidCellReviews`): a
+// Uma review por célula, entre as que valem (`resolveValidCells`): a
 // rodada não entra na regra, a versão da pergunta sim. Célula cujo veredito
 // perdeu a validade sai do numerador e do denominador até ser rearbitrada.
 function comparisonCandidates(
-  reviews: MetricsReview[],
+  cells: ReadonlyMap<string, CellDecision<MetricsReview>>,
   ctx: MetricsContext,
 ): Candidate[] {
   const candidates: Candidate[] = [];
 
-  for (const review of pickValidCellReviews(reviews, ctx.fieldMap).values()) {
+  for (const { review } of cells.values()) {
     // Sem resposta escolhida o veredito é "ambiguo", "pular", resposta nova
     // digitada ou a grade de `multi`: nenhum deles entrava na métrica, e
     // continuam fora. A escolha por célula vem antes deste filtro, a mesma do
@@ -603,13 +604,13 @@ function buildComparisonCandidate(
     documentTitle: ctx.titleOf(review.document_id),
     fieldName: review.field_name,
     schemaVersion: responseVersionLabel(llmResponse),
-    reviewedAt: review.created_at,
+    reviewedAt: review.decided_at,
   };
 
   return {
     documentId: review.document_id,
     fieldName: review.field_name,
-    decidedAt: review.created_at,
+    decidedAt: review.decided_at,
     isError,
     error: isError
       ? {
@@ -768,8 +769,13 @@ export function computeLlmErrorMetrics(input: LlmErrorMetricsInput): {
 } {
   const ctx = buildContext(input);
 
+  const cells = resolveValidCells(input.reviews, ctx.fieldMap);
+  const errorResolutions = new Map(
+    [...input.errorResolutions].map(([key, row]) => [key, decisionUnderVerdict(row, cells.get(key)?.review)] as const),
+  );
+
   const candidates = [
-    ...comparisonCandidates(input.reviews, ctx),
+    ...comparisonCandidates(cells, ctx),
     ...input.autoReviewCells.flatMap((cell) => autoReviewCandidate(cell, ctx) ?? []),
   ];
 
@@ -798,7 +804,7 @@ export function computeLlmErrorMetrics(input: LlmErrorMetricsInput): {
 
   const cases = new Map<string, LlmError>(sorted.flatMap((c) => c.error ? [[`${c.documentId}:${c.fieldName}`, c.error] as const] : []));
   const lapsedDecisions: LapsedDecision[] = [];
-  for (const [key, resolution] of input.errorResolutions) {
+  for (const [key, resolution] of errorResolutions) {
     if (cases.has(key)) continue;
     const outcome = reviveDecision(resolution, ctx);
     if (outcome.kind === "revived") cases.set(key, outcome.error);
@@ -808,10 +814,10 @@ export function computeLlmErrorMetrics(input: LlmErrorMetricsInput): {
     lapsedDecisions,
     errors: [...cases.entries()].map(([key, error]) => ({
       ...error,
-      resolution: input.errorResolutions.get(key),
+      resolution: errorResolutions.get(key),
     })),
     reviewedEntries: sorted.map((c) => {
-      const resolution = effectiveErrorResolution(input.errorResolutions.get(`${c.documentId}:${c.fieldName}`));
+      const resolution = effectiveErrorResolution(errorResolutions.get(`${c.documentId}:${c.fieldName}`));
       return {
         ...c.entry,
         isError: resolutionIsError(resolution, c.entry.isError),

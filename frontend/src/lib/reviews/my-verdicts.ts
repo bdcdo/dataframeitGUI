@@ -1,7 +1,7 @@
 // Montagem pura da aba "Meus vereditos" (reviews/my-verdicts/page.tsx): os
 // vereditos que valem como gabarito sobre as respostas de um respondente.
 import { isAnswerCorrect } from "@/lib/reviews/queries";
-import { pickValidCellReviews } from "@/lib/review-validity";
+import { resolveValidCells, type ReviewerRole } from "@/lib/review-validity";
 import { acknowledgmentIsCurrent, type PinnedAcknowledgment } from "@/lib/reviews/verdict-acknowledgment";
 import type { PydanticField } from "@/lib/types";
 
@@ -32,9 +32,9 @@ export interface VerdictItem {
   acknowledgmentStatus: "pending" | "accepted" | "questioned" | null;
   acknowledgmentComment: string | null;
   /**
-   * O respondente reconheceu um veredito anterior desta review, que foi
-   * rearbitrada depois (#758). O reconhecimento antigo não vale, e o item
-   * volta a pedir resposta.
+   * O respondente reconheceu um veredito que não é mais o da célula: a review
+   * foi rearbitrada (#758), ou a de outro revisor passou a valer (#489). O
+   * reconhecimento antigo não vale, e o item volta a pedir resposta.
    */
   acknowledgmentOutdated: boolean;
 }
@@ -46,7 +46,8 @@ export interface MyVerdictReviewRow {
   verdict: string;
   comment: string | null;
   response_snapshot: unknown;
-  created_at: string;
+  reviewer_role: ReviewerRole | null;
+  decided_at: string;
   /** `reviews.field_hash`: o hash do campo quando a arbitragem foi feita. */
   field_hash: string | null;
   chosen_response_id: string | null;
@@ -76,52 +77,57 @@ export function buildMyVerdictItems({
   reviews, fields, myAnswersByDoc, docTitles, acknowledgments, ownResponseIds,
 }: BuildMyVerdictItemsInput): VerdictItem[] {
   const fieldByName = new Map(fields.map((f) => [f.name, f]));
-  return [...pickValidCellReviews(reviews, fieldByName).values()].flatMap((r) => {
+  return [...resolveValidCells(reviews, fieldByName).values()].flatMap(({ field, review: r, others }) => {
     const myAnswer = myAnswersByDoc.get(r.document_id)?.[r.field_name];
     if (myAnswer === undefined) return [];
-    return [toVerdictItem(r, myAnswer, fieldByName.get(r.field_name), docTitles, acknowledgments.get(r.id), ownResponseIds)];
+    // O da própria review vem primeiro e tem preferência.
+    const stored = [r, ...others].flatMap(({ id }) => acknowledgments.get(id) ?? []);
+    return [toVerdictItem(r, myAnswer, field, docTitles, acknowledgmentOf(stored, r.verdict), ownResponseIds)];
   });
 }
 
 function toVerdictItem(
   r: MyVerdictReviewRow,
   myAnswer: unknown,
-  field: PydanticField | undefined,
+  field: PydanticField,
   docTitles: ReadonlyMap<string, string>,
-  stored: StoredAcknowledgment | undefined,
+  acknowledgment: ItemAcknowledgment,
   ownResponseIds: ReadonlySet<string>,
 ): VerdictItem {
   // O snapshot vem do cliente e é gravado como chegou: só a lista é lida.
   const snapshot = Array.isArray(r.response_snapshot)
     ? (r.response_snapshot as NonNullable<VerdictItem["otherResponses"]>)
     : null;
-  const fieldType = (field?.type || "text") as VerdictItem["fieldType"];
   return {
     reviewId: r.id,
     documentId: r.document_id,
     documentTitle: docTitles.get(r.document_id) || r.document_id,
     fieldName: r.field_name,
-    fieldDescription: field?.description || r.field_name,
-    fieldType,
+    fieldDescription: field.description || r.field_name,
+    fieldType: field.type,
     verdict: r.verdict,
     coordinatorComment: r.comment,
     myAnswer,
-    isCorrect: isAnswerCorrect(myAnswer, r.verdict, fieldType),
+    isCorrect: isAnswerCorrect(myAnswer, r.verdict, field.type),
     otherResponses: snapshot?.filter((entry) => !ownResponseIds.has(entry.id)) ?? null,
-    ...acknowledgmentOf(stored, r.verdict),
+    ...acknowledgment,
   };
 }
 
-// O reconhecimento só vale enquanto o veredito reconhecido é o atual da
-// review; o de um veredito anterior não conta e marca o item como desatualizado.
+type ItemAcknowledgment = Pick<VerdictItem, "acknowledgmentStatus" | "acknowledgmentComment" | "acknowledgmentOutdated">;
+
+// O reconhecimento é do texto do veredito: vale o dado a qualquer review da
+// célula que diga o mesmo que a que vale, para não pedir de novo a resposta que
+// a pessoa já deu. O dado a outro texto não conta e marca o item como
+// desatualizado.
 function acknowledgmentOf(
-  stored: StoredAcknowledgment | undefined,
+  ofCell: readonly StoredAcknowledgment[],
   currentVerdict: string,
-): Pick<VerdictItem, "acknowledgmentStatus" | "acknowledgmentComment" | "acknowledgmentOutdated"> {
-  const ack = stored && acknowledgmentIsCurrent(stored, currentVerdict) ? stored : undefined;
+): ItemAcknowledgment {
+  const ack = ofCell.find((stored) => acknowledgmentIsCurrent(stored, currentVerdict));
   return {
     acknowledgmentStatus: (ack?.status as VerdictItem["acknowledgmentStatus"]) ?? null,
     acknowledgmentComment: ack?.comment ?? null,
-    acknowledgmentOutdated: stored !== undefined && ack === undefined,
+    acknowledgmentOutdated: !ack && ofCell.length > 0,
   };
 }

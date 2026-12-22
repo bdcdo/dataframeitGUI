@@ -1,4 +1,5 @@
 import { normalizeForComparison } from "@/lib/utils";
+import { formatCardAnswer } from "@/lib/verdict-display";
 import { answersCurrentQuestion, type ProvenancedAnswers } from "@/lib/answer-staleness";
 import type { PydanticField } from "@/lib/types";
 
@@ -126,6 +127,24 @@ export function valueClassKeys(equivalences: readonly ValueEquivalence[]): Map<s
   for (const key of classes.keys()) result.set(key, classes.find(key));
   classCache.set(equivalences, result);
   return result;
+}
+
+const cardFormCache = new WeakMap<readonly ValueEquivalence[], ValueEquivalence[]>();
+
+// As mesmas classes sobre o texto que o voto em card grava como veredito. A
+// equivalência guarda a resposta crua, e subcampos, listas e data parcial não
+// têm a mesma forma nos dois.
+export function cardValueClassKeys(equivalences: readonly ValueEquivalence[]): Map<string, string> {
+  let cardForm = cardFormCache.get(equivalences);
+  if (!cardForm) {
+    cardForm = equivalences.map((equivalence) => ({
+      ...equivalence,
+      value_a: formatCardAnswer(equivalence.value_a),
+      value_b: formatCardAnswer(equivalence.value_b),
+    }));
+    cardFormCache.set(equivalences, cardForm);
+  }
+  return valueClassKeys(cardForm);
 }
 
 export interface EquivalenceEdge {

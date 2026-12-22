@@ -71,6 +71,7 @@ GATE_SUITES=(
   llm_runs_round
   reviews_round_id
   reviews_field_hash
+  reviews_decision_stamp
   judgments_follow_question
   both_correct_common_value
   llm_error_decision_follows_field_hash

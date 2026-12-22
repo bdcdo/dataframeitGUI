@@ -1,3 +1,5 @@
+import type { VerdictDivergence } from "./verdict-divergence";
+
 export interface RespondentAnswer {
   respondentKey: string;
   respondentName: string;
@@ -15,6 +17,8 @@ export interface ReviewedField {
   verdict: string;
   resolutionLabel?: string;
   resolutionStatus?: "approved" | "discussion";
+  /** Ausente também quando uma decisão do LLM Insights substituiu o veredito. */
+  divergence?: VerdictDivergence;
   respondentAnswers: RespondentAnswer[];
 }
 

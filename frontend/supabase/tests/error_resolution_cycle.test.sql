@@ -159,11 +159,11 @@ BEGIN
   FOR cell IN SELECT * FROM jsonb_array_elements(f->'cells') LOOP
     INSERT INTO public.documents (id, project_id, title, text)
     VALUES ((cell->>'document_id')::UUID, (f->>'project_id')::UUID, 'Documento', 'Texto');
-    INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers) VALUES
+    INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch) VALUES
       ((cell->>'llm_response_id')::UUID, (f->>'project_id')::UUID, (cell->>'document_id')::UUID, NULL, 'llm',
-       jsonb_build_object('q', cell->'llm_answer')),
+       jsonb_build_object('q', cell->'llm_answer'), 0, 1, 0),
       ((cell->>'human_response_id')::UUID, (f->>'project_id')::UUID, (cell->>'document_id')::UUID,
-       (f->>'coder_id')::UUID, 'humano', jsonb_build_object('q', cell->'human_answer'));
+       (f->>'coder_id')::UUID, 'humano', jsonb_build_object('q', cell->'human_answer'), 0, 1, 0);
     INSERT INTO public.reviews (id, project_id, document_id, field_name, reviewer_id, verdict, chosen_response_id)
     VALUES ((cell->>'review_id')::UUID, (f->>'project_id')::UUID, (cell->>'document_id')::UUID, 'q',
       (f->>'coordinator_id')::UUID, cell->>'human_answer', (cell->>'human_response_id')::UUID);

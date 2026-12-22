@@ -215,7 +215,7 @@ describe("Meus vereditos", () => {
     ];
     tableData.reviews = many((n, i) => ({
       id: `v${n}`, project_id: PROJECT, document_id: `d${n}`, field_name: "q1", verdict: "a", comment: null,
-      response_snapshot: null, created_at: at(i), field_hash: null, chosen_response_id: null,
+      response_snapshot: null, reviewer_role: "coordenador", decided_at: at(i), field_hash: null, chosen_response_id: null,
     }));
     tableData.verdict_acknowledgments = many((n) => ({
       id: `k${n}`, review_id: `v${n}`, respondent_id: MEMBER, status: "accepted", comment: null, acknowledged_verdict: "a",

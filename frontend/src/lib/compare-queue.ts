@@ -23,12 +23,11 @@ import {
   type CompareFiltersValue,
 } from "@/lib/compare-filters";
 import {
-  type ProjectVersionContext,
   type SchemaVersion,
   formatVersion,
   compareVersions,
-  deriveProjectVersionContext,
   latestMajorAnchor,
+  projectSchemaVersion,
   resolveMinVersion,
   responseVersionLabel,
   storedVersion,
@@ -219,7 +218,6 @@ interface QualifyDocumentsContext {
   compareAssignmentStatusByDoc: Map<string, "pendente" | "em_andamento" | "concluido">;
   filters: CompareFiltersValue;
   minVersion: SchemaVersion | null;
-  projectVersionCtx: ProjectVersionContext;
   sinceMs: number | null;
   fields: PydanticField[];
   equivalencesByField: ValueEquivalencesByField;
@@ -307,7 +305,6 @@ function qualifyDocument(
     fields: ctx.fields,
     responses: applyQueueLens(docResponses, ctx.sinceMs, ctx.filters.respondent),
     minVersion: ctx.minVersion,
-    versionCtx: ctx.projectVersionCtx,
     equivalencesByField: ctx.equivalencesByField,
   });
   const assignedUsers = ctx.codingAssignedByDoc.get(docId) ?? new Set<string>();
@@ -568,7 +565,7 @@ export async function loadCompareQueue(
     supabase
       .from("projects")
       .select(
-        "pydantic_hash, pydantic_fields, min_responses_for_comparison, schema_version_major, schema_version_minor, schema_version_patch, automation_mode",
+        "pydantic_fields, min_responses_for_comparison, schema_version_major, schema_version_minor, schema_version_patch, automation_mode",
       )
       .eq("id", projectId)
       .single(),
@@ -579,7 +576,7 @@ export async function loadCompareQueue(
           // `documents!inner` + filtro excluded_at: documentos arquivados não
           // entram na fila de comparação (consistente com a contagem de B4).
           .select(
-            "id, document_id, respondent_type, respondent_name, respondent_id, answers, justifications, is_latest, is_partial, pydantic_hash, answer_field_hashes, schema_version_major, schema_version_minor, schema_version_patch, created_at, documents!inner(id, title, external_id)",
+            "id, document_id, respondent_type, respondent_name, respondent_id, answers, justifications, is_latest, is_partial, answer_field_hashes, schema_version_major, schema_version_minor, schema_version_patch, created_at, documents!inner(id, title, external_id)",
           )
           .eq("project_id", projectId)
           .eq("is_latest", true)
@@ -685,12 +682,11 @@ export async function loadCompareQueue(
   );
   const filters = readCompareFilters(searchParams, compareDefaults);
 
-  // Contexto de versão do helper compartilhado (compare-version.ts) — a MESMA
-  // fonte e fallback {0,1,0} do fecho (compare-sync.ts) e do gatilho
+  // Versão do projeto pelo helper compartilhado (compare-version.ts) — a MESMA
+  // fonte e fallback {0,1,0} do fecho (compare-assignment-sync.ts) e do gatilho
   // (auto-comparison.ts). A fila resolve seu `minVersion` a partir da URL
   // (`filters.version`, que pode ser uma lente manual), não da constante.
-  const { version: projectVersion, ctx: projectVersionCtx } =
-    deriveProjectVersionContext(project ?? {});
+  const projectVersion = projectSchemaVersion(project ?? {});
   const minVersion = resolveMinVersion(filters.version, projectVersion);
   const sinceMs = filters.since ? new Date(filters.since).getTime() : null;
 
@@ -717,7 +713,6 @@ export async function loadCompareQueue(
       compareAssignmentStatusByDoc,
       filters,
       minVersion,
-      projectVersionCtx,
       sinceMs,
       fields,
       equivalencesByField,
@@ -817,7 +812,7 @@ export async function loadCompareQueue(
       fields,
       existingReviews,
       staleReviews,
-      projectPydanticHash: project?.pydantic_hash ?? null,
+      projectVersion,
       respondentNames: extractRespondentNames(responseLabels),
       defaultMinHumans: compareDefaults.minHumans,
       defaultVersion: compareDefaults.version,

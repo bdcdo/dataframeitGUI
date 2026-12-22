@@ -20,6 +20,8 @@ O schema é editado pelo editor visual; o código Pydantic correspondente é ger
 
 É uma decisão de segurança, não de conveniência: a compilação de código Python editável por usuário no backend é superfície de ataque a eliminar, e a direção registrada no `CLAUDE.md` é migrar a representação canônica do schema para JSON declarativo. Enquanto essa migração não ocorre, permitir edição manual do código ampliaria justamente a superfície que se pretende reduzir.
 
+A tela mostra o código como texto puro, sem editor embutido. Até dezembro de 2026 ela usava o Monaco, baixado de um CDN de terceiros a cada abertura, para um texto que ninguém edita. O que se perdeu foi o colorido da sintaxe e a numeração de linhas, e a troca é deliberada: não acrescentar outra biblioteca só para isso.
+
 A completude do código gerado continua sendo exigida por outro motivo — o round-trip `UI → pydantic_code → compile_pydantic → UI` e a reconstrução do modelo pelo `llm_runner`. As regras estão no `CLAUDE.md`, na seção de convenções.
 
 ## O veredito da Comparação exige confirmação em dois passos
@@ -27,6 +29,12 @@ A completude do código gerado continua sendo exigida por outro motivo — o rou
 Escolher uma resposta na tela de comparação não grava o veredito: a escolha fica pendente e só é efetivada por uma confirmação explícita. O modelo anterior gravava e avançava no mesmo gesto.
 
 A mudança veio de perda silenciosa observada em produção ([#417](https://github.com/bdcdo/dataframeitGUI/issues/417), [#430](https://github.com/bdcdo/dataframeitGUI/issues/430), corrigida no PR [#434](https://github.com/bdcdo/dataframeitGUI/pull/434)): com gravação implícita, uma navegação que acontecesse antes de a escrita concluir descartava o veredito sem que nada na tela indicasse a falha. O passo de confirmação existe para que o gesto de decidir e o de gravar sejam o mesmo evento, observável pelo usuário.
+
+## Veredito do coordenador prevalece, e a divergência aparece
+
+Quando mais de um revisor deu veredito na mesma célula, vale o do coordenador e, entre revisores do mesmo papel, a decisão mais recente, inclusive uma rearbitragem ([#489](https://github.com/bdcdo/dataframeitGUI/issues/489)). O papel que conta é o do momento da decisão: promover ou rebaixar alguém depois não muda o Gabarito. Os vereditos anteriores à migration `20261223105000_reviews_decision_stamp.sql` são a exceção, porque o papel não era guardado: usam o que o revisor tinha quando ela foi aplicada.
+
+O Gabarito e o export mostram o veredito que vale e avisam quando outro revisor decidiu diferente, com autor, papel e data. A alternativa de só aplicar a regra foi descartada: a plataforma existe para expor divergência, e antes dela um veredito podia substituir outro sem que nenhuma tela o dissesse. Vereditos marcados como equivalentes ("=") não contam como divergência. "Ambos corretos", do LLM Insights, é sobre um veredito: se passa a valer outro, a decisão perde a validade e o caso volta à triagem, porque ninguém comparou o novo com o LLM.
 
 ## A equivalência "=" é de valor, e desfazê-la não apaga veredito
 

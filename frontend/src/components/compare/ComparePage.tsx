@@ -29,6 +29,7 @@ import {
 } from "./compare-page-view";
 import { useUrlState } from "@/hooks/useUrlState";
 import { staleVerdictOf, type ReviewsByDoc, type StaleReviewsByDoc } from "@/lib/compare-reviews";
+import type { SchemaVersion } from "@/lib/compare-version";
 import type { PydanticField } from "@/lib/types";
 import type { ValueEquivalence } from "@/lib/equivalence";
 import type { SplitLayout } from "@/lib/compare-split-layout";
@@ -45,7 +46,7 @@ interface ComparePageProps {
   existingReviews: ReviewsByDoc;
   /** Vereditos do revisor que perderam a validade, só como referência (#758). */
   staleReviews?: StaleReviewsByDoc;
-  projectPydanticHash: string | null;
+  projectVersion: SchemaVersion;
   respondentNames: string[];
   // Defaults VIVOS derivados do automation_mode/projeto (compareDefaultsForMode):
   // mantêm o filtro da UI coerente com o que o servidor aplica. `defaultMinHumans`
@@ -104,7 +105,7 @@ export function ComparePage({
   fields,
   existingReviews,
   staleReviews,
-  projectPydanticHash,
+  projectVersion,
   respondentNames,
   defaultMinHumans,
   defaultVersion,
@@ -184,7 +185,7 @@ export function ComparePage({
     currentField,
     responses,
     fields,
-    projectPydanticHash,
+    projectVersion,
     equivalencesByField,
   });
 

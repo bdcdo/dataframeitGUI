@@ -39,8 +39,8 @@ INSERT INTO public.clerk_user_mapping
 VALUES
   ('atomic-replace-clerk', '77777777-7777-7777-7777-777777777777', 1);
 
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers) VALUES
-  ('44444444-4444-4444-4444-444444444444', '11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', '77777777-7777-7777-7777-777777777777', 'humano', '{"campo":"x"}');
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch) VALUES
+  ('44444444-4444-4444-4444-444444444444', '11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', '77777777-7777-7777-7777-777777777777', 'humano', '{"campo":"x"}', 0, 1, 0);
 
 INSERT INTO public.reviews (id, project_id, document_id, field_name, reviewer_id, verdict) VALUES
   ('55555555-5555-5555-5555-555555555555', '11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', 'campo', '77777777-7777-7777-7777-777777777777', 'concordo');

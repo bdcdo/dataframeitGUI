@@ -37,18 +37,18 @@ INSERT INTO public.project_members (project_id, user_id, role) VALUES
   ('7b000000-0000-0000-0000-000000000001', '7a000000-0000-0000-0000-000000000002', 'pesquisador');
 
 INSERT INTO public.responses
-  (id, project_id, document_id, respondent_id, respondent_type, answers)
+  (id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch)
 VALUES
   ('7d000000-0000-0000-0000-000000000001', '7b000000-0000-0000-0000-000000000001',
    '7c000000-0000-0000-0000-000000000001', '7a000000-0000-0000-0000-000000000001',
-   'humano', '{"q1":"a","q2":"a","q3":"a"}'),
+   'humano', '{"q1":"a","q2":"a","q3":"a"}', 0, 1, 0),
   ('7d000000-0000-0000-0000-000000000002', '7b000000-0000-0000-0000-000000000001',
-   '7c000000-0000-0000-0000-000000000001', NULL, 'llm', '{"q1":"b","q2":"b","q3":"b"}'),
+   '7c000000-0000-0000-0000-000000000001', NULL, 'llm', '{"q1":"b","q2":"b","q3":"b"}', 0, 1, 0),
   ('7d000000-0000-0000-0000-000000000003', '7b000000-0000-0000-0000-000000000001',
    '7c000000-0000-0000-0000-000000000002', '7a000000-0000-0000-0000-000000000002',
-   'humano', '{"q1":"a"}'),
+   'humano', '{"q1":"a"}', 0, 1, 0),
   ('7d000000-0000-0000-0000-000000000004', '7b000000-0000-0000-0000-000000000001',
-   '7c000000-0000-0000-0000-000000000002', NULL, 'llm', '{"q1":"b"}');
+   '7c000000-0000-0000-0000-000000000002', NULL, 'llm', '{"q1":"b"}', 0, 1, 0);
 
 -- As chamadas viram texto aqui, com as versões e os ids correntes, e rodam nas
 -- conexões dblink.

@@ -44,7 +44,7 @@ O bloco `rules` só vale enquanto o fallow instalado reconhece cada chave, e a s
 - **Versão instalada ≠ pinada.** Um `node_modules` stale mede com a ferramenta errada; o fallow chegou a ter 2.102.0 instalado com 3.6.0 pinado. A guarda é a mesma do react-doctor, em `frontend/scripts/gates/lib/assert-pinned-version.sh`, e exige pino exato no `package.json`: com `^` ou `~`, o pino não diz qual versão deveria estar instalada.
 - **Canário de severidade da família client/server.** `frontend/src/tooling/__tests__/fallow-severity-canary.test.ts` monta um projeto Next temporário com uma violação deliberada por regra (`invalid-client-export`, `misplaced-directive`, `mixed-client-server-barrel`, `unused-server-actions`), roda o `fallow audit --gate all` instalado com o `.fallowrc.jsonc` real e exige exit 1 e cada regra presente com `effective_severity: "error"`. A violação de `invalid-client-export` fica numa `page`, porque desde a 3.51.0 a regra só olha `page`, `layout` e `route`, como faz o Next (fallow #5405). É o único dos três que mede comportamento e não configuração, e por isso pega também o rebaixamento para `warn`. As outras regras fixadas em `error` ficam só com as duas guardas acima: o canário cobre a família que quebrou deploys.
 
-`frontend/.fallowrc.jsonc` (schema oficial do fallow) supressiona os falsos-positivos: `scripts/comentarios-relatorio/**` (`ignorePatterns` — script chamado manualmente via `tsx`, nunca por um entry point do Next) e cada arquivo de primitiva shadcn/Radix em `src/components/ui/` (`ignoreExports`, enumerados um a um — mesmo raciocínio do #230 no react-doctor, ver `docs/LINT_CONFIG.md`). A enumeração é deliberada em vez de um glob `src/components/ui/**`: o diretório também guarda componentes próprios do projeto (`confirm-action-dialog.tsx`, `CopyLinkButton.tsx`) que devem continuar sob checagem normal de dead-code — um glob amplo os esconderia do gate junto com as primitivas geradas. Um terceiro falso-positivo entrou junto com o `error` em `dev-dependencies-in-production`: `ignoreDependencies: ["shadcn", "tailwindcss"]` — eram os dois únicos achados de regra `warn` do projeto, ambos falso-positivo, e sem a supressão a regra em `error` barraria todo push. O raciocínio dos dois está no `.fallowrc.jsonc`. Lá também está o `ignoreExportsUsedInFile`, que mantém fora do gate o tipo exportado que só o próprio arquivo usa: a 3.50 passou a acusar 81 deles, em `error`.
+`frontend/.fallowrc.jsonc` (schema oficial do fallow) supressiona os falsos-positivos: `scripts/comentarios-relatorio/**` (`ignorePatterns` — script chamado manualmente via `tsx`, nunca por um entry point do Next) e cada arquivo de primitiva shadcn/Radix em `src/components/ui/` (`ignoreExports`, enumerados um a um — mesmo raciocínio do #230 no react-doctor, ver `docs/LINT_CONFIG.md`). A enumeração é deliberada em vez de um glob `src/components/ui/**`: o diretório também guarda componentes próprios do projeto (`confirm-action-dialog.tsx`, `CopyLinkButton.tsx`) que devem continuar sob checagem normal de dead-code — um glob amplo os esconderia do gate junto com as primitivas geradas. Um terceiro falso-positivo entrou junto com o `error` em `dev-dependencies-in-production`: `ignoreDependencies: ["tailwindcss"]`, porque sem a supressão a regra em `error` barraria todo push. O raciocínio está no `.fallowrc.jsonc`. Lá também está o `ignoreExportsUsedInFile`, que mantém fora do gate o tipo exportado que só o próprio arquivo usa: a 3.50 passou a acusar 81 deles, em `error`.
 
 ### typescript-eslint type-checked — os tipos
 
@@ -141,7 +141,7 @@ O primeiro scan completo encontrou **113 erros em 5 arquivos**, com **103 (91%) 
 
 ### React Scan — o runtime
 
-`react-scan` 0.5.7 (devDependency pinada), via `npm run scan` contra a aplicação em dev. É o eixo que o react-doctor estático não alcança: detecta re-renders desnecessários ao vivo. Casa com a dívida de performance da plataforma (diagnosticar e corrigir a lentidão atual). É ferramenta de diagnóstico pontual, não gate — roda quando se investiga performance, não em CI.
+`npx react-scan@0.5.7 http://localhost:3000`, contra a aplicação em dev. Não é dependência do projeto: o uso é pontual e manual, e instalado ele levava a própria árvore de pacotes a todo checkout e todo build. A versão vai escrita no comando para o `npx` não baixar uma recém-publicada, que a janela de 7 dias do `.npmrc` seguraria. É o eixo que o react-doctor estático não alcança: detecta re-renders desnecessários ao vivo. Casa com a dívida de performance da plataforma (diagnosticar e corrigir a lentidão atual). É ferramenta de diagnóstico pontual, não gate — roda quando se investiga performance, não em CI.
 
 ### Dependabot e semgrep — a segurança
 
@@ -200,7 +200,7 @@ O `npm` fica fora do script, e a troca é à mão: `frontend/package.json` e `fr
 ## Setup (uma vez por checkout)
 
 ```bash
-cd frontend && npm install            # instala fallow, typescript-eslint, react-scan
+cd frontend && npm install            # instala fallow, typescript-eslint, react-doctor
 uv tool install pre-commit            # se ainda nao tiver
 pre-commit install                    # instala os hooks de pre-commit E pre-push
 ```
@@ -213,7 +213,7 @@ npm run typecheck        # tsc --noEmit
 npm run lint:types       # typescript-eslint type-checked (projeto inteiro)
 npm run fallow           # scan completo (dead-code + dupes + health)
 npm run fallow:audit     # gate incremental (new-only vs origin/main)
-npm run scan             # React Scan (precisa de `npm run dev` rodando)
+npx react-scan@0.5.7 http://localhost:3000   # React Scan (precisa de `npm run dev` rodando)
 
 cd backend
 uv run ruff check .      # lint (ruff do dev-group via uv.lock, o mesmo do hook)

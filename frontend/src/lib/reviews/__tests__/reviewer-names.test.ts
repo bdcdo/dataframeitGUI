@@ -14,7 +14,7 @@ const profiles = [
   { id: "caio", email: "caio@x.com", first_name: "Caio", last_name: null },
 ];
 
-function load(ids: string[], queryErrors = {}) {
+function load(ids: (string | null)[], queryErrors = {}) {
   const readCalls: ReadCall[] = [];
   const client = makeFilterAwareSupabaseMock({
     tableData: { profiles },
@@ -29,7 +29,7 @@ function load(ids: string[], queryErrors = {}) {
 
 describe("loadReviewerNames", () => {
   it("devolve o nome do perfil, e a parte local do e-mail de quem não tem nome", async () => {
-    const { names } = load(["ana", "bia", "ana"]);
+    const { names } = load(["ana", null, "bia", "ana"]);
     expect([...(await names)]).toEqual([
       ["ana", "Ana Lima"],
       ["bia", "bia"],

@@ -212,7 +212,7 @@ describe("regra de import() a frio no módulo testado", () => {
       `,
       "Lazy.tsx": `
         import dynamic from "next/dynamic";
-        export const Editor = dynamic(() => import("@monaco-editor/react"));
+        export const Editor = dynamic(() => import("react-markdown"));
       `,
       "Local.ts": `
         export async function load() {

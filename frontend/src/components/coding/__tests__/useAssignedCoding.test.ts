@@ -53,6 +53,7 @@ function setup(overrides?: {
     recordDraft: vi.fn(),
     restoreDraft: vi.fn(() => null),
     submitConfirmed: vi.fn(),
+    openInBrowse: vi.fn(),
     updateDocParam: vi.fn(),
     setParams: vi.fn(),
   };
