@@ -16,7 +16,6 @@
     "react-doctor:diff": "react-doctor . --scope lines --base origin/main",
     "fallow": "fallow",
     "fallow:audit": "fallow audit",
-    "scan": "react-scan http://localhost:3000",
     "test": "vitest run",
     "test:stress": "bash scripts/vitest-stress.sh",
     "test:db": "bash scripts/run-db-tests.sh",
@@ -42,7 +41,6 @@
     "exceljs": "^4.4.0",
     "lucide-react": "^1.92.0",
     "next": "16.5.2",
-    "next-themes": "^0.4.6",
     "papaparse": "^5.7.2",
     "radix-ui": "^1.8.4",
     "react": "19.3.1",
@@ -58,6 +56,9 @@
   "overrides": {
     "react-is": "$react",
     "postcss": "^8.5.16",
+    "@tailwindcss/typography": {
+      "postcss-selector-parser": "^6.1.6"
+    },
     "monaco-editor": {
       "dompurify": "^3.4.11"
     },
@@ -80,8 +81,6 @@
     "fast-check": "^4.11.0",
     "jsdom": "^31.3.0",
     "react-doctor": "0.9.23",
-    "react-scan": "0.5.7",
-    "shadcn": "^4.24.1",
     "supabase": "3.6.0",
     "tailwindcss": "^4",
     "tsx": "^4.23.16",
