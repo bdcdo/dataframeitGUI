@@ -35,7 +35,7 @@ export function DocumentsPageClient({
     setSelectedDocId,
     selectedIds,
     toggleSelect,
-    toggleAll,
+    toggleMany,
     clearSelection,
     excludeTarget,
     excludeReason,
@@ -64,7 +64,7 @@ export function DocumentsPageClient({
     ? {
         selectedIds,
         onToggleSelect: toggleSelect,
-        onToggleAll: toggleAll,
+        onToggleMany: toggleMany,
         onRequestDelete: requestExcludeSingle,
         onRequestRestore: requestRestoreSingle,
         onRequestHardDelete: requestHardDeleteSingle,

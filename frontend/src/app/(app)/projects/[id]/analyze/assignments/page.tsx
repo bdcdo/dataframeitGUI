@@ -3,7 +3,7 @@ import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { getProjectAccessContext } from "@/lib/auth";
 import { requirePageAuthUser } from "@/lib/page-auth";
 import { requireResolvedProjectAccess } from "@/lib/project-access";
-import { fetchAllAfterId, readAllOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, readAllOrThrow, rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import { byUploadOrder } from "@/lib/document-order";
 import { AssignmentTable } from "@/components/assignments/AssignmentTable";
 import { LotteryDialog } from "@/components/assignments/LotteryDialog";
@@ -65,11 +65,14 @@ async function getRoundAssignments(
   projectId: string,
   requestedRoundId: string | undefined,
 ) {
-  const [{ data: project }, { data: rounds }] = await Promise.all([
-    supabase.from("projects").select("current_round_id").eq("id", projectId).single(),
+  const [projectRead, roundsRead] = await Promise.all([
+    supabase.from("projects").select("current_round_id").eq("id", projectId).maybeSingle(),
     supabase.from("rounds").select("id, label, created_at").eq("project_id", projectId).order("created_at", { ascending: false }),
   ]);
-  const selectedRoundId = (rounds ?? []).some((round) => round.id === requestedRoundId)
+  // Sem a rodada, a tela abriria sem nenhuma atribuição.
+  const project = rowOrThrow("[assignments] projeto", projectRead);
+  const rounds = rowsOrThrow("[assignments] rodadas", roundsRead);
+  const selectedRoundId = rounds.some((round) => round.id === requestedRoundId)
     ? requestedRoundId!
     : project?.current_round_id;
   const assignments = await readAllOrThrow(

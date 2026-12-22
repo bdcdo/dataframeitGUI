@@ -3,6 +3,7 @@ import "server-only";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import type { ComparisonCandidate } from "@/lib/comparison-set";
 import { groupValueEquivalencesByField } from "@/lib/equivalence";
+import { rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
 import {
   COMPARE_PROJECT_SELECT,
@@ -74,8 +75,8 @@ async function syncAssignmentStatus(
 ) {
   const userId = assignment.user_id;
   const [
-    { data: responses },
-    { data: reviews },
+    responsesRead,
+    reviewsRead,
     equivalences,
   ] = await Promise.all([
     supabase
@@ -102,8 +103,8 @@ async function syncAssignmentStatus(
   const next = compareAssignmentStatusFor({
     project,
     documentId,
-    responses: (responses ?? []) as unknown as ComparisonCandidate[],
-    reviews: reviews ?? [],
+    responses: rowsOrThrow("responses", responsesRead) as unknown as ComparisonCandidate[],
+    reviews: rowsOrThrow("reviews", reviewsRead),
     equivalencesByField: groupValueEquivalencesByField(equivalences.data),
   });
   if (next === null) return;

@@ -1,4 +1,4 @@
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import {
   excludeDocuments,
   restoreDocuments,
@@ -21,7 +21,13 @@ export function useDocumentActions(
   documents: DocumentSummary[],
 ) {
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [checkedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  // Ação em massa que para no meio tira da lista os que já foram: eles saem da
+  // seleção junto, para a próxima ação não os alcançar.
+  const selectedIds = useMemo(
+    () => new Set(documents.flatMap((d) => (checkedIds.has(d.id) ? [d.id] : []))),
+    [documents, checkedIds],
+  );
   const [excludeTarget, setExcludeTarget] = useState<ExcludeTarget | null>(null);
   const [excludeReason, setExcludeReason] = useState("");
   const [restoreTarget, setRestoreTarget] = useState<RestoreTarget | null>(null);
@@ -33,8 +39,15 @@ export function useDocumentActions(
     setSelectedIds((prev) => toggleInSet(prev, docId));
   }
 
-  function toggleAll(checked: boolean) {
-    setSelectedIds(checked ? new Set(documents.map((d) => d.id)) : new Set());
+  function toggleMany(docIds: string[], checked: boolean) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const id of docIds) {
+        if (checked) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
   }
 
   function clearSelection() {
@@ -154,7 +167,7 @@ export function useDocumentActions(
     setSelectedDocId,
     selectedIds,
     toggleSelect,
-    toggleAll,
+    toggleMany,
     clearSelection,
     excludeTarget,
     excludeReason,

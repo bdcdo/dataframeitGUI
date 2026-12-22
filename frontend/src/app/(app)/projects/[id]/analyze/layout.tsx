@@ -31,8 +31,8 @@ export default async function AnalyzeLayout({
   const [
     { data: autoReviewRow, error: autoReviewError },
     { data: hasPendingArbitragem, error: arbitragemError },
-    { data: comparacaoRow },
-    { data: project },
+    { data: comparacaoRow, error: comparacaoError },
+    { data: project, error: projectError },
     rawAccess,
   ] = await Promise.all([
     pendingAutoReviewsQuery(supabase, id)
@@ -57,18 +57,15 @@ export default async function AnalyzeLayout({
   ]);
   const { isCoordinator, isMaster } = requireResolvedProjectAccess(rawAccess);
 
-  // A aba some quando o probe falha; sem o log, some sem rastro.
-  if (autoReviewError) {
-    console.error(
-      "AnalyzeLayout: probe de auto-revisão pendente falhou",
-      autoReviewError.message,
-    );
-  }
-  if (arbitragemError) {
-    console.error(
-      "AnalyzeLayout: probe de arbitragem aberta falhou",
-      arbitragemError.message,
-    );
+  // A aba some quando a leitura dela falha, e a área continua usável: derrubar
+  // o layout tiraria também Codificar. Sem o log, some sem rastro.
+  for (const [probe, error] of [
+    ["probe de auto-revisão pendente", autoReviewError],
+    ["probe de arbitragem aberta", arbitragemError],
+    ["probe de comparação atribuída", comparacaoError],
+    ["leitura do modo de automação", projectError],
+  ] as const) {
+    if (error) console.error(`AnalyzeLayout: ${probe} falhou`, error.message);
   }
 
   const { showAutoReview, showArbitragem, showCompare } =

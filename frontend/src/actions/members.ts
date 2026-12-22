@@ -370,11 +370,16 @@ export async function updatePendingMemberEmail(
     return { error: memberServerError("troca do e-mail pendente", authError, EMAIL_UPDATE_COPY) };
   }
 
-  const { count } = await admin
+  const { count, error: countError } = await admin
     .from("project_members")
     .select("id", { count: "exact", head: true })
     .eq("user_id", memberUserId)
     .neq("project_id", projectId);
+  // O e-mail já mudou: `{ error }` aqui faria repetir uma troca concluída. A
+  // contagem só alimenta o aviso de que ela vale em outros projetos.
+  if (countError) {
+    console.error("[members] contagem dos outros projetos do membro falhou", countError.message);
+  }
 
   revalidatePath(`/projects/${projectId}`);
   return { otherProjectsCount: count ?? 0 };

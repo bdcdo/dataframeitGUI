@@ -94,3 +94,18 @@ describe("DocumentList — abrir documento pelo teclado", () => {
     expect(onToggleSelect).toHaveBeenCalledTimes(1);
   });
 });
+
+// Com a busca ativa, a caixa do cabeçalho marcava também os documentos
+// escondidos, e a ação em massa seguinte os alcançava.
+describe("DocumentList — selecionar todos com busca ativa", () => {
+  it("alcança só os documentos à vista", async () => {
+    const user = userEvent.setup();
+    const onToggleMany = vi.fn();
+    renderList({ selectedIds: new Set(), onToggleSelect: vi.fn(), onToggleMany });
+
+    await user.type(screen.getByPlaceholderText("Buscar documentos..."), "Segundo");
+    await user.click(screen.getByRole("checkbox", { name: "Selecionar todos os documentos filtrados" }));
+
+    expect(onToggleMany).toHaveBeenCalledExactlyOnceWith(["d2"], true);
+  });
+});

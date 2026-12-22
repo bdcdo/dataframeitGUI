@@ -499,6 +499,18 @@ describe("resolveError / reopenError", () => {
     expect(hoisted.rpc).toHaveBeenCalledWith("llm_error_context", expect.objectContaining({ p_human_response_id: "rh" }));
   });
 
+  it.each(["projects", "responses"])("falha na leitura de %s não vira fonte ausente", async (table) => {
+    humansInRound(["rh"]);
+    queryErrors[`${table}:select`] = { message: "timeout" };
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { prepareErrorResolution } = await loadStats();
+    expect(await prepareErrorResolution(prepareInput)).toEqual({
+      error: copyWithRef("Não foi possível carregar as fontes da decisão. Tente novamente."),
+    });
+    expect(hoisted.rpc).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
   it.each<[string, () => void, "comparacao" | "auto_revisao", string]>([
     ["sem humana na rodada", () => humansInRound([]), "comparacao", "Nenhuma resposta humana ativa"],
     // Sem rodada não adianta refazer revisão nenhuma: a mensagem aponta a causa.

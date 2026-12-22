@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fetchAllAfterId, fetchAllAfterDocumentField, fetchAllIn, rowsOrThrow, type CursorQueryBuilder } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, fetchAllAfterDocumentField, fetchAllIn, rowOrThrow, rowsOrThrow, type CursorQueryBuilder } from "@/lib/supabase/fetch-all-paged";
 import { makeFilterAwareSupabaseMock } from "@/test-utils/supabase-mock";
 
 function selectMock(mock: ReturnType<typeof makeFilterAwareSupabaseMock>, table: string, columns: string): never {
@@ -86,13 +86,23 @@ describe("rowsOrThrow", () => {
     expect(rowsOrThrow("documents", { data: null, error: null })).toEqual([]);
   });
 
-  it("lança com o rótulo e guarda o erro original, mesmo com linhas parciais", () => {
-    const error = { message: "gateway fora" };
+  it("lança com o rótulo e o código do Postgres, mesmo com linhas parciais", () => {
+    const error = { message: "gateway fora", code: "57014" };
     const thrown = (() => {
       try { rowsOrThrow("responses", { data: [{ id: "r1" }], error }); } catch (e) { return e as Error; }
     })();
-    expect(thrown?.message).toBe("responses: gateway fora");
-    expect(thrown?.cause).toBe(error);
+    expect(thrown).toMatchObject({ message: "responses: gateway fora", code: "57014" });
+  });
+});
+
+describe("rowOrThrow", () => {
+  it("devolve a linha, null quando não existe, e lança com o código do Postgres quando falha", () => {
+    expect(rowOrThrow("projects", { data: { id: "p1" }, error: null })).toEqual({ id: "p1" });
+    expect(rowOrThrow("projects", { data: null, error: null })).toBeNull();
+    const error = { message: "timeout", code: "57014" };
+    expect(() => rowOrThrow("projects", { data: null, error })).toThrow(
+      expect.objectContaining({ message: "projects: timeout", code: "57014" }),
+    );
   });
 });
 

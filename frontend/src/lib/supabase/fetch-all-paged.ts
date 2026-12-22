@@ -1,4 +1,6 @@
 import { mapWithConcurrency } from "@/lib/upload-chunking";
+import { PostgrestWriteError } from "@/lib/supabase/rls-guard";
+import type { ServerError } from "@/lib/server-error";
 
 // Paginação de leitura do PostgREST, que corta toda resposta em 1000 linhas sem
 // erro. O builder é de uso único (o await o executa), por isso o caller passa
@@ -9,7 +11,7 @@ export const PAGE_SIZE = 1000;
 // O cursor evita que INSERT/DELETE antes da página seguinte desloque o OFFSET;
 // cada página ainda é um statement separado, sem snapshot transacional (para as
 // respostas vigentes, ver `fetch-latest-responses.ts`).
-export interface CursorQueryBuilder<T> extends PromiseLike<{ data: T[] | null; error: { message: string } | null }> {
+export interface CursorQueryBuilder<T> extends PromiseLike<{ data: T[] | null; error: ServerError | null }> {
   order: (column: string) => CursorQueryBuilder<T>;
   limit: (count: number) => CursorQueryBuilder<T>;
   gt: (column: string, value: string) => CursorQueryBuilder<T>;
@@ -20,7 +22,7 @@ async function fetchAllByCursor<T>(
   build: () => CursorQueryBuilder<T>,
   ordered: (query: CursorQueryBuilder<T>) => CursorQueryBuilder<T>,
   after: (query: CursorQueryBuilder<T>, last: T) => CursorQueryBuilder<T>,
-): Promise<{ data: T[]; error: { message: string } | null }> {
+): PagedRead<T> {
   const all: T[] = [];
   let last: T | undefined;
   for (;;) {
@@ -57,10 +59,21 @@ export function fetchAllAfterDocumentField<T extends { document_id: string; fiel
 // número errado com cara de completo.
 export function rowsOrThrow<T>(
   label: string,
-  { data, error }: { data: T[] | null; error: { message: string } | null },
+  { data, error }: { data: T[] | null; error: ServerError | null },
 ): T[] {
-  if (error) throw new Error(`${label}: ${error.message}`, { cause: error });
+  if (error) throw new PostgrestWriteError(error, label);
   return data ?? [];
+}
+
+// O mesmo para a leitura de uma linha só. Use com `.maybeSingle()`: linha que
+// não existe (ou que a RLS não mostra) volta `null`, e só falha lança. Com
+// `.single()`, zero linhas também é `error` (PGRST116), e lança.
+export function rowOrThrow<T>(
+  label: string,
+  { data, error }: { data: T | null; error: ServerError | null },
+): T | null {
+  if (error) throw new PostgrestWriteError(error, label);
+  return data;
 }
 
 export async function readAllOrThrow<T>(label: string, read: PagedRead<T>): Promise<T[]> {
@@ -74,7 +87,16 @@ const IN_CHUNK = 100;
 // virar dezenas de requisições simultâneas contra o PostgREST.
 const CHUNK_CONCURRENCY = 4;
 
-export type PagedRead<T> = Promise<{ data: T[]; error: { message: string } | null }>;
+export type PagedRead<T> = Promise<{ data: T[]; error: ServerError | null }>;
+
+function inChunks(values: readonly string[]): string[][] {
+  const unique = [...new Set(values)];
+  const chunks: string[][] = [];
+  for (let i = 0; i < unique.length; i += IN_CHUNK) {
+    chunks.push(unique.slice(i, i + IN_CHUNK));
+  }
+  return chunks;
+}
 
 // Leitura restrita a `values` (ids, hashes ou identificadores do CSV), um `.in`
 // por lote, cada lote paginado: cem documentos podem ter mais de mil respostas.
@@ -85,12 +107,8 @@ export async function fetchAllIn<T extends { id: string }>(
   values: readonly string[],
   build: (chunk: string[]) => CursorQueryBuilder<T>,
 ): PagedRead<T> {
-  const unique = [...new Set(values)];
-  const chunks: string[][] = [];
-  for (let i = 0; i < unique.length; i += IN_CHUNK) {
-    chunks.push(unique.slice(i, i + IN_CHUNK));
-  }
-  let failed: { message: string } | null = null;
+  const chunks = inChunks(values);
+  let failed: ServerError | null = null;
   const results = await mapWithConcurrency(chunks, CHUNK_CONCURRENCY, async (chunk) => {
     if (failed) return null;
     const result = await fetchAllAfterId(() => build(chunk));
@@ -99,4 +117,25 @@ export async function fetchAllIn<T extends { id: string }>(
   });
   if (failed) return { data: [], error: failed };
   return { data: results.flatMap((result) => result?.data ?? []), error: null };
+}
+
+// Escrita restrita a `values`, um `.in` por lote, em sequência. Não é tudo ou
+// nada: a primeira falha para, e os lotes anteriores ficam gravados. `processed`
+// é quantos valores eles cobriam, para a mensagem dizer até onde foi. Use só com
+// escrita que se pode repetir com a lista inteira.
+export async function writeIn<T>(
+  values: readonly string[],
+  build: (chunk: string[]) => PromiseLike<{ data: T[] | null; error: ServerError | null }>,
+): Promise<{ data: T[]; processed: number; error: ServerError | null }> {
+  const all: T[] = [];
+  let processed = 0;
+  for (const chunk of inChunks(values)) {
+    // Em sequência para `processed` ser um prefixo da lista.
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop
+    const { data, error } = await build(chunk);
+    if (error) return { data: all, processed, error };
+    all.push(...(data ?? []));
+    processed += chunk.length;
+  }
+  return { data: all, processed, error: null };
 }

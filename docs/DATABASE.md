@@ -98,6 +98,27 @@ O PostgREST corta toda resposta em `max_rows` (1.000, em `frontend/supabase/conf
 
 Origem: issues #708 (item 4) e #505.
 
+## Falha de leitura
+
+O supabase-js **não rejeita a promise** quando a query falha: devolve `{ data: null, error }`. Quem lê só o `data` trata a falha como "não há nada": a fila abre vazia, o formulário de configuração abre em branco e o próximo "Salvar" grava o branco.
+
+**Definição de pronto.** A área está fechada enquanto os quatro pontos valerem:
+
+1. **O `error` de toda query é lido ou segue com o resultado**, na leitura e na escrita. Página e lib lançam com `rowsOrThrow` (lista) ou `rowOrThrow` (uma linha), de `frontend/src/lib/supabase/fetch-all-paged.ts`, e a tela de erro mostra o código. Server Action que devolve `{ error }` usa `serverErrorScope` ou `caughtErrorCopy` (`frontend/src/lib/server-error.ts`).
+2. **"Não existe" não é falha.** Leitura de uma linha usa `.maybeSingle()`: linha ausente ou escondida pela RLS volta `null`. Com `.single()`, zero linhas também é `error` (PGRST116).
+3. **Seguir sem o dado é escolha escrita no código**: o `error` vai para o log, e o comentário diz por que a tela pode abrir assim. Vale para o que é acessório (nome de quem revisou, aba de fila, nome no cabeçalho), nunca para o que decide ou é salvo de volta.
+4. **Escrita com lista que cresce passa por `writeIn`**, em lotes de 100, porque a lista do `.in(...)` viaja na URL. Não é tudo ou nada: a falha no meio deixa os lotes anteriores gravados, e a mensagem diz quantos foram. Só serve para escrita que se pode repetir com a lista inteira.
+
+**A guarda** é a regra de ESLint `supabase-reads/require-error-handling` (`frontend/eslint-rules/supabase-query-errors.mjs`), que roda no `npm run lint` e no CI sobre `src/` e `scripts/`. Ela segue o resultado de cada `.from(...)`, `.rpc(...)`, `xQuery(...)`, helper de paginação e `writeIn` até o uso, inclusive em `Promise.all`, `.then` e variável, e reprova quando o `error` não chega a ninguém. Não há lista de exceções: quem degrada lê o `error` para registrá-lo.
+
+**Limites conhecidos**
+
+- A regra confere que o `error` é lido, e não o que se faz com ele.
+- Função que devolve o resultado inteiro (`return supabase.from(...)`) passa, e o `error` ignorado por quem a chama não é visto, salvo se o nome terminar em `Query`. Na varredura por tipos de 22/12/2026 não havia nenhum caso.
+- `.in(...)` de escrita fora de `writeIn` não é reprovado. O único que resta (`deleteAssignmentsOrThrow`) recebe as atribuições de um par documento e pessoa.
+- `frontend/src/lib/auto-comparison.ts` está fora desta regra também.
+- As filas de `/analyze` ficam sem a aba quando a leitura que a decide falha: derrubar o layout tiraria também Codificar.
+
 ## Tabelas e views
 
 Mapa do que existe e para que serve, conferido contra as migrations por `frontend/src/tooling/__tests__/database-doc.test.ts`.
