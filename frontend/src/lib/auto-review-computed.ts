@@ -188,17 +188,8 @@ function computeCell(
   return { ...cell, provenance: "aguarda_auto_revisao", awaiting: divergent.map((coder) => coder.response) };
 }
 
-// A decisão vale enquanto a pergunta e os dois valores julgados forem os
-// atuais. Sem `field_hash` ela não prova a pergunta e não vale: só o histórico
-// anterior ao carimbo é assim, e boa parte das perguntas dele mudou depois. Ela
-// prevalece sobre a ordem dos codificadores: campo já decidido não volta à fila
+// Prevalece sobre a ordem dos codificadores: campo já decidido não volta à fila
 // porque outro codificador também diverge.
-//
-// Decisão que um "=" posterior tornou sem objeto cede ao consenso. A exceção é
-// "equivalente", que declara a própria igualdade: o gabarito continua com a
-// redação de quem a declarou. Ela também não depende de o "=" existir, porque
-// ele não é gravado quando um dos valores é ausente e não funde `multi`; por
-// isso, desfazer o "=" precisa retirar a decisão junto.
 function latestValidDecision(
   field: PydanticField,
   llmAnswer: unknown,
@@ -206,17 +197,35 @@ function latestValidDecision(
   decisions: readonly AutoReviewDecision[],
 ): AutoReviewDecision | null {
   const coderById = new Map(coders.map((coder) => [coder.response.respondent_id, coder]));
-  let latest: AutoReviewDecision | null = null;
-  for (const decision of decisions) {
-    if (decision.field_hash !== field.hash) continue;
-    const coder = coderById.get(decision.self_reviewer_id);
-    if (!coder) continue;
-    if (!coder.divergent.has(field.name) && decision.self_verdict !== "equivalente") continue;
-    if (!sameValue(field, decision.human_answer_snapshot, coder.response.answers[field.name])) continue;
-    if (!sameValue(field, decision.llm_answer_snapshot, llmAnswer)) continue;
-    if (!latest || decidedAt(decision) > decidedAt(latest)) latest = decision;
-  }
-  return latest;
+  return decisions
+    .filter((decision) => isStillValid(decision, field, llmAnswer, coderById.get(decision.self_reviewer_id)))
+    .reduce<AutoReviewDecision | null>(
+      (latest, decision) => (latest && decidedAt(latest) >= decidedAt(decision) ? latest : decision),
+      null,
+    );
+}
+
+// A decisão vale enquanto a pergunta e os dois valores julgados forem os
+// atuais. Sem `field_hash` ela não prova a pergunta e não vale: só o histórico
+// anterior ao carimbo é assim, e boa parte das perguntas dele mudou depois.
+//
+// Decisão que um "=" posterior tornou sem objeto cede ao consenso. A exceção é
+// "equivalente", que declara a própria igualdade: o gabarito continua com a
+// redação de quem a declarou. Ela também não depende de o "=" existir, porque
+// ele não é gravado quando um dos valores é ausente e não funde `multi`; por
+// isso, desfazer o "=" precisa retirar a decisão junto.
+function isStillValid(
+  decision: AutoReviewDecision,
+  field: PydanticField,
+  llmAnswer: unknown,
+  coder: Coder | undefined,
+): boolean {
+  if (!coder || decision.field_hash !== field.hash) return false;
+  if (!coder.divergent.has(field.name) && decision.self_verdict !== "equivalente") return false;
+  return (
+    sameValue(field, decision.human_answer_snapshot, coder.response.answers[field.name]) &&
+    sameValue(field, decision.llm_answer_snapshot, llmAnswer)
+  );
 }
 
 // A régua de "mesma resposta" da divergência, sem o "=". Ausente (SQL NULL) e

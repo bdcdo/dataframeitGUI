@@ -5,14 +5,16 @@
   "entry": ["scripts/worktree-env/bootstrap.mjs"],
   // scripts/comentarios-relatorio/* (skill local, ver #352),
   // scripts/invariants/* (checker de invariantes de banco, `npm run
-  // invariants`) e scripts/e2e-fixtures/* (provisionamento dos projetos de
-  // teste do Playwright) rodam manualmente via `tsx`, nunca sao importados por
+  // invariants`), scripts/auto-review-parallel/* (comparacao da auto-revisao
+  // calculada com a gravada) e scripts/e2e-fixtures/* (provisionamento dos
+  // projetos de teste do Playwright) rodam manualmente via `tsx`, nunca sao importados por
   // um entry point do Next - falso-positivo de unused-files. O spec de
   // llm-decisions (e2e/) importa scripts/e2e-fixtures/local-supabase.ts, que
   // segue no ignore com o resto da pasta.
   "ignorePatterns": [
     "scripts/comentarios-relatorio/**",
     "scripts/invariants/**",
+    "scripts/auto-review-parallel/**",
     "scripts/e2e-fixtures/**"
   ],
   "ignoreExports": [
