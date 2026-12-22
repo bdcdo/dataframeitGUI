@@ -22,18 +22,18 @@
  * - consenso legítimo e codificação incompleta: o replay não produz linha
  *   (`computeDivergentFieldNames`, `isCodingComplete` dentro dele);
  * - "=" declarado pelo revisor: as equivalências de valor entram no replay;
- * - um revisor por campo: a RPC só cria ciclo para o PRIMEIRO self_reviewer de
- *   cada (documento, campo), então a cobertura é por (documento, campo), e
- *   nunca por (documento, campo, humano) — que acusaria todo documento com
- *   dois codificadores;
+ * - um revisor por campo: a RPC mantém um só ciclo vivo por (documento,
+ *   campo), então a cobertura é por (documento, campo), e nunca por
+ *   (documento, campo, humano) — que acusaria todo documento com dois
+ *   codificadores;
  * - janela do dreno: documento com request pendente fica isento.
  *
- * Dois estados que a regra ACUSA de propósito, porque também saem como
- * 'consenso' no export: projeto que passou a `auto_review_llm` com
- * codificações já feitas e sem "Regenerar backlog" (a troca de modo não
- * enfileira nada), e campo cujo primeiro self_reviewer saiu da divergência
- * depois de ter ciclo — a RPC não abre ciclo para o segundo codificador
- * enquanto o histórico tiver o primeiro.
+ * Estado que a regra ACUSA de propósito, porque também sai como 'consenso' no
+ * export: projeto que passou a `auto_review_llm` com codificações já feitas e
+ * sem "Regenerar backlog" (a troca de modo não enfileira nada). Até
+ * 20261222170000 havia um segundo: o histórico dava o campo para sempre ao
+ * primeiro self_reviewer, e o codificador que seguia divergindo depois que ele
+ * saía nunca ganhava ciclo (#708).
  */
 
 import {
@@ -121,9 +121,8 @@ export interface AutoReviewReplayInput {
 }
 
 /**
- * O replay do reconciliador, agregado por (documento, campo): a RPC só cria
- * ciclo para o primeiro self_reviewer de cada par, então é por par que se
- * cobra a cobertura.
+ * O replay do reconciliador, agregado por (documento, campo): a RPC mantém um
+ * só ciclo vivo por par, então é por par que se cobra a cobertura.
  */
 export function autoReviewDivergences({
   projectId,

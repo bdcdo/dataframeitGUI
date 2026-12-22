@@ -23,7 +23,7 @@ SET LOCAL request.jwt.claims = '{"role":"service_role"}';
 INSERT INTO auth.users (id, email) VALUES
   ('a1000000-0000-0000-0000-00000000000a', 'owner-a@example.test'),
   ('a1000000-0000-0000-0000-00000000000b', 'coder-b@example.test'),
-  ('a1000000-0000-0000-0000-00000000000c', 'owner-a-canonical@example.test');
+  ('a1000000-0000-0000-0000-00000000000c', 'owner-a-other@example.test');
 
 INSERT INTO public.clerk_user_mapping
   (clerk_user_id, supabase_user_id, access_sync_version)
@@ -46,23 +46,22 @@ INSERT INTO public.documents (id, project_id, title, text, text_hash) VALUES (
   'b1000000-0000-0000-0000-000000000001', 'doc', 'text', 'history-owner-doc'
 );
 
--- A conta de A (...000a) é alias da conta canônica ...000c, a membro: a mesma
--- pessoa. A RPC não confere a membership (o worker confere), então os ciclos de
--- A seguem pela conta de alias.
+-- A e B são membros. A conta ...000c é ligada a A por e-mail (a mesma pessoa)
+-- e, como conta vinculada, não tem membership própria.
 INSERT INTO public.project_members (project_id, user_id, role, can_arbitrate)
 VALUES
   ('b1000000-0000-0000-0000-000000000001',
-   'a1000000-0000-0000-0000-00000000000b', 'pesquisador', false),
+   'a1000000-0000-0000-0000-00000000000a', 'pesquisador', false),
   ('b1000000-0000-0000-0000-000000000001',
-   'a1000000-0000-0000-0000-00000000000c', 'pesquisador', false);
+   'a1000000-0000-0000-0000-00000000000b', 'pesquisador', false);
 
 INSERT INTO public.member_email_links
   (project_id, member_user_id, email, linked_user_id, created_by)
 VALUES
   ('b1000000-0000-0000-0000-000000000001',
-   'a1000000-0000-0000-0000-00000000000c', 'owner-a@example.test',
-   'a1000000-0000-0000-0000-00000000000a',
-   'a1000000-0000-0000-0000-00000000000c');
+   'a1000000-0000-0000-0000-00000000000a', 'owner-a-other@example.test',
+   'a1000000-0000-0000-0000-00000000000c',
+   'a1000000-0000-0000-0000-00000000000a');
 
 -- Resposta de A: ...0002; de B: ...0001 (vem antes no lote). LLM: ...0101.
 INSERT INTO public.responses (
@@ -165,9 +164,10 @@ BEGIN
 END;
 $$;
 
--- 2a. O dono segue pela conta canônica: a resposta de A sai de corrente e a da
---     conta ligada a ele (...0003, depois de B no lote) diverge. O campo fica
---     com a mesma pessoa, e não com B.
+-- 2a. Alias na direção da unificação: o histórico guarda a conta ligada
+--     (...000c) e a resposta corrente é da conta canônica de A. Monta-se o
+--     histórico com o último ciclo na conta ligada; depois A volta a divergir
+--     por uma resposta nova (...0004, depois de B no lote). O campo fica com A.
 SAVEPOINT owner_alias;
 UPDATE public.responses SET is_latest = false
 WHERE id = 'd1000000-0000-0000-0000-000000000002';
@@ -182,21 +182,47 @@ INSERT INTO public.responses (
   'a1000000-0000-0000-0000-00000000000c', 'humano', '{"q1":"talvez"}',
   true, false, 'schema-hash', '{"q1":"q1-hash"}', 1, 0, 0
 );
+SELECT pg_temp.reconcile('d1000000-0000-0000-0000-000000000101', '{
+  "d1000000-0000-0000-0000-000000000003": ["q1"]
+}');
+UPDATE public.responses SET is_latest = false
+WHERE id = 'd1000000-0000-0000-0000-000000000003';
+INSERT INTO public.responses (
+  id, project_id, document_id, respondent_id, respondent_type, answers,
+  is_latest, is_partial, pydantic_hash, answer_field_hashes,
+  schema_version_major, schema_version_minor, schema_version_patch
+) VALUES (
+  'd1000000-0000-0000-0000-000000000004',
+  'b1000000-0000-0000-0000-000000000001',
+  'c1000000-0000-0000-0000-000000000001',
+  'a1000000-0000-0000-0000-00000000000a', 'humano', '{"q1":"talvez"}',
+  true, false, 'schema-hash', '{"q1":"q1-hash"}', 1, 0, 0
+);
 
 DO $$
 BEGIN
+  IF (
+    SELECT self_reviewer_id FROM public.field_review_cycle_history_entries
+    WHERE document_id = 'c1000000-0000-0000-0000-000000000001'
+      AND field_name = 'q1'
+    ORDER BY cycle_no DESC LIMIT 1
+  ) IS DISTINCT FROM 'a1000000-0000-0000-0000-00000000000c' THEN
+    RAISE EXCEPTION 'FALHOU: o último ciclo do histórico devia ser da conta ligada';
+  END IF;
+
   PERFORM pg_temp.reconcile('d1000000-0000-0000-0000-000000000101', '{
-    "d1000000-0000-0000-0000-000000000003": ["q1"],
+    "d1000000-0000-0000-0000-000000000004": ["q1"],
     "d1000000-0000-0000-0000-000000000001": ["q1"]
   }');
-  IF pg_temp.live_owner() IS DISTINCT FROM 'a1000000-0000-0000-0000-00000000000c' THEN
+  IF pg_temp.live_owner() IS DISTINCT FROM 'a1000000-0000-0000-0000-00000000000a' THEN
     RAISE EXCEPTION
-      'FALHOU: dono que segue por conta ligada perdeu o ciclo para B (dono: %)',
+      'FALHOU: dono cujo histórico está na conta ligada perdeu o ciclo para B (dono: %)',
       pg_temp.live_owner();
   END IF;
 END;
 $$;
 ROLLBACK TO SAVEPOINT owner_alias;
+
 
 -- 2b. Resposta parcial do dono fica fora do lote e não segura o campo: o
 --     histórico nunca bloqueia sem que o preferido abra o ciclo, senão o campo
@@ -226,11 +252,6 @@ ROLLBACK TO SAVEPOINT owner_partial;
 -- 2c. Dono com e-mail ligado ainda pendente (linked_user_id NULL) mantém a
 --     preferência: o NULL não pode anular a comparação de identidade.
 SAVEPOINT owner_pending_alias;
-DELETE FROM public.member_email_links
-WHERE linked_user_id = 'a1000000-0000-0000-0000-00000000000a';
-INSERT INTO public.project_members (project_id, user_id, role, can_arbitrate)
-VALUES ('b1000000-0000-0000-0000-000000000001',
-        'a1000000-0000-0000-0000-00000000000a', 'pesquisador', false);
 INSERT INTO public.member_email_links
   (project_id, member_user_id, email, linked_user_id, created_by)
 VALUES

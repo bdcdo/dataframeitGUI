@@ -29,8 +29,10 @@
 -- 20261112120000_value_equivalences.sql, com o alias `first_review` renomeado.
 --
 -- Os documentos já afetados só voltam a ser reconciliados quando alguém os
--- reenfileira (save, publicação do LLM ou "Regenerar backlog"): o reparo é
--- uma escrita em produção à parte.
+-- reenfileira (save, publicação do LLM ou "Regenerar backlog"), e o codificador
+-- que nunca teve ciclo só entra no lote em projeto `auto_review_llm` (fora
+-- dele, o worker só reconcilia quem já tem ciclo ou histórico no documento).
+-- O reparo é uma escrita em produção à parte.
 
 CREATE OR REPLACE FUNCTION public.reconcile_auto_review_cycles(p_groups jsonb)
  RETURNS jsonb
