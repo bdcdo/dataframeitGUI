@@ -216,20 +216,19 @@ BEGIN
 
   -- O Postgres não registra o que o corpo de uma função usa: remover tabela ou
   -- função deixa a chamadora de pé, e ela só falha quando roda. Não alcança nome
-  -- sem `public.`, SQL dinâmico nem overload removida cujo nome continua.
-  SELECT procedure.oid::regprocedure::text || ' -> public.' || ref.nome[1] INTO achado
+  -- sem `public.`, SQL dinâmico nem overload removida cujo nome continua. Um
+  -- `public.x` dentro de texto ou de comentário de bloco conta como uso.
+  SELECT procedure.oid::regprocedure::text || ' -> public.' || ref.name[1] INTO achado
   FROM pg_proc AS procedure
   CROSS JOIN LATERAL regexp_matches(
     regexp_replace(procedure.prosrc, '--[^\n]*', '', 'g'),
     '\mpublic\.([a-z_][a-z0-9_]*)', 'g'
-  ) AS ref(nome)
+  ) AS ref(name)
   WHERE procedure.pronamespace = 'public'::regnamespace
     AND NOT EXISTS (SELECT 1 FROM pg_proc
-                    WHERE pronamespace = 'public'::regnamespace AND proname = ref.nome[1])
+                    WHERE pronamespace = 'public'::regnamespace AND proname = ref.name[1])
     AND NOT EXISTS (SELECT 1 FROM pg_class
-                    WHERE relnamespace = 'public'::regnamespace AND relname = ref.nome[1])
-    AND NOT EXISTS (SELECT 1 FROM pg_type
-                    WHERE typnamespace = 'public'::regnamespace AND typname = ref.nome[1])
+                    WHERE relnamespace = 'public'::regnamespace AND relname = ref.name[1])
   ORDER BY 1
   LIMIT 1;
   IF achado IS NOT NULL THEN

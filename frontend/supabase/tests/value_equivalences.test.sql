@@ -397,7 +397,7 @@ SET LOCAL SESSION AUTHORIZATION postgres;
 -- `remove_value_equivalence` nao libera `SESSION_USER = 'postgres'`.
 DO $$
 DECLARE
-  v_caso record;
+  v_case record;
   v_id UUID;
 BEGIN
   IF EXISTS (SELECT 1 FROM public.project_members
@@ -405,23 +405,23 @@ BEGIN
                AND user_id IN ('5e000000-0000-0000-0000-000000000001', '5e000000-0000-0000-0000-000000000005')) THEN
     RAISE EXCEPTION 'FALHOU fixture: criadora e master nao podem ser membros do projeto';
   END IF;
-  FOR v_caso IN SELECT * FROM (VALUES
+  FOR v_case IN SELECT * FROM (VALUES
     ('quem e de fora', '5e000000-0000-0000-0000-000000000005', false, false),
     ('criadora', '5e000000-0000-0000-0000-000000000001', false, true),
     ('master', '5e000000-0000-0000-0000-000000000005', true, true)
-  ) AS casos(nome, usuario, master, desfaz) LOOP
-    IF v_caso.master THEN
-      INSERT INTO public.master_users (user_id) VALUES (v_caso.usuario::UUID);
+  ) AS cases(label, user_id, is_master, can_undo) LOOP
+    IF v_case.is_master THEN
+      INSERT INTO public.master_users (user_id) VALUES (v_case.user_id::UUID);
     END IF;
     INSERT INTO public.value_equivalences (project_id, field_name, field_hash, value_a, value_b, reviewer_id, source)
     VALUES ('5e100000-0000-0000-0000-000000000001', 'f', 'f00000000001', '"p"', '"q"',
             '5e000000-0000-0000-0000-000000000003', 'comparacao')
     RETURNING id INTO v_id;
     PERFORM set_config('request.jwt.claims', jsonb_build_object(
-      'sub', v_caso.usuario, 'supabase_uid', v_caso.usuario, 'role', 'authenticated')::TEXT, true);
+      'sub', v_case.user_id, 'supabase_uid', v_case.user_id, 'role', 'authenticated')::TEXT, true);
     PERFORM public.remove_value_equivalence('5e100000-0000-0000-0000-000000000001', v_id);
-    IF EXISTS (SELECT 1 FROM public.value_equivalences WHERE id = v_id) = v_caso.desfaz THEN
-      RAISE EXCEPTION 'FALHOU: autoridade de % para desfazer a equivalencia', v_caso.nome;
+    IF EXISTS (SELECT 1 FROM public.value_equivalences WHERE id = v_id) = v_case.can_undo THEN
+      RAISE EXCEPTION 'FALHOU: autoridade de % para desfazer a equivalencia', v_case.label;
     END IF;
     DELETE FROM public.value_equivalences WHERE id = v_id;
   END LOOP;
@@ -581,9 +581,13 @@ BEGIN
 END;
 $$;
 
--- (j) Apagar o projeto com equivalencia nao falha no arquivamento.
-INSERT INTO public.value_equivalences (project_id, field_name, field_hash, value_a, value_b, source)
-VALUES ('5e100000-0000-0000-0000-000000000002', 'f', 'f00000000001', '"a"', '"b"', 'comparacao');
+-- (j) Apagar o projeto com equivalencia nao falha no arquivamento. O documento
+-- de origem sai no mesmo cascade, que tambem anula `origin_document_id`.
+INSERT INTO public.documents (id, project_id, title, text)
+VALUES ('5e200000-0000-0000-0000-000000000009', '5e100000-0000-0000-0000-000000000002', 'Doc 9', 'Texto');
+INSERT INTO public.value_equivalences (project_id, field_name, field_hash, value_a, value_b, source, origin_document_id)
+VALUES ('5e100000-0000-0000-0000-000000000002', 'f', 'f00000000001', '"a"', '"b"', 'comparacao',
+        '5e200000-0000-0000-0000-000000000009');
 DELETE FROM public.projects WHERE id = '5e100000-0000-0000-0000-000000000002';
 DO $$
 BEGIN

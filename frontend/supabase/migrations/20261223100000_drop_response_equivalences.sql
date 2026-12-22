@@ -368,8 +368,12 @@ BEGIN
 END;
 $function$;
 
--- Nenhum par novo entra entre a cópia e a remoção.
-LOCK TABLE public.response_equivalences IN ACCESS EXCLUSIVE MODE;
+-- Nenhum par novo entra entre a cópia e a remoção. `responses` vem primeiro,
+-- na ordem do gatilho antigo (UPDATE em `responses`, depois DELETE aqui): o
+-- DROP TABLE também a trava, por causa das FKs, e na ordem inversa um save
+-- simultâneo terminaria em deadlock.
+LOCK TABLE public.responses, public.response_equivalences
+  IN ACCESS EXCLUSIVE MODE;
 
 SELECT public.backfill_value_equivalences_from_response_pairs();
 
