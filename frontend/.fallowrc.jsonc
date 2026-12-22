@@ -49,8 +49,17 @@
     { "file": "src/components/ui/switch.tsx", "exports": ["*"] },
     { "file": "src/components/ui/tabs.tsx", "exports": ["*"] },
     { "file": "src/components/ui/textarea.tsx", "exports": ["*"] },
-    { "file": "src/components/ui/tooltip.tsx", "exports": ["*"] }
+    { "file": "src/components/ui/tooltip.tsx", "exports": ["*"] },
+    // `test` estendido do Playwright: cada arquivo base exporta o seu com o
+    // mesmo nome, por convencao da ferramenta, e o spec importa um dos dois.
+    { "file": "e2e/fixture-lock-test.ts", "exports": ["test"] }
   ],
+  // Desde a 3.50 o fallow acusa tipo exportado que so a assinatura de outro
+  // export do mesmo arquivo usa (`export type Params` ao lado de
+  // `export function f(p: Params)`). Sao 81 aqui, e unused-types e error: o
+  // achado herdado barraria o push de quem tocasse um desses arquivos. Tipo que
+  // ninguem usa, nem o proprio arquivo, continua acusado.
+  "ignoreExportsUsedInFile": { "type": true, "interface": true },
   // shadcn e tailwindcss disparam dev-dependencies-in-production como
   // falso-positivo: nenhum dos dois e importado por codigo de runtime. O
   // tailwindcss entra so via `@import "tailwindcss"` no globals.css (build-time,

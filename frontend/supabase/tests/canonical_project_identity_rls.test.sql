@@ -1825,15 +1825,14 @@ $$;
 DO $$
 DECLARE
   assigned integer;
-  synced boolean;
 BEGIN
   PERFORM pg_catalog.set_config('request.jwt.claims', '{}', true);
 
-  SELECT public.assign_arbitration_if_eligible(
+  SELECT public.assign_arbitration_cycles_if_eligible(
     '20000000-0000-0000-0000-000000000001',
     '40000000-0000-0000-0000-000000000002',
     '10000000-0000-0000-0000-000000000008',
-    ARRAY['campo']
+    ARRAY['43000000-0000-0000-0000-000000000002']::uuid[]
   ) INTO assigned;
 
   IF assigned <> 0 OR EXISTS (
@@ -1844,11 +1843,11 @@ BEGIN
     RAISE EXCEPTION 'FALHOU RPC: auto-revisor foi atribuído como árbitro';
   END IF;
 
-  SELECT public.assign_arbitration_if_eligible(
+  SELECT public.assign_arbitration_cycles_if_eligible(
     '20000000-0000-0000-0000-000000000001',
     '40000000-0000-0000-0000-000000000002',
     '10000000-0000-0000-0000-000000000006',
-    ARRAY['campo']
+    ARRAY['43000000-0000-0000-0000-000000000002']::uuid[]
   ) INTO assigned;
   IF assigned <> 0 THEN
     RAISE EXCEPTION 'FALHOU RPC: linha sem contestação recebeu árbitro';
@@ -1864,11 +1863,11 @@ BEGIN
       final_decided_at = now()
   WHERE id = '43000000-0000-0000-0000-000000000002';
 
-  SELECT public.assign_arbitration_if_eligible(
+  SELECT public.assign_arbitration_cycles_if_eligible(
     '20000000-0000-0000-0000-000000000001',
     '40000000-0000-0000-0000-000000000002',
     '10000000-0000-0000-0000-000000000006',
-    ARRAY['campo']
+    ARRAY['43000000-0000-0000-0000-000000000002']::uuid[]
   ) INTO assigned;
   IF assigned <> 0 THEN
     RAISE EXCEPTION 'FALHOU RPC: linha concluída recebeu árbitro';
@@ -1882,11 +1881,11 @@ BEGIN
       final_decided_at = NULL
   WHERE id = '43000000-0000-0000-0000-000000000002';
 
-  SELECT public.assign_arbitration_if_eligible(
+  SELECT public.assign_arbitration_cycles_if_eligible(
     '20000000-0000-0000-0000-000000000001',
     '40000000-0000-0000-0000-000000000002',
     '10000000-0000-0000-0000-000000000006',
-    ARRAY['campo']
+    ARRAY['43000000-0000-0000-0000-000000000002']::uuid[]
   ) INTO assigned;
   IF assigned <> 1 OR NOT EXISTS (
     SELECT 1 FROM public.field_reviews
@@ -1896,19 +1895,7 @@ BEGIN
     RAISE EXCEPTION 'FALHOU RPC: contestação pendente elegível não foi atribuída';
   END IF;
 
-  PERFORM pg_catalog.set_config(
-    'request.jwt.claims',
-    '{"sub":"10000000-0000-0000-0000-000000000006","supabase_uid":"10000000-0000-0000-0000-000000000006"}',
-    true
-  );
-
-  SELECT public.sync_arbitration_assignment_status(
-    '20000000-0000-0000-0000-000000000001',
-    '40000000-0000-0000-0000-000000000002',
-    '10000000-0000-0000-0000-000000000006'
-  ) INTO synced;
-
-  IF synced OR NOT EXISTS (
+  IF NOT EXISTS (
     SELECT 1
     FROM public.assignments
     WHERE document_id = '40000000-0000-0000-0000-000000000002'
@@ -1916,7 +1903,7 @@ BEGIN
       AND type = 'arbitragem'
       AND status = 'pendente'
   ) THEN
-    RAISE EXCEPTION 'FALHOU RPC: sync fechou arbitragem ainda pendente';
+    RAISE EXCEPTION 'FALHOU RPC: atribuição não abriu a fila do árbitro';
   END IF;
 
   UPDATE public.field_reviews
@@ -1924,19 +1911,13 @@ BEGIN
       blind_decided_at = now()
   WHERE id = '43000000-0000-0000-0000-000000000002';
 
-  UPDATE public.field_reviews
-  SET final_verdict = 'humano',
-      final_decided_at = now()
-  WHERE id = '43000000-0000-0000-0000-000000000002';
-
-  SELECT public.sync_arbitration_assignment_status(
+  IF public.submit_final_review_verdicts(
     '20000000-0000-0000-0000-000000000001',
     '40000000-0000-0000-0000-000000000002',
-    '10000000-0000-0000-0000-000000000006'
-  ) INTO synced;
-
-  IF NOT synced THEN
-    RAISE EXCEPTION 'FALHOU RPC: sync retornou false sem pendências';
+    '10000000-0000-0000-0000-000000000006',
+    '[{"field_review_id":"43000000-0000-0000-0000-000000000002","field_name":"campo","verdict":"humano"}]'
+  ) <> 1 THEN
+    RAISE EXCEPTION 'FALHOU RPC: veredito final não foi gravado';
   END IF;
 
   IF NOT EXISTS (
@@ -1948,10 +1929,8 @@ BEGIN
       AND status = 'concluido'
       AND completed_at IS NOT NULL
   ) THEN
-    RAISE EXCEPTION 'FALHOU RPC: sync não persistiu assignment concluído';
+    RAISE EXCEPTION 'FALHOU RPC: veredito final não concluiu o assignment';
   END IF;
-
-  PERFORM pg_catalog.set_config('request.jwt.claims', '{}', true);
 
   UPDATE public.field_reviews
   SET arbitrator_id = NULL,
@@ -1961,11 +1940,11 @@ BEGIN
       final_decided_at = NULL
   WHERE id = '43000000-0000-0000-0000-000000000002';
 
-  SELECT public.assign_arbitration_if_eligible(
+  SELECT public.assign_arbitration_cycles_if_eligible(
     '20000000-0000-0000-0000-000000000001',
     '40000000-0000-0000-0000-000000000002',
     '10000000-0000-0000-0000-000000000006',
-    ARRAY['campo']
+    ARRAY['43000000-0000-0000-0000-000000000002']::uuid[]
   ) INTO assigned;
   IF assigned <> 1 OR NOT EXISTS (
     SELECT 1
@@ -1978,8 +1957,6 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'FALHOU RPC: nova arbitragem não reabriu assignment';
   END IF;
-
-  PERFORM pg_catalog.set_config('request.jwt.claims', '{}', true);
 
   IF public.assign_comparison_if_eligible(
     '20000000-0000-0000-0000-000000000001',
@@ -2015,71 +1992,6 @@ BEGIN
   RAISE NOTICE 'OK: RPCs validam estado, autoria vigente e auto-sorteio único';
 END;
 $$;
-
-SELECT pg_catalog.set_config(
-  'request.jwt.claims',
-  '{"sub":"10000000-0000-0000-0000-000000000006","supabase_uid":"10000000-0000-0000-0000-000000000006"}',
-  true
-);
-SET LOCAL ROLE authenticated;
-
-DO $$
-DECLARE
-  synced boolean;
-BEGIN
-  SELECT public.sync_arbitration_assignment_status(
-    '20000000-0000-0000-0000-000000000001',
-    '40000000-0000-0000-0000-000000000002',
-    '10000000-0000-0000-0000-000000000006'
-  ) INTO synced;
-  IF synced THEN
-    RAISE EXCEPTION 'FALHOU RPC: árbitro fechou fila ainda pendente';
-  END IF;
-
-  BEGIN
-    PERFORM public.sync_arbitration_assignment_status(
-      '20000000-0000-0000-0000-000000000001',
-      '40000000-0000-0000-0000-000000000002',
-      '10000000-0000-0000-0000-000000000002'
-    );
-    RAISE EXCEPTION 'FALHOU RPC: árbitro sincronizou fila alheia';
-  EXCEPTION
-    WHEN insufficient_privilege THEN
-      NULL;
-  END;
-
-  UPDATE public.field_reviews
-  SET blind_verdict = 'humano'
-  WHERE id = '43000000-0000-0000-0000-000000000002';
-
-  UPDATE public.field_reviews
-  SET final_verdict = 'humano'
-  WHERE id = '43000000-0000-0000-0000-000000000002';
-
-  SELECT public.sync_arbitration_assignment_status(
-    '20000000-0000-0000-0000-000000000001',
-    '40000000-0000-0000-0000-000000000002',
-    '10000000-0000-0000-0000-000000000006'
-  ) INTO synced;
-  IF NOT synced OR NOT EXISTS (
-    SELECT 1
-    FROM public.assignments
-    WHERE project_id = '20000000-0000-0000-0000-000000000001'
-      AND document_id = '40000000-0000-0000-0000-000000000002'
-      AND user_id = '10000000-0000-0000-0000-000000000006'
-      AND type = 'arbitragem'
-      AND status = 'concluido'
-      AND completed_at IS NOT NULL
-  ) THEN
-    RAISE EXCEPTION 'FALHOU RPC: árbitro autenticado não concluiu a própria fila';
-  END IF;
-
-  RAISE NOTICE 'OK: árbitro autenticado sincroniza somente a própria fila canônica';
-END;
-$$;
-
-RESET ROLE;
-SELECT pg_catalog.set_config('request.jwt.claims', '{}', true);
 
 UPDATE public.field_reviews
 SET arbitrator_id = NULL,
@@ -2898,9 +2810,8 @@ BEGIN
   END IF;
 
   -- Caminho de produção da arbitragem: o app chama a função por ciclos
-  -- diretamente (src/actions/field-reviews.ts). O wrapper
-  -- assign_arbitration_if_eligible(...,text[]) é só compat e delega a ela, então
-  -- as guardas de elegibilidade/autoria vivem — e são fixadas — aqui.
+  -- diretamente (src/actions/field-reviews.ts), então as guardas de
+  -- elegibilidade/autoria vivem — e são fixadas — aqui.
   SELECT pg_get_functiondef(
     'public.assign_arbitration_cycles_if_eligible(uuid,uuid,uuid,uuid[])'::regprocedure
   ) INTO definition;
@@ -2913,26 +2824,6 @@ BEGIN
   THEN
     RAISE EXCEPTION
       'FALHOU contrato: RPC de arbitragem não revalida elegibilidade e autoria';
-  END IF;
-
-  SELECT pg_get_functiondef(
-    'public.sync_arbitration_assignment_status(uuid,uuid,uuid)'::regprocedure
-  ) INTO definition;
-  IF NOT (
-       SELECT procedure.prosecdef
-       FROM pg_catalog.pg_proc AS procedure
-       WHERE procedure.oid =
-         'public.sync_arbitration_assignment_status(uuid,uuid,uuid)'::regprocedure
-     )
-     OR definition NOT ILIKE '%auth_user_member_identity_ids%'
-     OR definition NOT ILIKE '%lock_arbitration_assignment%'
-     OR definition NOT ILIKE '%from public.project_members%'
-     OR definition NOT ILIKE '%final_verdict IS NULL%'
-     OR definition NOT ILIKE '%status = ''concluido''%'
-     OR definition NOT ILIKE '%for update%'
-  THEN
-    RAISE EXCEPTION
-      'FALHOU contrato: fechamento de arbitragem não é atômico com atribuição';
   END IF;
 
   SELECT pg_get_functiondef(
