@@ -37,17 +37,11 @@ CREATE EXTENSION IF NOT EXISTS dblink WITH SCHEMA extensions;
 -- O arquivo roda fora de BEGIN/ROLLBACK (as sessões concorrentes precisam de
 -- fixtures commitadas), então um RAISE no meio aborta antes do teardown final e
 -- deixa resíduo no container local compartilhado entre worktrees. Limpar aqui,
--- no topo, garante que a próxima rodada comece de um estado limpo — sobretudo
--- os GRANTs de DML em `authenticated`, que persistem no catálogo e, vazados,
--- afrouxam a RLS que as outras suítes assumem. REVOKE de privilégio não
--- concedido é no-op (warning, não erro sob ON_ERROR_STOP). O DELETE do projeto
--- cascateia para project_members e schema_change_log (FK ON DELETE CASCADE); o
--- mapeamento de identidade é apagado explicitamente por garantia (também
+-- no topo, garante que a próxima rodada comece de um estado limpo. O DELETE do
+-- projeto cascateia para project_members e schema_change_log (FK ON DELETE
+-- CASCADE); o mapeamento de identidade é apagado explicitamente por garantia (também
 -- cascatearia via `profiles`, que herda a exclusão de `auth.users` — a FK de
 -- clerk_user_mapping.supabase_user_id aponta para profiles ON DELETE CASCADE).
-REVOKE SELECT, UPDATE ON public.projects FROM authenticated;
-REVOKE SELECT, INSERT ON public.schema_change_log FROM authenticated;
-REVOKE SELECT ON public.project_members FROM authenticated;
 DELETE FROM public.projects WHERE id = '86000000-0000-0000-0000-000000000001';
 DELETE FROM auth.users WHERE id = '86000000-0000-0000-0000-000000000002';
 DELETE FROM public.clerk_user_mapping
@@ -84,7 +78,9 @@ INSERT INTO public.project_members (project_id, user_id, role) VALUES
     'coordenador'
   );
 
--- O ambiente local não concede DML por default privileges; o remoto concede.
+-- Já concedidos numa pilha sã; aqui reparam a que uma versão antiga desta suíte
+-- deixou sem eles. Não há REVOKE no fim: ele tirava do papel os privilégios de
+-- fábrica, e o app recebia 403 em `projects` depois do test:db (#735).
 GRANT SELECT, UPDATE ON public.projects TO authenticated;
 GRANT SELECT, INSERT ON public.schema_change_log TO authenticated;
 GRANT SELECT ON public.project_members TO authenticated;
@@ -283,7 +279,3 @@ DELETE FROM public.projects WHERE id = '86000000-0000-0000-0000-000000000001';
 DELETE FROM auth.users WHERE id = '86000000-0000-0000-0000-000000000002';
 DELETE FROM public.clerk_user_mapping
   WHERE supabase_user_id = '86000000-0000-0000-0000-000000000002';
-
-REVOKE SELECT, UPDATE ON public.projects FROM authenticated;
-REVOKE SELECT, INSERT ON public.schema_change_log FROM authenticated;
-REVOKE SELECT ON public.project_members FROM authenticated;
