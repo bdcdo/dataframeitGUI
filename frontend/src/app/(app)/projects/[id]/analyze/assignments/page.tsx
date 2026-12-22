@@ -12,11 +12,8 @@ import type { ProjectMember } from "@/lib/types";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import {
-  activeAliasMemberIds,
   clerkMappingAccessStatesByUserId,
-  isMemberEmailLinkAccessReady,
   projectMemberAccessState,
-  type MemberActivationLink,
 } from "@/components/members/member-list-utils";
 
 // Leitura direta, sem unstable_cache: o cache do Next vive no processo, e
@@ -42,35 +39,23 @@ async function getMembers(
   supabase: Awaited<ReturnType<typeof createSupabaseServer>>,
   projectId: string,
 ) {
-  const [membersResult, linksResult] = await Promise.all([
-    supabase
+  const members = rowsOrThrow(
+    "[assignments] membros",
+    await supabase
       .from("project_members")
       .select(
         "user_id, role, project_id, assignment_weight, assignment_cap, profiles(first_name, email, activated_at)",
       )
       .eq("project_id", projectId),
-    supabase
-      .from("member_email_links")
-      .select(
-        "member_user_id, linked_user_id, linked_profile:profiles!member_email_links_linked_user_id_fkey(activated_at)",
-      )
-      .eq("project_id", projectId),
-  ]);
-  const members = rowsOrThrow("[assignments] membros", membersResult);
-  const links = rowsOrThrow("[assignments] vínculos por e-mail", linksResult);
-  const identityUserIds = new Set(members.map((member) => member.user_id));
-  for (const link of links) {
-    if (link.linked_user_id) identityUserIds.add(link.linked_user_id);
-  }
-  const mappingResult = identityUserIds.size
+  );
+  const mappingResult = members.length
     ? await createSupabaseAdmin()
         .from("clerk_user_mapping")
         .select("supabase_user_id, access_sync_version, clerk_deleted")
-        .in("supabase_user_id", [...identityUserIds])
+        .in("supabase_user_id", members.map((member) => member.user_id))
     : { data: [], error: null };
   return {
     members,
-    links,
     mappings: clerkMappingAccessStatesByUserId(rowsOrThrow("[assignments] acesso dos membros", mappingResult)),
   };
 }
@@ -142,36 +127,14 @@ export default async function AssignmentsPage({
 
   const allResearchersForTable =
     memberState.members as unknown as TypedMember[];
-  type EmailLinkQueryRow = {
-    member_user_id: string;
-    linked_user_id: string | null;
-    linked_profile: { activated_at: string | null } | null;
-  };
-  const activeAliasIds = activeAliasMemberIds(
-    (memberState.links as unknown as EmailLinkQueryRow[]).map(
-      (link): MemberActivationLink => ({
-        member_user_id: link.member_user_id,
-        accessReady: isMemberEmailLinkAccessReady(
-          link.linked_user_id,
-          link.linked_profile?.activated_at,
-          link.linked_user_id
-            ? memberState.mappings.get(link.linked_user_id)
-            : undefined,
-        ),
-      }),
-    ),
-  );
-
   const lotteryMembers = allResearchersForTable.map((m) => ({
     userId: m.user_id,
     name: m.profiles.first_name || m.profiles.email,
     role: m.role as "pesquisador" | "coordenador",
     pending:
       projectMemberAccessState(
-        m.user_id,
         m.profiles.activated_at,
         memberState.mappings.get(m.user_id),
-        activeAliasIds,
       ) !== "ready",
     weight: m.assignment_weight ?? 1,
     cap: m.assignment_cap ?? null,

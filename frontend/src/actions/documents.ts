@@ -10,7 +10,15 @@ import {
 import { revalidatePath } from "next/cache";
 import { createHash } from "crypto";
 import { sanitizeStoredAnswers } from "@/lib/response-snapshot";
-import type { DocumentMetadata, PydanticField } from "@/lib/types";
+import type { PydanticField } from "@/lib/types";
+import type {
+  DocumentRow,
+  DuplicateMatch,
+  UploadDoc,
+  UploadOptions,
+} from "@/lib/upload-types";
+
+export type { DuplicateMatch, UploadDoc, UploadOptions };
 import { serverErrorCopy, serverErrorScope, type ServerError } from "@/lib/server-error";
 import { fetchAllAfterId, fetchAllIn, rowOrThrow, rowsOrThrow, writeIn } from "@/lib/supabase/fetch-all-paged";
 import { byUploadOrder } from "@/lib/document-order";
@@ -24,29 +32,8 @@ const ANSWERED_TEXT_GUARD_SQLSTATE = "55000";
 
 const documentsServerError = serverErrorScope("documents");
 
-export interface DocumentRow {
-  external_id?: string;
-  title?: string;
-  text: string;
-  metadata?: DocumentMetadata | null;
-}
-
-// Single source of truth for the CSV-upload row shape (subset of DocumentRow).
-// Inclui `metadata` (linha original do CSV) — o client
-// monta a partir do buildDocs e flui até o INSERT/RPC sem transformação.
-export type UploadDoc = Pick<
-  DocumentRow,
-  "text" | "title" | "external_id" | "metadata"
->;
-
 function md5(text: string): string {
   return createHash("md5").update(text).digest("hex");
-}
-
-export interface DuplicateMatch {
-  csvIndex: number;
-  existingDocId: string;
-  matchType: "external_id" | "text_hash";
 }
 
 // "Ativo" é o mesmo recorte do índice único parcial
@@ -173,12 +160,6 @@ export async function checkDuplicates(
   }
 
   return { duplicates, duplicatesWithResponses, respondedDuplicatesWithNewText };
-}
-
-export interface UploadOptions {
-  mode: "add_all" | "add_new_only" | "replace_and_add";
-  duplicateMap?: DuplicateMatch[];
-  deleteResponses?: boolean;
 }
 
 /**

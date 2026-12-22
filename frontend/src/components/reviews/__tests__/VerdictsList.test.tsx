@@ -12,7 +12,7 @@ vi.mock("@/components/shared/AddNoteButton", () => ({
 }));
 
 import { VerdictsList, type DocGroup } from "@/components/reviews/VerdictsList";
-import type { VerdictItem } from "@/app/(app)/projects/[id]/reviews/my-verdicts/page";
+import type { VerdictItem } from "@/lib/reviews/my-verdicts";
 
 function makeItem(overrides?: Partial<VerdictItem>): VerdictItem {
   return {

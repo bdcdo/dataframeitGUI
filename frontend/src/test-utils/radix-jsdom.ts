@@ -1,8 +1,9 @@
 import { vi } from "vitest";
 
-// Radix (Popover, Select, Tooltip…) usa APIs de Pointer Events e ResizeObserver
-// que o jsdom não implementa: sem estes stubs, abrir um Popover num teste
-// estoura em `hasPointerCapture is not a function`.
+// Radix (Popover, Select, Tooltip…) usa `scrollIntoView` e ResizeObserver, que o
+// jsdom não implementa: sem estes stubs, abrir um Popover num teste estoura. A
+// captura de ponteiro existe desde o jsdom 31.1, mas a real lança NotFoundError
+// para ponteiro inexistente, e o stub a mantém inócua.
 //
 // Chamar de dentro de `beforeAll` do arquivo de teste — a mutação é no
 // protótipo global, e fazê-la no topo do módulo a espalharia para arquivos que

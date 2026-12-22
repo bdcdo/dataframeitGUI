@@ -11,7 +11,7 @@ export default async function GeneralConfigPage({
 
   const projectRead = await supabase
     .from("projects")
-    .select("name, description, arbitration_blind")
+    .select("name, description")
     .eq("id", id)
     .maybeSingle();
   // Formulário em branco por falha seria salvo por cima do nome e da descrição.
@@ -22,7 +22,6 @@ export default async function GeneralConfigPage({
       projectId={id}
       name={project?.name ?? ""}
       description={project?.description ?? ""}
-      arbitrationBlind={project?.arbitration_blind ?? true}
     />
   );
 }

@@ -81,7 +81,6 @@ export interface Project {
   allow_researcher_review: boolean;
   round_strategy: RoundStrategy;
   current_round_id: string | null;
-  arbitration_blind: boolean;
   automation_mode: AutomationMode;
   // Só relevante em automation_mode = "compare_humans": inclui a resposta do LLM
   // (quando existe) no cálculo de divergência que dispara a comparação.
@@ -131,18 +130,6 @@ export interface ProjectMember {
   // Teto absoluto de docs novos por sorteio; null = sem limite individual.
   assignment_cap?: number | null;
   profiles?: Profile;
-}
-
-// E-mail adicional vinculado a um membro, com efeito restrito ao projeto.
-// linked_user_id NULL = vínculo aguardando a conta existir.
-export interface MemberEmailLink {
-  id: string;
-  project_id: string;
-  member_user_id: string;
-  email: string;
-  linked_user_id: string | null;
-  created_by: string;
-  created_at: string;
 }
 
 // Linha original completa do CSV preservada em documents.metadata.

@@ -1,7 +1,7 @@
 import type { SelfVerdict } from "@/lib/types";
 
 // Vereditos que exigem justificativa do pesquisador: contesta_llm (o arbitro
-// precisa do contraponto humano na revelacao) e ambiguo (o porque vai para o
+// precisa do contraponto humano) e ambiguo (o porque vai para o
 // project_comments de discussao). Predicado compartilhado entre a UI e a
 // validacao server-side de submitAutoReview para evitar drift.
 export function verdictRequiresJustification(

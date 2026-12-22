@@ -5,10 +5,12 @@
   "entry": ["scripts/worktree-env/bootstrap.mjs", "vitest.db.config.ts", "integration/**/*.test.ts"],
   // scripts/comentarios-relatorio/* (skill local, ver #352),
   // scripts/invariants/* (checker de invariantes de banco, `npm run
-  // invariants`) rodam manualmente via tsx, fora da árvore do Next.
+  // invariants`) e scripts/auto-review-parallel/* (comparacao da auto-revisao
+  // calculada com a gravada) rodam manualmente via tsx, fora da árvore do Next.
   "ignorePatterns": [
     "scripts/comentarios-relatorio/**",
-    "scripts/invariants/**"
+    "scripts/invariants/**",
+    "scripts/auto-review-parallel/**"
   ],
   "ignoreExports": [
     // Primitivas shadcn/Radix exportam a API completa do primitive kit por
@@ -128,7 +130,35 @@
     "re-export-cycle": "error",
     "stale-suppressions": "error",
     "unused-component-props": "error",
-    "policy-violation": "error"
+    "policy-violation": "error",
+    "boundary-violation": "error"
+  },
+  // Camadas arquiteturais de topo (Fase 1, ver docs/ARCHITECTURE.md):
+  // app -> components -> hooks -> actions -> lib.
+  // Dependencias so apontam para baixo; inversoes sao barradas em erro.
+  // A zona `tests` vem primeiro para que arquivos de teste (que legitimamente
+  // exercitam contratos entre camadas) nao sejam classificados na camada do
+  // diretorio pai, enquanto nenhuma camada produtiva pode importar `tests`.
+  "boundaries": {
+    "zones": [
+      {
+        "name": "tests",
+        "patterns": ["src/**/__tests__/**", "src/**/*.test.ts", "src/**/*.test.tsx"]
+      },
+      { "name": "app", "patterns": ["src/app/**"] },
+      { "name": "components", "patterns": ["src/components/**"] },
+      { "name": "hooks", "patterns": ["src/hooks/**"] },
+      { "name": "actions", "patterns": ["src/actions/**"] },
+      { "name": "lib", "patterns": ["src/lib/**"] }
+    ],
+    "rules": [
+      { "from": "tests", "allow": ["app", "components", "hooks", "actions", "lib"] },
+      { "from": "app", "allow": ["components", "hooks", "actions", "lib"] },
+      { "from": "components", "allow": ["hooks", "actions", "lib"] },
+      { "from": "hooks", "allow": ["actions", "lib"] },
+      { "from": "actions", "allow": ["lib"] },
+      { "from": "lib", "allow": [] }
+    ]
   },
   // O `fallow audit --gate new-only` (hook de pre-push) cria um worktree de
   // cache do commit-base em /tmp (fallow-audit-base-cache-<hash>-<base>) para

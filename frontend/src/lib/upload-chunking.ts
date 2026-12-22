@@ -6,7 +6,7 @@
 // propósito FORA deste módulo — mora em hooks/document-upload-helpers.ts — para
 // preservar essa ausência de dependência de Server Actions/React aqui.
 
-import type { UploadDoc, UploadOptions } from "@/actions/documents";
+import type { UploadDoc, UploadOptions } from "@/lib/upload-types";
 import {
   STALE_PAGE_ERROR,
   actionErrorMessage,

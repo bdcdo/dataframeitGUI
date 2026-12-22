@@ -23,7 +23,6 @@ function member(
     can_resolve: false,
     can_compare: false,
     accessState: "ready",
-    isClaimable: false,
     profiles: {
       id: userId,
       email: `${userId}@example.com`,

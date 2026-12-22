@@ -23,7 +23,7 @@ interface EditPendingEmailDialogProps {
 }
 
 // Correção de e-mail digitado errado num pré-registro. Só aparece para
-// membros pendentes; depois da ativação a correção é via vínculo de e-mail.
+// membros pendentes; depois da ativação o e-mail não muda por aqui.
 export function EditPendingEmailDialog({
   projectId,
   member,
