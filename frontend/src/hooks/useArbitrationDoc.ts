@@ -15,7 +15,7 @@ import type { ArbitrationVerdict } from "@/lib/types";
 import type {
   ArbitrationDoc,
   ArbitrationField,
-} from "@/components/arbitration/ArbitrationPage";
+} from "@/lib/arbitration-types";
 
 function computePhaseForDoc(
   doc: ArbitrationDoc | undefined,

@@ -37,9 +37,10 @@ const FIXTURE: Record<string, string> = {
   }),
   "src/app/page.tsx": [
     'import { Widget, usedAction } from "../lib";',
+    'import { leaked } from "../lib/boundary-leak";',
     'import { Late } from "./late";',
     "export default function Page() {",
-    "  return <form action={usedAction}><Widget /><Late /></form>;",
+    "  return <form action={usedAction}><Widget /><Late />{leaked}</form>;",
     "}",
     "",
   ].join("\n"),
@@ -69,14 +70,22 @@ const FIXTURE: Record<string, string> = {
   ].join("\n"),
   // mixed-client-server-barrel: o barrel reexporta módulo client e server.
   "src/lib/index.ts": ['export { Widget } from "./widget";', 'export { usedAction } from "./actions";', ""].join("\n"),
+  // boundary-violation: `lib` não pode importar `actions` (inversão de camada).
+  "src/actions/canary-action.ts": ['"use server";', "export async function canaryAction() { return 1; }", ""].join("\n"),
+  "src/lib/boundary-leak.ts": [
+    'import { canaryAction } from "../actions/canary-action";',
+    "export const leaked = typeof canaryAction;",
+    "",
+  ].join("\n"),
 };
 
 // Regra do .fallowrc.jsonc -> chave da lista de achados em `dead_code` do JSON.
-const CLIENT_SERVER_RULES = {
+const ENFORCED_RULES = {
   "invalid-client-export": "invalid_client_exports",
   "misplaced-directive": "misplaced_directives",
   "mixed-client-server-barrel": "mixed_client_server_barrels",
   "unused-server-actions": "unused_server_actions",
+  "boundary-violation": "boundary_violations",
 } as const;
 
 type Finding = { path: string; effective_severity?: string };
@@ -117,12 +126,12 @@ afterAll(() => {
   if (dir) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-describe("canário de severidade do fallow (família client/server)", () => {
+describe("canário de severidade do fallow (client/server e camadas)", () => {
   it("o audit barra o projeto com as violações", () => {
     expect(exitCode).toBe(1);
   });
 
-  it.each(Object.entries(CLIENT_SERVER_RULES))("%s aparece com severidade error", (rule, key) => {
+  it.each(Object.entries(ENFORCED_RULES))("%s aparece com severidade error", (rule, key) => {
     const findings = deadCode[key] ?? [];
     expect(findings, `${rule} não aparece no JSON: desligada no .fallowrc.jsonc, ou renomeada ou removida no fallow instalado?`).not.toEqual([]);
     expect(

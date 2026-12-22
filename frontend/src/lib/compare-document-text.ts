@@ -1,4 +1,4 @@
-import type { CompareDocumentText } from "@/components/compare/compare-types";
+import type { CompareDocumentText } from "@/lib/compare-types";
 import { fetchAllAfterId } from "@/lib/supabase/fetch-all-paged";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 
