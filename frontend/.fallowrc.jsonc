@@ -5,10 +5,12 @@
   "entry": ["scripts/worktree-env/bootstrap.mjs", "vitest.db.config.ts", "integration/**/*.test.ts"],
   // scripts/comentarios-relatorio/* (skill local, ver #352),
   // scripts/invariants/* (checker de invariantes de banco, `npm run
-  // invariants`) rodam manualmente via tsx, fora da árvore do Next.
+  // invariants`) e scripts/auto-review-parallel/* (comparacao da auto-revisao
+  // calculada com a gravada) rodam manualmente via tsx, fora da árvore do Next.
   "ignorePatterns": [
     "scripts/comentarios-relatorio/**",
-    "scripts/invariants/**"
+    "scripts/invariants/**",
+    "scripts/auto-review-parallel/**"
   ],
   "ignoreExports": [
     // Primitivas shadcn/Radix exportam a API completa do primitive kit por
