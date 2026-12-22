@@ -3,7 +3,7 @@ import { DocumentUpload } from "@/components/documents/DocumentUpload";
 import { DocumentsPageClient } from "@/components/documents/DocumentsPageClient";
 import { ExportCard } from "@/components/documents/ExportCard";
 import { AutoReviewVerdictsExportCard } from "@/components/documents/AutoReviewVerdictsExportCard";
-import { usesAutoReviewSource } from "@/lib/llm-error-metrics";
+import { usesAutoReview } from "@/lib/auto-review-computed";
 import { fetchAllAfterId, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import { byUploadOrder } from "@/lib/document-order";
 
@@ -37,7 +37,7 @@ export default async function ConfigDocumentsPage({
     supabase.from("projects").select("automation_mode").eq("id", id).single(),
   ]);
   const documents = rowsOrThrow("[config] documentos", documentsRead).toSorted(byUploadOrder);
-  const showAutoReviewExport = usesAutoReviewSource(project?.automation_mode ?? null);
+  const showAutoReviewExport = usesAutoReview(project?.automation_mode ?? null);
 
   // Resolve excluded_by ids para nomes (so quando mostrando excluidos)
   const excludedByIds = showExcluded

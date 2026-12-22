@@ -9,8 +9,8 @@
 //
 // Uma leitura `.from(...)` passa quando a própria expressão mostra que ela não
 // cresce, ou quando é paginada. Não há lista de leituras isentas:
-// - na função passada a fetchAllAfterId, fetchAllIn ou
-//   fetchAllAfterDocumentField (lib/supabase/fetch-all-paged.ts);
+// - na função passada a fetchAllAfterId ou fetchAllIn
+//   (lib/supabase/fetch-all-paged.ts);
 // - `.single()`, `.maybeSingle()`, `.limit()` ou `.range()` no encadeamento, ou
 //   `head: true` no select. `.limit(n)` ou `.range(a, b)` literal acima de 1000
 //   linhas é reprovado: o servidor corta antes dele;
@@ -36,11 +36,7 @@ const RULE_NAME = "require-bounded-read";
 
 const MAX_ROWS = 1000;
 
-const PAGED_HELPERS = new Set([
-  "fetchAllAfterId",
-  "fetchAllIn",
-  "fetchAllAfterDocumentField",
-]);
+const PAGED_HELPERS = new Set(["fetchAllAfterId", "fetchAllIn"]);
 
 const WRITES = new Set(["insert", "update", "upsert", "delete"]);
 

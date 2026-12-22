@@ -74,7 +74,7 @@ SELECT
   COALESCE((SELECT jsonb_agg(jsonb_build_object(
       'id', r.id, 'document_id', r.document_id, 'respondent_id', r.respondent_id,
       'respondent_type', r.respondent_type, 'is_partial', r.is_partial, 'answers', r.answers,
-      'answer_field_hashes', r.answer_field_hashes, 'created_at', r.created_at))
+      'answer_field_hashes', r.answer_field_hashes, 'created_at', r.created_at, 'is_latest', r.is_latest))
    FROM public.responses AS r WHERE r.project_id = project.id AND r.is_latest), '[]'::JSONB) AS responses,
   COALESCE((SELECT jsonb_agg(to_jsonb(e)) FROM (
       SELECT v.id, v.field_name, v.field_hash, v.value_a, v.value_b, v.reviewer_id
@@ -87,11 +87,13 @@ SELECT
   -- foi para o histórico não é pendência.
   COALESCE((SELECT jsonb_agg(to_jsonb(fr)) FROM (
       SELECT x.id, x.document_id, x.field_name, x.field_hash, x.self_reviewer_id, x.human_answer_snapshot,
-        x.llm_answer_snapshot, x.self_verdict, x.self_reviewed_at, x.final_verdict
+        x.llm_answer_snapshot, x.self_verdict, x.self_reviewed_at, x.final_verdict,
+        x.human_response_id, x.llm_response_id, x.final_decided_at, x.arbitrator_comment
       FROM public.field_reviews AS x WHERE x.project_id = project.id AND x.superseded_at IS NULL) AS fr), '[]'::JSONB) AS cycles,
   COALESCE((SELECT jsonb_agg(to_jsonb(h)) FROM (
       SELECT x.id, x.document_id, x.field_name, x.field_hash, x.self_reviewer_id, x.human_answer_snapshot,
-        x.llm_answer_snapshot, x.self_verdict, x.self_reviewed_at, x.final_verdict
+        x.llm_answer_snapshot, x.self_verdict, x.self_reviewed_at, x.final_verdict,
+        x.human_response_id, x.llm_response_id, x.final_decided_at, x.arbitrator_comment
       FROM public.field_review_cycle_history_entries AS x WHERE x.project_id = project.id) AS h), '[]'::JSONB) AS history,
   COALESCE((SELECT jsonb_agg(to_jsonb(v)) FROM view_rows AS v WHERE v.project_id = project.id), '[]'::JSONB) AS view_rows
 FROM target AS project

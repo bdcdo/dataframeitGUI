@@ -78,8 +78,7 @@ function response(overrides: Partial<MetricsResponse>): MetricsResponse {
 const field = input.fields[0];
 const metrics = computeLlmErrorMetrics({
   fields: input.fields,
-  automationMode: "compare_llm",
-  documentTitles: new Map(input.cells.map((c) => [c.document_id, "Documento"])),
+    documentTitles: new Map(input.cells.map((c) => [c.document_id, "Documento"])),
   responses: input.cells.flatMap((c) => [
     response({ id: c.llm_response_id, document_id: c.document_id, respondent_type: "llm",
       answers: { [field.name]: c.llm_answer } }),
@@ -92,7 +91,7 @@ const metrics = computeLlmErrorMetrics({
     verdict: c.human_answer, chosen_response_id: c.human_response_id, comment: null,
     created_at: "2026-11-02T00:00:00Z", field_hash: field.hash ?? null,
   })),
-  finalAnswers: [],
+  autoReviewCells: [],
   equivalences: expected.value_equivalences,
   errorResolutions: new Map(resolutions.map((r) => [`${r.document_id}:${r.field_name}`, r])),
 });

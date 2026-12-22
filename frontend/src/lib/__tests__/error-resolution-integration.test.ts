@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { resolutionFixture } from "./error-resolution-fixture";
 import { assembleExport } from "@/lib/export/assemble";
 import { computeReviewedDocuments, gabaritoReviews, isAnswerCorrect, type ReviewComputationContext } from "@/lib/reviews/queries";
-import { computeLlmErrorMetrics, type MetricsResponse, type MetricsFinalAnswer } from "@/lib/llm-error-metrics";
+import { computeLlmErrorMetrics, type MetricsResponse } from "@/lib/llm-error-metrics";
+import type { AutoReviewCell } from "@/lib/auto-review-computed";
 import type { ErrorDecision, ErrorResolutionRow } from "@/lib/error-resolution";
 import type { PydanticField } from "@/lib/types";
 
@@ -27,12 +28,14 @@ function results(resolutions: ErrorResolutionRow[], autoReview = false, llmValue
   const currentResponses = responses.map((r) => ({ ...r, answers: answersOf(r.respondent_type === "llm" ? llmValue : human.value) }));
   const reviews = autoReview ? [] : [{ ...review, field_hash: reviewFieldHash, verdict: human.verdict,
     chosen_response_id: human.chosenResponseId ?? review.chosen_response_id }];
-  const finalAnswers: MetricsFinalAnswer[] = autoReview ? [{ field_review_id: "fr", document_id: "doc1", field_name: "x",
-    provenance: "arbitrado", final_verdict: "humano", self_reviewed_at: "2026-09-02T00:00:00Z",
-    final_decided_at: "2026-09-03T00:00:00Z", human_response_id: "rh", llm_response_id: "rllm",
-    human_answer_snapshot: "Humano", llm_answer_snapshot: "LLM", arbitrator_comment: null }] : [];
-  const metrics = computeLlmErrorMetrics({ fields: [field], automationMode: autoReview ? "auto_review_llm" : "compare_llm",
-    documentTitles: new Map([["doc1", "Documento"]]), responses: currentResponses as MetricsResponse[], reviews, finalAnswers,
+  const autoReviewCells: AutoReviewCell[] = autoReview ? [{ documentId: "doc1", fieldName: "x", provenance: "arbitrado",
+    answer: "Humano", llmResponseId: "rllm", awaiting: [], decision: { id: "fr", document_id: "doc1", field_name: "x",
+      field_hash: null, self_reviewer_id: "person", human_response_id: "rh", llm_response_id: "rllm",
+      human_answer_snapshot: "Humano", llm_answer_snapshot: "LLM", self_verdict: "contesta_llm",
+      self_reviewed_at: "2026-09-02T00:00:00Z", final_verdict: "humano", final_decided_at: "2026-09-03T00:00:00Z",
+      arbitrator_comment: null } }] : [];
+  const metrics = computeLlmErrorMetrics({ fields: [field], 
+    documentTitles: new Map([["doc1", "Documento"]]), responses: currentResponses as MetricsResponse[], reviews, autoReviewCells,
     equivalences: [], errorResolutions: new Map(resolutions.map((r) => [`${r.document_id}:${r.field_name}`, r])) });
   const exported = assembleExport({ projectName: "Projeto", fields: [field], minResponses: 2,
     documents: [{ id: "doc1", external_id: "EXT-1", title: "Documento", created_at: "2026-09-01", metadata: null }],

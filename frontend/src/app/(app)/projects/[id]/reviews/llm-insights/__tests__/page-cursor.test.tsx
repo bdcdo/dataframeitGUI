@@ -34,7 +34,7 @@ beforeEach(() => {
   rpcResults = { read_error_resolutions: { data: [] } };
   tableData = {
     projects: [{ id: "p1", pydantic_fields: [], schema_revision: 0, automation_mode: null }],
-    responses: [], reviews: [], documents: [], value_equivalences: [], final_answers: [],
+    responses: [], reviews: [], documents: [], value_equivalences: [], field_reviews: [],
   };
 });
 
@@ -65,19 +65,19 @@ describe("LLM Insights — cursor nas fontes reais", () => {
     expect(readCalls.filter((call) => call.table === "responses")[1].filters).toContainEqual(["gt", "id", "r0999"]);
   });
 
-  it("consulta RPC por id e view por (documento, campo) além de 1000 linhas", async () => {
+  it("consulta a RPC e as decisões da auto-revisão por id além de 1000 linhas", async () => {
     tableData.projects = [{ id: "p1", pydantic_fields: [], schema_revision: 0, automation_mode: "auto_review_llm" }];
-    tableData.final_answers = Array.from({ length: 1001 }, (_, i) => ({
-      project_id: "p1", document_id: "d1", field_name: `f${String(i).padStart(4, "0")}`,
+    tableData.field_reviews = Array.from({ length: 1001 }, (_, i) => ({
+      id: `fr${String(i).padStart(4, "0")}`, project_id: "p1", document_id: "d1", field_name: "campo",
+      superseded_at: null, self_verdict: "admite_erro",
     }));
     rpcResults = { read_error_resolutions: { data: Array.from({ length: 1001 }, (_, i) => ({ id: `r${String(i).padStart(4, "0")}` })) } };
 
     await renderPage();
     expect(rpcCalls.filter((call) => call.fn === "read_error_resolutions")).toHaveLength(2);
-    expect(readCalls.filter((call) => call.table === "final_answers")).toHaveLength(2);
-    expect(readCalls.filter((call) => call.table === "final_answers")[1].filters).toContainEqual([
-      "or", "", 'document_id.gt."d1",and(document_id.eq."d1",field_name.gt."f0999")',
-    ]);
+    const decisionReads = readCalls.filter((call) => call.table === "field_reviews");
+    expect(decisionReads).toHaveLength(2);
+    expect(decisionReads[1].filters).toContainEqual(["gt", "id", "fr0999"]);
   });
 
   it("erro intermediário na RPC impede taxa calculada sobre dados parciais", async () => {

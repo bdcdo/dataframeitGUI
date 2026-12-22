@@ -5,7 +5,6 @@ import { mapWithConcurrency } from "@/lib/upload-chunking";
 // uma FÁBRICA de query, não a query pronta.
 export const PAGE_SIZE = 1000;
 
-// Chaves que pertencem ao contrato das linhas lidas por cursor.
 // O cursor evita que INSERT/DELETE antes da página seguinte desloque o OFFSET;
 // cada página ainda é um statement separado, sem snapshot transacional (para as
 // respostas vigentes, ver `fetch-latest-responses.ts`).
@@ -13,44 +12,23 @@ export interface CursorQueryBuilder<T> extends PromiseLike<{ data: T[] | null; e
   order: (column: string) => CursorQueryBuilder<T>;
   limit: (count: number) => CursorQueryBuilder<T>;
   gt: (column: string, value: string) => CursorQueryBuilder<T>;
-  or: (filters: string) => CursorQueryBuilder<T>;
 }
 
-async function fetchAllByCursor<T>(
+export async function fetchAllAfterId<T extends { id: string }>(
   build: () => CursorQueryBuilder<T>,
-  ordered: (query: CursorQueryBuilder<T>) => CursorQueryBuilder<T>,
-  after: (query: CursorQueryBuilder<T>, last: T) => CursorQueryBuilder<T>,
 ): Promise<{ data: T[]; error: { message: string } | null }> {
   const all: T[] = [];
   let last: T | undefined;
   for (;;) {
-    const query = ordered(last === undefined ? build() : after(build(), last));
+    const query = last === undefined ? build() : build().gt("id", last.id);
     // react-doctor-disable-next-line react-doctor/async-await-in-loop
-    const { data, error } = await query.limit(PAGE_SIZE);
+    const { data, error } = await query.order("id").limit(PAGE_SIZE);
     if (error) return { data: all, error };
     const batch = data ?? [];
     all.push(...batch);
     if (batch.length < PAGE_SIZE) return { data: all, error: null };
     last = batch[batch.length - 1];
   }
-}
-
-export function fetchAllAfterId<T extends { id: string }>(
-  build: () => CursorQueryBuilder<T>,
-) {
-  return fetchAllByCursor(build, (query) => query.order("id"), (query, last) => query.gt("id", last.id));
-}
-
-export function fetchAllAfterDocumentField<T extends { document_id: string; field_name: string }>(
-  build: () => CursorQueryBuilder<T>,
-) {
-  return fetchAllByCursor(
-    build,
-    (query) => query.order("document_id").order("field_name"),
-    (query, last) => query.or(
-      `document_id.gt.${JSON.stringify(last.document_id)},and(document_id.eq.${JSON.stringify(last.document_id)},field_name.gt.${JSON.stringify(last.field_name)})`,
-    ),
-  );
 }
 
 // Leitura que falha em vez de devolver meia tabela: metade das linhas vira
