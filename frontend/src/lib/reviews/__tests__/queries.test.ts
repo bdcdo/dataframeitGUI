@@ -82,7 +82,7 @@ describe("resolveViewedRespondentId — viewAsUser só para coordenador/criador/
   });
 });
 
-// A escolha da review por célula é de `pickValidCellReviews`, testada em
+// A escolha da review por célula é de `resolveValidCells`, testada em
 // review-validity.test.ts.
 describe("gabaritoReviews", () => {
   it("query falhada (null) vira Gabarito vazio", () => {

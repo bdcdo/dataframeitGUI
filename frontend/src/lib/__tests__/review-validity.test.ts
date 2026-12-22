@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import {
   fieldReviewIsCurrent,
   pickCellReview,
-  pickValidCellReviews,
   reviewIsValid,
   resolveValidCells,
   reviewValidity,
@@ -10,7 +9,6 @@ import {
   type ReviewerRole,
   type ValidatableReview,
 } from "@/lib/review-validity";
-import type { ValueEquivalence } from "@/lib/equivalence";
 import type { PydanticField } from "@/lib/types";
 
 function field(overrides: Partial<PydanticField> = {}): PydanticField {
@@ -144,77 +142,34 @@ describe("pickCellReview", () => {
 
 const cellBase = { document_id: "d1", chosen_response_id: null, reviewer_role: "pesquisador" as ReviewerRole };
 
-describe("pickValidCellReviews", () => {
+describe("resolveValidCells", () => {
   const fields = new Map([[singleField.name, singleField]]);
   const base = { ...cellBase, field_name: "q", chosen_response_id: "r1" };
 
   it("escolhe entre as válidas: a inválida mais recente, de coordenador, não esconde a válida", () => {
     const valid = { ...base, id: "1", decided_at: "2026-01-01T00:00:00Z", verdict: "Sim", field_hash: "aaaaaaaaaaaa" };
     const stale = { ...base, id: "2", reviewer_role: "coordenador" as const, decided_at: "2026-03-01T00:00:00Z", verdict: "Não", field_hash: "ffffffffffff" };
-    expect(pickValidCellReviews([valid, stale], fields).get("d1:q")).toBe(valid);
-    expect(resolveValidCells([valid, stale], fields, []).get("d1:q")).toEqual({ review: valid, overruled: [] });
+    expect(resolveValidCells([valid, stale], fields).get("d1:q")).toEqual({ field: singleField, review: valid, others: [] });
   });
 
   it("célula só com reviews inválidas fica de fora", () => {
     const stale = { ...base, id: "2", decided_at: "2026-03-01T00:00:00Z", verdict: "Sim", field_hash: "ffffffffffff" };
     const removed = { ...base, field_name: "sumiu", id: "3", decided_at: "2026-03-01T00:00:00Z", verdict: "x", field_hash: null };
-    expect(pickValidCellReviews([stale, removed], fields).size).toBe(0);
-    expect(resolveValidCells([stale, removed], fields, []).size).toBe(0);
+    expect(resolveValidCells([stale, removed], fields).size).toBe(0);
   });
-});
 
-describe("resolveValidCells: o que conta como divergência", () => {
-  const multiFree = field({ name: "m", type: "multi", options: [], hash: "bbbbbbbbbbbb" });
-  const equal: ValueEquivalence = {
-    id: "e1", field_name: "t", field_hash: "cccccccccccc", value_a: "NI", value_b: "Não informado", reviewer_id: null,
-  };
-  const overruledBy = (f: PydanticField, applied: string, other: string, equivalences: ValueEquivalence[] = []) => {
+  it("as demais saem na ordem em que prevaleceriam, qualquer que seja a da leitura", () => {
+    const row = (id: string, reviewer_role: ReviewerRole, decided_at: string) =>
+      ({ ...base, id, reviewer_role, decided_at, verdict: "Sim", field_hash: "aaaaaaaaaaaa" });
     const rows = [
-      { ...cellBase, field_name: f.name, field_hash: f.hash!, id: "outra", verdict: other, decided_at: "2026-03-01T00:00:00Z" },
-      { ...cellBase, field_name: f.name, field_hash: f.hash!, id: "vale", verdict: applied, decided_at: "2026-01-01T00:00:00Z", reviewer_role: "coordenador" as const },
-    ];
-    const decision = resolveValidCells(rows, new Map([[f.name, f]]), equivalences).get(`d1:${f.name}`)!;
-    expect(decision.review.id).toBe("vale");
-    return decision.overruled.map((r) => r.verdict);
-  };
-
-  it.each<[string, PydanticField, string, string, ValueEquivalence[]]>([
-    ["caixa, acento e espaço", textField, "Não informado", " nao  informado", []],
-    ["valores marcados como equivalentes na versão atual", textField, "NI", "não informado", [equal]],
-    // O voto em card grava o texto do card, e a equivalência a resposta crua.
-    ["subcampos equivalentes", textField, "nome: A", "nome: A.", [{ ...equal, value_a: { nome: "A" }, value_b: { nome: "A." } }]],
-    ["data parcial equivalente", textField, "—/03/2026", "03/2026", [{ ...equal, value_a: "XX/03/2026", value_b: "03/2026" }]],
-    ["grade com as mesmas marcadas", multiField, '{"A":true,"B":false}', '{"A":true}', []],
-    ["grade e voto em card com as mesmas opções", multiField, '{"B":true,"A":true}', "A, B", []],
-    ["grade vazia e em branco", multiField, '{"A":false}', "", []],
-  ])("%s: não diverge", (_label, f, applied, other, equivalences) => {
-    expect(overruledBy(f, applied, other, equivalences)).toEqual([]);
-  });
-
-  it.each<[string, PydanticField, string, string, ValueEquivalence[]]>([
-    ["respostas diferentes", singleField, "Sim", "Não", []],
-    ["ambíguo e uma resposta", singleField, "Sim", "ambiguo", []],
-    ["marcadas diferentes", multiField, '{"A":true}', '{"A":true,"B":true}', []],
-    ["multi sem opções compara o texto", multiFree, "A, B", "B, A", []],
-    ["equivalência de outra versão da pergunta", textField, "NI", "Não informado", [{ ...equal, field_hash: "000000000000" }]],
-    ["valor fora da equivalência", textField, "NI", "2020", [equal]],
-  ])("%s: diverge", (_label, f, applied, other, equivalences) => {
-    expect(overruledBy(f, applied, other, equivalences)).toEqual([other]);
-  });
-
-  it("os que divergem saem na ordem em que prevaleceriam, qualquer que seja a da leitura", () => {
-    const row = (id: string, verdict: string, role: ReviewerRole, decided_at: string) =>
-      ({ ...cellBase, field_name: "t", field_hash: "cccccccccccc", id, verdict, reviewer_role: role, decided_at });
-    const rows = [
-      row("p-velho", "C", "pesquisador", "2026-01-01T00:00:00Z"),
-      row("c-novo", "A", "coordenador", "2026-02-01T00:00:00Z"),
-      row("p-novo", "D", "pesquisador", "2026-04-01T00:00:00Z"),
-      row("c-velho", "B", "coordenador", "2026-01-01T00:00:00Z"),
-      row("concorda", "a", "pesquisador", "2026-03-01T00:00:00Z"),
+      row("p-velho", "pesquisador", "2026-01-01T00:00:00Z"),
+      row("c-novo", "coordenador", "2026-02-01T00:00:00Z"),
+      row("p-novo", "pesquisador", "2026-04-01T00:00:00Z"),
+      row("c-velho", "coordenador", "2026-01-01T00:00:00Z"),
     ];
     for (const read of [rows, rows.toReversed()]) {
-      const decision = resolveValidCells(read, new Map([["t", textField]]), []).get("d1:t")!;
-      expect([decision.review, ...decision.overruled].map((r) => r.id)).toEqual(["c-novo", "c-velho", "p-novo", "p-velho"]);
+      const decision = resolveValidCells(read, fields).get("d1:q")!;
+      expect([decision.review, ...decision.others].map((r) => r.id)).toEqual(["c-novo", "c-velho", "p-novo", "p-velho"]);
     }
   });
 });

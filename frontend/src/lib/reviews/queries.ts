@@ -166,9 +166,9 @@ export function gabaritoReviews(
   equivalences: readonly ValueEquivalence[],
   reviewerNames: ReadonlyMap<string, string>,
 ): ReviewRow[] {
-  return [...resolveValidCells(reviews, fieldMap, equivalences).values()].map((decision) => ({
+  return [...resolveValidCells(reviews, fieldMap).values()].map((decision) => ({
     ...decision.review,
-    divergence: verdictDivergence(decision, fieldMap.get(decision.review.field_name)!.type, reviewerNames),
+    divergence: verdictDivergence(decision, equivalences, reviewerNames),
   }));
 }
 

@@ -30,7 +30,7 @@ import {
 import { isCodingComplete } from "@/lib/coding-completeness";
 import { formatAnswer } from "@/lib/reviews/queries";
 import { formatCardAnswer } from "@/lib/verdict-display";
-import { pickValidCellReviews, reviewValidity, verdictSelection, type ReviewerRole, type ReviewInvalidReason } from "@/lib/review-validity";
+import { resolveValidCells, reviewValidity, verdictSelection, type ReviewerRole, type ReviewInvalidReason } from "@/lib/review-validity";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import {
   blankAnswerFor, effectiveErrorResolution, hasResolutionValue, isBlankAnswer, isConditionalField,
@@ -632,7 +632,7 @@ function resolutionIsError(resolution: EffectiveErrorResolution, measured: boole
 }
 
 /* ── Fonte A: Comparação (`reviews`) ── */
-// Uma review por célula, entre as que valem (`pickValidCellReviews`): a
+// Uma review por célula, entre as que valem (`resolveValidCells`): a
 // rodada não entra na regra, a versão da pergunta sim. Célula cujo veredito
 // perdeu a validade sai do numerador e do denominador até ser rearbitrada.
 function comparisonCandidates(
@@ -641,7 +641,7 @@ function comparisonCandidates(
 ): Candidate[] {
   const candidates: Candidate[] = [];
 
-  for (const review of pickValidCellReviews(reviews, ctx.fieldMap).values()) {
+  for (const { review } of resolveValidCells(reviews, ctx.fieldMap).values()) {
     // Sem resposta escolhida o veredito é "ambiguo", "pular", resposta nova
     // digitada ou a grade de `multi`: nenhum deles entrava na métrica, e
     // continuam fora. A escolha por célula vem antes deste filtro, a mesma do

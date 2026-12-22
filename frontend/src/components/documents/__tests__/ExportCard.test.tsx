@@ -5,7 +5,7 @@ import { render, screen, cleanup, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import Papa from "papaparse";
 import { ExportCard } from "@/components/documents/ExportCard";
-import type { ExportDataset } from "@/lib/export/assemble";
+import type { ExportDataset, ExportSheet } from "@/lib/export/assemble";
 import { toast } from "sonner";
 
 const hoisted = vi.hoisted(() => ({
@@ -173,29 +173,34 @@ describe("ExportCard", () => {
     }
   });
 
-  it("neutraliza fórmula no CSV sem alterar um número negativo", async () => {
+  // O texto do arquivo que "Baixar CSV" entrega para o dataset.
+  async function downloadedCsv(csv: ExportSheet): Promise<string> {
     let downloaded: Blob | undefined;
     vi.stubGlobal("URL", {
       createObjectURL: (blob: Blob) => { downloaded = blob; return "blob:export"; },
       revokeObjectURL: vi.fn(),
     });
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-    hoisted.getExportDataset.mockResolvedValue(makeDataset({ csv: { headers: ["formula", "numero"], rows: [["=1+1", "-12.5"]] } }));
+    hoisted.getExportDataset.mockResolvedValue(makeDataset({ csv }));
     try {
       render(<ExportCard projectId="p1" />);
       await userEvent.click(screen.getByRole("button", { name: /Baixar CSV/ }));
       await waitFor(() => expect(downloaded).toBeTruthy());
-      const text = await new Promise<string>((resolve, reject) => {
+      return await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result));
         reader.onerror = () => reject(reader.error);
         reader.readAsText(downloaded!);
       });
-      expect(text).toContain("\n'=1+1,-12.5");
     } finally {
       click.mockRestore();
       vi.unstubAllGlobals();
     }
+  }
+
+  it("neutraliza fórmula no CSV sem alterar um número negativo", async () => {
+    const text = await downloadedCsv({ headers: ["formula", "numero"], rows: [["=1+1", "-12.5"]] });
+    expect(text).toContain("\n'=1+1,-12.5");
   });
 
   it("avisa quantas células têm vereditos divergentes, e se cala quando não há", async () => {
@@ -214,32 +219,10 @@ describe("ExportCard", () => {
   });
 
   it("a célula de divergência volta inteira do CSV baixado", async () => {
-    let downloaded: Blob | undefined;
-    vi.stubGlobal("URL", {
-      createObjectURL: (blob: Blob) => { downloaded = blob; return "blob:export"; },
-      revokeObjectURL: vi.fn(),
-    });
-    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     const cell = '[x] vale "Sim, em parte", de Ana (coordenador, 10/01/2026); diverge: "Não\nhá", de Bia (pesquisador, 10/02/2026)';
-    hoisted.getExportDataset.mockResolvedValue(makeDataset({
-      divergentCells: 1, csv: { headers: ["x", "vereditos_divergentes"], rows: [["Sim, em parte", cell]] },
-    }));
-    try {
-      render(<ExportCard projectId="p1" />);
-      await userEvent.click(screen.getByRole("button", { name: /Baixar CSV/ }));
-      await waitFor(() => expect(downloaded).toBeTruthy());
-      const text = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(reader.error);
-        reader.readAsText(downloaded!);
-      });
-      const { data } = Papa.parse<Record<string, string>>(text.replace(/^\uFEFF/, ""), { header: true });
-      expect(data).toEqual([{ x: "Sim, em parte", vereditos_divergentes: cell }]);
-    } finally {
-      click.mockRestore();
-      vi.unstubAllGlobals();
-    }
+    const text = await downloadedCsv({ headers: ["x", "vereditos_divergentes"], rows: [["Sim, em parte", cell]] });
+    const { data } = Papa.parse<Record<string, string>>(text.replace(/^\uFEFF/, ""), { header: true });
+    expect(data).toEqual([{ x: "Sim, em parte", vereditos_divergentes: cell }]);
   });
 
   it("dataset vazio mostra estado vazio e desabilita o download", async () => {

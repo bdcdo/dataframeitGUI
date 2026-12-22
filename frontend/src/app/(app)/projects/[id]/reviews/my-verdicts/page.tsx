@@ -54,7 +54,14 @@ export default async function MyVerdictsPage({
   // Fetch responses for the effective user. Os ids vêm numa leitura à parte,
   // sem `is_latest`: o snapshot do veredito guarda o id da resposta que o
   // árbitro viu, que pode não ser mais a última.
-  const [myResponsesRead, ownResponseIdsRead] = await Promise.all([
+  const [
+    myResponsesRead,
+    ownResponseIdsRead,
+    documentsRead,
+    acknowledgmentsRead,
+    respondentsRead,
+    profileNames,
+  ] = await Promise.all([
     fetchAllAfterId<{ id: string; document_id: string; answers: Record<string, unknown> }>(() =>
       supabase
         .from("responses")
@@ -72,6 +79,32 @@ export default async function MyVerdictsPage({
         .eq("respondent_id", viewedRespondentId)
         .eq("respondent_type", "humano"),
     ),
+    fetchAllAfterId<{ id: string; title: string | null; external_id: string | null }>(() =>
+      supabase
+        .from("documents")
+        .select("id, title, external_id")
+        .eq("project_id", id)
+        .is("excluded_at", null)
+        .is("exclusion_pending_at", null),
+    ),
+    fetchAllAfterId<{ id: string; review_id: string; status: string; comment: string | null; acknowledged_verdict: string | null }>(() =>
+      supabase
+        .from("verdict_acknowledgments")
+        .select("id, review_id, status, comment, acknowledged_verdict")
+        .eq("respondent_id", viewedRespondentId),
+    ),
+    // Só o coordenador escolhe de quem ver os vereditos.
+    isCoordinator
+      ? fetchAllAfterId<{ id: string; respondent_id: string | null; respondent_type: string; respondent_name: string | null }>(() =>
+          supabase
+            .from("responses")
+            .select("id, respondent_id, respondent_type, respondent_name")
+            .eq("project_id", id)
+            .eq("respondent_type", "humano")
+            .eq("is_latest", true),
+        )
+      : { data: [], error: null },
+    isCoordinator ? fetchProfileNames(supabase, id) : new Map<string, string>(),
   ]);
   const myResponses = rowsOrThrow("MyVerdictsPage: leitura das respostas", myResponsesRead);
   // A tela segue usável sem os ids: a resposta do próprio respondente só
@@ -97,53 +130,17 @@ export default async function MyVerdictsPage({
     );
   }
 
-  // Fetch reviews for those documents + document titles + my acknowledgments + respondents (for coordinator)
-  const [
-    reviewsRead,
-    documentsRead,
-    acknowledgmentsRead,
-    respondentsRead,
-    profileNames,
-  ] = await Promise.all([
-    // Todas as reviews ou nenhuma: numa leitura cortada, o veredito que vale
-    // pode ser justamente o que ficou de fora.
-    fetchByDocumentChunks(myDocIds, (ids) =>
-      fetchAllAfterId<MyVerdictReviewRow>(() =>
-        supabase
-          .from("reviews")
-          .select("id, document_id, field_name, verdict, comment, response_snapshot, reviewer_role, decided_at, field_hash, chosen_response_id")
-          .eq("project_id", id)
-          .in("document_id", ids),
-      ),
-    ),
-    fetchByDocumentChunks(myDocIds, (ids) =>
-      fetchAllAfterId<{ id: string; title: string | null; external_id: string | null }>(() =>
-        supabase
-          .from("documents")
-          .select("id, title, external_id")
-          .in("id", ids)
-          .is("excluded_at", null)
-          .is("exclusion_pending_at", null),
-      ),
-    ),
-    fetchAllAfterId<{ id: string; review_id: string; status: string; comment: string | null; acknowledged_verdict: string | null }>(() =>
+  // Todas as reviews ou nenhuma: numa leitura cortada, o veredito que vale pode
+  // ser justamente o que ficou de fora.
+  const reviewsRead = await fetchByDocumentChunks(myDocIds, (ids) =>
+    fetchAllAfterId<MyVerdictReviewRow>(() =>
       supabase
-        .from("verdict_acknowledgments")
-        .select("id, review_id, status, comment, acknowledged_verdict")
-        .eq("respondent_id", viewedRespondentId),
+        .from("reviews")
+        .select("id, document_id, field_name, verdict, comment, response_snapshot, reviewer_role, decided_at, field_hash, chosen_response_id")
+        .eq("project_id", id)
+        .in("document_id", ids),
     ),
-    isCoordinator
-      ? fetchAllAfterId<{ id: string; respondent_id: string | null; respondent_type: string; respondent_name: string | null }>(() =>
-          supabase
-            .from("responses")
-            .select("id, respondent_id, respondent_type, respondent_name")
-            .eq("project_id", id)
-            .eq("respondent_type", "humano")
-            .eq("is_latest", true),
-        )
-      : { data: [], error: null },
-    isCoordinator ? fetchProfileNames(supabase, id) : new Map<string, string>(),
-  ]);
+  );
 
   // Deduplicate respondents
   const respondentsList = [...new Map(

@@ -14,7 +14,8 @@
 -- um pesquisador se declarar coordenador na própria linha. Pelo mesmo motivo a
 -- célula da review (projeto, documento e campo) não muda depois de criada: a
 -- decisão tomada no projeto próprio, onde a pessoa é coordenadora, chegaria
--- carimbada a um projeto em que ela é pesquisadora. Os gatilhos BEFORE
+-- carimbada a um projeto em que ela é pesquisadora. Isso protege também o
+-- `field_hash`, que é da pergunta daquela célula. Os gatilhos BEFORE
 -- disparam em ordem alfabética, e `reviews_decision_stamp_immutable` precisa vir
 -- antes de `reviews_stamp_decision`.
 --
@@ -46,17 +47,13 @@ LANGUAGE sql
 STABLE
 SET search_path = ''
 AS $$
-  SELECT CASE
-    WHEN EXISTS (
-      SELECT 1 FROM public.projects AS project
-      WHERE project.id = p_project_id AND project.created_by = p_reviewer_id
-    ) THEN 'coordenador'
-    ELSE COALESCE(
-      (SELECT membership.role FROM public.project_members AS membership
-       WHERE membership.project_id = p_project_id AND membership.user_id = p_reviewer_id),
-      (SELECT 'coordenador' FROM public.master_users AS master
-       WHERE master.user_id = p_reviewer_id))
-  END;
+  SELECT COALESCE(
+    (SELECT 'coordenador' FROM public.projects AS project
+     WHERE project.id = p_project_id AND project.created_by = p_reviewer_id),
+    (SELECT membership.role FROM public.project_members AS membership
+     WHERE membership.project_id = p_project_id AND membership.user_id = p_reviewer_id),
+    (SELECT 'coordenador' FROM public.master_users AS master
+     WHERE master.user_id = p_reviewer_id));
 $$;
 
 UPDATE public.reviews
@@ -90,9 +87,20 @@ BEGIN
     RAISE EXCEPTION 'reviews.reviewer_role e reviews.decided_at são carimbadas pelo servidor e não podem ser alteradas pelo cliente'
       USING ERRCODE = '23514';
   END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION public.enforce_review_cell_immutable()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
   IF (NEW.project_id, NEW.document_id, NEW.field_name)
      IS DISTINCT FROM (OLD.project_id, OLD.document_id, OLD.field_name) THEN
-    RAISE EXCEPTION 'review não muda de projeto, documento ou campo: o papel e a data carimbados são da decisão nesta célula'
+    RAISE EXCEPTION 'review não muda de projeto, documento ou campo: os carimbos dela são da decisão nesta célula'
       USING ERRCODE = '23514';
   END IF;
   RETURN NEW;
@@ -105,6 +113,12 @@ REVOKE ALL ON FUNCTION public.stamp_review_decision()
   FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.enforce_review_decision_stamp_immutable()
   FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.enforce_review_cell_immutable()
+  FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE TRIGGER reviews_cell_immutable
+BEFORE UPDATE ON public.reviews
+FOR EACH ROW EXECUTE FUNCTION public.enforce_review_cell_immutable();
 
 CREATE TRIGGER reviews_decision_stamp_immutable
 BEFORE UPDATE ON public.reviews

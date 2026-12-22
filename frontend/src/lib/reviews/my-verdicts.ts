@@ -77,57 +77,57 @@ export function buildMyVerdictItems({
   reviews, fields, myAnswersByDoc, docTitles, acknowledgments, ownResponseIds,
 }: BuildMyVerdictItemsInput): VerdictItem[] {
   const fieldByName = new Map(fields.map((f) => [f.name, f]));
-  // Sem as equivalências: o reconhecimento fixa o texto exato do veredito.
-  return [...resolveValidCells(reviews, fieldByName, []).values()].flatMap(({ review: r, overruled }) => {
+  return [...resolveValidCells(reviews, fieldByName).values()].flatMap(({ field, review: r, others }) => {
     const myAnswer = myAnswersByDoc.get(r.document_id)?.[r.field_name];
     if (myAnswer === undefined) return [];
-    const item = toVerdictItem(r, myAnswer, fieldByName.get(r.field_name), docTitles, acknowledgments.get(r.id), ownResponseIds);
-    if (item.acknowledgmentStatus === null && overruled.some((other) => acknowledgments.has(other.id))) {
-      item.acknowledgmentOutdated = true;
-    }
-    return [item];
+    const stored = [r, ...others].flatMap(({ id }) => acknowledgments.get(id) ?? []);
+    const ownStored = acknowledgments.get(r.id);
+    return [toVerdictItem(r, myAnswer, field, docTitles, acknowledgmentOf(ownStored, stored, r.verdict), ownResponseIds)];
   });
 }
 
 function toVerdictItem(
   r: MyVerdictReviewRow,
   myAnswer: unknown,
-  field: PydanticField | undefined,
+  field: PydanticField,
   docTitles: ReadonlyMap<string, string>,
-  stored: StoredAcknowledgment | undefined,
+  acknowledgment: ItemAcknowledgment,
   ownResponseIds: ReadonlySet<string>,
 ): VerdictItem {
   // O snapshot vem do cliente e é gravado como chegou: só a lista é lida.
   const snapshot = Array.isArray(r.response_snapshot)
     ? (r.response_snapshot as NonNullable<VerdictItem["otherResponses"]>)
     : null;
-  const fieldType = (field?.type || "text") as VerdictItem["fieldType"];
   return {
     reviewId: r.id,
     documentId: r.document_id,
     documentTitle: docTitles.get(r.document_id) || r.document_id,
     fieldName: r.field_name,
-    fieldDescription: field?.description || r.field_name,
-    fieldType,
+    fieldDescription: field.description || r.field_name,
+    fieldType: field.type,
     verdict: r.verdict,
     coordinatorComment: r.comment,
     myAnswer,
-    isCorrect: isAnswerCorrect(myAnswer, r.verdict, fieldType),
+    isCorrect: isAnswerCorrect(myAnswer, r.verdict, field.type),
     otherResponses: snapshot?.filter((entry) => !ownResponseIds.has(entry.id)) ?? null,
-    ...acknowledgmentOf(stored, r.verdict),
+    ...acknowledgment,
   };
 }
 
+type ItemAcknowledgment = Pick<VerdictItem, "acknowledgmentStatus" | "acknowledgmentComment" | "acknowledgmentOutdated">;
+
 // O reconhecimento só vale enquanto o veredito reconhecido é o atual da
-// review; o de um veredito anterior não conta e marca o item como desatualizado.
+// review que vale. O dado a outro veredito, da mesma review ou de outra da
+// célula, não conta e marca o item como desatualizado.
 function acknowledgmentOf(
-  stored: StoredAcknowledgment | undefined,
+  own: StoredAcknowledgment | undefined,
+  ofCell: readonly StoredAcknowledgment[],
   currentVerdict: string,
-): Pick<VerdictItem, "acknowledgmentStatus" | "acknowledgmentComment" | "acknowledgmentOutdated"> {
-  const ack = stored && acknowledgmentIsCurrent(stored, currentVerdict) ? stored : undefined;
+): ItemAcknowledgment {
+  const ack = own && acknowledgmentIsCurrent(own, currentVerdict) ? own : undefined;
   return {
     acknowledgmentStatus: (ack?.status as VerdictItem["acknowledgmentStatus"]) ?? null,
     acknowledgmentComment: ack?.comment ?? null,
-    acknowledgmentOutdated: stored !== undefined && ack === undefined,
+    acknowledgmentOutdated: !ack && ofCell.some((stored) => !acknowledgmentIsCurrent(stored, currentVerdict)),
   };
 }

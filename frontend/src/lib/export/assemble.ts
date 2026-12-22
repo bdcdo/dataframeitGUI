@@ -206,10 +206,13 @@ interface DocIdentity {
 interface VerdictEntry {
   fields: Map<string, string>;
   comments: string[];
-  divergences: Map<string, VerdictDivergence>;
+  /** Campo -> texto da divergência, para `DIVERGENCE_COLUMN`. */
+  divergences: Map<string, string>;
   /** Algum valor da linha veio de veredito de quem codificou o documento. */
   selfCompared?: boolean;
 }
+
+const emptyVerdictEntry = (): VerdictEntry => ({ fields: new Map(), comments: [], divergences: new Map() });
 
 // Identidade e título de cada documento derivam da base (document_id =
 // external_id || id), consistentes em todas as visões. O título é `title || ""`
@@ -262,17 +265,17 @@ function buildVerdictsByDoc(
   const entryOf = (documentId: string) => {
     let entry = byDoc.get(documentId);
     if (!entry) {
-      entry = { fields: new Map(), comments: [], divergences: new Map() };
+      entry = emptyVerdictEntry();
       byDoc.set(documentId, entry);
     }
     return entry;
   };
-  for (const decision of resolveValidCells(reviews, fieldByName, equivalences).values()) {
+  for (const decision of resolveValidCells(reviews, fieldByName).values()) {
     const r = decision.review;
     const entry = entryOf(r.document_id);
     entry.fields.set(r.field_name, formatVerdict(r.verdict));
-    const divergence = verdictDivergence(decision, fieldByName.get(r.field_name)!.type, reviewerNames);
-    if (divergence) entry.divergences.set(r.field_name, divergence);
+    const divergence = verdictDivergence(decision, equivalences, reviewerNames);
+    if (divergence) entry.divergences.set(r.field_name, formatDivergence(r.field_name, divergence));
     if (r.reviewer_id && coderIdsByDoc.get(r.document_id)?.has(r.reviewer_id)) {
       entry.selfCompared = true;
     }
@@ -316,7 +319,7 @@ function applyExportResolutions(
     const resolution = exportedResolution(row);
     if (!resolution) continue;
     const existing = verdicts.get(row.document_id);
-    const entry = existing ?? { fields: new Map<string, string>(), comments: [], divergences: new Map<string, VerdictDivergence>() };
+    const entry = existing ?? emptyVerdictEntry();
     const value = exportResolutionValue(resolution, entry.fields.has(row.field_name));
     // Decisão que não escreve valor não cria linha de Gabarito sozinha: um
     // documento só com o comentário sairia no arquivo com todos os campos em
@@ -956,10 +959,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
   const selfComparisonCell = (docId: string): string =>
     verdictsByDoc.get(docId)?.selfCompared ? "sim" : "não";
   const divergencesOf = (docId: string): string[] =>
-    fieldNames.flatMap((name) => {
-      const divergence = verdictsByDoc.get(docId)?.divergences.get(name);
-      return divergence ? [formatDivergence(name, divergence)] : [];
-    });
+    fieldNames.flatMap((name) => verdictsByDoc.get(docId)?.divergences.get(name) ?? []);
 
   // --- Visão Gabarito ---
   const verdictsSheet: ExportSheet = {

@@ -24,15 +24,8 @@
 // Puro e client-safe.
 import { resolveAllowOther } from "@/lib/pydantic-field";
 import { parseExistingMultiVerdict } from "@/lib/compare-multi-choices";
-import {
-  currentValueEquivalences,
-  equivalenceValueKey,
-  valueClassKeys,
-  type ValueEquivalence,
-} from "@/lib/equivalence";
 import { groupBy } from "@/lib/utils";
-import { formatCardAnswer } from "@/lib/verdict-display";
-import type { PydanticField } from "@/lib/types";
+import type { ProjectMember, PydanticField } from "@/lib/types";
 
 /** As colunas de `reviews` de que a regra precisa. */
 export interface ValidatableReview {
@@ -188,7 +181,7 @@ export function fieldReviewIsCurrent(
 }
 
 /** O papel de quem decidiu, carimbado pelo banco (`reviews.reviewer_role`). */
-export type ReviewerRole = "coordenador" | "pesquisador";
+export type ReviewerRole = ProjectMember["role"];
 
 /** O que `pickCellReview` precisa para desempatar. */
 export interface OrderableReview {
@@ -237,11 +230,12 @@ function cellKey(documentId: string, fieldName: string): string {
   return `${documentId}:${fieldName}`;
 }
 
-/** A decisão de uma célula: a review que vale e as que dizem outra coisa. */
+/** A decisão de uma célula: a review que vale e as demais válidas. */
 export interface CellDecision<R> {
+  field: PydanticField;
   review: R;
-  /** Reviews válidas com outro veredito, da que mais pesaria à que menos. */
-  overruled: R[];
+  /** Da que mais pesaria à que menos, inclusive as que concordam. */
+  others: R[];
 }
 
 type CellReview = ValidatableReview & OrderableReview & { document_id: string };
@@ -249,72 +243,19 @@ type CellReview = ValidatableReview & OrderableReview & { document_id: string };
 /**
  * A decisão de cada (documento, campo) com alguma review válida, indexada por
  * `cellKey`. Célula cujas reviews são todas inválidas fica de fora: ela volta
- * ao consenso ou à Comparação. `equivalences` são as do projeto: dois
- * vereditos que alguém declarou a mesma resposta não divergem.
+ * ao consenso ou à Comparação. Se as demais divergem da que vale é pergunta de
+ * `verdictDivergence`.
  */
 export function resolveValidCells<R extends CellReview>(
   reviews: readonly R[] | null | undefined,
   fieldByName: ReadonlyMap<string, PydanticField>,
-  equivalences: readonly ValueEquivalence[],
 ): Map<string, CellDecision<R>> {
+  const valid = (reviews ?? []).filter((review) => reviewIsValid(review, fieldByName.get(review.field_name)));
   const decisions = new Map<string, CellDecision<R>>();
-  for (const [key, bucket] of validReviewsByCell(reviews, fieldByName)) {
+  for (const [key, bucket] of groupBy(valid, (review) => cellKey(review.document_id, review.field_name))) {
     const review = pickCellReview(bucket)!;
-    const field = fieldByName.get(review.field_name)!;
-    const overruled = bucket
-      .filter((other) => !sameVerdict(other.verdict, review.verdict, field, equivalences))
-      .sort((a, b) => (prevails(a, b) ? -1 : 1));
-    decisions.set(key, { review, overruled });
+    const others = bucket.filter((other) => other !== review).sort((a, b) => (prevails(a, b) ? -1 : 1));
+    decisions.set(key, { field: fieldByName.get(review.field_name)!, review, others });
   }
   return decisions;
-}
-
-/** Só a review que vale em cada célula, para quem não mostra a divergência. */
-export function pickValidCellReviews<R extends CellReview>(
-  reviews: readonly R[] | null | undefined,
-  fieldByName: ReadonlyMap<string, PydanticField>,
-): Map<string, R> {
-  const picked = new Map<string, R>();
-  for (const [key, bucket] of validReviewsByCell(reviews, fieldByName)) picked.set(key, pickCellReview(bucket)!);
-  return picked;
-}
-
-function validReviewsByCell<R extends CellReview>(
-  reviews: readonly R[] | null | undefined,
-  fieldByName: ReadonlyMap<string, PydanticField>,
-): Map<string, R[]> {
-  return groupBy(
-    (reviews ?? []).filter((review) => reviewIsValid(review, fieldByName.get(review.field_name))),
-    (review) => cellKey(review.document_id, review.field_name),
-  );
-}
-
-// Se dois vereditos dizem a mesma resposta. Em `multi` com opções contam as
-// marcadas, porque a grade grava também as desmarcadas e o voto em card grava
-// texto; a Comparação não oferece "=" nesse tipo. Nos demais, a resposta
-// normalizada ou a mesma classe de equivalência, montada com o texto que o voto
-// em card grava: a equivalência guarda a resposta crua, e subcampos e data
-// parcial não têm a mesma forma nos dois.
-function sameVerdict(
-  a: string,
-  b: string,
-  field: PydanticField,
-  equivalences: readonly ValueEquivalence[],
-): boolean {
-  if (field.type === "multi" && field.options?.length) {
-    const options = new Set(field.options.map(trimSpaces));
-    const marked = (verdict: string) =>
-      [...new Set(verdictSelection(verdict, options).map(equivalenceValueKey))].sort().join();
-    return marked(a) === marked(b);
-  }
-  const [keyA, keyB] = [equivalenceValueKey(a), equivalenceValueKey(b)];
-  if (keyA === keyB) return true;
-  const classes = valueClassKeys(
-    currentValueEquivalences(equivalences, field).map((equivalence) => ({
-      ...equivalence,
-      value_a: formatCardAnswer(equivalence.value_a),
-      value_b: formatCardAnswer(equivalence.value_b),
-    })),
-  );
-  return classes.has(keyA) && classes.get(keyA) === classes.get(keyB);
 }

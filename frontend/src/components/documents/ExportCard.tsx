@@ -5,9 +5,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
-import { AlertTriangle, Download, Loader2 } from "lucide-react";
+import { Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { ExportOption } from "@/components/documents/ExportOption";
+import { WarningNote } from "@/components/shared/WarningNote";
 import { getExportDataset } from "@/actions/export";
 import { formatDateForFilename } from "@/lib/date-format";
 import { downloadBlob } from "@/lib/download-blob";
@@ -182,19 +183,13 @@ function PreviewTable({ sheet, limit }: { sheet: ExportSheet; limit: number }) {
 
 function DivergenceNote({ count }: { count: number }) {
   return (
-    <div
-      role="note"
-      className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs text-amber-800 dark:text-amber-200"
-    >
-      <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-      <p>
-        {count === 1
-          ? "1 célula do Gabarito tem vereditos divergentes."
-          : `${count} células do Gabarito têm vereditos divergentes.`}{" "}
-        O arquivo traz o do coordenador e, entre revisores do mesmo papel, o mais recente. Os demais estão na coluna
-        “vereditos_divergentes”.
-      </p>
-    </div>
+    <WarningNote>
+      {count === 1
+        ? "1 célula do Gabarito tem vereditos divergentes."
+        : `${count} células do Gabarito têm vereditos divergentes.`}{" "}
+      O arquivo traz o do coordenador e, entre revisores do mesmo papel, o mais recente. Os demais estão na coluna
+      “vereditos_divergentes”.
+    </WarningNote>
   );
 }
 

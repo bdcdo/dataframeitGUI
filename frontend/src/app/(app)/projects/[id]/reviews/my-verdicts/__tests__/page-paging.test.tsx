@@ -32,7 +32,7 @@ vi.mock("@/lib/supabase/server", () => ({
     tableData: {
       projects: [{ id: "p1", pydantic_fields: [{ id: "f1", name: "x", type: "text", options: null, description: "x", hash: HASH }] }],
       responses: [{ id: "a1", project_id: "p1", document_id: "d1", respondent_id: "u1", respondent_type: "humano", is_latest: true, answers: { x: "Sim" } }],
-      documents: [{ id: "d1", title: "Documento", external_id: null, excluded_at: null, exclusion_pending_at: null }],
+      documents: [{ id: "d1", project_id: "p1", title: "Documento", external_id: null, excluded_at: null, exclusion_pending_at: null }],
       verdict_acknowledgments: [],
       reviews: [
         ...Array.from({ length: 1000 }, (_, i) => review(i, "pesquisador", "Não")),
