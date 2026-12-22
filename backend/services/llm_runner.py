@@ -545,9 +545,8 @@ def _build_llm_response_row(
         "llm_error": llm_error_msg,
         # Versão semver do schema no momento do insert (B1). Grava também
         # version_inferred_from="live_save" — a versão foi capturada ao vivo do
-        # projeto, igual ao caminho humano (frontend/src/actions/responses.ts);
-        # isso faz o backfill (actions/schema.ts) PULAR estas linhas em vez de
-        # re-inferir por hash/timestamp e sobrescrever a versão correta.
+        # projeto, igual ao caminho humano (frontend/src/actions/responses.ts). É
+        # só sobre estas linhas que a checagem de invariantes confere a versão.
         "schema_version_major": run.schema_version_major,
         "schema_version_minor": run.schema_version_minor,
         "schema_version_patch": run.schema_version_patch,

@@ -23,7 +23,7 @@ import { isCodingComplete } from "@/lib/coding-completeness";
 import {
   buildTimelineFromPersistedVersions,
   type PersistedLogEntryRow,
-} from "@/lib/schema-backfill";
+} from "@/lib/schema-timeline";
 import { computeFieldHash, stableStringify } from "@/lib/schema-utils";
 import { fieldHashesFromChangeLog, type FieldChangeLogRow } from "@/lib/field-hash-universe";
 import { fieldReviewIsCurrent, reviewIsValid, type ValidatableReview } from "@/lib/review-validity";
@@ -554,13 +554,10 @@ const invariants: Invariant[] = [
         // afirmação de revisão real sob ela — é o carimbo que o critério do
         // #573 governa e o único sobre o qual esta invariante tem o que dizer.
         // Os outros três valores de version_inferred_from são inferência
-        // retroativa do backfill, e dois deles tornariam a asserção degenerada:
-        // `hashes` escolhe a versão MAXIMIZANDO hashes que batem
-        // (findBestHashMatch exige score > 0), então nunca pode violar; e
-        // `fallback_created_at` é o ramo alcançado justamente porque NENHUMA
-        // versão compatível pontuou, então violaria por construção — a
-        // condição que ativaria esse falso positivo é rodar o Backfill pela UI
-        // num projeto com hashes legados que não batem com versão alguma.
+        // retroativa, gravada pela antiga ação "Reconstruir histórico", e dois
+        // deles tornariam a asserção degenerada: `hashes` é a versão com mais
+        // hashes iguais, então nunca viola; e `fallback_created_at` foi usado
+        // quando nenhuma versão compatível batia, então violaria por construção.
         // `created_at` foi atribuído em bloco pela migration 20260421 a tudo
         // que era NULL, e também não afirma revisão.
         const rows = await fetchAll<{

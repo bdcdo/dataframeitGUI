@@ -46,8 +46,8 @@ def test_grava_schema_version():
 
 
 def test_version_inferred_from_live_save():
-    # "live_save" faz o backfill (actions/schema.ts) pular estas linhas em vez
-    # de re-inferir e sobrescrever a versão correta.
+    # "live_save" diz que a versão foi capturada do projeto, e não inferida: é o
+    # recorte da checagem de invariantes.
     row = _build_llm_response_row(**_kwargs())
     assert row["version_inferred_from"] == "live_save"
 
