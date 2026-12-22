@@ -35,13 +35,14 @@ INSERT INTO public.project_members (project_id, user_id, role, can_arbitrate) VA
   ('b5000000-0000-0000-0000-000000000001', 'a5000000-0000-0000-0000-000000000002', 'pesquisador', true);
 -- q4 nulo na resposta da pessoa: na tela, ausente e `null` são o mesmo.
 INSERT INTO public.responses
-  (id, project_id, document_id, respondent_id, respondent_type, is_partial, answers)
+  (id, project_id, document_id, respondent_id, respondent_type, is_partial, answers,
+   schema_version_major, schema_version_minor, schema_version_patch)
 VALUES
   ('d5000000-0000-0000-0000-000000000001', 'b5000000-0000-0000-0000-000000000001',
    'c5000000-0000-0000-0000-000000000001', 'a5000000-0000-0000-0000-000000000001',
-   'humano', false, '{"q1":"x","q2":"y","q3":"z","q4":null}'),
+   'humano', false, '{"q1":"x","q2":"y","q3":"z","q4":null}', 1, 0, 0),
   ('d5000000-0000-0000-0000-000000000002', 'b5000000-0000-0000-0000-000000000001',
-   'c5000000-0000-0000-0000-000000000001', NULL, 'llm', false, '{"q1":"a","q2":"b","q3":"c","q4":"d"}');
+   'c5000000-0000-0000-0000-000000000001', NULL, 'llm', false, '{"q1":"a","q2":"b","q3":"c","q4":"d"}', 1, 0, 0);
 -- q1 com a linha pendente que o modelo anterior gravava.
 INSERT INTO public.field_reviews
   (id, project_id, document_id, field_name, human_response_id, llm_response_id, self_reviewer_id)

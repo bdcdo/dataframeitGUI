@@ -28,12 +28,13 @@ INSERT INTO public.documents (id, project_id, title, text, text_hash) VALUES
 INSERT INTO public.project_members (project_id, user_id, role) VALUES
   ('8b000000-0000-0000-0000-000000000001', '8a000000-0000-0000-0000-000000000001', 'pesquisador');
 INSERT INTO public.responses
-  (id, project_id, document_id, respondent_id, respondent_type, is_partial, answers)
+  (id, project_id, document_id, respondent_id, respondent_type, is_partial, answers,
+   schema_version_major, schema_version_minor, schema_version_patch)
 VALUES
   ('8d000000-0000-0000-0000-000000000001', '8b000000-0000-0000-0000-000000000001',
-   '8c000000-0000-0000-0000-000000000001', '8a000000-0000-0000-0000-000000000001', 'humano', false, '{"q1":"a"}'),
+   '8c000000-0000-0000-0000-000000000001', '8a000000-0000-0000-0000-000000000001', 'humano', false, '{"q1":"a"}', 1, 0, 0),
   ('8d000000-0000-0000-0000-000000000002', '8b000000-0000-0000-0000-000000000001',
-   '8c000000-0000-0000-0000-000000000001', NULL, 'llm', false, '{"q1":"b"}');
+   '8c000000-0000-0000-0000-000000000001', NULL, 'llm', false, '{"q1":"b"}', 1, 0, 0);
 
 SELECT extensions.dblink_connect('submit_a', pg_temp.self_dblink_connstr());
 SELECT extensions.dblink_connect('submit_b', pg_temp.self_dblink_connstr());
