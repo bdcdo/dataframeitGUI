@@ -64,6 +64,12 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    ignore:
+      # O supabase 2 exige httpx<0.29, e o pyproject.toml declara o mesmo teto.
+      # Sem o ignore, o Dependabot eleva a faixa e o lock nao fecha (#1027).
+      # Remover, junto com o teto, quando o supabase estavel aceitar httpx 0.29.
+      - dependency-name: "httpx"
+        versions: [">=0.29"]
     labels:
       - "dependencies"
       - "backend"

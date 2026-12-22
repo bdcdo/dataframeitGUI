@@ -279,8 +279,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
-    # Uma linha por requisição ao PostgREST encobriria o progresso da run.
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    # Uma linha por requisição, ao PostgREST (httpx) ou ao Gemini (httpx2),
+    # encobriria o progresso da run.
+    for name in ("httpx", "httpx2"):
+        logging.getLogger(name).setLevel(logging.WARNING)
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "run":
