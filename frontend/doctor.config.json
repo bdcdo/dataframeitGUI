@@ -112,7 +112,6 @@
       },
       {
         "files": [
-          "scripts/e2e-fixtures/**",
           "scripts/invariants/**"
         ],
         "rules": [

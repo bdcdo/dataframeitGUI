@@ -163,7 +163,7 @@ O bump 0.7.8 → 0.9.22 (#849) deixou 2 errors e 80 warnings no scan completo. D
 - **`duplicate-jsx-subtree`**: o paginador anterior/"i/n"/próximo de `ArbitrationPageHeader`, `AutoReviewPageHeader` e `CompareNav` virou `shared/DocPager.tsx`.
 - **`no-non-null-assertion-on-maybe-undefined-result`** (2), **`js-set-map-lookups`** (`error-resolution.ts`) e **`no-transition-all`** (`ui/progress.tsx`, só o `transform` anima): corrigidos.
 - **`no-pass-data-to-parent`** em `useAssignedCoding.ts` e **`server-after-nonblocking`** em `actions/responses.ts`: design deliberado, já explicado no comentário acima de cada trecho; supressão inline.
-- **`async-await-in-loop`** e **`server-sequential-independent-await`** em `scripts/e2e-fixtures/**` e `scripts/invariants/**` (19): override por diretório. São scripts de desenvolvimento (fixtures de e2e, `npm run invariants`), sem usuário esperando a resposta: os fixtures fazem poucas iterações idempotentes (lê e só insere o que falta), e os invariantes, em série, não disparam rajada de consultas contra o banco. As regras seguem ativas em `src/` e nos outros scripts, como os de dados.
+- **`async-await-in-loop`** e **`server-sequential-independent-await`** em `scripts/invariants/**`. Os invariantes rodam em série para evitar uma rajada de consultas ao banco. As regras seguem ativas em `src/` e nos outros scripts.
 
 Numa segunda passada (2026-11-14), o scan foi de 25 para 16 warnings:
 
