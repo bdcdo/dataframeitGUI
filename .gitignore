@@ -74,3 +74,6 @@ harness/
 # Transcricoes de video baixadas para estudo (conteudo de terceiros)
 transcricao-*.md
 transcricao-*.vtt
+
+# Scripts pontuais de dados, com ids de projeto (ver CLAUDE.md)
+pipeline-processos/
