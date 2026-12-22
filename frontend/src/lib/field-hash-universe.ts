@@ -3,6 +3,7 @@
 // (scripts/invariants/check-invariants.ts), que fica aqui e não no script
 // porque o script conecta ao banco no import e não é testável.
 
+import { byChangeOrder } from "@/lib/schema-backfill";
 import { computeFieldHash } from "@/lib/schema-utils";
 
 export type FieldChangeLogRow = {
@@ -61,11 +62,7 @@ function applyPartial(state: FieldState, from: FieldState, to: FieldState): Fiel
 //   versões que nunca existiram. O campo perde a base até o próximo lado
 //   completo.
 export function fieldHashesFromChangeLog(log: readonly FieldChangeLogRow[]): Set<string> {
-  // A mesma ordem (created_at, id) da auditoria da timeline em
-  // schema-backfill.ts; quem lê o log pagina por id.
-  const ordered = [...log].sort(
-    (a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id),
-  );
+  const ordered = log.toSorted(byChangeOrder);
   const hashes = new Set<string>();
   const add = (hash: string | null) => {
     if (hash) hashes.add(hash);

@@ -8,7 +8,7 @@ import type {
   RespondentAnswer,
 } from "./types";
 import { buildReviewLookupMaps } from "./lookup-maps";
-import { fetchAllAfterId, rowsOrThrow, type PagedRead } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, readAllOrThrow, type PagedRead } from "@/lib/supabase/fetch-all-paged";
 import { fetchLatestResponses } from "@/lib/supabase/fetch-latest-responses";
 import { effectiveErrorResolution, errorResolutionComment, ERROR_DECISION_LABELS, isBlankAnswer, type ErrorResolutionRow, type EffectiveErrorResolution } from "@/lib/error-resolution";
 import { pickValidCellReviews } from "@/lib/review-validity";
@@ -159,10 +159,9 @@ export function gabaritoReviews(
   return [...pickValidCellReviews(reviews, fieldMap).values()];
 }
 
-// Lança em vez de devolver a leitura parcial: metade das linhas renderizaria um
-// Gabarito com cara de completo.
-async function readAllOrThrow<T>(read: PagedRead<T>, what: string): Promise<T[]> {
-  return rowsOrThrow(`Não foi possível carregar ${what}`, await read);
+// Metade das linhas renderizaria um Gabarito com cara de completo.
+function gabaritoRows<T>(read: PagedRead<T>, what: string): Promise<T[]> {
+  return readAllOrThrow(`Não foi possível carregar ${what}`, read);
 }
 
 // As três tabelas são lidas inteiras, página a página: o PostgREST corta cada
@@ -184,7 +183,7 @@ export async function fetchReviewBaseData(
       .select("pydantic_fields, pydantic_hash, created_by")
       .eq("id", projectId)
       .single(),
-    readAllOrThrow(
+    gabaritoRows(
       fetchLatestResponses<ResponseRow>(
         supabase,
         projectId,
@@ -192,7 +191,7 @@ export async function fetchReviewBaseData(
       ),
       "as respostas",
     ),
-    readAllOrThrow(
+    gabaritoRows(
       fetchAllAfterId<ReviewRow>(() =>
         supabase
           .from("reviews")
@@ -203,7 +202,7 @@ export async function fetchReviewBaseData(
       ),
       "as revisões",
     ),
-    readAllOrThrow(
+    gabaritoRows(
       fetchAllAfterId<{ id: string; title: string | null; external_id: string | null }>(() =>
         supabase
           .from("documents")
@@ -214,7 +213,7 @@ export async function fetchReviewBaseData(
       ),
       "os documentos",
     ),
-    readAllOrThrow(
+    gabaritoRows(
       fetchAllAfterId<ErrorResolutionRow>(() => supabase.rpc("read_error_resolutions", { p_project_id: projectId })),
       "as decisões",
     ),

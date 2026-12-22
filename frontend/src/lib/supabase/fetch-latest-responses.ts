@@ -36,13 +36,13 @@ export async function fetchLatestResponses<T>(
   type Row = T & LatestResponseKey;
   // `as never`: o parser de select do supabase-js não infere colunas de string
   // montada; o tipo das linhas vem de `T`.
-  const build = (): CursorQueryBuilder<Row> =>
+  const latestQuery = (): CursorQueryBuilder<Row> =>
     client.from("responses").select(`${KEY_COLUMNS}, ${extraColumns}`).eq("project_id", projectId).eq("is_latest", true) as never;
   const readStart = new Date(Date.now() - CLOCK_SKEW_MARGIN_MS).toISOString();
-  const paged = await fetchAllAfterId<Row>(build);
+  const paged = await fetchAllAfterId<Row>(latestQuery);
   // Menos de uma página é um statement só, coerente por si.
   if (paged.error || paged.data.length < PAGE_SIZE) return paged;
-  const created = await fetchAllAfterId<Row>(() => build().gt("created_at", readStart));
+  const created = await fetchAllAfterId<Row>(() => latestQuery().gt("created_at", readStart));
   if (created.error) return { data: paged.data, error: created.error };
   const latest = new Map<string, Row>();
   for (const row of [...paged.data, ...created.data]) {

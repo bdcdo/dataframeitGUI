@@ -21,7 +21,7 @@ import { requiredEnvironmentNamesForFile } from "../../../scripts/worktree-env/e
 import { runGit } from "@/test-utils/isolated-git";
 
 const trackedFrontend = process.cwd();
-const envFiles = [".env.local", ".env.e2e"] as const;
+const envFiles = [".env.local"] as const;
 
 const requiredByFile = Object.fromEntries(
   envFiles.map((filename) => [
@@ -78,10 +78,6 @@ describe("bootstrap de ambiente para worktrees", () => {
       join(fixtureFrontend, ".env.local.example"),
     );
     copyFileSync(
-      resolve(trackedFrontend, ".env.e2e.example"),
-      join(fixtureFrontend, ".env.e2e.example"),
-    );
-    copyFileSync(
       resolve(trackedFrontend, ".gitignore"),
       join(fixtureFrontend, ".gitignore"),
     );
@@ -118,7 +114,7 @@ describe("bootstrap de ambiente para worktrees", () => {
     }
   }
 
-  it("cria os dois symlinks sem copiar os arquivos", () => {
+  it("cria o symlink sem copiar o arquivo", () => {
     writeCompleteSource();
 
     const result = runBootstrap();
@@ -162,7 +158,7 @@ describe("bootstrap de ambiente para worktrees", () => {
     },
   );
 
-  it("falha antes de criar o segundo destino quando um destino é arquivo real", () => {
+  it("preserva o arquivo real no destino", () => {
     writeCompleteSource();
     writeFileSync(join(fixtureFrontend, ".env.local"), "original-local\n");
 
@@ -175,7 +171,6 @@ describe("bootstrap de ambiente para worktrees", () => {
     expect(readFileSync(join(fixtureFrontend, ".env.local"), "utf8")).toBe(
       "original-local\n",
     );
-    expect(() => lstatSync(join(fixtureFrontend, ".env.e2e"))).toThrow();
   });
 
   it("identifica somente o nome obrigatório ausente e não cria symlinks", () => {
@@ -235,22 +230,6 @@ describe("bootstrap de ambiente para worktrees", () => {
 
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("SUPABASE_SERVICE_ROLE_KEY");
-  });
-
-  it("preserva todos os destinos preexistentes", () => {
-    writeCompleteSource();
-    writeFileSync(join(fixtureFrontend, ".env.local"), "keep-local\n");
-    writeFileSync(join(fixtureFrontend, ".env.e2e"), "keep-e2e\n");
-
-    const result = runBootstrap();
-
-    expect(result.status).not.toBe(0);
-    expect(readFileSync(join(fixtureFrontend, ".env.local"), "utf8")).toBe(
-      "keep-local\n",
-    );
-    expect(readFileSync(join(fixtureFrontend, ".env.e2e"), "utf8")).toBe(
-      "keep-e2e\n",
-    );
   });
 
   // O provisionamento precisa ser seguro de repetir: e o hook de post-checkout

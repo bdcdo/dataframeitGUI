@@ -4,6 +4,8 @@ import { DocumentsPageClient } from "@/components/documents/DocumentsPageClient"
 import { ExportCard } from "@/components/documents/ExportCard";
 import { AutoReviewVerdictsExportCard } from "@/components/documents/AutoReviewVerdictsExportCard";
 import { usesAutoReviewSource } from "@/lib/llm-error-metrics";
+import { fetchAllAfterId, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { byUploadOrder } from "@/lib/document-order";
 
 export default async function ConfigDocumentsPage({
   params,
@@ -19,31 +21,29 @@ export default async function ConfigDocumentsPage({
   ]);
   const showExcluded = show === "excluded";
 
-  let query = supabase
-    .from("documents")
-    .select(
-      "id, external_id, title, created_at, excluded_at, excluded_reason, excluded_by, exclusion_pending_at, responses(count)",
-    )
-    .eq("project_id", id);
-
-  query = showExcluded
-    ? query.not("excluded_at", "is", null)
-    : query.is("excluded_at", null);
-
   // O modo decide se o card dos vereditos da auto-revisão aparece.
-  const [{ data: documents }, { data: project }] = await Promise.all([
-    query.order("created_at", { ascending: true }),
+  const [documentsRead, { data: project }] = await Promise.all([
+    fetchAllAfterId(() => {
+      const query = supabase
+        .from("documents")
+        .select(
+          "id, external_id, title, created_at, excluded_at, excluded_reason, excluded_by, exclusion_pending_at, responses(count)",
+        )
+        .eq("project_id", id);
+      return showExcluded
+        ? query.not("excluded_at", "is", null)
+        : query.is("excluded_at", null);
+    }),
     supabase.from("projects").select("automation_mode").eq("id", id).single(),
   ]);
+  const documents = rowsOrThrow("[config] documentos", documentsRead).toSorted(byUploadOrder);
   const showAutoReviewExport = usesAutoReviewSource(project?.automation_mode ?? null);
 
   // Resolve excluded_by ids para nomes (so quando mostrando excluidos)
   const excludedByIds = showExcluded
     ? Array.from(
         new Set(
-          (documents || []).flatMap((d) =>
-            d.excluded_by ? [d.excluded_by] : [],
-          ),
+          documents.flatMap((d) => (d.excluded_by ? [d.excluded_by] : [])),
         ),
       )
     : [];
@@ -59,7 +59,7 @@ export default async function ConfigDocumentsPage({
     }
   }
 
-  const docsWithCounts = (documents || []).map((d) => ({
+  const docsWithCounts = documents.map((d) => ({
     id: d.id,
     external_id: d.external_id,
     title: d.title,

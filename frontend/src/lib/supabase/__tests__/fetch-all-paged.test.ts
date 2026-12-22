@@ -1,102 +1,26 @@
 import { describe, it, expect } from "vitest";
-import { fetchAllPaged, fetchAllAfterId, fetchAllAfterDocumentField, fetchByDocumentChunks, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, fetchAllAfterDocumentField, fetchAllIn, rowsOrThrow, type CursorQueryBuilder } from "@/lib/supabase/fetch-all-paged";
 import { makeFilterAwareSupabaseMock } from "@/test-utils/supabase-mock";
-
-const PAGE_SIZE = 1000;
-
-interface Row {
-  id: number;
-}
-
-// Builder falso no formato mínimo que `fetchAllPaged` consome. Registra as
-// colunas de ordenação e as faixas pedidas para que o teste possa afirmar sobre
-// a query montada, e não só sobre o resultado.
-function fakeSource(
-  pages: Array<{ data: Row[] | null; error: { message: string } | null }>,
-) {
-  const orders: string[][] = [];
-  const ranges: Array<[number, number]> = [];
-  let page = 0;
-
-  const build = () => {
-    const applied: string[] = [];
-    const builder = {
-      order(column: string) {
-        applied.push(column);
-        return builder;
-      },
-      range(from: number, to: number) {
-        orders.push(applied);
-        ranges.push([from, to]);
-        return Promise.resolve(pages[page++] ?? { data: [], error: null });
-      },
-    };
-    return builder;
-  };
-
-  return { build, orders, ranges };
-}
-
-function rows(count: number, offset = 0): Row[] {
-  return Array.from({ length: count }, (_, i) => ({ id: offset + i }));
-}
 
 function selectMock(mock: ReturnType<typeof makeFilterAwareSupabaseMock>, table: string, columns: string): never {
   const builder = mock.from(table);
   return (builder.select as (columns: string) => unknown)(columns) as never;
 }
 
-describe("fetchAllPaged", () => {
-  it("aplica a ordem pedida em TODA página, não só na primeira", () => {
-    const src = fakeSource([
-      { data: rows(PAGE_SIZE), error: null },
-      { data: rows(3, PAGE_SIZE), error: null },
-    ]);
-
-    return fetchAllPaged<Row>(src.build, ["document_id", "field_name"]).then(
-      ({ data }) => {
-        expect(data).toHaveLength(PAGE_SIZE + 3);
-        expect(src.ranges).toEqual([
-          [0, PAGE_SIZE - 1],
-          [PAGE_SIZE, 2 * PAGE_SIZE - 1],
-        ]);
-        // A segunda página é uma query NOVA (o builder do PostgREST é de uso
-        // único): sem reaplicar a ordem, o OFFSET dela cairia sobre uma
-        // ordenação arbitrária e poderia repetir ou pular linhas da primeira.
-        expect(src.orders).toEqual([
-          ["document_id", "field_name"],
-          ["document_id", "field_name"],
-        ]);
-      },
-    );
-  });
-
-  it("para na primeira página incompleta", async () => {
-    const src = fakeSource([{ data: rows(10), error: null }]);
-
-    const { data, error } = await fetchAllPaged<Row>(src.build, ["id"]);
-
-    expect(error).toBeNull();
-    expect(data).toHaveLength(10);
-    expect(src.ranges).toHaveLength(1);
-  });
-
-  it("devolve o erro junto do que já acumulou — o caller decide", async () => {
-    const src = fakeSource([
-      { data: rows(PAGE_SIZE), error: null },
-      { data: null, error: { message: "conexão perdida" } },
-    ]);
-
-    const { data, error } = await fetchAllPaged<Row>(src.build, ["id"]);
-
-    // O array vem TRUNCADO. É por isso que ignorar o `error` numa fonte
-    // estrutural não devolve "menos dados", devolve número errado.
-    expect(data).toHaveLength(PAGE_SIZE);
+describe("cursor nos contratos id e (document_id, field_name)", () => {
+  it("a página que falha devolve o erro junto do que já foi lido, e o caller decide", async () => {
+    const mock = makeFilterAwareSupabaseMock({
+      tableData: { rows: Array.from({ length: 1001 }, (_, i) => ({ id: `r${String(i).padStart(4, "0")}` })) },
+      writeCalls: [],
+      queryErrorForCall: ({ filters }) =>
+        filters.some(([kind]) => kind === "gt") ? { message: "conexão perdida" } : undefined,
+    });
+    const { data, error } = await fetchAllAfterId<{ id: string }>(() => selectMock(mock, "rows", "id"));
+    // Truncado: ignorar o `error` não dá "menos dados", dá número errado.
+    expect(data).toHaveLength(1000);
     expect(error).toEqual({ message: "conexão perdida" });
   });
-});
 
-describe("cursor nos contratos id e (document_id, field_name)", () => {
   it.each(["remove", "insere"] as const)("id não repete nem pula ao %s antes da segunda página", async (change) => {
     const data = Array.from({ length: 1001 }, (_, i) => ({ id: `r${String(i).padStart(4, "0")}` }));
     let reads = 0;
@@ -172,37 +96,57 @@ describe("rowsOrThrow", () => {
   });
 });
 
-describe("fetchByDocumentChunks", () => {
+describe("fetchAllIn", () => {
+  const ids = Array.from({ length: 1_000 }, (_, i) => `d${i}`);
+  type Result = { data: { id: string }[] | null; error: { message: string } | null };
+  // Uma query que só responde a `.order().limit()`, como a primeira página.
+  const query = (run: () => Promise<Result>) => {
+    const builder = { order: () => builder, limit: run };
+    return builder as unknown as CursorQueryBuilder<{ id: string }>;
+  };
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
+
   // Fora do modo de auto-revisão, num round reiniciado, os candidatos da
   // contagem sem LLM são todos os documentos codificados: sem teto, 5000
   // documentos viravam 50 requisições simultâneas por tabela.
-  it("limita os lotes em voo e devolve as linhas na ordem dos lotes", async () => {
-    const ids = Array.from({ length: 1_000 }, (_, i) => `d${i}`);
+  it("limita os lotes em voo e devolve as linhas na ordem dos lotes, sem valor repetido", async () => {
     let inFlight = 0;
     let maxInFlight = 0;
-    const { data, error } = await fetchByDocumentChunks(ids, async (chunk) => {
-      inFlight += 1;
-      maxInFlight = Math.max(maxInFlight, inFlight);
-      await new Promise((resolve) => setTimeout(resolve, 1));
-      inFlight -= 1;
-      return { data: chunk, error: null };
-    });
+    const { data, error } = await fetchAllIn([...ids, ...ids], (chunk) =>
+      query(async () => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await tick();
+        inFlight -= 1;
+        return { data: chunk.map((id) => ({ id })), error: null };
+      }),
+    );
     expect(error).toBeNull();
-    expect(data).toEqual(ids);
+    expect(data.map((row) => row.id)).toEqual(ids);
     expect(maxInFlight).toBeLessThanOrEqual(4);
   });
 
+  it("pagina o lote que passa de 1000 linhas", async () => {
+    const responses = Array.from({ length: 1_500 }, (_, i) => ({ id: `r${i}`, document_id: `d${i % 2}` }));
+    const mock = makeFilterAwareSupabaseMock({ tableData: { responses }, writeCalls: [] });
+    const { data } = await fetchAllIn<{ id: string }>(["d0", "d1"], (chunk) =>
+      (selectMock(mock, "responses", "id, document_id") as { in: (c: string, v: string[]) => never }).in("document_id", chunk),
+    );
+    expect(new Set(data.map((row) => row.id)).size).toBe(1_500);
+  });
+
   it("a primeira falha vence e para de abrir lotes novos", async () => {
-    const ids = Array.from({ length: 1_000 }, (_, i) => `d${i}`);
     let calls = 0;
-    const result = await fetchByDocumentChunks(ids, async (chunk) => {
-      calls += 1;
-      await new Promise((resolve) => setTimeout(resolve, 1));
-      return chunk[0] === "d0"
-        ? { data: [], error: { message: "conexão perdida" } }
-        : { data: chunk, error: null };
-    });
-    expect(result.error).toEqual({ message: "conexão perdida" });
+    const result = await fetchAllIn(ids, (chunk) =>
+      query(async () => {
+        calls += 1;
+        await tick();
+        return chunk[0] === "d0"
+          ? { data: null, error: { message: "conexão perdida" } }
+          : { data: chunk.map((id) => ({ id })), error: null };
+      }),
+    );
+    expect(result).toEqual({ data: [], error: { message: "conexão perdida" } });
     expect(calls).toBeLessThan(10);
   });
 });
