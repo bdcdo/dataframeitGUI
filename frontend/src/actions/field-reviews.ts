@@ -8,7 +8,7 @@ import {
   resolveActor,
 } from "@/lib/auth";
 import { buildLoadMap } from "@/lib/load-balancing";
-import { resolveBlindVerdict } from "@/lib/arbitration-order";
+import { verdictOfSide, type ArbitrationSide } from "@/lib/arbitration-order";
 import { verdictRequiresJustification } from "@/lib/auto-review-decided";
 import { formatAnswerTechnical } from "@/lib/format-answer";
 import { drainAutoReviewReconciliationRequests } from "@/lib/auto-review-reconciler";
@@ -43,7 +43,7 @@ export interface SelfVerdictInput {
   verdict: SelfVerdict;
   // Obrigatoria quando verdict='contesta_llm' ou 'ambiguo'. Em contesta_llm o
   // pesquisador registra por que acha que sua resposta esta correta (exibida ao
-  // arbitro na revelacao); em ambiguo registra por que o campo e ambiguo
+  // arbitro); em ambiguo registra por que o campo e ambiguo
   // (anexada ao project_comments de discussao).
   justification?: string;
 }
@@ -175,7 +175,7 @@ export async function submitAutoReview(
     if (!actor.ok) return { success: false, error: actor.error };
 
     // contesta_llm e ambiguo exigem justificativa — o arbitro precisa do
-    // contraponto humano na revelacao; ambiguo leva o porque para a discussao.
+    // contraponto humano; ambiguo leva o porque para a discussao.
     const justificationError = validateSelfVerdictJustifications(verdicts);
     if (justificationError) return { success: false, error: justificationError };
 
@@ -272,8 +272,7 @@ async function assignArbitrator(
     (m) => m.user_id !== excludeUserId,
   );
 
-  // Pool ideal: árbitro que NÃO codificou o documento — totalmente neutro na
-  // fase cega. Fallback: documentos codificados por toda a equipe elegível
+  // Pool ideal: árbitro que NÃO codificou o documento — totalmente neutro. Fallback: documentos codificados por toda a equipe elegível
   // (ex.: docs de calibração) não têm terceiro neutro possível; aceita-se
   // então qualquer elegível != auto-revisor — ele não julga a própria
   // resposta, ainda que tenha codificado o mesmo doc. noPool=true só quando
@@ -330,250 +329,113 @@ async function assignArbitrator(
   return { count: typeof assigned === "number" ? assigned : 0, noPool: false };
 }
 
-export interface BlindChoice {
-  fieldReviewId: string;
-  choice: "a" | "b";
-}
-
-// Fase 1 da arbitragem: arbitro escolhe cegamente entre A/B (sem justificativa).
-// O cliente envia apenas A/B; o servidor traduz para humano/llm via assignOrder
-// (deterministico por fieldReviewId) — assim o mapeamento A/B → humano/llm
-// nunca trafega para o navegador na fase cega, eliminando o vetor de
-// inspecao via DevTools.
-//
-// So aceita escrever onde arbitrator_id = current user e blind_verdict IS NULL.
-// Retries com mesmo verdict sao tolerados como no-op (idempotente); retries
-// com verdict diferente retornam erro descritivo em vez de no-op silencioso.
-export async function submitBlindVerdicts(
-  projectId: string,
-  documentId: string,
-  choices: BlindChoice[],
-): Promise<{ success: boolean; error?: string }> {
-  try {
-    const actor = await resolveActor();
-    if (!actor.ok) return { success: false, error: actor.error };
-    const userId = actor.user.id;
-
-    const supabase = await createSupabaseServer();
-    const now = new Date().toISOString();
-
-    const results = await Promise.all(
-      choices.map((c) => {
-        const verdict = resolveBlindVerdict(c.fieldReviewId, c.choice);
-        return supabase
-          .from("field_reviews")
-          .update({ blind_verdict: verdict, blind_decided_at: now })
-          .eq("project_id", projectId)
-          .eq("document_id", documentId)
-          .eq("id", c.fieldReviewId)
-          .eq("arbitrator_id", userId)
-          .is("superseded_at", null)
-          .is("blind_verdict", null)
-          .select("id");
-      }),
-    );
-
-    // Detecta UPDATE de 0 linhas: pode ser RLS, linha inexistente OU ja
-    // decidida. Re-fetch para diferenciar idempotente (mesmo verdict) de
-    // conflito real.
-    const failedIndices: number[] = [];
-    for (let i = 0; i < results.length; i++) {
-      const res = results[i];
-      if (res.error) return { success: false, error: reviewServerError("veredito cego", res.error, ARBITRATION_FAILED) };
-      if (!res.data || res.data.length === 0) {
-        failedIndices.push(i);
-      }
-    }
-
-    if (failedIndices.length > 0) {
-      const failedIds = failedIndices.map((i) => choices[i].fieldReviewId);
-      const existing = await fetchAllAfterId(() =>
-        supabase
-          .from("field_reviews")
-          .select("id, blind_verdict")
-          .in("id", failedIds)
-          .eq("arbitrator_id", userId)
-          .is("superseded_at", null),
-      );
-      const existingById = new Map(
-        rowsOrThrow("vereditos cegos já gravados", existing).map((r) => [
-          r.id as string,
-          r.blind_verdict as ArbitrationVerdict | null,
-        ]),
-      );
-
-      for (const i of failedIndices) {
-        const c = choices[i];
-        const expected = resolveBlindVerdict(c.fieldReviewId, c.choice);
-        const current = existingById.get(c.fieldReviewId);
-        if (current === undefined) {
-          return {
-            success: false,
-            error: `Linha de revisão não encontrada ou sem permissão (${c.fieldReviewId}).`,
-          };
-        }
-        if (current === expected) {
-          continue; // idempotente OK
-        }
-        return {
-          success: false,
-          error: `Veredito cego já registrado com valor diferente para ${c.fieldReviewId}.`,
-        };
-      }
-    }
-
-    revalidatePath(`/projects/${projectId}/analyze/arbitragem`);
-    return { success: true };
-  } catch (e) {
-    return { success: false, error: caughtErrorCopy("[field-reviews] veredito cego falhou", e, ARBITRATION_FAILED) };
-  }
-}
-
-export interface FinalChoice {
+export interface ArbitrationChoice {
   fieldReviewId: string;
   fieldName: string;
-  verdict: ArbitrationVerdict;
+  choice: ArbitrationSide;
+  /** O que na pergunta causou a divergência; vale para qualquer voto. */
   questionImprovementSuggestion?: string;
   arbitratorComment?: string;
 }
 
-interface FinalReviewState extends ReviewAnswerSnapshots {
-  blind_verdict: string | null;
-  final_verdict: string | null;
+interface ArbitrationReviewState extends ReviewAnswerSnapshots {
+  final_verdict: ArbitrationVerdict | null;
 }
 
-function validateFinalChoiceSuggestions(
-  choices: FinalChoice[],
-): string | undefined {
-  for (const choice of choices) {
-    if (choice.verdict === "llm" && !choice.questionImprovementSuggestion?.trim()) {
-      return `Campo "${choice.fieldName}": sugestão de melhoria obrigatória quando você decide pelo LLM contra o humano.`;
-    }
-  }
-  return undefined;
-}
-
-function validateFinalReviewStates(
-  choices: FinalChoice[],
-  reviewsById: Map<string, FinalReviewState>,
-): string | undefined {
-  for (const choice of choices) {
-    const review = reviewsById.get(choice.fieldReviewId);
-    if (!review || review.field_name !== choice.fieldName) {
-      return `Campo "${choice.fieldName}": linha de revisão não encontrada ou sem permissão.`;
-    }
-    if (review.blind_verdict == null) {
-      return `Campo "${choice.fieldName}": fase cega ainda não decidida.`;
-    }
-    if (review.final_verdict != null && review.final_verdict !== choice.verdict) {
-      return `Campo "${choice.fieldName}": veredito final já registrado como "${review.final_verdict}".`;
-    }
-  }
-  return undefined;
-}
-
-function buildFinalVerdictComment(
-  choice: FinalChoice,
-  review: FinalReviewState,
+function buildSuggestionComment(
+  review: ArbitrationReviewState,
+  verdict: ArbitrationVerdict,
+  suggestion: string,
+  comment: string | null,
 ): string {
   return [
-    `Discordância em "${choice.fieldName}".`,
+    `Discordância em "${review.field_name}".`,
     `Humano respondeu: ${formatAnswerTechnical(review.human_answer_snapshot)}`,
     `LLM respondeu: ${formatAnswerTechnical(review.llm_answer_snapshot)}`,
-    "Árbitro manteve LLM.",
-    `Sugestão de melhoria: ${choice.questionImprovementSuggestion}`,
-    choice.arbitratorComment ? `Comentário: ${choice.arbitratorComment}` : null,
+    `Árbitro manteve ${verdict === "llm" ? "LLM" : "humano"}.`,
+    `Sugestão de melhoria: ${suggestion}`,
+    comment ? `Comentário: ${comment}` : null,
   ]
     .filter(Boolean)
     .join("\n\n");
 }
 
-function buildFinalVerdictRpcRows(
-  choices: FinalChoice[],
-  reviewsById: Map<string, FinalReviewState>,
+function buildArbitrationRows(
+  choices: readonly ArbitrationChoice[],
+  reviewById: ReadonlyMap<string, ArbitrationReviewState>,
 ) {
-  return choices.map((choice) => {
-    const review = reviewsById.get(choice.fieldReviewId)!;
-    return {
-      field_review_id: choice.fieldReviewId,
-      field_name: choice.fieldName,
-      verdict: choice.verdict,
-      question_improvement_suggestion:
-        choice.questionImprovementSuggestion?.trim() ?? null,
-      arbitrator_comment: choice.arbitratorComment?.trim() ?? null,
-      comment_body:
-        choice.verdict === "llm" ? buildFinalVerdictComment(choice, review) : null,
-    };
-  });
+  const rows = [];
+  for (const { fieldReviewId, fieldName, choice, ...texts } of choices) {
+    const review = reviewById.get(fieldReviewId);
+    if (review?.field_name !== fieldName) {
+      return { error: `Campo "${fieldName}": linha de revisão não encontrada ou sem permissão.` };
+    }
+    const verdict = verdictOfSide(fieldReviewId, choice);
+    if (review.final_verdict !== null && review.final_verdict !== verdict) {
+      return { error: `Campo "${fieldName}": a arbitragem já foi registrada com outro voto.` };
+    }
+    const suggestion = texts.questionImprovementSuggestion?.trim() || null;
+    const comment = texts.arbitratorComment?.trim() || null;
+    rows.push({
+      field_review_id: fieldReviewId,
+      field_name: fieldName,
+      verdict,
+      question_improvement_suggestion: suggestion,
+      arbitrator_comment: comment,
+      comment_body: suggestion ? buildSuggestionComment(review, verdict, suggestion, comment) : null,
+    });
+  }
+  return { rows };
 }
 
-function revalidateFinalVerdictSubmission(projectId: string): void {
-  revalidatePath(`/projects/${projectId}/analyze/arbitragem`);
-}
-
-// Fase 2: arbitro confirma/troca veredito apos ver justificativa LLM.
-// Se final_verdict='llm' (humano perdeu), exige question_improvement_suggestion
-// e cria entry em project_comments com contexto da divergencia.
-// Marca assignment arbitragem como concluido se TODOS os field_reviews do doc
-// tiverem final_verdict definido.
-export async function submitFinalVerdicts(
+// Voto único da arbitragem: o árbitro vê as duas respostas e as duas
+// justificativas como A e B e decide uma vez. O cliente envia o lado, e o
+// servidor o traduz para humano/llm: quem é quem nunca vai para o navegador.
+//
+// Retry com o mesmo voto é idempotente; voto diferente do já gravado é erro. A
+// sugestão de melhoria é opcional para os dois lados, porque exigi-la só na
+// vitória do LLM revelaria quem ele é; quando vem, abre uma nota de discussão.
+export async function submitArbitration(
   projectId: string,
   documentId: string,
-  choices: FinalChoice[],
+  choices: ArbitrationChoice[],
 ): Promise<{ success: boolean; error?: string }> {
   try {
     const actor = await resolveActor();
     if (!actor.ok) return { success: false, error: actor.error };
     const userId = actor.user.id;
 
-    // Validacao: se humano perdeu (final='llm'), sugestao obrigatoria
-    const suggestionError = validateFinalChoiceSuggestions(choices);
-    if (suggestionError) return { success: false, error: suggestionError };
-
+    // Lê com o cliente do usuário: a RLS e os filtros de árbitro e de ciclo são
+    // o gate antes da service key.
     const supabase = await createSupabaseServer();
-    // 1) Carrega field_reviews com estado atual (inclui blind/final_verdict).
-    // O estado pre-carregado permite que retries apos falha parcial no comentario
-    // detectem "ja gravado com mesmo verdict" como sucesso idempotente em vez
-    // de erro travante.
-    // Os comentários finais usam os mesmos snapshots apresentados ao árbitro;
-    // reler responses mutáveis aqui poderia registrar outro valor.
-    const { data: frRows, error: frErr } = await supabase
-      .from("field_reviews")
-      .select(
-        "id, field_name, human_answer_snapshot, llm_answer_snapshot, blind_verdict, final_verdict",
-      )
-      .eq("project_id", projectId)
-      .eq("document_id", documentId)
-      .in("id", choices.map((choice) => choice.fieldReviewId))
-      .eq("arbitrator_id", userId)
-      .is("superseded_at", null);
-    if (frErr) return { success: false, error: reviewServerError("leitura da arbitragem", frErr, ARBITRATION_FAILED) };
-
-    const frById = new Map<string, FinalReviewState>(
-      (frRows ?? []).map((review) => [review.id as string, review]),
+    const { data: rows, error: readError } = await fetchAllIn<ArbitrationReviewState>(
+      choices.map((choice) => choice.fieldReviewId),
+      (ids) =>
+        supabase
+          .from("field_reviews")
+          .select("id, field_name, human_answer_snapshot, llm_answer_snapshot, final_verdict")
+          .eq("project_id", projectId)
+          .eq("document_id", documentId)
+          .in("id", ids)
+          .eq("arbitrator_id", userId)
+          .is("superseded_at", null),
     );
+    if (readError) return { success: false, error: reviewServerError("leitura da arbitragem", readError, ARBITRATION_FAILED) };
+    const built = buildArbitrationRows(choices, new Map(rows.map((review) => [review.id, review])));
+    if ("error" in built) return { success: false, error: built.error };
 
-    // Pre-validacao por linha + classificacao (skip idempotente vs erro vs update).
-    const stateError = validateFinalReviewStates(choices, frById);
-    if (stateError) return { success: false, error: stateError };
+    const { error: submitError } = await createSupabaseAdmin().rpc("submit_final_review_verdicts", {
+      p_project_id: projectId,
+      p_document_id: documentId,
+      p_arbitrator_id: userId,
+      p_rows: built.rows,
+    });
+    if (submitError) return { success: false, error: reviewServerError("voto da arbitragem", submitError, ARBITRATION_FAILED) };
 
-    const rpcRows = buildFinalVerdictRpcRows(choices, frById);
-    const admin = createSupabaseAdmin();
-    const { error: submitError } = await admin.rpc(
-      "submit_final_review_verdicts",
-      {
-        p_project_id: projectId,
-        p_document_id: documentId,
-        p_arbitrator_id: userId,
-        p_rows: rpcRows,
-      },
-    );
-    if (submitError) return { success: false, error: reviewServerError("veredito final", submitError, ARBITRATION_FAILED) };
-
-    revalidateFinalVerdictSubmission(projectId);
+    revalidatePath(`/projects/${projectId}/analyze/arbitragem`);
     return { success: true };
   } catch (e) {
-    return { success: false, error: caughtErrorCopy("[field-reviews] veredito final falhou", e, ARBITRATION_FAILED) };
+    return { success: false, error: caughtErrorCopy("[field-reviews] arbitragem falhou", e, ARBITRATION_FAILED) };
   }
 }
 

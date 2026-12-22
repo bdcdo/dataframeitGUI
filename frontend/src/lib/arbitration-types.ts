@@ -1,19 +1,15 @@
-import type { ArbitrationVerdict } from "@/lib/types";
+interface ArbitrationAnswer {
+  answer: unknown;
+  justification: string | null;
+}
 
+/** Campo na tela do árbitro: dois lados, sem dizer qual deles é o LLM. */
 export interface ArbitrationField {
   fieldReviewId: string;
   fieldName: string;
-  aAnswer: unknown;
-  bAnswer: unknown;
-  blindVerdict: ArbitrationVerdict | null;
-  reveal: {
-    aSide: ArbitrationVerdict;
-    bSide: ArbitrationVerdict;
-    humanName: string | null;
-    llmName: string | null;
-    llmJustification: string | null;
-    selfJustification: string | null;
-  } | null;
+  description: string | undefined;
+  a: ArbitrationAnswer;
+  b: ArbitrationAnswer;
 }
 
 export interface ArbitrationDoc {

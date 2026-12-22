@@ -850,21 +850,6 @@ const invariants: Invariant[] = [
     },
   },
   {
-    name: "arbitragem-perdida-exige-sugestao",
-    motivation:
-      "regra de fluxo da migration 20260513000001: final_verdict='llm' (humano perdeu) exige question_improvement_suggestion; violação = canal de escrita pulando a regra da UI (família 'regra duplicada por fronteira', #486)",
-    run: async () => {
-      const rows = await fetchAll<{ id: string; question_improvement_suggestion: string | null }>(
-        "field_reviews",
-        "id, question_improvement_suggestion",
-        (q) => q.eq("final_verdict", "llm"),
-      );
-      return rows
-        .filter((r) => !r.question_improvement_suggestion?.trim())
-        .map((r) => ({ key: r.id, detail: "final_verdict=llm sem question_improvement_suggestion" }));
-    },
-  },
-  {
     name: "review-verdict-do-campo-declarado",
     motivation:
       "#613: card do campo ANTERIOR sobrevivia à troca de campo e o clique gravava aquele valor no campo atual — 2 casos provados em 1.016 reviews com chosen_response_id. A régua é a `response_snapshot`, gravada no MESMO closure que decide `field_name`: se o veredito não bate com o que a tela mostrava para a resposta escolhida, e o valor pertence a outro campo dela, a decisão foi tomada num campo e gravada em outro. As violações conhecidas em 2026-07-27 estão rastreadas na #623; elas NÃO são resíduo antigo — foram gravadas no mesmo dia, com o defeito ainda ativo em produção, então uma contagem que SOBE aqui é sinal de que a causa voltou",
