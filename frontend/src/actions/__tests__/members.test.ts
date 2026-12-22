@@ -884,6 +884,16 @@ describe("updatePendingMemberEmail — lookups fail-closed", () => {
     expect(hoisted.revalidatePath).toHaveBeenCalledWith("/projects/p1");
   });
 
+  // O e-mail já mudou: devolver erro faria repetir uma troca concluída.
+  it("falha na contagem dos outros projetos fica no log, e a troca é sucesso", async () => {
+    adminQueryErrorForCall = ({ filters }) =>
+      filters.some(([kind]) => kind === "neq") ? { message: "timeout" } : undefined;
+    const update = await loadUpdatePendingEmail();
+
+    await expect(update("p1", "member1", "novo@exemplo.com")).resolves.toEqual({ otherProjectsCount: 0 });
+    expect(consoleError).toHaveBeenCalledWith(expect.stringContaining("outros projetos"), "timeout");
+  });
+
   it("propaga a rejeição transacional do Auth Admin sem publicar sucesso", async () => {
     updateAuthUserById.mockResolvedValueOnce({
       data: { user: null },

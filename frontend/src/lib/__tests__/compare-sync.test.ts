@@ -318,6 +318,19 @@ describe("syncCompareAssignment: só a rodada corrente", () => {
     ).rejects.toThrow("permission denied for table projects");
   });
 
+  // Sem as respostas ou os vereditos, o status sairia calculado sobre nada:
+  // um parecer concluído voltaria a pendente.
+  it.each(["responses", "reviews"])("falha na leitura de %s não recalcula o status", async (table) => {
+    const { syncCompareAssignment } = await loadLib();
+    tableData.responses = [resp("a", "proc"), resp("b", "improc")];
+    queryErrors[`${table}:select`] = { message: `falhou ${table}` };
+
+    await expect(
+      syncCompareAssignment(makeClient() as never, "p1", "doc1", "rev1"),
+    ).rejects.toThrow(`falhou ${table}`);
+    expect(updateCallsOf("assignments")).toHaveLength(0);
+  });
+
   // Projeto sem rodada corrente: todo assignment é histórico. O erro na
   // leitura de assignments faz o teste falhar se ela acontecer.
   it("projeto sem rodada corrente não lê nem grava assignment", async () => {

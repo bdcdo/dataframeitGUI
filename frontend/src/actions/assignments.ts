@@ -380,13 +380,18 @@ async function isHumanCoder(
 async function getCurrentRoundId(
   supabase: SupabaseServerClient,
   projectId: string,
-): Promise<string | null> {
-  const { data: project } = await supabase
+): Promise<{ roundId: string; error?: undefined } | { roundId?: undefined; error: string }> {
+  const { data: project, error } = await supabase
     .from("projects")
     .select("current_round_id")
     .eq("id", projectId)
-    .single();
-  return project?.current_round_id ?? null;
+    .maybeSingle();
+  if (error) {
+    return { error: assignmentServerError("leitura da rodada atual", error, "Não foi possível ler a rodada atual do projeto. Tente novamente.") };
+  }
+  return project?.current_round_id
+    ? { roundId: project.current_round_id }
+    : { error: "O projeto não possui uma rodada atual." };
 }
 
 async function insertCodingAssignmentOrThrow(
@@ -469,8 +474,8 @@ export async function cycleAssignment(
   const gate = await requireCoordinator(projectId, "Apenas coordenadores podem alterar atribuições.");
   if (!gate.ok) return { error: gate.error };
   const supabase = await createSupabaseServer();
-  const currentRoundId = await getCurrentRoundId(supabase, projectId);
-  if (!currentRoundId) return { error: "O projeto não possui uma rodada atual." };
+  const { roundId: currentRoundId, error: roundError } = await getCurrentRoundId(supabase, projectId);
+  if (roundError !== undefined) return { error: roundError };
 
   try {
     // Independentes: as linhas do par na rodada e a autoria do documento.
@@ -524,8 +529,8 @@ export async function clearPendingAssignments(
   const gate = await requireCoordinator(projectId, "Apenas coordenadores podem limpar atribuições.");
   if (!gate.ok) return { error: gate.error };
   const supabase = await createSupabaseServer();
-  const currentRoundId = await getCurrentRoundId(supabase, projectId);
-  if (!currentRoundId) return { error: "O projeto não possui uma rodada atual." };
+  const { roundId: currentRoundId, error: roundError } = await getCurrentRoundId(supabase, projectId);
+  if (roundError !== undefined) return { error: roundError };
 
   const { count, error } = await supabase
     .from("assignments")

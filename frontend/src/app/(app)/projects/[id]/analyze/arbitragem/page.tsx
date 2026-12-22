@@ -20,10 +20,7 @@ import {
   buildReviewQueueDocumentMap,
   loadReviewQueueRows,
 } from "@/lib/review-queue";
-import {
-  fetchAllAfterId,
-  fetchAllIn,
-} from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, fetchAllIn, rowOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type { ArbitrationVerdict, PydanticField } from "@/lib/types";
 
 // Server-side A/B embaralhamento da fase cega — o navegador nunca recebe os
@@ -111,18 +108,19 @@ export default async function ArbitrationRoute({
   );
   const { queueUserId } = resolveProjectQueueIdentity(access, sp.viewAsUser);
 
-  const [{ data: project }, assignmentsRead, profileNames] =
+  const [projectRead, assignmentsRead, profileNames] =
     await Promise.all([
       supabase
         .from("projects")
         .select("pydantic_fields, name, arbitration_blind")
         .eq("id", id)
-        .single(),
+        .maybeSingle(),
       fetchAllAfterId<{ id: string; document_id: string }>(() =>
         openArbitrationAssignmentsQuery(supabase, id, queueUserId),
       ),
       fetchProfileNames(supabase, id),
     ]);
+  const project = rowOrThrow("[arbitragem] projeto", projectRead);
   // Leitura que falha derruba a página em vez de abrir a fila vazia, como na
   // auto-revisão (P3).
   if (assignmentsRead.error) {

@@ -104,6 +104,22 @@ describe("AnalyzeLayout — identidade efetiva da fila", () => {
   });
 });
 
+describe("AnalyzeLayout — leitura que falha", () => {
+  it.each(["projects", "assignments"])("falha em %s fica no log, e a área continua aberta", async (table) => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.createSupabaseServer.mockResolvedValue(
+      makeFilterAwareSupabaseMock({ tableData, writeCalls: [], queryErrors: { [`${table}:select`]: { message: "timeout" } } }),
+    );
+    const layout = await loadLayout();
+
+    await expect(layout({ children: null, params: Promise.resolve({ id: "project-1" }) })).resolves.toBeDefined();
+
+    const step = table === "projects" ? "modo de automação" : "comparação atribuída";
+    expect(consoleError).toHaveBeenCalledWith(expect.stringContaining(step), "timeout");
+    consoleError.mockRestore();
+  });
+});
+
 // A aba aparecia para uma fila que abria vazia: o probe não descontava
 // documento excluído, e a fila desconta.
 describe("AnalyzeLayout — pendência só de documento fora da fila", () => {

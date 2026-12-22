@@ -35,7 +35,7 @@ import { resolve } from "node:path";
 import { planSchemaPersistence } from "../../src/lib/schema-utils";
 import { parseSaveablePydanticFields } from "../../src/lib/pydantic-field";
 import type { PydanticField } from "../../src/lib/types";
-import { fetchAllAfterId, fetchAllIn } from "../../src/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, fetchAllIn, rowOrThrow, writeIn } from "../../src/lib/supabase/fetch-all-paged";
 import { loadEnv } from "./load-env";
 
 loadEnv();
@@ -277,12 +277,9 @@ async function batchResolveUpdate(
   const results = new Map<string, ResolutionResult>();
   if (ids.length === 0) return results;
   const { data, error } = write
-    ? await supabase.from(table).update(payload).in("id", ids).eq("project_id", projectId).select("id")
+    ? await writeIn(ids, (chunk) => supabase.from(table).update(payload).in("id", chunk).eq("project_id", projectId).select("id"))
     : await fetchAllIn(ids, (chunk) => supabase.from(table).select("id").in("id", chunk).eq("project_id", projectId));
-  if (error) {
-    for (const id of ids) results.set(id, { success: false, error: error.message });
-    return results;
-  }
+  // Lote que falha não desfaz os anteriores: o id já gravado sai como sucesso.
   const matched = new Set((data ?? []).map((d) => d.id as string));
   for (const id of ids) {
     results.set(
@@ -292,7 +289,7 @@ async function batchResolveUpdate(
             success: true,
             ...(write ? {} : { detail: "PREVIEW: encontrado no projeto — seria resolvido" }),
           }
-        : { success: false, error: "not found" },
+        : { success: false, error: error?.message ?? "not found" },
     );
   }
   return results;
@@ -651,12 +648,12 @@ async function main() {
   // Resolve changedBy
   let changedBy = decisions.changedBy;
   if (!changedBy) {
-    const { data: proj } = await supabase
+    const projectRead = await supabase
       .from("projects")
       .select("created_by")
       .eq("id", decisions.projectId)
-      .single();
-    changedBy = proj?.created_by as string;
+      .maybeSingle();
+    changedBy = rowOrThrow("projects", projectRead)?.created_by as string;
   }
   if (!changedBy) {
     console.error(

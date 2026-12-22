@@ -15,7 +15,7 @@ import type { PydanticField } from "@/lib/types";
 import { requireResolvedProjectAccess } from "@/lib/project-access";
 import { profileFullName } from "@/lib/respondent-names";
 import { pendingAutoReviewsQuery } from "@/lib/auto-review-pending";
-import { fetchAllAfterId, fetchAllIn } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, fetchAllIn, rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import { fetchDocsWithoutLlmCount } from "@/lib/auto-review-backlog-without-llm";
 
 interface MemberRow {
@@ -118,9 +118,9 @@ export default async function AutoReviewRoute({
   // demais filas.
   const queueUserId = isCoordinator && viewAs ? viewAs : ownQueueUserId;
 
-  const [{ data: project }, pendingRead, { data: memberRows }] =
+  const [projectRead, pendingRead, membersRead] =
     await Promise.all([
-      supabase.from("projects").select("pydantic_fields").eq("id", id).single(),
+      supabase.from("projects").select("pydantic_fields").eq("id", id).maybeSingle(),
       // Paginado, como o contador de /config/members: a pendência é uma
       // linha por campo, e o PostgREST corta em 1000 sem erro.
       fetchAllAfterId<{ id: string; document_id: string }>(() =>
@@ -134,10 +134,14 @@ export default async function AutoReviewRoute({
             .from("project_members")
             .select("user_id, profiles!inner(id, email, first_name, last_name)")
             .eq("project_id", id)
-        : Promise.resolve({ data: [] as Array<unknown> }),
+        : Promise.resolve({ data: [] as Array<unknown>, error: null }),
     ]);
 
-  const reviewers = buildQueueOwners(memberRows, isCoordinator);
+  const project = rowOrThrow("[auto-revisao] projeto", projectRead);
+  const reviewers = buildQueueOwners(
+    rowsOrThrow<unknown>("[auto-revisao] membros", membersRead),
+    isCoordinator,
+  );
   // Sem isto a leitura que falha abria a fila vazia, como se não houvesse
   // pendência (P3).
   if (pendingRead.error) {

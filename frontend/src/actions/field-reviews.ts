@@ -263,12 +263,12 @@ async function assignArbitrator(
 ): Promise<{ count: number; noPool: boolean }> {
   // Elegíveis (can_arbitrate) menos o auto-revisor original — esse nunca
   // arbitra, sob nenhuma circunstância, porque julgaria a própria resposta.
-  const { data: eligibleMembers } = await admin
+  const eligibleMembers = await admin
     .from("project_members")
     .select("user_id, role")
     .eq("project_id", projectId)
     .eq("can_arbitrate", true);
-  const eligible = (eligibleMembers ?? []).filter(
+  const eligible = rowsOrThrow("árbitros elegíveis", eligibleMembers).filter(
     (m) => m.user_id !== excludeUserId,
   );
 

@@ -23,7 +23,7 @@ export default async function ProjectLayout({
 
   // project + membership vem de getProjectAccessContext (request-scoped via
   // cache()) — mesma leitura reaproveitada pelos layouts filhos config/llm.
-  const [access, { data: profile }, runningLlmCount] =
+  const [access, { data: profile, error: profileError }, runningLlmCount] =
     await Promise.all([
       getProjectAccessContext(id, user),
       supabase
@@ -42,6 +42,10 @@ export default async function ProjectLayout({
   const { project, isCoordinator } = access;
   if (!project) notFound();
 
+  // O nome no cabeçalho e a lista do "visualizar como" são acessórios: falha
+  // neles não derruba o projeto inteiro, e fica no log.
+  if (profileError) console.error("ProjectLayout: leitura do perfil falhou", profileError.message);
+
   // Fetch project members for master impersonation dropdown
   let projectMembers: {
     userId: string;
@@ -50,10 +54,11 @@ export default async function ProjectLayout({
     role: string;
   }[] = [];
   if (user.isMaster) {
-    const { data: members } = await supabase
+    const { data: members, error: membersError } = await supabase
       .from("project_members")
       .select("user_id, role, profiles(first_name, last_name, email)")
       .eq("project_id", id);
+    if (membersError) console.error("ProjectLayout: leitura dos membros falhou", membersError.message);
     projectMembers = (members || []).map((m) => {
       const p = m.profiles as unknown as {
         first_name: string | null;

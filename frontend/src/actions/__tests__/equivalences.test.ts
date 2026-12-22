@@ -342,6 +342,21 @@ describe("confirmEquivalentVerdict: gabarito fora das opções atuais", () => {
     expect(upsertsOn("reviews")).toHaveLength(0);
   });
 
+  it("schema que não se conseguiu ler devolve erro, sem gravar", async () => {
+    queryErrors["projects:select"] = { message: "timeout" };
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { confirmEquivalentVerdict } = await loadActions();
+
+    const result = await confirmEquivalentVerdict({
+      projectId: "p1", documentId: "doc1", fieldName: "q1",
+      responseIds: ["r1", "r2"], gabaritoId: "r1", verdictDisplay: "Sim",
+    });
+
+    expect(result.error).toMatch(/Tente novamente/);
+    expect(rpcCalls).toHaveLength(0);
+    consoleError.mockRestore();
+  });
+
   it("gabarito nas opções atuais grava", async () => {
     tableData = {
       projects: [{ id: "p1", pydantic_fields: [{

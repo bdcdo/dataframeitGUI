@@ -1,6 +1,7 @@
 "use server";
 
 import { createSupabaseServer } from "@/lib/supabase/server";
+import { rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import { getAuthUser, type AuthUser } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import type { LlmErrorSource } from "@/lib/llm-error-metrics";
@@ -319,16 +320,16 @@ async function pickHumanResponse(
   supabase: Awaited<ReturnType<typeof createSupabaseServer>>,
   input: { projectId: string; documentId: string; preferredHumanResponseId?: string | null; sourceKind: LlmErrorSource },
 ): Promise<string | "no-round" | null> {
-  const { data: project } = await supabase
-    .from("projects").select("current_round_id").eq("id", input.projectId).single();
-  const currentRoundId = (project?.current_round_id as string | null) ?? null;
+  const projectRead = await supabase
+    .from("projects").select("current_round_id").eq("id", input.projectId).maybeSingle();
+  const currentRoundId = (rowOrThrow("projects", projectRead)?.current_round_id as string | null) ?? null;
   if (!currentRoundId) return "no-round";
-  const { data: humans } = await supabase
+  const humansRead = await supabase
     .from("responses").select("id")
     .eq("project_id", input.projectId).eq("document_id", input.documentId)
     .eq("respondent_type", "humano").eq("is_latest", true).eq("round_id", currentRoundId)
     .order("created_at", { ascending: true }).limit(50);
-  const ids = (humans ?? []).map((r) => r.id as string);
+  const ids = rowsOrThrow("responses", humansRead).map((r) => r.id as string);
   if (input.preferredHumanResponseId && ids.includes(input.preferredHumanResponseId)) return input.preferredHumanResponseId;
   return input.sourceKind === "auto_revisao" ? null : ids[0] ?? null;
 }

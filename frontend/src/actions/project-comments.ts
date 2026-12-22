@@ -12,6 +12,7 @@ import { serverErrorScope } from "@/lib/server-error";
 // Erro do Postgres ou PostgREST: o texto vai para o log, e o toast recebe a
 // copy pt-BR do fluxo (#502).
 const commentServerError = serverErrorScope("project-comments");
+const REQUEST_READ_FAILED = "Não foi possível carregar o pedido de exclusão. Tente novamente.";
 
 export async function createProjectComment(
   projectId: string,
@@ -62,8 +63,11 @@ export async function requestDocumentExclusion(
   // (projects.out_of_scope_enabled) só esconde a pergunta no client — sem
   // este check, a action segue aceitando pedidos por chamada direta mesmo
   // com o recurso desligado no projeto.
-  const [{ data: doc }, { data: existing }, { data: project }] =
-    await Promise.all([
+  const [
+    { data: doc, error: docError },
+    { data: existing, error: existingError },
+    { data: project, error: projectError },
+  ] = await Promise.all([
       supabase
         .from("documents")
         .select("excluded_at, exclusion_pending_at")
@@ -86,6 +90,9 @@ export async function requestDocumentExclusion(
         .eq("id", projectId)
         .maybeSingle(),
     ]);
+
+  const readError = docError ?? existingError ?? projectError;
+  if (readError) return { error: commentServerError("leitura antes do pedido de exclusão", readError, "Não foi possível registrar o pedido de exclusão. Tente novamente.") };
 
   if (!project?.out_of_scope_enabled) {
     return {
@@ -182,13 +189,14 @@ export async function approveExclusionRequest(
 
   const supabase = await createSupabaseServer();
 
-  const { data: comment } = await supabase
+  const { data: comment, error: readError } = await supabase
     .from("project_comments")
     .select("id, document_id, body, kind")
     .eq("id", commentId)
     .eq("project_id", projectId)
-    .single();
+    .maybeSingle();
 
+  if (readError) return { error: commentServerError("leitura do pedido a aprovar", readError, REQUEST_READ_FAILED) };
   if (!comment) return { error: "Sugestão não encontrada" };
   if (comment.kind !== "exclusion_request")
     return { error: "Comentário não é uma sugestão de exclusão" };
@@ -257,7 +265,7 @@ export async function rejectExclusionRequest(
   // pedidos pendentes do mesmo doc (legado pode ter mais de um autor), e o
   // trigger de recompute limpa exclusion_pending_at quando o último some —
   // o doc volta às filas de todos.
-  const { data: target } = await supabase
+  const { data: target, error: readError } = await supabase
     .from("project_comments")
     .select("id, document_id")
     .eq("id", commentId)
@@ -265,6 +273,7 @@ export async function rejectExclusionRequest(
     .eq("kind", "exclusion_request")
     .maybeSingle();
 
+  if (readError) return { error: commentServerError("leitura do pedido a rejeitar", readError, REQUEST_READ_FAILED) };
   if (!target) return { error: "Sugestão não encontrada" };
 
   let query = supabase

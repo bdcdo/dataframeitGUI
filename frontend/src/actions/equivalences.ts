@@ -140,19 +140,19 @@ export async function confirmEquivalentVerdict({
 
   const supabase = await createSupabaseServer();
 
-  // O veredito copia a resposta do gabarito: fora das opções atuais, nasceria
-  // sem validade, como no voto em card de `submitVerdict`. A recusa vem antes
-  // de gravar a equivalência, para não deixá-la sem o veredito que a motivou.
-  if (!copiedVerdictInDomain(verdictDisplay, await fetchFieldDefinition(supabase, projectId, fieldName))) {
-    return { error: OUT_OF_DOMAIN_VOTE_MESSAGE };
-  }
-
   const rows = equivalenceRows(gabaritoId, responseIds, {
     projectId, documentId, fieldName, reviewerId, source: "comparacao",
   });
 
   let recorded: ChangedEquivalence[] | null;
   try {
+    // O veredito copia a resposta do gabarito: fora das opções atuais, nasceria
+    // sem validade, como no voto em card de `submitVerdict`. A recusa vem antes
+    // de gravar a equivalência, para não deixá-la sem o veredito que a motivou.
+    if (!copiedVerdictInDomain(verdictDisplay, await fetchFieldDefinition(supabase, projectId, fieldName))) {
+      return { error: OUT_OF_DOMAIN_VOTE_MESSAGE };
+    }
+
     const { data, error: equivErr } = await supabase.rpc("record_value_equivalences", { p_rows: rows });
     recordedOrThrow(equivErr);
     recorded = data as ChangedEquivalence[] | null;
