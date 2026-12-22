@@ -1,16 +1,18 @@
+import { createHmac, randomBytes } from "node:crypto";
+import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Webhook } from "svix";
 
-// Contrato com a biblioteca svix REAL, sem dublê: route.test.ts substitui o
-// `Webhook` por um mock, e um mock não percebe quando a biblioteca muda de
-// contrato. Foi o que aconteceu na 2.x: `verify` deixou de fazer o parse do
-// JSON e passou a devolver `undefined`, e a rota, que lia o evento do retorno,
-// quebrava em todo `user.*` enquanto o mock antigo seguia verde.
+// Verificação REAL, sem dublê: route.test.ts substitui `verifyWebhook`, e um
+// dublê não percebe quando a biblioteca muda de contrato (a passagem da svix
+// 1.x para a 2.x quebraria a rota com o dublê verde). A assinatura é calculada
+// aqui com node:crypto, e não pela biblioteca que a rota usa para conferi-la.
 
-const SECRET = `whsec_${Buffer.from("0123456789abcdef0123456789abcdef").toString("base64")}`;
+const KEY = randomBytes(32);
+const OTHER_KEY = randomBytes(32);
+const SECRET = `whsec_${KEY.toString("base64")}`;
+const MESSAGE_ID = "msg_real_1";
 
 const hoisted = vi.hoisted(() => ({
-  headers: new Headers(),
   reconcile: vi.fn(),
   revoke: vi.fn(),
 }));
@@ -21,106 +23,128 @@ vi.mock("@/lib/clerk-sync", async (importOriginal) => ({
   revokeClerkUserAccess: (...args: unknown[]) => hoisted.revoke(...args),
 }));
 
-vi.mock("next/headers", () => ({
-  headers: async () => hoisted.headers,
-}));
-
 import { POST } from "@/app/api/webhooks/clerk/route";
 
-function signedRequest(body: string, signWith = SECRET): Request {
-  const msgId = "msg_real_1";
-  const timestamp = new Date();
-  hoisted.headers = new Headers({
-    "svix-id": msgId,
-    "svix-timestamp": String(Math.floor(timestamp.getTime() / 1000)),
-    "svix-signature": new Webhook(signWith).sign(msgId, timestamp, body),
-  });
-  return new Request("http://localhost/api/webhooks/clerk", {
+function nowInSeconds(): number {
+  return Math.floor(Date.now() / 1000);
+}
+
+function sign(body: string, timestamp: number, key: Buffer): string {
+  const digest = createHmac("sha256", key)
+    .update(`${MESSAGE_ID}.${timestamp}.${body}`)
+    .digest("base64");
+  return `v1,${digest}`;
+}
+
+function webhookRequest(
+  body: string,
+  { timestamp = nowInSeconds(), signedBody = body, keys = [KEY] } = {},
+): NextRequest {
+  return new NextRequest("http://localhost/api/webhooks/clerk", {
     method: "POST",
     body,
+    headers: {
+      "svix-id": MESSAGE_ID,
+      "svix-timestamp": String(timestamp),
+      "svix-signature": keys
+        .map((key) => sign(signedBody, timestamp, key))
+        .join(" "),
+    },
   });
 }
 
-describe("POST /api/webhooks/clerk com svix real", () => {
-  beforeEach(() => {
-    vi.stubEnv("CLERK_WEBHOOK_SECRET", SECRET);
-    hoisted.reconcile.mockReset().mockResolvedValue(undefined);
-    hoisted.revoke.mockReset().mockResolvedValue(undefined);
-  });
+function userEvent(type: string, id = "clerk_real_1"): string {
+  return JSON.stringify({ type, data: { id } });
+}
 
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
+async function expectRejected(request: NextRequest) {
+  const response = await POST(request);
 
+  expect(response.status).toBe(400);
+  expect(hoisted.reconcile).not.toHaveBeenCalled();
+  expect(hoisted.revoke).not.toHaveBeenCalled();
+}
+
+beforeEach(() => {
+  vi.stubEnv("CLERK_WEBHOOK_SECRET", SECRET);
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  hoisted.reconcile.mockReset().mockResolvedValue(undefined);
+  hoisted.revoke.mockReset().mockResolvedValue(undefined);
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+describe("POST /api/webhooks/clerk com verificação real", () => {
   it("reconcilia o usuário de um user.created com assinatura válida", async () => {
-    const body = JSON.stringify({
-      type: "user.created",
-      data: { id: "clerk_real_1" },
-    });
-
-    const response = await POST(signedRequest(body));
+    const response = await POST(webhookRequest(userEvent("user.created")));
 
     expect(response.status).toBe(200);
     expect(hoisted.reconcile).toHaveBeenCalledWith("clerk_real_1");
   });
 
   it("revoga o acesso de um user.deleted com assinatura válida", async () => {
-    const body = JSON.stringify({
-      type: "user.deleted",
-      data: { id: "clerk_real_2", deleted: true },
-    });
-
-    const response = await POST(signedRequest(body));
+    const response = await POST(webhookRequest(userEvent("user.deleted")));
 
     expect(response.status).toBe(200);
-    expect(hoisted.revoke).toHaveBeenCalledWith("clerk_real_2");
+    expect(hoisted.revoke).toHaveBeenCalledWith("clerk_real_1");
   });
 
-  it("recusa assinatura feita com outro segredo sem tocar no acesso", async () => {
-    const body = JSON.stringify({
-      type: "user.created",
-      data: { id: "clerk_real_3" },
-    });
-    const otherSecret = `whsec_${Buffer.from("fedcba9876543210fedcba9876543210").toString("base64")}`;
+  // Durante a troca do segredo, o Svix assina com o antigo e com o novo.
+  it("aceita o cabeçalho com várias assinaturas quando uma delas confere", async () => {
+    const response = await POST(
+      webhookRequest(userEvent("user.created"), { keys: [OTHER_KEY, KEY] }),
+    );
 
-    const response = await POST(signedRequest(body, otherSecret));
+    expect(response.status).toBe(200);
+    expect(hoisted.reconcile).toHaveBeenCalledWith("clerk_real_1");
+  });
 
-    expect(response.status).toBe(400);
-    expect(hoisted.reconcile).not.toHaveBeenCalled();
+  it("recusa assinatura feita com outro segredo", async () => {
+    await expectRejected(
+      webhookRequest(userEvent("user.created"), { keys: [OTHER_KEY] }),
+    );
+  });
+
+  it("recusa corpo alterado depois da assinatura", async () => {
+    await expectRejected(
+      webhookRequest(userEvent("user.created", "clerk_intruso"), {
+        signedBody: userEvent("user.created"),
+      }),
+    );
+  });
+
+  // A tolerância é de 5 minutos para cada lado, e a assinatura aqui é válida:
+  // só o horário barra a repetição de uma entrega capturada.
+  it.each([
+    ["antigo", -6 * 60],
+    ["futuro", 6 * 60],
+  ])("recusa horário %s fora da tolerância", async (_, offset) => {
+    await expectRejected(
+      webhookRequest(userEvent("user.deleted"), {
+        timestamp: nowInSeconds() + offset,
+      }),
+    );
   });
 
   it.each(["svix-id", "svix-timestamp", "svix-signature"])(
-    "recusa requisição sem %s sem tocar no acesso",
+    "recusa requisição sem %s",
     async (header) => {
-      const request = signedRequest(
-        JSON.stringify({ type: "user.deleted", data: { id: "clerk_real_5" } }),
-      );
-      hoisted.headers.delete(header);
+      const request = webhookRequest(userEvent("user.deleted"));
+      request.headers.delete(header);
 
-      const response = await POST(request);
-
-      expect(response.status).toBe(400);
-      expect(hoisted.reconcile).not.toHaveBeenCalled();
-      expect(hoisted.revoke).not.toHaveBeenCalled();
+      await expectRejected(request);
     },
   );
 
-  it("recusa corpo alterado depois da assinatura: o evento lido é o verificado", async () => {
-    const signed = JSON.stringify({
-      type: "user.created",
-      data: { id: "clerk_real_4" },
-    });
-    const tampered = JSON.stringify({
-      type: "user.created",
-      data: { id: "clerk_intruso" },
-    });
-    const request = signedRequest(signed);
+  it("responde 500 sem segredo configurado", async () => {
+    vi.stubEnv("CLERK_WEBHOOK_SECRET", "");
 
-    const response = await POST(
-      new Request(request.url, { method: "POST", body: tampered }),
-    );
+    const response = await POST(webhookRequest(userEvent("user.created")));
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(500);
     expect(hoisted.reconcile).not.toHaveBeenCalled();
   });
 });

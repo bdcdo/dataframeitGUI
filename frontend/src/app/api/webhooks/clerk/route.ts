@@ -1,42 +1,29 @@
-import { Webhook } from "svix";
-import { headers } from "next/headers";
-import type { WebhookEvent } from "@clerk/nextjs/server";
+import { verifyWebhook, type WebhookEvent } from "@clerk/nextjs/webhooks";
+import type { NextRequest } from "next/server";
 import {
   ClerkIdentityConflictError,
   reconcileClerkUserAccess,
   revokeClerkUserAccess,
 } from "@/lib/clerk-sync";
+import { errorMessage } from "@/lib/utils";
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   const secret = process.env.CLERK_WEBHOOK_SECRET;
   if (!secret) {
     return new Response("Webhook secret not configured", { status: 500 });
   }
 
-  const headerPayload = await headers();
-  const svixId = headerPayload.get("svix-id");
-  const svixTimestamp = headerPayload.get("svix-timestamp");
-  const svixSignature = headerPayload.get("svix-signature");
-
-  if (!svixId || !svixTimestamp || !svixSignature) {
-    return new Response("Missing svix headers", { status: 400 });
-  }
-
-  const body = await request.text();
-
-  const wh = new Webhook(secret);
   let event: WebhookEvent;
-
   try {
-    // Desde a svix 2.2.0, `verify` só autentica e devolve undefined. O evento
-    // sai do corpo que acabou de ser verificado.
-    wh.verify(body, {
-      "svix-id": svixId,
-      "svix-timestamp": svixTimestamp,
-      "svix-signature": svixSignature,
+    // O segredo vai explícito porque o nome que o Clerk procura no ambiente é
+    // outro (CLERK_WEBHOOK_SIGNING_SECRET).
+    event = await verifyWebhook(request, { signingSecret: secret });
+  } catch (error) {
+    // Cabeçalho ausente, assinatura errada e segredo malformado respondem o
+    // mesmo 400; o motivo só aparece aqui.
+    console.warn("[clerk-webhook] verificação recusada", {
+      reason: errorMessage(error),
     });
-    event = JSON.parse(body) as WebhookEvent;
-  } catch {
     return new Response("Invalid signature", { status: 400 });
   }
 

@@ -1,3 +1,4 @@
+import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const hoisted = vi.hoisted(() => ({
@@ -14,22 +15,10 @@ vi.mock("@/lib/clerk-sync", async (importOriginal) => ({
   revokeClerkUserAccess: (...args: unknown[]) => hoisted.revoke(...args),
 }));
 
-vi.mock("next/headers", () => ({
-  headers: async () =>
-    new Headers({
-      "svix-id": "msg_1",
-      "svix-timestamp": "123",
-      "svix-signature": "signature",
-    }),
-}));
-
-// O dublê do svix imita a 2.x: `verify` só autentica e devolve undefined, e a
-// rota lê o evento do corpo. O contrato com a biblioteca real está em
-// route.signature.test.ts.
-vi.mock("svix", () => ({
-  Webhook: class {
-    verify() {}
-  },
+// Aqui a verificação sempre passa: este arquivo cobre o que a rota faz com o
+// evento. A verificação real está em route.signature.test.ts.
+vi.mock("@clerk/nextjs/webhooks", () => ({
+  verifyWebhook: (request: Request) => request.json(),
 }));
 
 import { POST } from "@/app/api/webhooks/clerk/route";
@@ -66,7 +55,7 @@ function userEvent(
 }
 
 function webhookRequest(event: unknown = userEvent()) {
-  return new Request("http://localhost", {
+  return new NextRequest("http://localhost", {
     body: JSON.stringify(event),
     method: "POST",
   });
@@ -189,6 +178,16 @@ describe("webhook Clerk — reconciliação de acesso", () => {
     const response = await POST(webhookRequest(event));
 
     expect(response.status).toBe(200);
+    expect(hoisted.revoke).not.toHaveBeenCalled();
+  });
+
+  it("evento sem ação responde 200 sem tocar no acesso", async () => {
+    const response = await POST(
+      webhookRequest({ type: "session.created", data: { id: "sess_1" } }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(hoisted.reconcile).not.toHaveBeenCalled();
     expect(hoisted.revoke).not.toHaveBeenCalled();
   });
 });
