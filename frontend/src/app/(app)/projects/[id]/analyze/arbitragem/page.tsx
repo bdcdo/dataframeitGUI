@@ -22,7 +22,7 @@ import {
 } from "@/lib/review-queue";
 import {
   fetchAllAfterId,
-  fetchByDocumentChunks,
+  fetchAllIn,
 } from "@/lib/supabase/fetch-all-paged";
 import type { ArbitrationVerdict, PydanticField } from "@/lib/types";
 
@@ -140,14 +140,14 @@ export default async function ArbitrationRoute({
     supabase,
     docIds,
     (ids) =>
-      fetchAllAfterId<ArbitrationFieldReviewRow>(() =>
+      fetchAllIn<ArbitrationFieldReviewRow>(ids, (chunk) =>
         pendingArbitrationFieldsQuery(
           supabase,
           id,
           queueUserId,
           "id, document_id, field_name, human_response_id, llm_response_id, human_answer_snapshot, llm_answer_snapshot, llm_justification_snapshot, blind_verdict, self_justification",
         )
-          .in("document_id", ids)
+          .in("document_id", chunk)
           // A projeção é `string`: o tipo da linha é declarado aqui.
           .returns<ArbitrationFieldReviewRow[]>() as never,
       ),
@@ -162,15 +162,11 @@ export default async function ArbitrationRoute({
     responseIdSet.add(fr.llm_response_id);
   }
   // Em lotes pelo mesmo motivo dos documentos: são dois ids por campo.
-  const responsesRead = await fetchByDocumentChunks(
-    Array.from(responseIdSet),
-    (ids) =>
-      fetchAllAfterId<ArbitrationResponseRow>(() =>
-        supabase
-          .from("responses")
-          .select("id, respondent_type, respondent_id, respondent_name")
-          .in("id", ids),
-      ),
+  const responsesRead = await fetchAllIn<ArbitrationResponseRow>(Array.from(responseIdSet), (ids) =>
+    supabase
+      .from("responses")
+      .select("id, respondent_type, respondent_id, respondent_name")
+      .in("id", ids),
   );
   if (responsesRead.error) {
     throw new Error(

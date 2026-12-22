@@ -6,6 +6,8 @@ import userEvent from "@testing-library/user-event";
 import Papa from "papaparse";
 import { ExportCard } from "@/components/documents/ExportCard";
 import type { ExportDataset, ExportSheet } from "@/lib/export/assemble";
+import ExcelJS from "exceljs";
+import * as downloads from "@/lib/download-blob";
 import { toast } from "sonner";
 
 const hoisted = vi.hoisted(() => ({
@@ -15,10 +17,6 @@ const hoisted = vi.hoisted(() => ({
 vi.mock("@/actions/export", () => ({
   getExportDataset: (...a: unknown[]) => hoisted.getExportDataset(...(a as [])),
 }));
-// Nenhum teste deste arquivo baixa o XLSX, único caminho do import("exceljs")
-// do componente (eslint-rules/test-cold-imports.mjs): o mock vazio não carrega
-// o exceljs, e um teste de XLSX novo falha alto até ganhar um mock de verdade.
-vi.mock("exceljs", () => ({}));
 vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }));
@@ -223,6 +221,34 @@ describe("ExportCard", () => {
     const text = await downloadedCsv({ headers: ["x", "vereditos_divergentes"], rows: [["Sim, em parte", cell]] });
     const { data } = Papa.parse<Record<string, string>>(text.replace(/^\uFEFF/, ""), { header: true });
     expect(data).toEqual([{ x: "Sim, em parte", vereditos_divergentes: cell }]);
+  });
+
+  it("o XLSX baixado leva a decisão à aba Gabarito e preserva a resposta original", async () => {
+    const download = vi.spyOn(downloads, "downloadBlob").mockImplementation(() => {});
+    const column = ["observacao"];
+    hoisted.getExportDataset.mockResolvedValue(makeDataset({
+      responses: { headers: column, rows: [["Resposta humana"]] },
+      verdicts: { headers: column, rows: [["Resposta LLM"]] },
+    }));
+    try {
+      render(<ExportCard projectId="p1" />);
+      await userEvent.click(screen.getByLabelText("XLSX"));
+      await userEvent.click(screen.getByRole("button", { name: "Baixar XLSX" }));
+      await waitFor(() => expect(download).toHaveBeenCalledOnce());
+      const [blob] = download.mock.calls[0];
+      const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as ArrayBuffer);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsArrayBuffer(blob);
+      });
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(buffer);
+      expect(workbook.getWorksheet("Gabarito")?.getCell("A2").text).toBe("Resposta LLM");
+      expect(workbook.getWorksheet("Respostas")?.getCell("A2").text).toBe("Resposta humana");
+    } finally {
+      download.mockRestore();
+    }
   });
 
   it("dataset vazio mostra estado vazio e desabilita o download", async () => {

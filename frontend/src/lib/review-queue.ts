@@ -1,10 +1,6 @@
 import "server-only";
 
-import {
-  fetchAllAfterId,
-  fetchByDocumentChunks,
-  type PagedRead,
-} from "@/lib/supabase/fetch-all-paged";
+import { fetchAllIn, type PagedRead } from "@/lib/supabase/fetch-all-paged";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 
 export interface ReviewQueueDocumentRow {
@@ -25,9 +21,8 @@ export interface ReviewQueueDocument<TField> {
 /**
  * Carrega a base comum das filas de revisão sem consultar o Supabase quando a
  * fila já está vazia. A query específica de ciclos permanece no chamador, que
- * a restringe aos documentos do lote recebido: a lista inteira num `.in()` só
- * vai na URL do PostgREST e estoura com fila grande. Leitura que falha lança,
- * em vez de abrir a fila sem os documentos do lote (P3).
+ * a restringe aos documentos recebidos com `fetchAllIn`. Leitura que falha
+ * lança, em vez de abrir a fila sem uma parte dos documentos (P3).
  *
  * `onlyDocumentsWithReviews` troca a leitura paralela por duas fases: os
  * ciclos primeiro, e o `text` só dos documentos que têm ciclo. É para a
@@ -50,21 +45,19 @@ export async function loadReviewQueueRows<
     return { documents: [], fieldReviews: [] };
   }
 
-  const fieldReviewsRead = fetchByDocumentChunks(documentIds, loadFieldReviews);
+  const fieldReviewsRead = loadFieldReviews(documentIds);
   const loadDocuments = (ids: string[]) =>
-    fetchByDocumentChunks<ReviewQueueDocumentRow>(ids, (chunk) =>
-      fetchAllAfterId<ReviewQueueDocumentRow>(() =>
-        supabase
-          .from("documents")
-          .select("id, title, external_id, text")
-          .in("id", chunk)
-          .is("excluded_at", null)
-          .is("exclusion_pending_at", null),
-      ),
+    fetchAllIn<ReviewQueueDocumentRow>(ids, (chunk) =>
+      supabase
+        .from("documents")
+        .select("id, title, external_id, text")
+        .in("id", chunk)
+        .is("excluded_at", null)
+        .is("exclusion_pending_at", null),
     );
 
-  // `fetchByDocumentChunks` devolve lista vazia na falha: os ciclos que não
-  // vieram não pedem documento nenhum, e o erro é lançado abaixo.
+  // `fetchAllIn` devolve lista vazia na falha: os ciclos que não vieram não
+  // pedem documento nenhum, e o erro é lançado abaixo.
   const idsToLoad = onlyDocumentsWithReviews
     ? withReviews(documentIds, (await fieldReviewsRead).data)
     : documentIds;

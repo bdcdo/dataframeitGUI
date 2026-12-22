@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   reads: [] as ReadCall[],
   tableData: {} as Record<string, unknown[]>,
   queryErrors: {} as Record<string, QueryError>,
+  afterRead: undefined as ((source: string) => void) | undefined,
   rpcResults: {} as Record<string, RpcResult>,
 }));
 // Espião na fronteira: a regra da ressincronização tem teste próprio
@@ -37,6 +38,7 @@ vi.mock("@/lib/supabase/server", () => ({
       rpcCalls: state.rpcs,
       readCalls: state.reads,
       rpcResults: state.rpcResults,
+      afterRead: state.afterRead,
       projectColumns: true,
     }),
 }));
@@ -68,6 +70,7 @@ beforeEach(() => {
   state.reads = [];
   state.tableData = {};
   state.queryErrors = {};
+  state.afterRead = undefined;
   state.rpcResults = {};
   resyncMock.mockClear();
   vi.mocked(revalidatePath).mockClear();
@@ -582,6 +585,33 @@ describe("backfillSchemaVersionHistory", () => {
       }),
     ]);
     expect(state.writes).toHaveLength(0);
+  });
+
+  // #505: a leitura das respostas era por OFFSET, e uma resposta gravada entre
+  // duas páginas repetia ou pulava linha.
+  it("lê todas as respostas por cursor, estável com resposta gravada no meio", async () => {
+    const response = (id: string) => ({
+      id, project_id: "p1", created_at: "2026-01-02T00:00:00.000Z", answer_field_hashes: null, version_inferred_from: null,
+    });
+    state.tableData = {
+      projects: [projectRow({ pydantic_fields: [FIELD], schema_revision: 3 })],
+      schema_change_log: [],
+      responses: Array.from({ length: 1500 }, (_, i) => response(`r${String(i).padStart(4, "0")}`)),
+    };
+    state.rpcResults = { apply_schema_backfill: { data: commitRow({ schema_revision: 4, pydantic_fields: [FIELD] }) } };
+    let responseReads = 0;
+    state.afterRead = (source) => {
+      // Entra antes da primeira linha: deslocaria o OFFSET da página seguinte.
+      if (source === "responses" && ++responseReads === 1) state.tableData.responses.unshift(response("a-nova"));
+    };
+
+    const result = await backfillSchemaVersionHistory("p1", { revision: 3 });
+
+    expect(result).toMatchObject({ status: "saved", stats: { responsesProcessed: 1500 } });
+    const updates = (state.rpcs[0].args as { p_response_updates: { id: string }[] }).p_response_updates;
+    expect(new Set(updates.map((update) => update.id)).size).toBe(updates.length);
+    expect(responseReads).toBe(2);
+    expect(state.reads.filter((read) => read.table === "responses")[1].filters).toContainEqual(["gt", "id", "r0999"]);
   });
 
   // A RPC commita antes de o chamador ver o retorno. Validar só o retorno

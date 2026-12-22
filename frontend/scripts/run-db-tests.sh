@@ -31,7 +31,7 @@
 #
 # Uso: `npm run test:db` roda tudo; `npm run test:db -- <suíte> [<suíte>...]`
 # roda só as nomeadas (o nome do arquivo sem `.test.sql`, ou
-# `backend_integration`). As listas abaixo são a fonte única das suítes.
+# `frontend_integration` ou `backend_integration`). As listas abaixo são a fonte única das suítes.
 
 # Sem `-e`: a varredura precisa continuar após uma suíte falhar.
 set -uo pipefail
@@ -145,7 +145,7 @@ fi
 # erro, e não um subconjunto vazio que passaria em silêncio.
 SELECTED=("$@")
 for name in "$@"; do
-  if ! contains "$name" backend_integration "${CLASSIFIED[@]}"; then
+  if ! contains "$name" frontend_integration backend_integration "${CLASSIFIED[@]}"; then
     echo "suíte desconhecida: ${name} (veja GATE_SUITES/PGTAP_SUITES/KNOWN_RED)" >&2
     exit 2
   fi
@@ -297,6 +297,9 @@ for index in "${!KNOWN_RED[@]}"; do
   s="${KNOWN_RED[index]%%:*}"
   selected "$s" && run_suite "${KNOWN_RED[index]#*:}" "$s" run_psql "$s"
 done
+if selected frontend_integration; then
+  run_suite gate frontend_integration npx vitest run --config vitest.db.config.ts
+fi
 # Contrato do llm_runner em `llm_runs` (#674), pytest contra este mesmo stack.
 if selected backend_integration; then
   run_suite gate backend_integration bash scripts/run-backend-integration.sh

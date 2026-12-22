@@ -9,7 +9,7 @@ import type {
 } from "./types";
 import { buildReviewLookupMaps } from "./lookup-maps";
 import { fetchActiveDocuments } from "@/lib/supabase/fetch-active-documents";
-import { fetchAllAfterId, rowsOrThrow, type PagedRead } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, readAllOrThrow, type PagedRead } from "@/lib/supabase/fetch-all-paged";
 import { fetchLatestResponses } from "@/lib/supabase/fetch-latest-responses";
 import { effectiveErrorResolution, errorResolutionComment, ERROR_DECISION_LABELS, isBlankAnswer, type ErrorResolutionRow, type EffectiveErrorResolution } from "@/lib/error-resolution";
 import { resolveValidCells, type ReviewerRole } from "@/lib/review-validity";
@@ -173,10 +173,9 @@ export function gabaritoReviews(
   }));
 }
 
-// Lança em vez de devolver a leitura parcial: metade das linhas renderizaria um
-// Gabarito com cara de completo.
-async function readAllOrThrow<T>(read: PagedRead<T>, what: string): Promise<T[]> {
-  return rowsOrThrow(`Não foi possível carregar ${what}`, await read);
+// Metade das linhas renderizaria um Gabarito com cara de completo.
+function gabaritoRows<T>(read: PagedRead<T>, what: string): Promise<T[]> {
+  return readAllOrThrow(`Não foi possível carregar ${what}`, read);
 }
 
 // As tabelas são lidas inteiras, página a página: o PostgREST corta cada
@@ -185,7 +184,7 @@ export async function fetchReviewBaseData(
   supabase: SupabaseClient,
   projectId: string,
 ): Promise<ReviewComputationContext> {
-  const reviewsRead = readAllOrThrow(
+  const reviewsRead = gabaritoRows(
     fetchAllAfterId<ReviewRow>(() =>
       supabase
         .from("reviews")
@@ -211,7 +210,7 @@ export async function fetchReviewBaseData(
       .select("pydantic_fields, pydantic_hash, created_by")
       .eq("id", projectId)
       .single(),
-    readAllOrThrow(
+    gabaritoRows(
       fetchLatestResponses<ResponseRow>(
         supabase,
         projectId,
@@ -220,12 +219,12 @@ export async function fetchReviewBaseData(
       "as respostas",
     ),
     reviewsRead,
-    readAllOrThrow(fetchActiveDocuments(supabase, projectId), "os documentos"),
-    readAllOrThrow(
+    gabaritoRows(fetchActiveDocuments(supabase, projectId), "os documentos"),
+    gabaritoRows(
       fetchAllAfterId<ErrorResolutionRow>(() => supabase.rpc("read_error_resolutions", { p_project_id: projectId })),
       "as decisões",
     ),
-    readAllOrThrow(fetchProjectValueEquivalences(supabase, projectId), "as equivalências"),
+    gabaritoRows(fetchProjectValueEquivalences(supabase, projectId), "as equivalências"),
     fetchProfileNames(supabase, projectId),
     reviewsRead.then((rows) => loadReviewerNames(supabase, rows.map((row) => row.reviewer_id))),
   ]);

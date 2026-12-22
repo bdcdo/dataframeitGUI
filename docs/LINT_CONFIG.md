@@ -2,7 +2,7 @@
 
 > Este documento cobre **só o react-doctor**. Para a stack de qualidade completa — fallow (grafo do codebase), typescript-eslint type-checked (tipos), ruff (backend Python), React Scan (runtime), Dependabot/semgrep (segurança) e o mapa de qual hook dispara o quê — ver [`docs/CODE_QUALITY_TOOLING.md`](CODE_QUALITY_TOOLING.md).
 
-O [react-doctor](https://react.doctor) é tratado como um linter da toolchain do frontend, no mesmo espírito do eslint/mypy: é uma `devDependency` **pinada** (`react-doctor@0.9.22` em `frontend/package.json`), roda via script `npm run`, e o arquivo `frontend/doctor.config.json` cumpre o papel de um `mypy.ini`/`.eslintrc` — fonte única de configuração (o config na raiz do repo foi removido para evitar drift, já que os scripts npm e o hook de pre-commit rodam escopados a `frontend/`).
+O [react-doctor](https://react.doctor) é tratado como um linter da toolchain do frontend, no mesmo espírito do eslint/mypy: é uma `devDependency` **pinada** (pino exato em `frontend/package.json`), roda via script `npm run`, e o arquivo `frontend/doctor.config.json` cumpre o papel de um `mypy.ini`/`.eslintrc` — fonte única de configuração (o config na raiz do repo foi removido para evitar drift, já que os scripts npm e o hook de pre-commit rodam escopados a `frontend/`).
 
 > **Nome do arquivo de config:** desde a 0.5, o react-doctor procura `doctor.config.*` (ou a chave `reactDoctor` em `package.json`); o nome antigo `react-doctor.config.json` deixou de ser reconhecido. O arquivo foi renomeado para `doctor.config.json` no bump 0.2.11 → 0.5.6. O schema (`ignore.overrides` + `rules`) é o mesmo.
 
@@ -163,7 +163,7 @@ O bump 0.7.8 → 0.9.22 (#849) deixou 2 errors e 80 warnings no scan completo. D
 - **`duplicate-jsx-subtree`**: o paginador anterior/"i/n"/próximo de `ArbitrationPageHeader`, `AutoReviewPageHeader` e `CompareNav` virou `shared/DocPager.tsx`.
 - **`no-non-null-assertion-on-maybe-undefined-result`** (2), **`js-set-map-lookups`** (`error-resolution.ts`) e **`no-transition-all`** (`ui/progress.tsx`, só o `transform` anima): corrigidos.
 - **`no-pass-data-to-parent`** em `useAssignedCoding.ts` e **`server-after-nonblocking`** em `actions/responses.ts`: design deliberado, já explicado no comentário acima de cada trecho; supressão inline.
-- **`async-await-in-loop`** e **`server-sequential-independent-await`** em `scripts/e2e-fixtures/**` e `scripts/invariants/**` (19): override por diretório. São scripts de desenvolvimento (fixtures de e2e, `npm run invariants`), sem usuário esperando a resposta: os fixtures fazem poucas iterações idempotentes (lê e só insere o que falta), e os invariantes, em série, não disparam rajada de consultas contra o banco. As regras seguem ativas em `src/` e nos outros scripts, como os de dados.
+- **`async-await-in-loop`** e **`server-sequential-independent-await`** em `scripts/invariants/**`. Os invariantes rodam em série para evitar uma rajada de consultas ao banco. As regras seguem ativas em `src/` e nos outros scripts.
 
 Numa segunda passada (2026-11-14), o scan foi de 25 para 16 warnings:
 
