@@ -89,6 +89,22 @@ describe("POST /api/webhooks/clerk com svix real", () => {
     expect(hoisted.reconcile).not.toHaveBeenCalled();
   });
 
+  it.each(["svix-id", "svix-timestamp", "svix-signature"])(
+    "recusa requisição sem %s sem tocar no acesso",
+    async (header) => {
+      const request = signedRequest(
+        JSON.stringify({ type: "user.deleted", data: { id: "clerk_real_5" } }),
+      );
+      hoisted.headers.delete(header);
+
+      const response = await POST(request);
+
+      expect(response.status).toBe(400);
+      expect(hoisted.reconcile).not.toHaveBeenCalled();
+      expect(hoisted.revoke).not.toHaveBeenCalled();
+    },
+  );
+
   it("recusa corpo alterado depois da assinatura: o evento lido é o verificado", async () => {
     const signed = JSON.stringify({
       type: "user.created",
