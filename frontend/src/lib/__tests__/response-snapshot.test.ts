@@ -4,7 +4,11 @@ import {
   sanitizeStoredAnswers,
 } from "@/lib/response-snapshot";
 import { OTHER_PREFIX } from "@/lib/other-option";
-import { buildFieldHashMap, isFieldStale } from "@/lib/answer-staleness";
+import {
+  buildFieldHashMap,
+  isFieldStale,
+  parseAnswerProvenance,
+} from "@/lib/answer-staleness";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 
 const field = (input: Partial<PydanticField> & { name: string }): PydanticField =>
@@ -130,7 +134,7 @@ describe("buildPersistedResponseSnapshot", () => {
 
     const result = buildPersistedResponseSnapshot({
       fields,
-      existing: { answers: storedAnswers, hashes: storedHashes },
+      existing: { answers: storedAnswers, provenance: parseAnswerProvenance(storedHashes) },
       rawSubmittedAnswers,
     });
 
@@ -144,7 +148,7 @@ describe("buildPersistedResponseSnapshot", () => {
       removed: "legado",
       fresh: "primeiro",
     });
-    expect(result.answerFieldHashes).toEqual({
+    expect(result.provenance).toEqual(parseAnswerProvenance({
       partial: "partial-old",
       other: "other-old",
       edited: "edited-new",
@@ -153,7 +157,7 @@ describe("buildPersistedResponseSnapshot", () => {
       constructor: "constructor-old",
       removed: "removed-old",
       fresh: "fresh-new",
-    });
+    }));
     expect(Object.hasOwn(result.persistedAnswers, "constructor")).toBe(true);
     expect({ storedAnswers, storedHashes, rawSubmittedAnswers }).toEqual(originalInputs);
   });
@@ -168,7 +172,7 @@ describe("buildPersistedResponseSnapshot", () => {
       fields,
       existing: {
         answers: { gatilho: "sim", detalhe: "texto" },
-        hashes: { gatilho: "g-old", detalhe: "d-old" },
+        provenance: parseAnswerProvenance({ gatilho: "g-old", detalhe: "d-old" }),
       },
       rawSubmittedAnswers: { gatilho: "nao" },
     });
@@ -177,7 +181,7 @@ describe("buildPersistedResponseSnapshot", () => {
     // filho foi invalidado por consequência, com o formulário já o ocultando:
     // carimbar `d-new` afirmaria que o pesquisador viu a versão nova do campo.
     expect(result.persistedAnswers).toEqual({ gatilho: "nao" });
-    expect(result.answerFieldHashes).toEqual({ gatilho: "g-new", detalhe: "d-old" });
+    expect(result.provenance).toEqual(parseAnswerProvenance({ gatilho: "g-new", detalhe: "d-old" }));
   });
 
   it("remove filho stale oculto da projeção quando o gatilho muda", () => {
@@ -196,14 +200,14 @@ describe("buildPersistedResponseSnapshot", () => {
       fields,
       existing: {
         answers: { gatilho: "sim", detalhe: "antigo" },
-        hashes: { gatilho: "g-old", detalhe: "d-old" },
+        provenance: parseAnswerProvenance({ gatilho: "g-old", detalhe: "d-old" }),
       },
       rawSubmittedAnswers: { gatilho: "nao" },
     });
 
     expect(result.submittedAnswers).toEqual({ gatilho: "nao" });
     expect(result.persistedAnswers).toEqual({ gatilho: "nao" });
-    expect(result.answerFieldHashes).toEqual({ gatilho: "g-new", detalhe: "d-old" });
+    expect(result.provenance).toEqual(parseAnswerProvenance({ gatilho: "g-new", detalhe: "d-old" }));
   });
 
   it("remove em cascata condicionais ocultadas pela mudança deliberada", () => {
@@ -227,17 +231,17 @@ describe("buildPersistedResponseSnapshot", () => {
       fields,
       existing: {
         answers: { gatilho: "sim", filho: "antigo", neto: "texto" },
-        hashes: { gatilho: "g-old", filho: "f-old", neto: "n-old" },
+        provenance: parseAnswerProvenance({ gatilho: "g-old", filho: "f-old", neto: "n-old" }),
       },
       rawSubmittedAnswers: { gatilho: "nao" },
     });
 
     expect(result.persistedAnswers).toEqual({ gatilho: "nao" });
-    expect(result.answerFieldHashes).toEqual({
+    expect(result.provenance).toEqual(parseAnswerProvenance({
       gatilho: "g-new",
       filho: "f-old",
       neto: "n-old",
-    });
+    }));
   });
 
   it("preserva descendente já oculto quando o intermediário continua visível", () => {
@@ -265,7 +269,7 @@ describe("buildPersistedResponseSnapshot", () => {
           intermediario: "ocultar",
           descendente: "preservado",
         },
-        hashes: { gatilho: "g-old", intermediario: "i-old", descendente: "d-old" },
+        provenance: parseAnswerProvenance({ gatilho: "g-old", intermediario: "i-old", descendente: "d-old" }),
       },
       rawSubmittedAnswers: { gatilho: "B", intermediario: "ocultar" },
     });
@@ -275,11 +279,11 @@ describe("buildPersistedResponseSnapshot", () => {
       intermediario: "ocultar",
       descendente: "preservado",
     });
-    expect(result.answerFieldHashes).toEqual({
+    expect(result.provenance).toEqual(parseAnswerProvenance({
       gatilho: "g-new",
       intermediario: "i-old",
       descendente: "d-old",
-    });
+    }));
   });
 
   it("preserva pai e filho ocultados por uma mudança do schema", () => {
@@ -293,7 +297,7 @@ describe("buildPersistedResponseSnapshot", () => {
       fields,
       existing: {
         answers: { gatilho: "sim", detalhe: "texto" },
-        hashes: { gatilho: "g-old", detalhe: "d-old" },
+        provenance: parseAnswerProvenance({ gatilho: "g-old", detalhe: "d-old" }),
       },
       rawSubmittedAnswers: { outro: "novo" },
     });
@@ -303,11 +307,11 @@ describe("buildPersistedResponseSnapshot", () => {
       detalhe: "texto",
       outro: "novo",
     });
-    expect(result.answerFieldHashes).toEqual({
+    expect(result.provenance).toEqual(parseAnswerProvenance({
       gatilho: "g-old",
       detalhe: "d-old",
       outro: "o-new",
-    });
+    }));
   });
 
   it.each<AnswerFieldHashes>([null, {}])(
@@ -334,12 +338,12 @@ describe("buildPersistedResponseSnapshot", () => {
 
       const result = buildPersistedResponseSnapshot({
         fields,
-        existing: { answers: { stale: "A" }, hashes: storedHashes },
+        existing: { answers: { stale: "A" }, provenance: parseAnswerProvenance(storedHashes) },
         rawSubmittedAnswers: { outro: "novo" },
       });
 
       expect(result.persistedAnswers).toEqual({ stale: "A", outro: "novo" });
-      expect(result.answerFieldHashes).toEqual({});
+      expect(result.provenance).toEqual({ kind: "legacy_unknown" });
     },
   );
 
@@ -354,11 +358,11 @@ describe("buildPersistedResponseSnapshot", () => {
 
     const result = buildPersistedResponseSnapshot({
       fields,
-      existing: { answers: { q1: "a", q2: "velho" }, hashes: null },
+      existing: { answers: { q1: "a", q2: "velho" }, provenance: parseAnswerProvenance(null) },
       rawSubmittedAnswers: { q1: "b", q2: "novo" },
     });
 
-    expect(result.answerFieldHashes).toEqual({ q1: "h1", q2: "h2" });
+    expect(result.provenance).toEqual(parseAnswerProvenance({ q1: "h1", q2: "h2" }));
   });
 
   it("a proveniência promovida não marca nenhum campo falsamente stale (#548)", () => {
@@ -372,9 +376,9 @@ describe("buildPersistedResponseSnapshot", () => {
       field({ name: "q2", hash: "h2" }),
     ];
 
-    const { answerFieldHashes } = buildPersistedResponseSnapshot({
+    const { provenance } = buildPersistedResponseSnapshot({
       fields,
-      existing: { answers: { q1: "a", q2: "velho" }, hashes: null },
+      existing: { answers: { q1: "a", q2: "velho" }, provenance: parseAnswerProvenance(null) },
       rawSubmittedAnswers: { q1: "b", q2: "novo" },
     });
 
@@ -382,7 +386,7 @@ describe("buildPersistedResponseSnapshot", () => {
     for (const f of fields) {
       expect(
         isFieldStale({
-          answerFieldHashes,
+          provenance,
           // O pydantic_hash antigo (legacy) divergiria do atual: se o snapshot
           // per-campo NÃO tivesse sido promovido, o fallback marcaria stale.
           pydanticHash: "hash-legacy",
@@ -396,7 +400,7 @@ describe("buildPersistedResponseSnapshot", () => {
 
   it("submit incompleto de response legacy conserva o sentinela mesmo com promoção habilitada (#548)", () => {
     // q2 é obrigatório e ficou em branco: a codificação NÃO está completa contra
-    // o schema atual, então não dá para afirmar proveniência — mantém `{}`.
+    // o schema atual, então não dá para afirmar proveniência — segue legado.
     const fields = [
       field({ name: "q1", type: "single", options: ["a", "b"], hash: "h1" }),
       field({ name: "q2", hash: "h2" }),
@@ -404,11 +408,11 @@ describe("buildPersistedResponseSnapshot", () => {
 
     const result = buildPersistedResponseSnapshot({
       fields,
-      existing: { answers: { q1: "a" }, hashes: null },
+      existing: { answers: { q1: "a" }, provenance: parseAnswerProvenance(null) },
       rawSubmittedAnswers: { q1: "b" },
     });
 
-    expect(result.answerFieldHashes).toEqual({});
+    expect(result.provenance).toEqual({ kind: "legacy_unknown" });
   });
 
   it("codificação nova estampa o schema atual inteiro", () => {
@@ -426,11 +430,11 @@ describe("buildPersistedResponseSnapshot", () => {
       rawSubmittedAnswers: { respondido: "x" },
     });
 
-    expect(result.answerFieldHashes).toEqual({
+    expect(result.provenance).toEqual(parseAnswerProvenance({
       respondido: "r-hash",
       em_branco: "b-hash",
       sem_hash: null,
-    });
+    }));
   });
 
   it("não estampa campo criado depois da codificação (#520)", () => {
@@ -444,12 +448,12 @@ describe("buildPersistedResponseSnapshot", () => {
 
     const result = buildPersistedResponseSnapshot({
       fields,
-      existing: { answers: { antigo: "a" }, hashes: { antigo: "antigo-hash" } },
+      existing: { answers: { antigo: "a" }, provenance: parseAnswerProvenance({ antigo: "antigo-hash" }) },
       rawSubmittedAnswers: { antigo: "b" },
     });
 
     expect(result.persistedAnswers).toEqual({ antigo: "b" });
-    expect(result.answerFieldHashes).toEqual({ antigo: "antigo-hash" });
+    expect(result.provenance).toEqual(parseAnswerProvenance({ antigo: "antigo-hash" }));
   });
 
   it("campo criado depois entra quando o pesquisador de fato o responde", () => {
@@ -460,25 +464,25 @@ describe("buildPersistedResponseSnapshot", () => {
 
     const result = buildPersistedResponseSnapshot({
       fields,
-      existing: { answers: { antigo: "a" }, hashes: { antigo: "antigo-hash" } },
+      existing: { answers: { antigo: "a" }, provenance: parseAnswerProvenance({ antigo: "antigo-hash" }) },
       rawSubmittedAnswers: { antigo: "a", novo_obrigatorio: "resposta" },
     });
 
-    expect(result.answerFieldHashes).toEqual({
+    expect(result.provenance).toEqual(parseAnswerProvenance({
       antigo: "antigo-hash",
       novo_obrigatorio: "novo-hash",
-    });
+    }));
   });
 
   it("preserva o snapshot bruto quando não há controles no schema", () => {
     const result = buildPersistedResponseSnapshot({
       fields: [],
-      existing: { answers: { legado: "valor" }, hashes: { legado: "hash-antigo" } },
+      existing: { answers: { legado: "valor" }, provenance: parseAnswerProvenance({ legado: "hash-antigo" }) },
       rawSubmittedAnswers: {},
     });
 
     expect(result.persistedAnswers).toEqual({ legado: "valor" });
-    expect(result.answerFieldHashes).toEqual({ legado: "hash-antigo" });
+    expect(result.provenance).toEqual(parseAnswerProvenance({ legado: "hash-antigo" }));
   });
 
   // Caracterização do write path para a resposta em texto de um campo que
@@ -512,14 +516,14 @@ describe("buildPersistedResponseSnapshot", () => {
         fields: [grupo],
         existing: {
           answers: { q7: "18 anos e 6 meses" },
-          hashes: { q7: "q7-antigo" },
+          provenance: parseAnswerProvenance({ q7: "q7-antigo" }),
         },
         rawSubmittedAnswers: { q7: "18 anos e 6 meses" },
       });
 
       expect(result.persistedAnswers.q7).toBe("18 anos e 6 meses");
       // Hash da época preservado: o campo não entrou como revisado.
-      expect(result.answerFieldHashes.q7).toBe("q7-antigo");
+      expect(result.provenance).toEqual(parseAnswerProvenance({ q7: "q7-antigo" }));
     });
 
     it("mover o texto para um subcampo grava o registro sob o schema de hoje", () => {
@@ -527,13 +531,13 @@ describe("buildPersistedResponseSnapshot", () => {
         fields: [grupo],
         existing: {
           answers: { q7: "18 anos e 6 meses" },
-          hashes: { q7: "q7-antigo" },
+          provenance: parseAnswerProvenance({ q7: "q7-antigo" }),
         },
         rawSubmittedAnswers: { q7: { anos: "18 anos e 6 meses" } },
       });
 
       expect(result.persistedAnswers.q7).toEqual({ anos: "18 anos e 6 meses" });
-      expect(result.answerFieldHashes.q7).toBe("q7-novo");
+      expect(result.provenance).toEqual(parseAnswerProvenance({ q7: "q7-novo" }));
       expect(result.stampsCurrentSchema).toBe(true);
     });
   });
@@ -549,7 +553,7 @@ describe("buildPersistedResponseSnapshot — stampsCurrentSchema (#529/#548)", (
     // changedFieldNames, então nenhum campo ganha o hash de hoje.
     const result = buildPersistedResponseSnapshot({
       fields: [single("q1", "h1")],
-      existing: { answers: { q1: "a" }, hashes: { q1: "h1" } },
+      existing: { answers: { q1: "a" }, provenance: parseAnswerProvenance({ q1: "h1" }) },
       rawSubmittedAnswers: { q1: "a" },
     });
 
@@ -559,7 +563,7 @@ describe("buildPersistedResponseSnapshot — stampsCurrentSchema (#529/#548)", (
   it("true quando um valor é de fato alterado (#529)", () => {
     const result = buildPersistedResponseSnapshot({
       fields: [single("q1", "h1")],
-      existing: { answers: { q1: "a" }, hashes: { q1: "h1" } },
+      existing: { answers: { q1: "a" }, provenance: parseAnswerProvenance({ q1: "h1" }) },
       rawSubmittedAnswers: { q1: "b" },
     });
 
@@ -570,7 +574,7 @@ describe("buildPersistedResponseSnapshot — stampsCurrentSchema (#529/#548)", (
     // Simétrico com o hash: o campo novo ganha o hash de hoje, e o save promove.
     const result = buildPersistedResponseSnapshot({
       fields: [single("antigo", "antigo-hash"), single("novo", "novo-hash")],
-      existing: { answers: { antigo: "a" }, hashes: { antigo: "antigo-hash" } },
+      existing: { answers: { antigo: "a" }, provenance: parseAnswerProvenance({ antigo: "antigo-hash" }) },
       rawSubmittedAnswers: { antigo: "a", novo: "b" },
     });
 
@@ -582,7 +586,7 @@ describe("buildPersistedResponseSnapshot — stampsCurrentSchema (#529/#548)", (
     // é escrito sob o schema de hoje, então a linha conserva a época.
     const result = buildPersistedResponseSnapshot({
       fields: [single("q1", "h1")],
-      existing: { answers: { q1: "a" }, hashes: { q1: "h1" } },
+      existing: { answers: { q1: "a" }, provenance: parseAnswerProvenance({ q1: "h1" }) },
       rawSubmittedAnswers: {},
     });
 
@@ -609,11 +613,11 @@ describe("buildPersistedResponseSnapshot — stampsCurrentSchema (#529/#548)", (
     // reverteria a promoção.
     const result = buildPersistedResponseSnapshot({
       fields: [single("q1", "h1")],
-      existing: { answers: { q1: "a" }, hashes: null },
+      existing: { answers: { q1: "a" }, provenance: parseAnswerProvenance(null) },
       rawSubmittedAnswers: { q1: "a" },
     });
 
-    expect(result.answerFieldHashes).toEqual({ q1: "h1" });
+    expect(result.provenance).toEqual(parseAnswerProvenance({ q1: "h1" }));
     expect(result.stampsCurrentSchema).toBe(true);
   });
 });

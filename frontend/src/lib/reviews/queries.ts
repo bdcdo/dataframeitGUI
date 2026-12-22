@@ -1,5 +1,5 @@
 import { normalizeForComparison } from "@/lib/utils";
-import { buildFieldHashMap, isFieldStale } from "@/lib/answer-staleness";
+import { buildFieldHashMap, isFieldStale, parseAnswerProvenance } from "@/lib/answer-staleness";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import type {
@@ -367,7 +367,7 @@ export function computeReviewedDocuments(ctx: ReviewComputationContext): Reviewe
       const respondentAnswers: RespondentAnswer[] = docResponses.map((r) => {
         const answer = r.answers[review.field_name];
         const stale = isFieldStale({
-          answerFieldHashes: r.answer_field_hashes,
+          provenance: parseAnswerProvenance(r.answer_field_hashes),
           pydanticHash: r.pydantic_hash,
           fieldName: review.field_name,
           currentFieldHashes: ctx.currentFieldHashes,

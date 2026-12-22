@@ -4,7 +4,7 @@ import {
   valueClassKeys,
   type ValueEquivalence,
 } from "@/lib/equivalence";
-import { answersCurrentQuestion } from "@/lib/answer-staleness";
+import { answersCurrentQuestion, parseAnswerProvenance } from "@/lib/answer-staleness";
 import { resolveDocTitle } from "@/lib/utils";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 
@@ -119,7 +119,10 @@ export function equivalenceUsageByClass(
     rows.map((row) => ({
       document_id: row.document_id,
       value: row.value,
-      answersCurrentQuestion: answersCurrentQuestion(row.answer_field_hashes, field),
+      answersCurrentQuestion: answersCurrentQuestion(
+        parseAnswerProvenance(row.answer_field_hashes),
+        field,
+      ),
     })),
   );
   const usage: Record<string, UsageDocument[]> = {};

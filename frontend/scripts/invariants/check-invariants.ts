@@ -63,6 +63,7 @@ import {
 // (`lib/compare-divergence.ts`, `lib/equivalence.ts`): se as duas réguas
 // divergirem, é bug de contrato e a invariante deve enxergar.
 import { groupBy, normalizeForComparison } from "@/lib/utils";
+import { parseAnswerProvenance } from "@/lib/answer-staleness";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import { loadEnv } from "../comentarios-relatorio/load-env";
 
@@ -412,7 +413,7 @@ const invariants: Invariant[] = [
           isCodingComplete(
             fields,
             (data.answers ?? {}) as Record<string, unknown>,
-            (data.answer_field_hashes ?? undefined) as AnswerFieldHashes | undefined,
+            parseAnswerProvenance(data.answer_field_hashes as AnswerFieldHashes),
           )
         ) {
           violations.push({
@@ -597,9 +598,11 @@ const invariants: Invariant[] = [
           // fila/status: a cópia excluída do dedup de 2026-06 carrega carimbo e
           // hashes da época e é inerte.
           if (!activeDocs.has(r.document_id)) continue;
-          // Sem hash não-nulo não há evidência de época — o sentinela {} das
-          // linhas legadas (#528) e mapas só-null ficam fora, não são violação.
-          const nonNull = Object.entries(r.answer_field_hashes ?? {}).filter(([, h]) => h !== null);
+          // Sem hash não-nulo não há evidência de época — linhas legadas (#528)
+          // e mapas só-null ficam fora, não são violação.
+          const provenance = parseAnswerProvenance(r.answer_field_hashes);
+          if (provenance.kind === "legacy_unknown") continue;
+          const nonNull = Object.entries(provenance.hashes).filter(([, h]) => h !== null);
           if (nonNull.length === 0) continue;
           const stampedKey = `${r.schema_version_major}.${r.schema_version_minor ?? 0}.${r.schema_version_patch ?? 0}`;
           const snap = hashesByVersion.get(stampedKey);
@@ -721,11 +724,11 @@ const invariants: Invariant[] = [
           .in("id", ids);
         if (error) throw new Error(`responses(lote de ${ids.length}): ${error.message}`);
         for (const row of data ?? []) {
-          const hashes = row.answer_field_hashes as AnswerFieldHashes | null;
-          if (!hashes || Object.keys(hashes).length === 0) continue; // sentinela legacy
+          const provenance = parseAnswerProvenance(row.answer_field_hashes as AnswerFieldHashes);
+          if (provenance.kind === "legacy_unknown") continue;
           const fields = fieldsOf.get(row.project_id as string) ?? [];
           if (
-            !isCodingComplete(fields, (row.answers ?? {}) as Record<string, unknown>, hashes)
+            !isCodingComplete(fields, (row.answers ?? {}) as Record<string, unknown>, provenance)
           ) {
             violations.push({
               key: row.id as string,
@@ -829,7 +832,7 @@ const invariants: Invariant[] = [
       const responses = await fetchAll<{
         id: string;
         project_id: string;
-        answer_field_hashes: Record<string, unknown> | null;
+        answer_field_hashes: AnswerFieldHashes;
       }>(
         "responses",
         "id, project_id, answer_field_hashes",
@@ -837,10 +840,10 @@ const invariants: Invariant[] = [
       );
       const violations: Violation[] = [];
       for (const r of responses) {
-        const entries = Object.entries(r.answer_field_hashes ?? {});
-        if (entries.length === 0) continue; // sentinela legacy {}
+        const provenance = parseAnswerProvenance(r.answer_field_hashes);
+        if (provenance.kind === "legacy_unknown") continue;
         const known = universe.get(r.project_id) ?? new Set();
-        for (const [field, hash] of entries) {
+        for (const [field, hash] of Object.entries(provenance.hashes)) {
           if (typeof hash !== "string" || !/^[0-9a-f]{12}$/.test(hash)) {
             violations.push({
               key: r.id,

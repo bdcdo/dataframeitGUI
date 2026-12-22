@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { fetchReviewBaseData } from "@/lib/reviews/queries";
+import { withProvenance } from "@/lib/answer-staleness";
 import { computeDivergentFieldNames } from "@/lib/compare-divergence";
 import { isMeasurableField } from "@/lib/llm-error-metrics";
 import { assembleExport, type ExportResponse } from "@/lib/export/assemble";
@@ -39,7 +40,7 @@ describe("o default de `target` da Comparação vem de `resolveTarget` (issue #5
     const divergent = computeDivergentFieldNames([legacy, all], [
       { id: "1", answers: { legado: "a", todos: "a" } },
       { id: "2", answers: { legado: "b", todos: "b" } },
-    ]);
+    ].map(withProvenance));
     expect(divergent).toEqual(["todos"]);
 
     expect(isMeasurableField(legacy)).toBe(false);

@@ -1,6 +1,6 @@
 import { normalizeForComparison } from "@/lib/utils";
-import { answersCurrentQuestion } from "@/lib/answer-staleness";
-import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
+import { answersCurrentQuestion, type ProvenancedAnswers } from "@/lib/answer-staleness";
+import type { PydanticField } from "@/lib/types";
 
 // Equivalência "=" por VALOR (`value_equivalences`, migration
 // 20261112120000): "no campo X, na versão da pergunta com hash H, o valor A
@@ -203,11 +203,7 @@ export function buildResponseGroupKeys<T extends { id: string }>(
 // respostas dadas a ela) mais a resposta normalizada idêntica. Quais
 // respostas entram é decisão do chamador.
 export function answerGroupKeys(
-  docResponses: readonly {
-    id: string;
-    answers: Record<string, unknown> | null | undefined;
-    answer_field_hashes?: AnswerFieldHashes | null;
-  }[],
+  docResponses: readonly ProvenancedAnswers[],
   equivalences: readonly ValueEquivalence[] | undefined,
   field: PydanticField | undefined,
   fieldName: string,
@@ -215,14 +211,14 @@ export function answerGroupKeys(
   const items = docResponses.map((response) => ({
     id: response.id,
     answer: response.answers?.[fieldName],
-    answerFieldHashes: response.answer_field_hashes ?? undefined,
+    provenance: response.provenance,
   }));
   const edges = valueEquivalenceEdges(
     items,
     equivalences,
     field,
     (item) => item.answer,
-    (item) => answersCurrentQuestion(item.answerFieldHashes, field),
+    (item) => answersCurrentQuestion(item.provenance, field),
   );
   return buildResponseGroupKeys(items, edges, (item) => equivalenceValueKey(item.answer));
 }

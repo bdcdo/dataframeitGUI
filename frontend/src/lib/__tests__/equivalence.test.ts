@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { withProvenance } from "@/lib/answer-staleness";
 import {
   affectedValueKeys,
   answerGroupKeys,
@@ -260,7 +261,7 @@ describe("equivalência \"=\" x evento", () => {
     const field = fields.find((candidate) => candidate.name === "q") as
       | (Parameters<typeof answerGroupKeys>[2] & object)
       | undefined;
-    const keys = answerGroupKeys(responses, [eq], field, "q");
+    const keys = answerGroupKeys(responses.map(withProvenance), [eq], field, "q");
     return new Set(responses.map((r) => keys.get(r.id))).size === 1;
   };
 
