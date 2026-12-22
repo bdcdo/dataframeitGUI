@@ -161,7 +161,7 @@ describe("useDocumentActions — seleção depois de uma ação que parou no mei
     const { result, rerender } = renderHook(({ list }) => useDocumentActions("project-1", list), {
       initialProps: { list: docs },
     });
-    act(() => result.current.toggleAll(true));
+    act(() => result.current.toggleMany(["a", "b", "c"], true));
     expect([...result.current.selectedIds]).toEqual(["a", "b", "c"]);
     rerender({ list: docs.slice(1) });
     expect([...result.current.selectedIds]).toEqual(["b", "c"]);

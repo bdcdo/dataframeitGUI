@@ -144,13 +144,9 @@ export default async function AutoReviewRoute({
   );
   // Sem isto a leitura que falha abria a fila vazia, como se não houvesse
   // pendência (P3).
-  if (pendingRead.error) {
-    throw new Error(
-      `Não foi possível carregar a fila de auto-revisão: ${pendingRead.error.message}`,
-    );
-  }
+  const pending = rowsOrThrow("Não foi possível carregar a fila de auto-revisão", pendingRead);
   const docIds = Array.from(
-    new Set(pendingRead.data.map((review) => review.document_id)),
+    new Set(pending.map((review) => review.document_id)),
   );
   const { documents: docs, fieldReviews } = await loadReviewQueueRows(
     supabase,

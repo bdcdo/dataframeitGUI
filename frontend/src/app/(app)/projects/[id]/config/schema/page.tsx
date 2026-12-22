@@ -18,7 +18,7 @@ export default async function SchemaPage({
   ]);
   if (!user) redirect("/auth/login");
 
-  const { data, error } = await supabase
+  const projectRead = await supabase
     .from("projects")
     .select(
       "pydantic_code, pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, schema_revision",
@@ -26,7 +26,7 @@ export default async function SchemaPage({
     .eq("id", id)
     .maybeSingle();
   // Editor vazio por falha seria lido como projeto sem perguntas.
-  const project = rowOrThrow("[schema] projeto", { data, error });
+  const project = rowOrThrow("[schema] projeto", projectRead);
 
   const version = formatVersion(deriveProjectVersionContext(project ?? {}).version);
 

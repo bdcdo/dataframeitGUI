@@ -11,7 +11,7 @@ export const PAGE_SIZE = 1000;
 // O cursor evita que INSERT/DELETE antes da página seguinte desloque o OFFSET;
 // cada página ainda é um statement separado, sem snapshot transacional (para as
 // respostas vigentes, ver `fetch-latest-responses.ts`).
-export interface CursorQueryBuilder<T> extends PromiseLike<{ data: T[] | null; error: { message: string } | null }> {
+export interface CursorQueryBuilder<T> extends PromiseLike<{ data: T[] | null; error: ServerError | null }> {
   order: (column: string) => CursorQueryBuilder<T>;
   limit: (count: number) => CursorQueryBuilder<T>;
   gt: (column: string, value: string) => CursorQueryBuilder<T>;
@@ -22,7 +22,7 @@ async function fetchAllByCursor<T>(
   build: () => CursorQueryBuilder<T>,
   ordered: (query: CursorQueryBuilder<T>) => CursorQueryBuilder<T>,
   after: (query: CursorQueryBuilder<T>, last: T) => CursorQueryBuilder<T>,
-): Promise<{ data: T[]; error: { message: string } | null }> {
+): PagedRead<T> {
   const all: T[] = [];
   let last: T | undefined;
   for (;;) {
@@ -87,7 +87,7 @@ const IN_CHUNK = 100;
 // virar dezenas de requisições simultâneas contra o PostgREST.
 const CHUNK_CONCURRENCY = 4;
 
-export type PagedRead<T> = Promise<{ data: T[]; error: { message: string } | null }>;
+export type PagedRead<T> = Promise<{ data: T[]; error: ServerError | null }>;
 
 function inChunks(values: readonly string[]): string[][] {
   const unique = [...new Set(values)];
@@ -108,7 +108,7 @@ export async function fetchAllIn<T extends { id: string }>(
   build: (chunk: string[]) => CursorQueryBuilder<T>,
 ): PagedRead<T> {
   const chunks = inChunks(values);
-  let failed: { message: string } | null = null;
+  let failed: ServerError | null = null;
   const results = await mapWithConcurrency(chunks, CHUNK_CONCURRENCY, async (chunk) => {
     if (failed) return null;
     const result = await fetchAllAfterId(() => build(chunk));

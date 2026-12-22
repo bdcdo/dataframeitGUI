@@ -17,7 +17,7 @@ export default async function LlmConfigurePage({
 }) {
   const [{ id }, supabase] = await Promise.all([params, createSupabaseServer()]);
 
-  const { data, error } = await supabase
+  const projectRead = await supabase
     .from("projects")
     .select(
       "prompt_template, llm_provider, llm_model, llm_kwargs, pydantic_fields, schema_revision"
@@ -25,7 +25,7 @@ export default async function LlmConfigurePage({
     .eq("id", id)
     .maybeSingle();
   // Prompt e modelo em branco por falha seriam salvos por cima dos atuais.
-  const project = rowOrThrow("[llm] projeto", { data, error });
+  const project = rowOrThrow("[llm] projeto", projectRead);
 
   // Projeto que nunca teve o modelo tocado na UI cai neste fallback. Ele tem
   // de ser o mesmo default do registry: quando divergiam, a página abria num

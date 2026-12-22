@@ -39,8 +39,15 @@ export function useDocumentActions(
     setSelectedIds((prev) => toggleInSet(prev, docId));
   }
 
-  function toggleAll(checked: boolean) {
-    setSelectedIds(checked ? new Set(documents.map((d) => d.id)) : new Set());
+  function toggleMany(docIds: string[], checked: boolean) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const id of docIds) {
+        if (checked) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
   }
 
   function clearSelection() {
@@ -160,7 +167,7 @@ export function useDocumentActions(
     setSelectedDocId,
     selectedIds,
     toggleSelect,
-    toggleAll,
+    toggleMany,
     clearSelection,
     excludeTarget,
     excludeReason,

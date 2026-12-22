@@ -9,13 +9,13 @@ export default async function GeneralConfigPage({
 }) {
   const [{ id }, supabase] = await Promise.all([params, createSupabaseServer()]);
 
-  const { data, error } = await supabase
+  const projectRead = await supabase
     .from("projects")
     .select("name, description, arbitration_blind")
     .eq("id", id)
     .maybeSingle();
   // Formulário em branco por falha seria salvo por cima do nome e da descrição.
-  const project = rowOrThrow("[config] projeto", { data, error });
+  const project = rowOrThrow("[config] projeto", projectRead);
 
   return (
     <GeneralForm

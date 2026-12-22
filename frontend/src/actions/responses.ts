@@ -62,11 +62,8 @@ type SaveReadErrors = Array<[step: string, error: ServerError | null]>;
 // migration 20260727120000 quem garante a linha única é o índice
 // responses_one_latest_human_per_document, não este filtro.
 //
-// O erro DESTA leitura é propagado (existingErr), e não descartado como era
-// até a #609: `existing` ausente por falha de rede/RLS levava o save a
-// construir o snapshot com storedAnswers indefinido, apagando os valores
-// brutos que buildPersistedResponseSnapshot preserva (#484) — e, antes do
-// índice, a criar uma linha duplicada por cima.
+// O erro de cada leitura volta em `readErrors`, e `rejectedSaveContext` aborta o
+// save no primeiro.
 async function fetchSaveContext(
   supabase: SupabaseServerClient,
   projectId: string,

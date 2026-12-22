@@ -52,11 +52,9 @@ const requireErrorHandling = {
 
     // As leituras da variável que `identifier` declara ou menciona.
     function referencesOf(identifier) {
-      const variable = sourceCode.scopeManager.scopes
-        .flatMap((scope) => scope.variables)
-        .find(({ identifiers, references }) =>
-          identifiers.includes(identifier) || references.some((ref) => ref.identifier === identifier));
-      return (variable?.references ?? []).filter((ref) => ref.isRead()).map((ref) => ref.identifier);
+      let scope = sourceCode.getScope(identifier);
+      while (scope && !scope.set.has(identifier.name)) scope = scope.upper;
+      return (scope?.set.get(identifier.name).references ?? []).filter((ref) => ref.isRead()).map((ref) => ref.identifier);
     }
 
     // A query guardada em variável, declarada ali ou antes. `query = query.eq(...)`

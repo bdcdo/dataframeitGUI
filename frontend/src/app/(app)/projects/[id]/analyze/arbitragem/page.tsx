@@ -20,7 +20,7 @@ import {
   buildReviewQueueDocumentMap,
   loadReviewQueueRows,
 } from "@/lib/review-queue";
-import { fetchAllAfterId, fetchAllIn, rowOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, fetchAllIn, rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type { ArbitrationVerdict, PydanticField } from "@/lib/types";
 
 // Server-side A/B embaralhamento da fase cega — o navegador nunca recebe os
@@ -86,6 +86,8 @@ function buildArbitrationField(
   };
 }
 
+const QUEUE_FAILED = "Não foi possível carregar a fila de arbitragem";
+
 export default async function ArbitrationRoute({
   params,
   searchParams,
@@ -123,16 +125,12 @@ export default async function ArbitrationRoute({
   const project = rowOrThrow("[arbitragem] projeto", projectRead);
   // Leitura que falha derruba a página em vez de abrir a fila vazia, como na
   // auto-revisão (P3).
-  if (assignmentsRead.error) {
-    throw new Error(
-      `Não foi possível carregar a fila de arbitragem: ${assignmentsRead.error.message}`,
-    );
-  }
+  const assignments = rowsOrThrow(QUEUE_FAILED, assignmentsRead);
 
   // Sem repetição: o mesmo documento em dois lotes traria os campos dele duas
   // vezes.
   const docIds = Array.from(
-    new Set(assignmentsRead.data.map((a) => a.document_id)),
+    new Set(assignments.map((a) => a.document_id)),
   );
   const { documents: docs, fieldReviews } = await loadReviewQueueRows(
     supabase,
@@ -166,12 +164,7 @@ export default async function ArbitrationRoute({
       .select("id, respondent_type, respondent_id, respondent_name")
       .in("id", ids),
   );
-  if (responsesRead.error) {
-    throw new Error(
-      `Não foi possível carregar a fila de arbitragem: ${responsesRead.error.message}`,
-    );
-  }
-  const responses = responsesRead.data;
+  const responses = rowsOrThrow(QUEUE_FAILED, responsesRead);
 
   const responsesById = new Map(
     withProfileNames(responses, profileNames).map((r) => [r.id, r]),

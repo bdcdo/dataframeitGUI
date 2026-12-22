@@ -635,20 +635,18 @@ async function mutateDocuments(
   build: (chunk: string[]) => PromiseLike<{ data: null; error: ServerError | null }>,
 ) {
   const { processed, error } = await writeIn(documentIds, build);
-  if (!error || processed > 0) await revalidateProjectDocumentsCache(projectId);
-  if (!error) return { count: documentIds.length };
+  if (processed > 0) await revalidateProjectDocumentsCache(projectId);
+  if (!error) return { count: processed };
   const done = processed > 0
-    ? `A operação parou no meio: ${processed} de ${documentIds.length} documentos foram processados. `
-    : "";
+    ? `A operação parou no meio: ${processed} de ${documentIds.length} documentos foram processados.`
+    : "Não foi possível alterar os documentos.";
   return {
     error: serverErrorCopy("[documents] alteração dos documentos falhou", error, {
-      generic: done
-        ? `${done}Tente novamente para concluir os demais.`
-        : "Não foi possível alterar os documentos. Tente novamente.",
+      generic: `${done} Tente novamente${processed > 0 ? " para concluir os demais" : ""}.`,
       // documents_project_external_id_active_uniq, só alcançável ao restaurar.
       // Repetir não resolve: o lote esbarra sempre no mesmo documento.
       byCode: {
-        "23505": `${done}Há documento na seleção com o mesmo identificador de outro já ativo no projeto. Tire-o da seleção ou exclua o ativo antes de restaurar.`,
+        "23505": `${done} Há documento na seleção com o mesmo identificador de outro já ativo no projeto. Tire-o da seleção ou exclua o ativo antes de restaurar.`,
       },
     }),
   };
