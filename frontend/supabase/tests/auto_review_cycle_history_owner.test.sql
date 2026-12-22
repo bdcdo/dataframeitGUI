@@ -21,7 +21,8 @@ SET LOCAL request.jwt.claims = '{"role":"service_role"}';
 
 INSERT INTO auth.users (id, email) VALUES
   ('a1000000-0000-0000-0000-00000000000a', 'owner-a@example.test'),
-  ('a1000000-0000-0000-0000-00000000000b', 'coder-b@example.test');
+  ('a1000000-0000-0000-0000-00000000000b', 'coder-b@example.test'),
+  ('a1000000-0000-0000-0000-00000000000c', 'owner-a-canonical@example.test');
 
 INSERT INTO public.clerk_user_mapping
   (clerk_user_id, supabase_user_id, access_sync_version)
@@ -44,12 +45,23 @@ INSERT INTO public.documents (id, project_id, title, text, text_hash) VALUES (
   'b1000000-0000-0000-0000-000000000001', 'doc', 'text', 'history-owner-doc'
 );
 
+-- A conta de A (...000a) é alias da conta canônica ...000c, a membro: a mesma
+-- pessoa. A RPC não confere a membership (o worker confere), então os ciclos de
+-- A seguem pela conta de alias.
 INSERT INTO public.project_members (project_id, user_id, role, can_arbitrate)
 VALUES
   ('b1000000-0000-0000-0000-000000000001',
-   'a1000000-0000-0000-0000-00000000000a', 'pesquisador', false),
+   'a1000000-0000-0000-0000-00000000000b', 'pesquisador', false),
   ('b1000000-0000-0000-0000-000000000001',
-   'a1000000-0000-0000-0000-00000000000b', 'pesquisador', false);
+   'a1000000-0000-0000-0000-00000000000c', 'pesquisador', false);
+
+INSERT INTO public.member_email_links
+  (project_id, member_user_id, email, linked_user_id, created_by)
+VALUES
+  ('b1000000-0000-0000-0000-000000000001',
+   'a1000000-0000-0000-0000-00000000000c', 'owner-a@example.test',
+   'a1000000-0000-0000-0000-00000000000a',
+   'a1000000-0000-0000-0000-00000000000c');
 
 -- Resposta de A: ...0002; de B: ...0001 (vem antes no lote). LLM: ...0101.
 INSERT INTO public.responses (
@@ -151,6 +163,63 @@ BEGIN
   END IF;
 END;
 $$;
+
+-- 2a. O dono segue pela conta canônica: a resposta de A sai de corrente e a da
+--     conta ligada a ele (...0003, depois de B no lote) diverge. O campo fica
+--     com a mesma pessoa, e não com B.
+SAVEPOINT owner_alias;
+UPDATE public.responses SET is_latest = false
+WHERE id = 'd1000000-0000-0000-0000-000000000002';
+INSERT INTO public.responses (
+  id, project_id, document_id, respondent_id, respondent_type, answers,
+  is_latest, is_partial, pydantic_hash, answer_field_hashes,
+  schema_version_major, schema_version_minor, schema_version_patch
+) VALUES (
+  'd1000000-0000-0000-0000-000000000003',
+  'b1000000-0000-0000-0000-000000000001',
+  'c1000000-0000-0000-0000-000000000001',
+  'a1000000-0000-0000-0000-00000000000c', 'humano', '{"q1":"talvez"}',
+  true, false, 'schema-hash', '{"q1":"q1-hash"}', 1, 0, 0
+);
+
+DO $$
+BEGIN
+  PERFORM pg_temp.reconcile('d1000000-0000-0000-0000-000000000101', '{
+    "d1000000-0000-0000-0000-000000000003": ["q1"],
+    "d1000000-0000-0000-0000-000000000001": ["q1"]
+  }');
+  IF pg_temp.live_owner() IS DISTINCT FROM 'a1000000-0000-0000-0000-00000000000c' THEN
+    RAISE EXCEPTION
+      'FALHOU: dono que segue por conta ligada perdeu o ciclo para B (dono: %)',
+      pg_temp.live_owner();
+  END IF;
+END;
+$$;
+ROLLBACK TO SAVEPOINT owner_alias;
+
+-- 2b. Dono no meio de uma edição incompleta: o save parcial arquiva o ciclo
+--     dele, e o worker não manda resposta parcial no lote. B não toma o campo.
+SAVEPOINT owner_partial;
+UPDATE public.responses SET answers = '{"q1":"de novo"}', is_partial = true
+WHERE id = 'd1000000-0000-0000-0000-000000000002';
+
+DO $$
+BEGIN
+  IF pg_temp.live_owner() IS NOT NULL THEN
+    RAISE EXCEPTION 'FALHOU: o save parcial de A devia ter arquivado o ciclo dele';
+  END IF;
+
+  PERFORM pg_temp.reconcile('d1000000-0000-0000-0000-000000000101', '{
+    "d1000000-0000-0000-0000-000000000001": ["q1"]
+  }');
+  IF pg_temp.live_owner() IS NOT NULL THEN
+    RAISE EXCEPTION
+      'FALHOU: B tomou o campo do dono com edição parcial em andamento (dono: %)',
+      pg_temp.live_owner();
+  END IF;
+END;
+$$;
+ROLLBACK TO SAVEPOINT owner_partial;
 
 -- 3. Geração nova do LLM concorda com A ("talvez"); trocar a geração corrente
 --    arquiva o ciclo de A (gatilho). B ("outro") segue divergindo.

@@ -10,13 +10,15 @@
 -- exportava a resposta do LLM como consenso. Em produção eram 71 pares em 19
 -- documentos de um projeto.
 --
--- Agora o histórico só segura o campo para o ÚLTIMO dono (maior `cycle_no`), e
--- só enquanto ele está na mesma reconciliação divergindo naquele campo. O
--- worker manda num lote todo humano corrente do documento, e a RPC o percorre
--- em ordem de `human_response_id`; sem essa ressalva, o dono que edita a
--- própria resposta e continua divergindo (o gatilho arquiva o ciclo dele)
--- perderia o campo para quem viesse antes no lote. Fora do lote (sem resposta
--- corrente) ou sem divergir, o último dono não bloqueia mais ninguém.
+-- Agora o histórico só segura o campo para o ÚLTIMO dono (maior `cycle_no`,
+-- contando as contas ligadas a ele por alias), e só enquanto ele tem resposta
+-- corrente no documento que diverge naquele campo na mesma reconciliação, ou
+-- que está parcial. O worker manda num lote os humanos correntes e completos do
+-- documento, e a RPC o percorre em ordem de `human_response_id`; sem essa
+-- ressalva, o dono que edita a própria resposta e continua divergindo (o
+-- gatilho arquiva o ciclo dele) perderia o campo para quem viesse antes no
+-- lote. Sem resposta corrente ou sem divergir, o último dono não bloqueia
+-- mais ninguém.
 --
 -- Continua valendo um ciclo por (documento, campo): a restrição única de
 -- `field_reviews` (o `ON CONFLICT ... DO NOTHING` do INSERT) e a checagem de
@@ -269,32 +271,48 @@ BEGIN
           AND other_review.field_name = fields.field_name
           AND other_review.self_reviewer_id <> v_human.respondent_id
       )
-      -- O histórico só segura o campo para o último dono enquanto ele ainda
-      -- diverge nesta mesma reconciliação, que traz todo humano corrente do
-      -- documento: quem editou a própria resposta e continua divergindo não
-      -- perde o ciclo para o codificador que vem antes na ordem do lote.
+      -- O histórico só segura o campo para o último dono (ou conta dele ligada
+      -- por alias) enquanto ele tem resposta corrente neste documento que ainda
+      -- diverge no lote, ou que está parcial (edição em andamento, que o
+      -- worker não manda no lote): quem editou a própria resposta e continua
+      -- divergindo não perde o ciclo para quem vem antes na ordem do lote.
       AND NOT EXISTS (
-        SELECT 1
-        FROM (
-          SELECT history.self_reviewer_id
+        WITH last_owner AS (
+          SELECT history.self_reviewer_id AS user_id
           FROM public.field_review_cycle_history_entries AS history
           WHERE history.document_id = v_human.document_id
             AND history.field_name = fields.field_name
           ORDER BY history.cycle_no DESC
           LIMIT 1
-        ) AS last_owner
-        JOIN pg_catalog.jsonb_array_elements(p_groups) AS owner_group(item)
-          ON owner_group.item->'divergent_field_names' ? fields.field_name
-        JOIN public.responses AS owner_response
-          ON owner_response.id = (owner_group.item->>'human_response_id')::UUID
-         AND owner_response.respondent_id = last_owner.self_reviewer_id
-        WHERE last_owner.self_reviewer_id <> v_human.respondent_id
-          AND NOT EXISTS (
-            SELECT 1
-            FROM public.member_email_links AS alias
-            WHERE alias.project_id = v_human.project_id
-              AND alias.member_user_id = v_human.respondent_id
-              AND alias.linked_user_id = last_owner.self_reviewer_id
+        ), owner_identity AS (
+          SELECT user_id FROM last_owner
+          UNION
+          SELECT CASE
+                   WHEN alias.member_user_id = last_owner.user_id
+                   THEN alias.linked_user_id
+                   ELSE alias.member_user_id
+                 END
+          FROM public.member_email_links AS alias
+          JOIN last_owner
+            ON last_owner.user_id IN (alias.member_user_id, alias.linked_user_id)
+          WHERE alias.project_id = v_human.project_id
+        )
+        SELECT 1
+        FROM public.responses AS owner_response
+        WHERE owner_response.respondent_id IN (SELECT user_id FROM owner_identity)
+          AND v_human.respondent_id NOT IN (SELECT user_id FROM owner_identity)
+          AND owner_response.project_id = v_human.project_id
+          AND owner_response.document_id = v_human.document_id
+          AND owner_response.respondent_type = 'humano'
+          AND owner_response.is_latest = true
+          AND (
+            owner_response.is_partial
+            OR EXISTS (
+              SELECT 1
+              FROM pg_catalog.jsonb_array_elements(p_groups) AS owner_group(item)
+              WHERE (owner_group.item->>'human_response_id')::UUID = owner_response.id
+                AND owner_group.item->'divergent_field_names' ? fields.field_name
+            )
           )
       )
     ), inserted AS (
