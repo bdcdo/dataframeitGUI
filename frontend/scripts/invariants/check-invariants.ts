@@ -38,6 +38,7 @@ import {
 import { draftBackedComparisonViolations } from "@/lib/draft-backed-comparison";
 import { concludedCodingDraftViolations } from "@/lib/concluded-coding-draft";
 import {
+  concludedCodingWithoutResponseViolations,
   contestedArbitrationViolations,
   pendingCodingCandidates,
 } from "@/lib/assignment-status-invariants";
@@ -328,31 +329,32 @@ const invariants: Invariant[] = [
   {
     name: "codificacao-concluida-tem-response",
     motivation:
-      "discriminador escrita-vs-exibição (#425): assignment de codificação 'concluido' em doc ATIVO sem response humana do mesmo usuário = ou escrita perdida, ou status gravado por canal que não exige response",
+      "discriminador escrita-vs-exibição (#425): assignment de codificação 'concluido' em doc ATIVO sem response humana do mesmo usuário na rodada do assignment = ou escrita perdida, ou status gravado por canal que não exige response",
     run: async () => {
       const active = await activeDocIds();
       const [assignments, responses] = await Promise.all([
-        fetchAll<{ id: string; document_id: string; user_id: string }>(
+        fetchAll<{ id: string; document_id: string; user_id: string; round_id: string }>(
           "assignments",
-          "id, document_id, user_id",
+          "id, document_id, user_id, round_id",
           (q) => q.eq("type", "codificacao").eq("status", "concluido"),
         ),
-        fetchAll<{ document_id: string; respondent_id: string | null }>(
+        fetchAll<{ document_id: string; respondent_id: string | null; round_id: string }>(
           "responses",
-          "document_id, respondent_id",
+          "document_id, respondent_id, round_id",
           (q) => q.eq("respondent_type", "humano"),
         ),
       ]);
-      const has = new Set(responses.map((r) => `${r.document_id}|${r.respondent_id}`));
-      return assignments
-        .filter((a) => active.has(a.document_id) && !has.has(`${a.document_id}|${a.user_id}`))
-        .map((a) => ({ key: a.id, detail: `assignment concluído sem response (doc ${a.document_id}, user ${a.user_id})` }));
+      return concludedCodingWithoutResponseViolations({
+        concludedCoding: assignments,
+        humanResponses: responses,
+        activeDocIds: active,
+      });
     },
   },
   {
     name: "codificacao-completa-marcada-pendente",
     motivation:
-      "inversa da anterior — o sintoma que o pesquisador vê como 'não salvou' (caso Naomi/dedup 2026-07-23): response submetida (is_partial=false) e completa pelo critério real do produto (isCodingComplete), em doc ativo, com assignment != concluido. Foi o estado deixado pelo dedup nos 4 casos reparados em 2026-07-23",
+      "inversa da anterior — o sintoma que o pesquisador vê como 'não salvou' (caso Naomi/dedup 2026-07-23): response submetida (is_partial=false) e completa pelo critério real do produto (isCodingComplete), em doc ativo, com assignment da mesma rodada != concluido. Foi o estado deixado pelo dedup nos 4 casos reparados em 2026-07-23",
     run: async () => {
       const active = await activeDocIds();
       const [projects, responses, assignments] = await Promise.all([
@@ -372,7 +374,11 @@ const invariants: Invariant[] = [
 
       // Fase 1 (metadados leves): candidato = doc ativo + assignment da mesma
       // rodada existente e não concluído (lib/assignment-status-invariants).
-      const candidates = pendingCodingCandidates(responses, assignments, active);
+      const candidates = pendingCodingCandidates({
+        submitted: responses,
+        codingAssignments: assignments,
+        activeDocIds: active,
+      });
 
       // Fase 2 (campos pesados só dos candidatos): answers/hashes para o replay
       // da regra real de completude do produto — a mesma que gateia o submit.
@@ -421,7 +427,7 @@ const invariants: Invariant[] = [
   {
     name: "codificacao-concluida-response-so-rascunho",
     motivation:
-      "vão entre as duas invariantes pareadas acima (#552): assignment 'concluido' em doc ATIVO cuja response humana is_latest do par nunca foi submetida (is_partial=true). 'concluida-tem-response' só vê ausência de response; 'completa-marcada-pendente' só olha response submetida (is_partial=false) — nenhuma cobre o rascunho promovido a concluído. Estado que o guard do #538 fechou na criação e do qual keepCodingAssignmentInProgress não regride; FAIL aqui = canal de escrita futuro reintroduziu o vão. Envio incompleto pós-conclusão (#608/#626) é isento — ver lib/concluded-coding-draft",
+      "vão entre as duas invariantes pareadas acima (#552): assignment 'concluido' em doc ATIVO cuja response humana is_latest da mesma rodada nunca foi submetida (is_partial=true). 'concluida-tem-response' só vê ausência de response; 'completa-marcada-pendente' só olha response submetida (is_partial=false) — nenhuma cobre o rascunho promovido a concluído. Estado que o guard do #538 fechou na criação e do qual keepCodingAssignmentInProgress não regride; FAIL aqui = canal de escrita futuro reintroduziu o vão. Envio incompleto pós-conclusão (#608/#626) é isento — ver lib/concluded-coding-draft",
     run: async () => {
       const active = await activeDocIds();
       const [assignments, responses] = await Promise.all([
@@ -493,14 +499,14 @@ const invariants: Invariant[] = [
       ]);
       const [active, comparisons, humanLatest] = await Promise.all([
         activeDocIds(),
-        fetchAll<{ id: string; document_id: string }>(
+        fetchAll<{ id: string; document_id: string; round_id: string }>(
           "assignments",
-          "id, document_id",
+          "id, document_id, round_id",
           (q) => q.eq("type", "comparacao"),
         ),
-        fetchAll<{ document_id: string; is_partial: boolean | null }>(
+        fetchAll<{ document_id: string; round_id: string; is_partial: boolean | null }>(
           "responses",
-          "document_id, is_partial",
+          "document_id, round_id, is_partial",
           (q) => q.eq("respondent_type", "humano").eq("is_latest", true),
         ),
       ]);
@@ -619,7 +625,7 @@ const invariants: Invariant[] = [
   {
     name: "arbitragem-contestada-tem-assignment-aberto",
     motivation:
-      "a brecha #582: contestação pendente (contesta_llm, final_verdict NULL, superseded NULL) com árbitro designado exige assignment de arbitragem NÃO-concluído do mesmo par — o outbox trocou o DO UPDATE de reabertura por DO NOTHING e a contestação nova ficava gravada mas invisível na fila (a página filtra status <> 'concluido')",
+      "a brecha #582: contestação pendente (contesta_llm, final_verdict NULL, superseded NULL) com árbitro designado exige assignment de arbitragem NÃO-concluído do mesmo par, em qualquer rodada como a fila — o outbox trocou o DO UPDATE de reabertura por DO NOTHING e a contestação nova ficava gravada mas invisível na fila (a página filtra status <> 'concluido')",
     run: async () => {
       const active = await activeDocIds();
       const [pending, assignments] = await Promise.all([

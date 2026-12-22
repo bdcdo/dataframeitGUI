@@ -1,17 +1,39 @@
 import { describe, expect, it } from "vitest";
 import {
+  concludedCodingWithoutResponseViolations,
   contestedArbitrationViolations,
   pendingCodingCandidates,
 } from "@/lib/assignment-status-invariants";
 
 const ACTIVE = new Set(["d1"]);
 
+describe("concludedCodingWithoutResponseViolations", () => {
+  const concluded = [{ id: "a1", document_id: "d1", user_id: "u1", round_id: "R3" }];
+  const response = (round_id: string) => ({ document_id: "d1", respondent_id: "u1", round_id });
+
+  it("response da rodada da atribuição sustenta a conclusão", () => {
+    expect(concludedCodingWithoutResponseViolations({ concludedCoding: concluded, humanResponses: [response("R3")], activeDocIds: ACTIVE })).toEqual([]);
+  });
+
+  // A escrita perdida na rodada nova não pode passar só porque a response da
+  // rodada anterior, rebaixada, continua no banco.
+  it("response só de rodada anterior não sustenta a conclusão da corrente", () => {
+    expect(concludedCodingWithoutResponseViolations({ concludedCoding: concluded, humanResponses: [response("R2")], activeDocIds: ACTIVE })).toEqual([
+      { key: "a1", detail: "assignment concluído sem response (doc d1, user u1)" },
+    ]);
+  });
+
+  it("doc excluído não viola", () => {
+    expect(concludedCodingWithoutResponseViolations({ concludedCoding: concluded, humanResponses: [], activeDocIds: new Set() })).toEqual([]);
+  });
+});
+
 describe("pendingCodingCandidates", () => {
   const response = { id: "r1", document_id: "d1", respondent_id: "u1", round_id: "R3" };
 
   it("assignment não concluído da rodada da response é candidato", () => {
     const assignments = [{ document_id: "d1", user_id: "u1", round_id: "R3", status: "pendente" }];
-    expect(pendingCodingCandidates([response], assignments, ACTIVE)).toEqual([
+    expect(pendingCodingCandidates({ submitted: [response], codingAssignments: assignments, activeDocIds: ACTIVE })).toEqual([
       { ...response, assignmentStatus: "pendente" },
     ]);
   });
@@ -22,20 +44,20 @@ describe("pendingCodingCandidates", () => {
   it("atribuição aberta de rodada anterior não esconde a concluída da rodada corrente", () => {
     const old = { document_id: "d1", user_id: "u1", round_id: "R2", status: "pendente" };
     const current = { document_id: "d1", user_id: "u1", round_id: "R3", status: "concluido" };
-    expect(pendingCodingCandidates([response], [current, old], ACTIVE)).toEqual([]);
-    expect(pendingCodingCandidates([response], [old, current], ACTIVE)).toEqual([]);
+    expect(pendingCodingCandidates({ submitted: [response], codingAssignments: [current, old], activeDocIds: ACTIVE })).toEqual([]);
+    expect(pendingCodingCandidates({ submitted: [response], codingAssignments: [old, current], activeDocIds: ACTIVE })).toEqual([]);
   });
 
   it("sem assignment na rodada da response, ou doc excluído, não é candidato", () => {
     const old = { document_id: "d1", user_id: "u1", round_id: "R2", status: "pendente" };
-    expect(pendingCodingCandidates([response], [old], ACTIVE)).toEqual([]);
+    expect(pendingCodingCandidates({ submitted: [response], codingAssignments: [old], activeDocIds: ACTIVE })).toEqual([]);
     const current = { ...old, round_id: "R3" };
-    expect(pendingCodingCandidates([response], [current], new Set())).toEqual([]);
+    expect(pendingCodingCandidates({ submitted: [response], codingAssignments: [current], activeDocIds: new Set() })).toEqual([]);
   });
 
   it("status NULL conta como não concluído", () => {
     const assignments = [{ document_id: "d1", user_id: "u1", round_id: "R3", status: null }];
-    expect(pendingCodingCandidates([response], assignments, ACTIVE)).toEqual([
+    expect(pendingCodingCandidates({ submitted: [response], codingAssignments: assignments, activeDocIds: ACTIVE })).toEqual([
       { ...response, assignmentStatus: null },
     ]);
   });

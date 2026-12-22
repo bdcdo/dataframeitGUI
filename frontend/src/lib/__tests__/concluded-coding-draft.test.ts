@@ -46,6 +46,18 @@ describe("concludedCodingDraftViolations", () => {
     expect(check(T1, { is_partial: true, updated_at: T0, round_id: "R2" })).toEqual([]);
   });
 
+  // O índice das humanas aceita uma linha viva por rodada: com rascunhos em
+  // duas rodadas, vale o da rodada da atribuição, em qualquer ordem de leitura.
+  it("rascunho de outra rodada não esconde o da rodada da atribuição", () => {
+    const draft = (round_id: string) => ({
+      document_id: "d1", respondent_id: "u1", round_id, is_partial: true, updated_at: T0,
+    });
+    const assignments = [{ id: "a1", document_id: "d1", user_id: "u1", round_id: "R1", completed_at: T1 }];
+    for (const humanLatest of [[draft("R1"), draft("R2")], [draft("R2"), draft("R1")]]) {
+      expect(concludedCodingDraftViolations({ assignments, activeDocIds: new Set(["d1"]), humanLatest })).toHaveLength(1);
+    }
+  });
+
   it("submetida, legada sem sinal, sem response ou doc excluído não violam", () => {
     expect(check(T1, { is_partial: false, updated_at: T0 })).toEqual([]);
     expect(check(T1, { is_partial: null, updated_at: T0 })).toEqual([]);

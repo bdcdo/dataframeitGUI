@@ -1,19 +1,16 @@
 /**
- * Regras das invariantes que cruzam uma linha com o status da atribuição do
- * mesmo (documento, usuário), em scripts/invariants/check-invariants.ts:
- * `codificacao-completa-marcada-pendente` e
- * `arbitragem-contestada-tem-assignment-aberto`. Separadas da leitura do banco
+ * Regras das invariantes que cruzam uma linha com a atribuição do mesmo
+ * (documento, usuário), em scripts/invariants/check-invariants.ts:
+ * `codificacao-concluida-tem-response`, `codificacao-completa-marcada-pendente`
+ * e `arbitragem-contestada-tem-assignment-aberto`. Separadas da leitura do banco
  * para poder ser testadas.
  *
- * O par (documento, usuário) não identifica uma atribuição: a chave única é
- * (documento, usuário, tipo, rodada), e a troca de rodada deixa a atribuição da
- * rodada anterior onde estava, inclusive aberta (o coordenador confirma esse
- * trabalho aberto em `start_project_round`). Um mapa chaveado só por
- * (documento, usuário) guardava a última linha lida e escondia a outra. Em
- * 2026-12-22 isso fabricou 97 violações em produção: 95 codificações da
- * rodada corrente, concluídas, lidas como 'pendente' pela atribuição da rodada
- * anterior, e 2 contestações com arbitragem aberta na rodada corrente lidas
- * como 'concluido' pela da rodada anterior.
+ * O par (documento, usuário) não identifica uma atribuição nem uma response
+ * humana viva: as duas são únicas por rodada, e a troca de rodada deixa as da
+ * rodada anterior no lugar, inclusive a atribuição aberta (o coordenador
+ * confirma esse trabalho aberto em `start_project_round`). Um mapa chaveado só
+ * pelo par guarda a última linha lida e esconde a outra; por isso as regras de
+ * codificação chaveiam por `roundKey`.
  */
 
 interface Violation {
@@ -21,61 +18,74 @@ interface Violation {
   detail: string;
 }
 
-interface RoundAssignment {
+/** Chave de (documento, usuário, rodada), a unidade de atribuição e de response viva. */
+export function roundKey(documentId: string, userId: string | null, roundId: string): string {
+  return `${documentId}|${userId}|${roundId}`;
+}
+
+interface HumanResponseRow {
   document_id: string;
-  user_id: string;
+  respondent_id: string | null;
   round_id: string;
-  status: string | null;
 }
 
 /**
- * Responses humanas submetidas cuja atribuição de codificação da MESMA rodada
- * existe e não está concluída, com o status dela. A response `is_latest` é da
- * rodada corrente (a troca de rodada rebaixa as anteriores), então a
- * atribuição que ela deveria ter concluído é a dessa rodada; a de uma rodada
- * anterior é trabalho que o coordenador deixou para trás.
- *
- * É só a fase 1 da invariante: a régua de completude roda depois, sobre os
- * candidatos, com os campos pesados.
+ * Atribuição de codificação concluída, em doc ativo, sem response humana do
+ * mesmo usuário na rodada dela. A response de rodada anterior não sustenta a
+ * conclusão: sobre ela a atribuição nasce `pendente` (`resolveInitialCodingStatus`).
  */
-export function pendingCodingCandidates<
-  R extends { document_id: string; respondent_id: string | null; round_id: string },
->(
-  responses: readonly R[],
-  codingAssignments: readonly RoundAssignment[],
-  activeDocIds: ReadonlySet<string>,
-): (R & { assignmentStatus: string | null })[] {
-  const statusOf = new Map(
-    codingAssignments.map((a) => [`${a.document_id}|${a.user_id}|${a.round_id}`, a.status]),
-  );
-  return responses.flatMap((r) => {
+export function concludedCodingWithoutResponseViolations({
+  concludedCoding,
+  humanResponses,
+  activeDocIds,
+}: {
+  concludedCoding: readonly { id: string; document_id: string; user_id: string; round_id: string }[];
+  humanResponses: readonly HumanResponseRow[];
+  activeDocIds: ReadonlySet<string>;
+}): Violation[] {
+  const has = new Set(humanResponses.map((r) => roundKey(r.document_id, r.respondent_id, r.round_id)));
+  return concludedCoding
+    .filter((a) => activeDocIds.has(a.document_id) && !has.has(roundKey(a.document_id, a.user_id, a.round_id)))
+    .map((a) => ({ key: a.id, detail: `assignment concluído sem response (doc ${a.document_id}, user ${a.user_id})` }));
+}
+
+/**
+ * Responses humanas submetidas cuja atribuição de codificação da mesma rodada
+ * existe e não está concluída, com o status dela. Só a fase 1 da invariante: a
+ * régua de completude roda depois, sobre os candidatos.
+ */
+export function pendingCodingCandidates<R extends HumanResponseRow>({
+  submitted,
+  codingAssignments,
+  activeDocIds,
+}: {
+  submitted: readonly R[];
+  codingAssignments: readonly { document_id: string; user_id: string; round_id: string; status: string | null }[];
+  activeDocIds: ReadonlySet<string>;
+}): (R & { assignmentStatus: string | null })[] {
+  const statusOf = new Map(codingAssignments.map((a) => [roundKey(a.document_id, a.user_id, a.round_id), a.status]));
+  return submitted.flatMap((r) => {
     if (!activeDocIds.has(r.document_id)) return [];
-    const key = `${r.document_id}|${r.respondent_id}|${r.round_id}`;
-    if (!statusOf.has(key)) return [];
-    const assignmentStatus = statusOf.get(key) ?? null;
-    return assignmentStatus === "concluido" ? [] : [{ ...r, assignmentStatus }];
+    const assignmentStatus = statusOf.get(roundKey(r.document_id, r.respondent_id, r.round_id));
+    if (assignmentStatus === undefined || assignmentStatus === "concluido") return [];
+    return [{ ...r, assignmentStatus }];
   });
 }
 
-export interface ContestedArbitrationInput {
-  /** Contestações pendentes com árbitro designado. */
-  pending: readonly { id: string; document_id: string; arbitrator_id: string }[];
-  /** Atribuições `type = 'arbitragem'`, de todas as rodadas. */
-  arbitrationAssignments: readonly Omit<RoundAssignment, "round_id">[];
-  activeDocIds: ReadonlySet<string>;
-}
-
 /**
- * Contestação pendente sem atribuição de arbitragem aberta do mesmo par. Vale
- * a aberta de qualquer rodada porque a fila de arbitragem também não filtra
- * por rodada (`openArbitrationAssignmentsQuery`): ela mostra o documento
- * enquanto houver alguma atribuição não concluída.
+ * Contestação pendente sem atribuição de arbitragem aberta do mesmo par, em
+ * qualquer rodada: a fila (`openArbitrationAssignmentsQuery`) também não filtra
+ * por rodada e mostra o documento enquanto houver alguma não concluída.
  */
 export function contestedArbitrationViolations({
   pending,
   arbitrationAssignments,
   activeDocIds,
-}: ContestedArbitrationInput): Violation[] {
+}: {
+  pending: readonly { id: string; document_id: string; arbitrator_id: string }[];
+  arbitrationAssignments: readonly { document_id: string; user_id: string; status: string | null }[];
+  activeDocIds: ReadonlySet<string>;
+}): Violation[] {
   const existing = new Set<string>();
   const open = new Set<string>();
   for (const a of arbitrationAssignments) {
