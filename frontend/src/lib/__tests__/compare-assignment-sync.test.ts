@@ -89,7 +89,6 @@ beforeEach(() => {
       resp("doc2-a", "doc2", "proc"), resp("doc2-b", "doc2", "improc")],
     // doc1: veredito sobre a pergunta atual; doc2: sobre a versão anterior.
     reviews: [review("r1", "doc1", HASH), review("r2", "doc2", "ffffffffffff")],
-    response_equivalences: [],
   };
 });
 

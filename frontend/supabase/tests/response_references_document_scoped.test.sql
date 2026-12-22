@@ -2,24 +2,23 @@
 -- resposta carrega o documento dela (issues #625, #628; migration
 -- 20260924110000_response_references_document_scoped.sql).
 --
--- As cinco colunas NÃO estavam no mesmo estado antes desta migration, e a
+-- As colunas NÃO estavam no mesmo estado antes desta migration, e a
 -- estrutura do arquivo reflete isso:
 --
 --  * `reviews.chosen_response_id` não tinha guarda NENHUMA — e é exatamente
 --    onde a #623 encontrou 3 vereditos gravados no documento errado, em
 --    produção. Para ela, a FK é garantia nova.
---  * `response_equivalences` e `field_reviews` já eram protegidas por trigger
---    (`snapshot_response_equivalence_answers`, `snapshot_field_review_cycle`),
---    e por isso produção nunca acusou violação nelas. Ali a FK é DEFESA EM
---    PROFUNDIDADE: não depende de o trigger sobreviver a uma migration futura
---    — risco concreto, documentado na #602, onde guards por trigger tiveram de
---    ser retirados por efeito colateral.
+--  * `field_reviews` já era protegida por trigger
+--    (`snapshot_field_review_cycle`), e por isso produção nunca acusou violação
+--    nela. Ali a FK é DEFESA EM PROFUNDIDADE: não depende de o trigger
+--    sobreviver a uma migration futura — risco concreto, documentado na #602,
+--    onde guards por trigger tiveram de ser retirados por efeito colateral.
 --
--- Consequência para o teste: nessas duas tabelas o trigger recusa ANTES da
+-- Consequência para o teste: em `field_reviews` o trigger recusa ANTES da
 -- checagem da FK, então uma asserção ingênua passaria idêntica se a FK não
--- existisse. Por isso cada uma tem DOIS casos — um fixando o comportamento
--- vigente (recusa por trigger) e outro com o trigger desabilitado dentro da
--- transação, que é o único que de fato mede a FK.
+-- existisse. Por isso há DOIS casos — um fixando o comportamento vigente
+-- (recusa por trigger) e outro com o trigger desabilitado dentro da transação,
+-- que é o único que de fato mede a FK.
 --
 -- Os demais casos e o que cada um impede:
 --
@@ -45,7 +44,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
-SELECT plan(13);
+SELECT plan(10);
 
 CREATE OR REPLACE FUNCTION pg_temp.rejected_constraint(statement TEXT)
 RETURNS TEXT
@@ -214,82 +213,16 @@ SELECT is(
   'repontar veredito para response de outro documento é recusado'
 );
 
--- ========== response_equivalences ===========================================
---
--- Aqui a FK é DEFESA EM PROFUNDIDADE, não garantia nova: o trigger
--- `snapshot_response_equivalence_answers` já recusa o par cruzado desde
--- 20260504000000. Por isso são dois casos, e não um.
---
--- O primeiro fixa o comportamento visível hoje (quem recusa é o trigger, que
--- roda antes da checagem da FK). O segundo é o que de fato mede a FK: com o
--- trigger desabilitado dentro desta transação, a FK precisa recusar sozinha.
--- Sem o segundo caso, esta seção passaria idêntica se a FK não existisse — um
--- verde vácuo quanto ao que a migration acrescenta.
-
-SELECT is(
-  pg_temp.rejected_sqlstate($$
-    INSERT INTO public.response_equivalences
-      (project_id, document_id, field_name, response_a_id, response_b_id, reviewer_id)
-    VALUES
-      ('62520000-0000-0000-0000-000000000001',
-       '62530000-0000-0000-0000-00000000000A',
-       'q1',
-       '62540000-0000-0000-000a-0000000000aa',
-       '62540000-0000-0000-000b-0000000000cc',
-       '62510000-0000-0000-0000-000000000001')
-  $$),
-  'P0001',
-  'equivalência cruzada é recusada pelo trigger (comportamento vigente)'
-);
-
-ALTER TABLE public.response_equivalences
-  DISABLE TRIGGER snapshot_response_equivalence_answers;
-
-SELECT is(
-  pg_temp.rejected_constraint($$
-    INSERT INTO public.response_equivalences
-      (project_id, document_id, field_name, response_a_id, response_b_id, reviewer_id)
-    VALUES
-      ('62520000-0000-0000-0000-000000000001',
-       '62530000-0000-0000-0000-00000000000A',
-       'q1',
-       '62540000-0000-0000-000a-0000000000aa',
-       '62540000-0000-0000-000b-0000000000cc',
-       '62510000-0000-0000-0000-000000000001')
-  $$),
-  'response_equivalences_document_response_b_fk',
-  'sem o trigger, a FK recusa a equivalência cruzada sozinha'
-);
-
-ALTER TABLE public.response_equivalences
-  ENABLE TRIGGER snapshot_response_equivalence_answers;
-
-SELECT is(
-  pg_temp.rejected_constraint($$
-    INSERT INTO public.response_equivalences
-      (project_id, document_id, field_name, response_a_id, response_b_id, reviewer_id)
-    VALUES
-      ('62520000-0000-0000-0000-000000000001',
-       '62530000-0000-0000-0000-00000000000A',
-       'q1',
-       '62540000-0000-0000-000a-0000000000aa',
-       '62540000-0000-0000-000a-0000000000cc',
-       '62510000-0000-0000-0000-000000000001')
-  $$),
-  NULL,
-  'equivalência entre responses do mesmo documento passa'
-);
-
 -- ========== field_reviews ===================================================
 
 -- Aqui a amarra vale dobrado: um par (humano, LLM) cruzando documento faria a
 -- arbitragem comparar respostas de textos diferentes, e o veredito seria
 -- gravado como se fosse do documento da linha.
 --
--- Mesma estrutura de dois casos da seção anterior, e pelo mesmo motivo: o
--- trigger `snapshot_field_review_cycle` já recusa o par cruzado ("field review
--- responses must match its project, document, and reviewer"), então só com ele
--- desabilitado é possível provar que a FK morde por conta própria.
+-- São dois casos, como diz o cabeçalho: o trigger `snapshot_field_review_cycle`
+-- já recusa o par cruzado ("field review responses must match its project,
+-- document, and reviewer"), então só com ele desabilitado é possível provar que
+-- a FK morde por conta própria.
 SELECT is(
   pg_temp.rejected_sqlstate($$
     INSERT INTO public.field_reviews

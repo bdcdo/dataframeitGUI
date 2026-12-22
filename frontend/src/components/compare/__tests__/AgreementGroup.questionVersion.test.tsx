@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // O "=" só funde respostas dadas à versão atual da pergunta: a RPC recusa o
-// par com resposta de outra versão (`record_response_equivalences`), então o
+// par com resposta de outra versão (`record_value_equivalences`), então o
 // card que só tem respostas assim não oferece o "=", com a razão à vista, e a
 // fusão escolhe como representante do grupo uma resposta da versão atual.
 import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";

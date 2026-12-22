@@ -110,12 +110,6 @@ INSERT INTO public.verdict_acknowledgments
 VALUES
   ('45000000-0000-0000-0000-000000000002', '44000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000009', 'pending', 'humano');
 
-INSERT INTO public.response_equivalences
-  (id, project_id, document_id, field_name, response_a_id, response_b_id,
-   reviewer_id)
-VALUES
-  ('46000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000002', '40000000-0000-0000-0000-000000000003', 'campo', '42000000-0000-0000-0000-000000000005', '42000000-0000-0000-0000-000000000006', '10000000-0000-0000-0000-000000000009');
-
 INSERT INTO public.project_comments
   (id, project_id, document_id, field_name, author_id, body, resolved_at,
    resolved_by)
@@ -173,8 +167,7 @@ GRANT UPDATE ON public.field_reviews TO authenticated;
 -- remoto o DML vem dos default privileges, aqui precisa ser concedido.
 GRANT SELECT, INSERT ON public.responses TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE
-  ON public.verdict_acknowledgments, public.response_equivalences,
-  public.researcher_field_orders
+  ON public.verdict_acknowledgments, public.researcher_field_orders
   TO authenticated;
 GRANT INSERT, UPDATE
   ON public.project_comments, public.schema_suggestions
@@ -312,51 +305,6 @@ BEGIN
       AND status = 'acknowledged'
   ) THEN
     RAISE EXCEPTION 'FALHOU acknowledgment: leitura/escrita canônica ou isolamento';
-  END IF;
-
-  INSERT INTO public.response_equivalences
-    (id, project_id, document_id, field_name, response_a_id,
-     response_b_id, reviewer_id)
-  VALUES
-    ('46000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 'campo', '42000000-0000-0000-0000-000000000001', '42000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000002');
-
-  DELETE FROM public.response_equivalences
-  WHERE id = '46000000-0000-0000-0000-000000000001';
-  GET DIAGNOSTICS n = ROW_COUNT;
-  IF n <> 1 THEN
-    RAISE EXCEPTION 'FALHOU equivalência: DELETE canônico alterou % linhas', n;
-  END IF;
-
-  INSERT INTO public.response_equivalences
-    (id, project_id, document_id, field_name, response_a_id,
-     response_b_id, reviewer_id)
-  VALUES
-    ('46000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 'campo', '42000000-0000-0000-0000-000000000001', '42000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000002');
-
-  BEGIN
-    INSERT INTO public.response_equivalences
-      (project_id, document_id, field_name, response_a_id, response_b_id,
-       reviewer_id)
-    VALUES
-      ('20000000-0000-0000-0000-000000000002', '40000000-0000-0000-0000-000000000003', 'campo-cross', '42000000-0000-0000-0000-000000000005', '42000000-0000-0000-0000-000000000006', '10000000-0000-0000-0000-000000000009');
-    RAISE EXCEPTION 'TESTE FALHOU: equivalência cross-project foi aceita';
-  EXCEPTION
-    WHEN insufficient_privilege THEN
-      NULL;
-  END;
-
-  SELECT count(*) INTO n
-  FROM public.response_equivalences
-  WHERE id IN (
-    '46000000-0000-0000-0000-000000000001',
-    '46000000-0000-0000-0000-000000000002'
-  );
-  IF n <> 1 OR NOT EXISTS (
-    SELECT 1 FROM public.response_equivalences
-    WHERE id = '46000000-0000-0000-0000-000000000001'
-      AND reviewer_id = '10000000-0000-0000-0000-000000000002'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU equivalência: escrita canônica ou isolamento';
   END IF;
 
   INSERT INTO public.researcher_field_orders
@@ -569,14 +517,6 @@ BEGIN
     RAISE EXCEPTION 'FALHOU coordenador alias: acknowledgment não atualizável';
   END IF;
 
-  UPDATE public.response_equivalences
-  SET field_name = 'campo-coordenado'
-  WHERE id = '46000000-0000-0000-0000-000000000001';
-  GET DIAGNOSTICS n = ROW_COUNT;
-  IF n <> 1 THEN
-    RAISE EXCEPTION 'FALHOU coordenador alias: equivalência não atualizável';
-  END IF;
-
   UPDATE public.project_comments
   SET body = 'Comentário atualizado pelo coordenador alias'
   WHERE id = '47000000-0000-0000-0000-000000000001';
@@ -697,18 +637,6 @@ BEGIN
     WHERE id = '45000000-0000-0000-0000-000000000002'
   ) THEN
     RAISE EXCEPTION 'FALHOU isolamento de acknowledgments';
-  END IF;
-
-  SELECT count(*) INTO n FROM public.response_equivalences
-  WHERE id IN (
-    '46000000-0000-0000-0000-000000000001',
-    '46000000-0000-0000-0000-000000000002'
-  );
-  IF n <> 1 OR NOT EXISTS (
-    SELECT 1 FROM public.response_equivalences
-    WHERE id = '46000000-0000-0000-0000-000000000002'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU isolamento de response_equivalences';
   END IF;
 
   RAISE NOTICE 'OK: alias permanece isolado ao projeto do vínculo';
@@ -835,15 +763,6 @@ BEGIN
   );
   IF n <> 2 THEN
     RAISE EXCEPTION 'FALHOU master: esperava 2 acknowledgments, viu %', n;
-  END IF;
-
-  SELECT count(*) INTO n FROM public.response_equivalences
-  WHERE id IN (
-    '46000000-0000-0000-0000-000000000001',
-    '46000000-0000-0000-0000-000000000002'
-  );
-  IF n <> 2 THEN
-    RAISE EXCEPTION 'FALHOU master: esperava 2 equivalências, viu %', n;
   END IF;
 
   IF NOT EXISTS (
@@ -2208,11 +2127,10 @@ VALUES
   ('45000000-0000-0000-0000-000000000003', '44000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-00000000000e', 'accepted', 'humano'),
   ('45000000-0000-0000-0000-000000000004', '44000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000004', 'pending', 'humano');
 
-INSERT INTO public.response_equivalences
-  (id, project_id, document_id, field_name, response_a_id, response_b_id,
-   reviewer_id)
+INSERT INTO public.value_equivalences
+  (id, project_id, field_name, field_hash, value_a, value_b, reviewer_id, source)
 VALUES
-  ('46000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002', 'unification', '42000000-0000-0000-0000-000000000003', '42000000-0000-0000-0000-000000000004', '10000000-0000-0000-0000-00000000000e');
+  ('46000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000001', 'unification', 'unification-h1', '"a"', '"b"', '10000000-0000-0000-0000-00000000000e', 'comparacao');
 
 INSERT INTO public.researcher_field_orders
   (project_id, user_id, field_order)
@@ -2382,7 +2300,7 @@ BEGIN
     WHERE id = '43000000-0000-0000-0000-000000000002'
       AND self_reviewer_id = '10000000-0000-0000-0000-000000000004'
   ) OR NOT EXISTS (
-    SELECT 1 FROM public.response_equivalences
+    SELECT 1 FROM public.value_equivalences
     WHERE id = '46000000-0000-0000-0000-000000000003'
       AND reviewer_id = '10000000-0000-0000-0000-000000000004'
   ) OR EXISTS (
@@ -2409,7 +2327,7 @@ BEGIN
         OR arbitrator_id = '10000000-0000-0000-0000-00000000000e'
       )
     UNION ALL
-    SELECT 1 FROM public.response_equivalences
+    SELECT 1 FROM public.value_equivalences
     WHERE project_id = '20000000-0000-0000-0000-000000000001'
       AND reviewer_id = '10000000-0000-0000-0000-00000000000e'
   ) THEN

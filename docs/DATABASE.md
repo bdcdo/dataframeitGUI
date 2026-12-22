@@ -116,8 +116,7 @@ O formato de cada item de `projects.pydantic_fields` é o schema Zod `PydanticFi
 | `verdict_acknowledgments` | ciência ou contestação do respondente diante de um veredito |
 | `value_equivalences` | equivalência "=" entre valores de um campo, no projeto inteiro (ver `docs/UI.md`) |
 | `value_equivalence_history_entries` | equivalências de valor desfeitas ou superadas |
-| `response_equivalences` | equivalência entre duas respostas, modelo anterior ao de valor; nada cria linha nova nela, mas a unificação de membros e as RPCs de equivalência ainda reescrevem ou retiram as existentes |
-| `response_equivalence_history_entries` | histórico das equivalências entre respostas |
+| `response_equivalence_history_entries` | equivalências entre duas respostas, o modelo anterior ao de valor; só consulta, nada grava nela |
 
 A divergência que põe um documento na fila da Comparação não é query: é calculada no TS, em `computeDivergentFieldNames` (`frontend/src/lib/compare-divergence.ts`), porque depende do schema (versão e visibilidade de cada pergunta) e das equivalências de valor.
 
@@ -146,4 +145,3 @@ A divergência que põe um documento na fila da Comparação não é query: é c
 | `lottery_doc_stats` | situação de cada documento na rodada atual (codificações, resposta do LLM, atribuições abertas), para o sorteio |
 | `lottery_round_work_counts` | atribuições abertas por rodada e tipo, para o sorteio |
 | `auto_review_cycle_history` | ciclos de auto-revisão, vigentes e superados |
-| `response_equivalence_history` | equivalências entre respostas, vigentes e superadas |

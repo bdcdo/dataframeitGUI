@@ -398,7 +398,6 @@ DECLARE
   v_human_updated_at TIMESTAMPTZ;
   v_llm_updated_at TIMESTAMPTZ;
   v_pydantic_hash TEXT;
-  v_equivalence_ids JSONB;
 BEGIN
   SELECT updated_at INTO STRICT v_human_updated_at
   FROM public.responses WHERE id = p_human_response_id;
@@ -407,16 +406,6 @@ BEGIN
   FROM public.responses AS response
   JOIN public.projects AS project ON project.id = response.project_id
   WHERE response.id = p_llm_response_id;
-  SELECT COALESCE(pg_catalog.jsonb_agg(id::TEXT ORDER BY id), '[]'::JSONB)
-  INTO v_equivalence_ids
-  FROM public.response_equivalences
-  WHERE field_name = 'q1'
-    AND superseded_at IS NULL
-    AND (
-      (response_a_id = p_human_response_id AND response_b_id = p_llm_response_id)
-      OR (response_a_id = p_llm_response_id AND response_b_id = p_human_response_id)
-    );
-
   RETURN public.reconcile_auto_review_cycles(pg_catalog.jsonb_build_array(
     pg_catalog.jsonb_build_object(
       'human_response_id', p_human_response_id,
@@ -426,7 +415,7 @@ BEGIN
       'expected_human_updated_at', v_human_updated_at,
       'expected_llm_updated_at', v_llm_updated_at,
       'expected_project_pydantic_hash', v_pydantic_hash,
-      'expected_equivalence_ids', v_equivalence_ids
+      'expected_equivalence_ids', '[]'::JSONB
     )
   ));
 END;
@@ -682,73 +671,6 @@ BEGIN
 END;
 $$;
 
--- Equivalence decisions also snapshot values. Re-marking the same response IDs
--- after an edit ends the stale pair and creates a new active decision.
-DO $$
-DECLARE
-  v_inserted INTEGER;
-BEGIN
-  v_inserted := public.record_response_equivalences('[{
-    "project_id":"b0000000-0000-0000-0000-000000000001",
-    "document_id":"c0000000-0000-0000-0000-000000000001",
-    "field_name":"q1",
-    "response_a_id":"d0000000-0000-0000-0000-000000000001",
-    "response_b_id":"d0000000-0000-0000-0000-000000000002",
-    "reviewer_id":"a0000000-0000-0000-0000-000000000001"
-  }]'::JSONB);
-  IF v_inserted <> 1 THEN
-    RAISE EXCEPTION 'equivalence was not inserted';
-  END IF;
-
-  UPDATE public.responses SET answers = '{"q1":"human-v3"}'
-  WHERE id = 'd0000000-0000-0000-0000-000000000001';
-
-  v_inserted := public.record_response_equivalences('[{
-    "project_id":"b0000000-0000-0000-0000-000000000001",
-    "document_id":"c0000000-0000-0000-0000-000000000001",
-    "field_name":"q1",
-    "response_a_id":"d0000000-0000-0000-0000-000000000001",
-    "response_b_id":"d0000000-0000-0000-0000-000000000002",
-    "reviewer_id":"a0000000-0000-0000-0000-000000000001"
-  }]'::JSONB);
-  IF v_inserted <> 1 THEN
-    RAISE EXCEPTION 'edited pair did not create a new equivalence cycle';
-  END IF;
-
-  IF (SELECT count(*) FROM public.response_equivalence_history
-      WHERE document_id = 'c0000000-0000-0000-0000-000000000001') <> 2
-     OR (SELECT count(*) FROM public.response_equivalences
-         WHERE document_id = 'c0000000-0000-0000-0000-000000000001'
-           AND superseded_at IS NULL
-           AND response_a_answer_snapshot = '"human-v3"'::JSONB) <> 1 THEN
-    RAISE EXCEPTION 'equivalence history/current pair is inconsistent';
-  END IF;
-END;
-$$;
-
--- A DELETE issued by a frontend instance from before the RPC rollout still
--- crosses the same archive boundary.
-DELETE FROM public.response_equivalences
-WHERE document_id = 'c0000000-0000-0000-0000-000000000001';
-
-DO $$
-BEGIN
-  IF EXISTS (
-    SELECT 1 FROM public.response_equivalences
-    WHERE document_id = 'c0000000-0000-0000-0000-000000000001'
-  ) OR (SELECT count(*) FROM public.response_equivalence_history_entries
-        WHERE document_id = 'c0000000-0000-0000-0000-000000000001') <> 2
-     OR NOT EXISTS (
-       SELECT 1 FROM public.response_equivalence_history_entries
-       WHERE document_id = 'c0000000-0000-0000-0000-000000000001'
-         AND response_a_answer_snapshot = '"human-v3"'::JSONB
-         AND superseded_reason = 'manually_removed'
-     ) THEN
-    RAISE EXCEPTION 'DELETE did not preserve equivalence history';
-  END IF;
-END;
-$$;
-
 -- LLM replacement is atomic and its outbox entry is coalesced by document.
 DO $$
 DECLARE
@@ -903,12 +825,8 @@ BEGIN
     SELECT 1 FROM pg_catalog.pg_constraint
     WHERE conrelid = 'public.field_reviews'::REGCLASS
       AND conname = 'field_reviews_unique'
-  ) OR NOT EXISTS (
-    SELECT 1 FROM pg_catalog.pg_constraint
-    WHERE conrelid = 'public.response_equivalences'::REGCLASS
-      AND conname = 'response_equivalences_project_id_document_id_field_name_res_key'
   ) THEN
-    RAISE EXCEPTION 'legacy ON CONFLICT constraints were not preserved';
+    RAISE EXCEPTION 'legacy ON CONFLICT constraint was not preserved';
   END IF;
 
   FOREACH v_fn IN ARRAY ARRAY[
@@ -932,23 +850,6 @@ BEGIN
      OR NOT has_table_privilege('service_role', 'public.auto_review_reconciliation_requests', 'SELECT,INSERT,UPDATE,DELETE') THEN
     RAISE EXCEPTION 'invalid reconciliation outbox ACL';
   END IF;
-
-  v_fn := 'public.record_response_equivalences(jsonb)';
-  IF has_function_privilege('anon', v_fn, 'EXECUTE')
-     OR NOT has_function_privilege('authenticated', v_fn, 'EXECUTE')
-     OR NOT has_function_privilege('service_role', v_fn, 'EXECUTE') THEN
-    RAISE EXCEPTION 'invalid equivalence RPC ACL';
-  END IF;
-
-  FOREACH v_fn IN ARRAY ARRAY[
-    'public.remove_response_equivalence(uuid,uuid)'
-  ] LOOP
-    IF has_function_privilege('anon', v_fn, 'EXECUTE')
-       OR NOT has_function_privilege('authenticated', v_fn, 'EXECUTE')
-       OR NOT has_function_privilege('service_role', v_fn, 'EXECUTE') THEN
-      RAISE EXCEPTION 'invalid authenticated RPC ACL for %', v_fn;
-    END IF;
-  END LOOP;
 END;
 $$;
 

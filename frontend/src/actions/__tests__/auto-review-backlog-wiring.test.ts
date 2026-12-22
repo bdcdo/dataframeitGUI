@@ -95,7 +95,6 @@ beforeEach(() => {
         answer_field_hashes: null,
       },
     ],
-    response_equivalences: [],
     field_reviews: [],
     assignments: [],
   };
