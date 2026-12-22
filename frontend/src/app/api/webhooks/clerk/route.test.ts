@@ -129,7 +129,7 @@ describe("webhook Clerk — reconciliação de acesso", () => {
     expect(hoisted.reconcile).toHaveBeenCalledWith("clerk_1");
   });
 
-  it("user.deleted revoga mapping e aliases sem tentar reler a conta", async () => {
+  it("user.deleted revoga o mapping sem tentar reler a conta", async () => {
     hoisted.verify.mockReturnValue(userEvent("user.deleted"));
 
     const response = await POST(webhookRequest());

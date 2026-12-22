@@ -16,8 +16,7 @@ INSERT INTO auth.users (id, email) VALUES
   ('24310000-0000-0000-0000-000000000002', 'issue243-managed@example.test'),
   ('24310000-0000-0000-0000-000000000003', 'issue243-researcher@example.test'),
   ('24310000-0000-0000-0000-000000000004', 'issue243-master@example.test'),
-  ('24310000-0000-0000-0000-000000000005', 'issue243-creator@example.test'),
-  ('24310000-0000-0000-0000-000000000006', 'issue243-alias@example.test');
+  ('24310000-0000-0000-0000-000000000005', 'issue243-creator@example.test');
 
 INSERT INTO public.clerk_user_mapping
   (clerk_user_id, supabase_user_id, access_sync_version)
@@ -43,21 +42,6 @@ INSERT INTO public.project_members (project_id, user_id, role) VALUES
 
 INSERT INTO public.master_users (user_id)
 VALUES ('24310000-0000-0000-0000-000000000004');
-
--- A conta 006 exerce, neste projeto, a identidade canônica do coordenador 001.
-INSERT INTO public.member_email_links (
-  project_id,
-  member_user_id,
-  email,
-  linked_user_id,
-  created_by
-) VALUES (
-  '24300000-0000-0000-0000-000000000001',
-  '24310000-0000-0000-0000-000000000001',
-  'issue243-alias@example.test',
-  '24310000-0000-0000-0000-000000000006',
-  '24310000-0000-0000-0000-000000000001'
-);
 
 -- O teste isola RLS/trigger de privilégios concedidos pelo PostgREST. Os GRANTs
 -- são revertidos junto com a transação.
@@ -195,61 +179,6 @@ BEGIN
     RAISE EXCEPTION 'FALHOU: tentativa bloqueada alterou o papel do coordenador';
   END IF;
   RAISE NOTICE 'OK: guard bloqueou mudanca do proprio papel com SQLSTATE 42501';
-END;
-$$;
-RESET ROLE;
-
--- ----- Conta-alias obedece à identidade canônica do projeto -----
--- service_role com claim não nulo isola o guard da RLS: o bypass por contexto
--- administrativo só vale quando clerk_uid() é NULL. Com JWT da conta-alias, o
--- helper canônico precisa reconhecer a linha 001 como própria.
-SELECT set_config(
-  'request.jwt.claims',
-  '{"sub":"24310000-0000-0000-0000-000000000006","supabase_uid":"24310000-0000-0000-0000-000000000006"}',
-  true
-);
-SET LOCAL ROLE service_role;
-DO $$
-DECLARE
-  affected_rows INTEGER;
-  canonical_member public.project_members%ROWTYPE;
-  blocked BOOLEAN := false;
-BEGIN
-  UPDATE public.project_members
-  SET can_resolve = false,
-      can_arbitrate = false,
-      can_compare = false
-  WHERE project_id = '24300000-0000-0000-0000-000000000001'
-    AND user_id = '24310000-0000-0000-0000-000000000001';
-  GET DIAGNOSTICS affected_rows = ROW_COUNT;
-
-  SELECT * INTO canonical_member
-  FROM public.project_members
-  WHERE project_id = '24300000-0000-0000-0000-000000000001'
-    AND user_id = '24310000-0000-0000-0000-000000000001';
-
-  IF affected_rows <> 1
-     OR canonical_member.can_resolve
-     OR canonical_member.can_arbitrate
-     OR canonical_member.can_compare
-  THEN
-    RAISE EXCEPTION 'FALHOU: conta-alias nao alternou flags da linha canonica';
-  END IF;
-
-  BEGIN
-    UPDATE public.project_members
-    SET role = 'pesquisador'
-    WHERE project_id = '24300000-0000-0000-0000-000000000001'
-      AND user_id = '24310000-0000-0000-0000-000000000001';
-  EXCEPTION
-    WHEN insufficient_privilege THEN
-      blocked := true;
-  END;
-
-  IF NOT blocked THEN
-    RAISE EXCEPTION 'FALHOU: conta-alias mudou o papel da linha canonica';
-  END IF;
-  RAISE NOTICE 'OK: alias alternou flags, mas nao mudou o papel da identidade canonica';
 END;
 $$;
 RESET ROLE;

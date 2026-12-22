@@ -56,9 +56,8 @@ interface ExistingResponseRow {
 type SaveReadErrors = Array<[step: string, error: ServerError | null]>;
 
 // Fetch profile, existing response, and project config in parallel.
-// O lookup de existing filtra is_latest: após uma unificação de membros o
-// conjunto fundido pode ter respostas antigas (is_latest=false) no mesmo
-// documento — .single() sem o filtro erraria com múltiplas linhas. Desde a
+// O lookup de existing filtra is_latest: a mesma pessoa pode ter respostas
+// antigas (is_latest=false) no mesmo documento, e .single() sem o filtro erraria com múltiplas linhas. Desde a
 // migration 20260727120000 quem garante a linha única é o índice
 // responses_one_latest_human_per_document, não este filtro.
 //

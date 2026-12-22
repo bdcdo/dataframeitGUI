@@ -1,6 +1,5 @@
--- Regressões do mapping Clerk, do protocolo de snapshot em duas fases e da
--- reconciliação integral de aliases. O arquivo roda numa transação e não deixa
--- fixtures no banco local.
+-- Regressões do mapping Clerk e do protocolo de snapshot em duas fases. O
+-- arquivo roda numa transação e não deixa fixtures no banco local.
 
 BEGIN;
 
@@ -232,27 +231,12 @@ END;
 $$;
 
 INSERT INTO public.projects (id, name, created_by) VALUES
-  ('91100000-0000-0000-0000-000000000001', 'aliases do mesmo target', '91000000-0000-0000-0000-000000000004'),
-  ('91100000-0000-0000-0000-000000000002', 'aliases conflitantes', '91000000-0000-0000-0000-000000000004'),
-  ('91100000-0000-0000-0000-000000000003', 'membership direta', '91000000-0000-0000-0000-000000000004'),
-  ('91100000-0000-0000-0000-000000000004', 'alias revogado', '91000000-0000-0000-0000-000000000004'),
   ('91100000-0000-0000-0000-000000000005', 'provas versionadas', '91000000-0000-0000-0000-000000000004');
 
-INSERT INTO public.project_members (project_id, user_id, role) VALUES
-  ('91100000-0000-0000-0000-000000000001', '91000000-0000-0000-0000-000000000002', 'pesquisador'),
-  ('91100000-0000-0000-0000-000000000002', '91000000-0000-0000-0000-000000000002', 'pesquisador'),
-  ('91100000-0000-0000-0000-000000000002', '91000000-0000-0000-0000-000000000003', 'pesquisador'),
-  ('91100000-0000-0000-0000-000000000003', '91000000-0000-0000-0000-000000000001', 'pesquisador'),
-  ('91100000-0000-0000-0000-000000000003', '91000000-0000-0000-0000-000000000002', 'pesquisador'),
-  ('91100000-0000-0000-0000-000000000004', '91000000-0000-0000-0000-000000000002', 'pesquisador'),
-  ('91100000-0000-0000-0000-000000000005', '91000000-0000-0000-0000-000000000009', 'coordenador');
-
--- A versão do snapshot ou o estado reclamável é parte da própria escrita.
--- As três operações rejeitam prova stale antes de criar acesso ou migrar
--- trabalho; não existe check-then-write fora da trava global.
+-- A versão do snapshot ou o estado reclamável é parte da própria escrita: a
+-- prova stale é rejeitada antes de criar acesso; não existe check-then-write
+-- fora da trava global.
 DO $$
-DECLARE
-  v_link public.member_email_links;
 BEGIN
   PERFORM public.add_project_member_with_identity_proof(
     '91100000-0000-0000-0000-000000000005',
@@ -261,23 +245,6 @@ BEGIN
     'proof-source@example.test',
     NULL
   );
-
-  SELECT * INTO STRICT v_link
-  FROM public.write_member_email_link_with_identity_proof(
-    '91100000-0000-0000-0000-000000000005',
-    '91000000-0000-0000-0000-000000000009',
-    'proof-alias@example.test',
-    '91000000-0000-0000-0000-00000000000b',
-    '91000000-0000-0000-0000-000000000004',
-    NULL,
-    NULL,
-    55
-  );
-  IF v_link.linked_user_id IS DISTINCT FROM
-    '91000000-0000-0000-0000-00000000000b'::uuid
-  THEN
-    RAISE EXCEPTION 'FALHOU prova: snapshot atual não criou o alias';
-  END IF;
 
   BEGIN
     PERFORM public.add_project_member_with_identity_proof(
@@ -293,78 +260,44 @@ BEGIN
       NULL;
   END;
 
-  BEGIN
-    PERFORM public.write_member_email_link_with_identity_proof(
-      '91100000-0000-0000-0000-000000000005',
-      '91000000-0000-0000-0000-000000000009',
-      'proof-stale@example.test',
-      '91000000-0000-0000-0000-00000000000b',
-      '91000000-0000-0000-0000-000000000004',
-      NULL,
-      NULL,
-      54
-    );
-    RAISE EXCEPTION 'TESTE FALHOU: link aceitou snapshot stale';
-  EXCEPTION
-    WHEN serialization_failure THEN
-      NULL;
-  END;
-
+  -- O e-mail do placeholder mudou depois que o coordenador o leu.
   UPDATE auth.users
-  SET email = 'proof-source-corrected@example.test'
-  WHERE id = '91000000-0000-0000-0000-00000000000a';
+  SET email = 'proof-target-corrected@example.test'
+  WHERE id = '91000000-0000-0000-0000-000000000009';
 
   BEGIN
-    PERFORM public.unify_project_members(
+    PERFORM public.add_project_member_with_identity_proof(
       '91100000-0000-0000-0000-000000000005',
-      '91000000-0000-0000-0000-00000000000a',
       '91000000-0000-0000-0000-000000000009',
-      '91000000-0000-0000-0000-00000000000a',
-      'proof-source@example.test',
-      '91000000-0000-0000-0000-000000000004',
+      'pesquisador',
+      'proof-target@example.test',
       NULL
     );
-    RAISE EXCEPTION 'TESTE FALHOU: unify aceitou placeholder stale';
+    RAISE EXCEPTION 'TESTE FALHOU: add aceitou placeholder stale';
   EXCEPTION
     WHEN serialization_failure THEN
       NULL;
   END;
 
-  IF EXISTS (
-    SELECT 1 FROM public.project_members
+  IF (
+    SELECT array_agg(user_id) FROM public.project_members
     WHERE project_id = '91100000-0000-0000-0000-000000000005'
-      AND user_id = '91000000-0000-0000-0000-00000000000b'
-  ) OR EXISTS (
-    SELECT 1 FROM public.member_email_links
-    WHERE project_id = '91100000-0000-0000-0000-000000000005'
-      AND email = 'proof-stale@example.test'
-  ) OR NOT EXISTS (
-    SELECT 1 FROM public.project_members
-    WHERE project_id = '91100000-0000-0000-0000-000000000005'
-      AND user_id = '91000000-0000-0000-0000-00000000000a'
-  ) THEN
+  ) IS DISTINCT FROM ARRAY['91000000-0000-0000-0000-00000000000a'::uuid] THEN
     RAISE EXCEPTION 'FALHOU prova: escrita stale deixou efeitos';
   END IF;
+
+  -- Com a prova vigente a mesma conta entra.
+  PERFORM public.add_project_member_with_identity_proof(
+    '91100000-0000-0000-0000-000000000005',
+    '91000000-0000-0000-0000-00000000000b',
+    'pesquisador',
+    'proof-account@example.test',
+    55
+  );
 
   RAISE NOTICE 'OK: writes de identidade rejeitam snapshot e placeholder stale';
 END;
 $$;
-
-INSERT INTO public.member_email_links (
-  id,
-  project_id,
-  member_user_id,
-  email,
-  linked_user_id,
-  created_by
-) VALUES
-  ('91200000-0000-0000-0000-000000000001', '91100000-0000-0000-0000-000000000001', '91000000-0000-0000-0000-000000000002', 'snapshot-v100@example.test', '91000000-0000-0000-0000-000000000001', '91000000-0000-0000-0000-000000000004'),
-  ('91200000-0000-0000-0000-000000000002', '91100000-0000-0000-0000-000000000001', '91000000-0000-0000-0000-000000000002', 'snapshot-v200-a@example.test', NULL, '91000000-0000-0000-0000-000000000004'),
-  ('91200000-0000-0000-0000-000000000003', '91100000-0000-0000-0000-000000000001', '91000000-0000-0000-0000-000000000002', 'snapshot-v200-b@example.test', NULL, '91000000-0000-0000-0000-000000000004'),
-  ('91200000-0000-0000-0000-000000000004', '91100000-0000-0000-0000-000000000002', '91000000-0000-0000-0000-000000000002', 'conflict-a@example.test', NULL, '91000000-0000-0000-0000-000000000004'),
-  ('91200000-0000-0000-0000-000000000005', '91100000-0000-0000-0000-000000000002', '91000000-0000-0000-0000-000000000003', 'conflict-b@example.test', NULL, '91000000-0000-0000-0000-000000000004'),
-  ('91200000-0000-0000-0000-000000000006', '91100000-0000-0000-0000-000000000003', '91000000-0000-0000-0000-000000000002', 'direct-membership@example.test', NULL, '91000000-0000-0000-0000-000000000004'),
-  ('91200000-0000-0000-0000-000000000007', '91100000-0000-0000-0000-000000000004', '91000000-0000-0000-0000-000000000002', 'revocation@example.test', '91000000-0000-0000-0000-000000000001', '91000000-0000-0000-0000-000000000004');
 
 -- clerk_uid só aceita a interseção exata de subject, UID, mapping atual e
 -- snapshot concluído. Chaves são imutáveis e exclusão é terminal.
@@ -509,11 +442,6 @@ BEGIN
       AND access_sync_version = 0
       AND access_snapshot_version = 100
       AND NOT clerk_deleted
-  ) OR NOT EXISTS (
-    SELECT 1
-    FROM public.member_email_links
-    WHERE email = 'snapshot-v100@example.test'
-      AND linked_user_id = '91000000-0000-0000-0000-000000000001'
   ) OR EXISTS (
     SELECT 1
     FROM public.profiles
@@ -534,8 +462,7 @@ DROP TRIGGER fail_snapshot_profile_update_trigger ON public.profiles;
 -- compostas: (1) o begin NÃO derruba o marker para 0 (a versão só-`>` zerava o
 -- marker de conta sincronizada, revogando o acesso até a segunda fase); (2) o
 -- begin devolve TRUE — devolver false classificava o estado convergido como
--- "superseded" nos callers, quebrando addMember/linkMemberEmail/unifyMembers
--- para conta estável, pondo o webhook em loop de 500 e tornando o reparo de
+-- "superseded" nos callers, quebrando addMember para conta estável, pondo o webhook em loop de 500 e tornando o reparo de
 -- metadata inalcançável. O ciclo begin+complete do replay precisa concluir
 -- idempotente, com o marker em 1 durante e depois.
 -- Conta dedicada: o teste precisa concluir uma geração para reentregá-la, e
@@ -613,74 +540,6 @@ BEGIN
 END;
 $$;
 
--- Revogação por posse mora na fase 1: quando um e-mail migra de conta e o
--- snapshot do novo dono nunca conclui a fase 2 (superseded, clerk_deleted,
--- falha), o dono anterior não pode conservar um link que resolve para a
--- identidade do membro. O begin sozinho revoga o dono anterior e os links da
--- própria conta para e-mails que saíram; a concessão fica pendente
--- (fail-closed) até um complete.
-INSERT INTO auth.users (id, email) VALUES
-  ('91000000-0000-0000-0000-00000000000d', 'possession-old-owner@example.test'),
-  ('91000000-0000-0000-0000-00000000000e', 'possession-new-owner@example.test');
-
-INSERT INTO public.clerk_user_mapping (
-  clerk_user_id,
-  supabase_user_id,
-  access_sync_version
-) VALUES
-  ('clerk_possession_test', '91000000-0000-0000-0000-00000000000e', 0);
-
-INSERT INTO public.member_email_links (
-  id,
-  project_id,
-  member_user_id,
-  email,
-  linked_user_id,
-  created_by
-) VALUES
-  ('91200000-0000-0000-0000-000000000011', '91100000-0000-0000-0000-000000000001', '91000000-0000-0000-0000-000000000002', 'possession-migrated@example.test', '91000000-0000-0000-0000-00000000000d', '91000000-0000-0000-0000-000000000004'),
-  ('91200000-0000-0000-0000-000000000012', '91100000-0000-0000-0000-000000000001', '91000000-0000-0000-0000-000000000002', 'possession-stale@example.test', '91000000-0000-0000-0000-00000000000e', '91000000-0000-0000-0000-000000000004');
-
-DO $$
-BEGIN
-  -- Caixa alta e espaços provam que o begin normaliza igual à reconciliação.
-  IF NOT public.begin_clerk_access_snapshot(
-    'clerk_possession_test',
-    '91000000-0000-0000-0000-00000000000e',
-    100,
-    ARRAY['  POSSESSION-MIGRATED@EXAMPLE.TEST  ']
-  ) THEN
-    RAISE EXCEPTION 'FALHOU posse: begin da conta nova foi recusado';
-  END IF;
-
-  -- Nenhum complete rodou: o dono anterior já perdeu a resolução e o link
-  -- stale da própria conta caiu junto. A concessão ao novo dono continua
-  -- pendente.
-  IF EXISTS (
-    SELECT 1
-    FROM public.member_email_links
-    WHERE email = 'possession-migrated@example.test'
-      AND linked_user_id IS NOT NULL
-  ) OR EXISTS (
-    SELECT 1
-    FROM public.member_email_links
-    WHERE email = 'possession-stale@example.test'
-      AND linked_user_id IS NOT NULL
-  ) OR NOT EXISTS (
-    SELECT 1
-    FROM public.clerk_user_mapping
-    WHERE clerk_user_id = 'clerk_possession_test'
-      AND access_sync_version = 0
-      AND access_snapshot_version = 100
-  ) THEN
-    RAISE EXCEPTION
-      'FALHOU posse: begin sem complete deixou acesso residual ou concedeu';
-  END IF;
-
-  RAISE NOTICE 'OK: fase 1 revoga por posse; sem complete não há acesso residual';
-END;
-$$;
-
 DO $$
 DECLARE
   v_uid uuid;
@@ -694,7 +553,7 @@ BEGIN
     'clerk_snapshot_test',
     '91000000-0000-0000-0000-000000000001',
     200,
-    ARRAY['snapshot-v200-a@example.test', 'snapshot-v200-b@example.test', 'conflict-a@example.test', 'conflict-b@example.test', 'direct-membership@example.test', 'revocation@example.test']
+    ARRAY['snapshot-v200@example.test']
   ) THEN
     RAISE EXCEPTION 'FALHOU protocolo: begin 100/200 não foi monotônico';
   END IF;
@@ -715,15 +574,7 @@ BEGIN
     'clerk_snapshot_test',
     '91000000-0000-0000-0000-000000000001',
     200,
-    ARRAY[
-      ' SNAPSHOT-V200-A@EXAMPLE.TEST ',
-      'snapshot-v200-b@example.test',
-      'snapshot-v200-b@example.test',
-      'conflict-a@example.test',
-      'conflict-b@example.test',
-      'direct-membership@example.test',
-      'revocation@example.test'
-    ],
+    ARRAY['snapshot-v200@example.test'],
     'Nome 200',
     'Snapshot',
     true
@@ -747,42 +598,6 @@ BEGIN
       AND activated_at IS NOT NULL
   ) THEN
     RAISE EXCEPTION 'FALHOU protocolo: complete 200 não publicou profile e marker';
-  END IF;
-
-  IF EXISTS (
-    SELECT 1
-    FROM public.member_email_links
-    WHERE email = 'snapshot-v100@example.test'
-      AND linked_user_id IS NOT NULL
-  ) OR (
-    SELECT count(*)
-    FROM public.member_email_links
-    WHERE email IN (
-      'snapshot-v200-a@example.test',
-      'snapshot-v200-b@example.test',
-      'revocation@example.test'
-    )
-      AND linked_user_id = '91000000-0000-0000-0000-000000000001'
-  ) <> 3 THEN
-    RAISE EXCEPTION 'FALHOU aliases: snapshot 200 não substituiu integralmente o 100';
-  END IF;
-
-  IF EXISTS (
-    SELECT 1
-    FROM public.member_email_links
-    WHERE email IN ('conflict-a@example.test', 'conflict-b@example.test')
-      AND linked_user_id IS NOT NULL
-  ) THEN
-    RAISE EXCEPTION 'FALHOU aliases: conflito de targets escolheu identidade arbitrária';
-  END IF;
-
-  IF EXISTS (
-    SELECT 1
-    FROM public.member_email_links
-    WHERE email = 'direct-membership@example.test'
-      AND linked_user_id IS NOT NULL
-  ) THEN
-    RAISE EXCEPTION 'FALHOU aliases: membership direta coexistiu com alias';
   END IF;
 
   IF public.begin_clerk_access_snapshot(
@@ -831,21 +646,7 @@ BEGIN
   END IF;
   PERFORM pg_catalog.set_config('request.jwt.claims', '{}', true);
 
-  IF public.complete_clerk_user_revocation(
-    'clerk_snapshot_test',
-    '91000000-0000-0000-0000-000000000005'
-  ) OR NOT public.complete_clerk_user_revocation(
-    'clerk_snapshot_test',
-    '91000000-0000-0000-0000-000000000001'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU revogação: complete não validou identidade exata';
-  END IF;
-
-  IF EXISTS (
-    SELECT 1
-    FROM public.member_email_links
-    WHERE linked_user_id = '91000000-0000-0000-0000-000000000001'
-  ) OR public.begin_clerk_access_snapshot(
+  IF public.begin_clerk_access_snapshot(
     'clerk_snapshot_test',
     '91000000-0000-0000-0000-000000000001',
     300,
@@ -854,12 +655,12 @@ BEGIN
     'clerk_snapshot_test',
     '91000000-0000-0000-0000-000000000001',
     200,
-    ARRAY['snapshot-v200-a@example.test'],
+    ARRAY['snapshot-v200@example.test'],
     'Nome tardio',
     'Snapshot',
     true
   ) OR public.begin_clerk_user_revocation('clerk_inexistente') IS NOT NULL THEN
-    RAISE EXCEPTION 'FALHOU revogação: efeitos ou chamadas tardias não falharam fechados';
+    RAISE EXCEPTION 'FALHOU revogação: chamadas tardias não falharam fechadas';
   END IF;
 
   RAISE NOTICE 'OK: snapshot mais novo vence e revogação é terminal';

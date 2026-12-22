@@ -253,7 +253,7 @@ export function isSubmittedResponse(r: Pick<VersionedResponse, "is_partial">): b
 // Regras, nesta ordem:
 //   1. respostas superseded (is_latest=false) ficam de fora — humanas OU LLM.
 //      Após o PR #213, uma codificação humana rebaixada (ao promover uma versão
-//      mais recente no dedup de documentos, ou após unificação de membros) tem
+//      mais recente no dedup de documentos) tem
 //      is_latest=false e não deve reaparecer como segundo card / inflar a
 //      contagem. Antes a cláusula mantinha humano por engano;
 //   2. codificações parciais (is_partial=true) ficam de fora. Para humano,

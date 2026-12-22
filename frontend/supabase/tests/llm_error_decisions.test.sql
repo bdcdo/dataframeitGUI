@@ -4,8 +4,7 @@ INSERT INTO auth.users (id, email) VALUES
   ('a9a00000-0000-0000-0000-000000000001', 'decision-owner@example.test'),
   ('a9a00000-0000-0000-0000-000000000002', 'decision-resolver@example.test'),
   ('a9a00000-0000-0000-0000-000000000003', 'decision-reader@example.test'),
-  ('a9a00000-0000-0000-0000-000000000004', 'decision-outsider@example.test'),
-  ('a9a00000-0000-0000-0000-000000000005', 'decision-alias@example.test');
+  ('a9a00000-0000-0000-0000-000000000004', 'decision-outsider@example.test');
 INSERT INTO public.clerk_user_mapping (clerk_user_id, supabase_user_id, access_sync_version)
   SELECT id::TEXT, id, 1 FROM auth.users WHERE id::TEXT LIKE 'a9a00000-%';
 INSERT INTO public.projects (id, name, created_by, automation_mode, pydantic_fields) VALUES
@@ -14,9 +13,6 @@ INSERT INTO public.projects (id, name, created_by, automation_mode, pydantic_fie
 INSERT INTO public.project_members (project_id, user_id, role, can_resolve) VALUES
   ('a9b00000-0000-0000-0000-000000000001', 'a9a00000-0000-0000-0000-000000000002', 'pesquisador', true),
   ('a9b00000-0000-0000-0000-000000000001', 'a9a00000-0000-0000-0000-000000000003', 'pesquisador', false);
-INSERT INTO public.member_email_links (project_id, member_user_id, linked_user_id, email, created_by) VALUES
-  ('a9b00000-0000-0000-0000-000000000001', 'a9a00000-0000-0000-0000-000000000002',
-   'a9a00000-0000-0000-0000-000000000005', 'decision-alias@example.test', 'a9a00000-0000-0000-0000-000000000001');
 INSERT INTO public.documents (id, project_id, title, text) VALUES
   ('a9c00000-0000-0000-0000-000000000001', 'a9b00000-0000-0000-0000-000000000001', 'Documento', 'Texto');
 INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers) VALUES
@@ -77,7 +73,7 @@ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"a9a00000-0000-0000-0000-000000000005","supabase_uid":"a9a00000-0000-0000-0000-000000000005"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"a9a00000-0000-0000-0000-000000000002","supabase_uid":"a9a00000-0000-0000-0000-000000000002"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE c JSONB; saved JSONB;
@@ -85,7 +81,7 @@ BEGIN
   c := public.llm_error_context('a9b00000-0000-0000-0000-000000000001', 'a9c00000-0000-0000-0000-000000000001', 'q',
     'a9d00000-0000-0000-0000-000000000001', 'a9d00000-0000-0000-0000-000000000002', 'comparacao', 'a9e00000-0000-0000-0000-000000000001');
   saved := public.set_error_resolution('a9b00000-0000-0000-0000-000000000001', 'a9c00000-0000-0000-0000-000000000001', 'q', 'llm_correct', c, NULL, NULL);
-  IF saved->>'resolved_by' <> 'a9a00000-0000-0000-0000-000000000005' THEN RAISE EXCEPTION 'FALHOU: autoria não é a conta autenticada'; END IF;
+  IF saved->>'resolved_by' <> 'a9a00000-0000-0000-0000-000000000002' THEN RAISE EXCEPTION 'FALHOU: autoria não é a conta autenticada'; END IF;
 END $$;
 RESET ROLE;
 
@@ -141,7 +137,7 @@ BEGIN
 END $$;
 -- A partir daqui a fixture representa uma reconciliação concluída.
 DELETE FROM public.auto_review_reconciliation_requests WHERE document_id = 'a9c00000-0000-0000-0000-000000000001';
-SELECT set_config('request.jwt.claims', '{"sub":"a9a00000-0000-0000-0000-000000000005","supabase_uid":"a9a00000-0000-0000-0000-000000000005"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"a9a00000-0000-0000-0000-000000000002","supabase_uid":"a9a00000-0000-0000-0000-000000000002"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE c JSONB; item RECORD;

@@ -5,7 +5,7 @@ Este arquivo guarda **o modelo e as regras** do banco: como a identidade chega �
 A fonte viva é o banco com as migrations aplicadas:
 
 - **Migrations**: `frontend/supabase/migrations/`, em ordem. O comentário no topo de cada uma explica o porquê da mudança.
-- **Contratos**: as suítes de `frontend/supabase/tests/`, que rodam no `npm run test:db` e no CI. As de RLS são `rls_audit` (catálogo inteiro), `canonical_project_identity_rls` (identidade e alias), `rls_fk_cost_guards` (custo) e `member_permission_rpcs` (flags).
+- **Contratos**: as suítes de `frontend/supabase/tests/`, que rodam no `npm run test:db` e no CI. As de RLS são `rls_audit` (catálogo inteiro), `canonical_project_identity_rls` (o que cada papel alcança por projeto), `rls_fk_cost_guards` (custo) e `member_permission_rpcs` (flags).
 - **Schema de uma tabela, policies e helpers**: com o Supabase local de pé (`npx supabase start`), `docker exec -it supabase_db_frontend psql -U postgres` e então `\d public.<tabela>`, `SELECT * FROM pg_policies WHERE tablename = '<tabela>'` ou `\sf public.<função>`.
 
 ## Identidade: do Clerk a `clerk_uid()`
@@ -18,7 +18,7 @@ Três regras de identidade que o banco impõe:
 
 - **O vínculo Clerk↔profile é permanente.** O trigger de `clerk_user_mapping` recusa trocar qualquer dos dois lados; excluir a conta no Clerk marca `clerk_deleted`, revoga o acesso e não libera o UUID para outra conta.
 - **Membro convidado existe antes da conta.** Adicionar alguém por e-mail cria, pela service key, um usuário em `auth.users` e o profile placeholder dele (`activated_at` nulo). No primeiro login, `claim_clerk_supabase_identity` liga a conta Clerk a esse UUID pelo e-mail verificado, e nunca reatribui um profile já ativado.
-- **Conta-alias está em retirada.** `member_email_links` ligaria uma segunda conta (`linked_user_id`) a um membro (`member_user_id`) num projeto. A tabela está vazia, e o app não cria nem lê vínculo: a conta logada é a única identidade. As funções e policies do banco ainda resolvem o vínculo (`20260716155000_canonical_project_identity_rls.sql`), o que, sem linhas, devolve sempre a própria conta.
+- **Uma pessoa, uma conta por projeto.** A conta logada é a única identidade: nenhuma conta age como outra. O vínculo de uma segunda conta a um membro (`member_email_links`) nunca foi usado e saiu em `20261223140000_drop_member_email_links.sql`.
 
 ## Papéis e flags
 
@@ -30,39 +30,38 @@ Três regras de identidade que o banco impõe:
   - `can_arbitrate` e `can_compare`: tornam o membro elegível para arbitragem e para o sorteio de comparação. Não entram em policy, e sim nas RPCs que atribuem a tarefa ou gravam o veredito (`assign_arbitration_cycles_if_eligible`, `assign_comparison_if_eligible`, `submit_auto_review_verdicts`; ver as regras abaixo);
   - `assignment_weight` e `assignment_cap`: peso e teto do membro no sorteio de atribuições. O banco só guarda; quem grava é `frontend/src/actions/assignments.ts`, e o default e a aplicação no sorteio ficam em `frontend/src/lib/lottery-utils.ts`.
 
-  As flags `can_arbitrate` e `can_compare` mudam pelas RPCs `set_member_*_permission`, e quem gere o projeto pode mexer nas flags da própria linha. Duas coisas ninguém faz sobre a própria identidade de membro, nem por alias, salvo o master: mudar o próprio papel (trigger `enforce_project_members_column_guard_trigger`) e apagar a própria linha (policy restritiva "Members cannot remove their own identity").
+  As flags `can_arbitrate` e `can_compare` mudam pelas RPCs `set_member_*_permission`, e quem gere o projeto pode mexer nas flags da própria linha. Duas coisas ninguém faz sobre a própria linha de membro, salvo o master: mudar o próprio papel (trigger `enforce_project_members_column_guard_trigger`) e apagar a própria linha (policy restritiva "Members cannot remove their own identity").
 
 ## Helpers de policy
 
-Os helpers são funções `SECURITY DEFINER STABLE` com `search_path` vazio. O `SECURITY DEFINER` deixa o helper ler `project_members` sem passar pela RLS dela, o que quebra a recursão de uma policy de `project_members` que consulta a própria tabela (origem: `003_fix_rls_recursion.sql`). Os `auth_user_*` derivam de `clerk_uid()` e já incluem as identidades de alias; `clerk_uid()` e `is_master()` olham só a conta bruta, então uma conta-alias não herda o master de ninguém.
+Os helpers são funções `SECURITY DEFINER STABLE` com `search_path` vazio. O `SECURITY DEFINER` deixa o helper ler `project_members` sem passar pela RLS dela, o que quebra a recursão de uma policy de `project_members` que consulta a própria tabela (origem: `003_fix_rls_recursion.sql`). Os `auth_user_*` derivam de `clerk_uid()`.
 
 | Helper | Devolve | Uso em policy |
 |---|---|---|
 | `clerk_uid()` | UUID do profile da sessão, ou `NULL` | autoria global: `author_id`, `suggested_by`, `changed_by`, `resolved_by`, `created_by` |
 | `is_master()` | se a sessão é master | `OR (SELECT public.is_master())` onde o master deve entrar |
-| `auth_user_project_memberships()` | uma linha por identidade de membro da sessão, própria ou via alias, com papel e flags | linha que pertence a um membro, na forma de tupla (ver o custo abaixo) |
+| `auth_user_project_memberships()` | uma linha por projeto em que a sessão é membro, com papel e flags | linha que pertence a um membro, na forma de tupla (ver o custo abaixo) |
 | `auth_user_project_ids()` | projetos em que a sessão é membro | leitura restrita a membros, sem o criador que não é membro |
 | `auth_user_accessible_project_ids()` | projetos em que é membro mais os que criou | **padrão para ler** dado de projeto |
 | `auth_user_coordinator_project_ids()` | projetos em que é coordenador | coordenação sem o criador |
 | `auth_user_coordinator_or_creator_project_ids()` | projetos em que é coordenador mais os que criou | **padrão para gerir** (`FOR ALL`, `UPDATE`, `DELETE`) |
 | `auth_user_resolver_project_ids()` | projetos em que tem `can_resolve` | resolver pendências |
-| `auth_user_member_identity_ids(project_id)` | identidades de membro da sessão num projeto | **não usar em policy**: recebe coluna da linha (ver o custo abaixo). Serve a RPCs e triggers |
 
 ## Regras para tabela e policy novas
 
 - **RLS na mesma migration que cria a tabela**, com policies por papel e índice nas colunas que elas usam (regra do `CLAUDE.md`). A suíte `rls_audit` reprova, sem lista de nomes: tabela de `public` sem RLS, tabela sem policy que ainda dá privilégio a `anon`/`authenticated`, policy `USING (true)`, view sem `security_invoker`, função `SECURITY DEFINER` sem `search_path` vazio e função de trigger executável pelo cliente.
-- **Coluna de membro e coluna de autoria pedem helpers diferentes.** Coluna que aponta um membro do projeto (`respondent_id`, `reviewer_id`, `user_id` de atribuição, `self_reviewer_id`, `arbitrator_id`) → tupla com `auth_user_project_memberships()`; coluna de autoria → `clerk_uid()`. Comparar a coluna de membro com `clerk_uid()` deixa de fora a conta-alias; usar o helper de membro numa coluna de autoria atribuiria à conta-alias o que a conta bruta escreveu.
+- **Coluna de membro e coluna de autoria pedem helpers diferentes.** Coluna que aponta um membro do projeto (`respondent_id`, `reviewer_id`, `user_id` de atribuição, `self_reviewer_id`, `arbitrator_id`) → tupla com `auth_user_project_memberships()`; coluna de autoria → `clerk_uid()`. Comparar a coluna de membro só com `clerk_uid()` deixaria passar quem já saiu do projeto; usar o helper de membro numa coluna de autoria esconderia de quem criou o projeto sem ser membro o que essa pessoa mesma escreveu.
 - **Escrita que depende de flag ou de invariante entre linhas vai por RPC `SECURITY DEFINER`**, que revalida sob lock e grava na mesma transação, em vez de policy. A policy cuida de quem vê e de quem mexe na própria linha.
 - **Tabela sem nenhuma policy nega tudo ao cliente** e só é lida ou escrita por RPC ou pela service key. É o desenho deliberado das tabelas de infraestrutura, marcadas "sem policy" no mapa abaixo. O uso da service key segue a regra de segurança do `CLAUDE.md` e o inventário de `supabase-admin-boundary.test.ts`.
 - **FK entre tabelas com `project_id` leva o `project_id` junto**: `FOREIGN KEY (project_id, document_id) REFERENCES documents (project_id, id)`. Só com o id, uma linha poderia apontar para outro projeto. As colunas de escopo são `NOT NULL`, porque FK composta não confere nada quando uma delas é nula. Referência a `responses` presa ao documento, `(document_id, id)`, também vale, porque o documento já está preso ao projeto. Ao trocar uma FK, a antiga sai no mesmo `ALTER TABLE`: duas entre as mesmas tabelas fazem o PostgREST devolver `PGRST201` nos embeds. Quem cobra é a suíte `project_scoped_fks` (#603).
-- **Teste em par**: a suíte SQL da policy nova prova o que cada papel consegue e o que não consegue, inclusive a conta-alias. Uma asserção só de acesso permitido passa por vácuo.
+- **Teste em par**: a suíte SQL da policy nova prova o que cada papel consegue e o que não consegue. Uma asserção só de acesso permitido passa por vácuo.
 
 ### Custo de RLS e índices de FK
 
 A policy roda em toda linha que a query varre, então o que ela chama por linha se multiplica pelo tamanho da tabela. Toda migration segue três regras, e a suíte `supabase/tests/rls_fk_cost_guards.test.sql` (no `test:db`) reprova quem as quebrar:
 
 - **Função chamada numa policy vai em `(SELECT ...)`.** `OR public.is_master()` é reavaliado linha a linha; `OR (SELECT public.is_master())` vira InitPlan e roda uma vez por query, com o mesmo resultado (as funções de identidade são `STABLE` e não dependem da linha). Vale para `is_master()`, `clerk_uid()`, `auth.uid()`, `auth.jwt()` e qualquer outra função sem argumento. Os helpers de conjunto já seguem a forma `project_id IN (SELECT public.auth_user_accessible_project_ids())`.
-- **Helper do app (função de `public` ou `auth`) não recebe coluna da linha numa policy.** `user_id IN (SELECT public.auth_user_member_identity_ids(project_id))` correlaciona a subquery e reexecuta o helper por linha (~9x medido em `20260716155000`); chamado solto (`public.fn(project_id)`) ou em `FROM fn(col)`, idem. A forma equivalente sem correlação é a tupla: `(project_id, user_id) IN (SELECT m.project_id, m.user_id FROM public.auth_user_project_memberships() AS m)`.
+- **Helper do app (função de `public` ou `auth`) não recebe coluna da linha numa policy.** `user_id IN (SELECT public.fn(project_id))` correlaciona a subquery e reexecuta o helper por linha (~9x medido em `20260716155000`); chamado solto (`public.fn(project_id)`) ou em `FROM fn(col)`, idem. A forma equivalente sem correlação é a tupla: `(project_id, user_id) IN (SELECT m.project_id, m.user_id FROM public.auth_user_project_memberships() AS m)`.
 - **Toda FK tem índice que comece pelas colunas dela** (em qualquer ordem), criado na mesma migration da FK. Sem ele, cada `DELETE` na tabela referenciada varre a tabela filha inteira para checar o `CASCADE`/`NO ACTION`. Índice parcial só conta se o filtro for `<coluna da FK> IS NOT NULL`. Em FK composta com `document_id`/`project_id`, a coluna seletiva vai na frente. As tabelas são pequenas, então `CREATE INDEX` comum dentro da migration; `CONCURRENTLY` não roda dentro da transação dela.
 
 Exceção a qualquer das três só com justificativa escrita na própria suíte (listas `excecoes_*`). Origem: issue #708, itens 1 a 3.
@@ -131,7 +130,6 @@ Mapa do que existe e para que serve, conferido contra as migrations por `fronten
 | `clerk_user_mapping` | vínculo permanente conta Clerk ↔ profile, lido por `clerk_uid()`; sem policy |
 | `master_users` | quem é master; sem policy |
 | `project_members` | papel e flags de cada membro em cada projeto |
-| `member_email_links` | contas-alias: outra conta que age como um membro num projeto; vazia e em retirada, porque o app não cria nem lê vínculo |
 
 **Projeto, schema e rodadas**
 

@@ -91,8 +91,8 @@ function splitPendingExclusions(
 }
 
 // Por documento, a resposta e quando ela foi salva (`updated_at`), que alimenta a
-// ordenação "codificados recentemente" (#108). A unificação de membros pode
-// deixar duas respostas do mesmo documento na rodada: vale a mais recente, e não
+// ordenação "codificados recentemente" (#108). Dado antigo pode ter
+// duas respostas do mesmo documento na rodada: vale a mais recente, e não
 // a de maior id.
 function indexResponses(
   responses: Awaited<ReturnType<typeof loadCodingQueue>>["responses"],

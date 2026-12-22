@@ -1,4 +1,4 @@
--- Regressão da identidade canônica por projeto (PR #440).
+-- O que cada papel alcança pela RLS, por projeto (PR #440).
 --
 -- Como rodar após `npx supabase db reset`:
 --   docker exec -i supabase_db_frontend psql -U postgres -d postgres \
@@ -15,19 +15,12 @@ BEGIN;
 INSERT INTO auth.users (id, email) VALUES
   ('10000000-0000-0000-0000-000000000001', 'owner@example.test'),
   ('10000000-0000-0000-0000-000000000002', 'canonical-researcher@example.test'),
-  ('10000000-0000-0000-0000-000000000003', 'alias-researcher@example.test'),
   ('10000000-0000-0000-0000-000000000004', 'canonical-coordinator@example.test'),
-  ('10000000-0000-0000-0000-000000000005', 'alias-coordinator@example.test'),
   ('10000000-0000-0000-0000-000000000006', 'canonical-resolver@example.test'),
-  ('10000000-0000-0000-0000-000000000007', 'alias-resolver@example.test'),
   ('10000000-0000-0000-0000-000000000008', 'other-member@example.test'),
   ('10000000-0000-0000-0000-000000000009', 'other-project-member@example.test'),
-  ('10000000-0000-0000-0000-00000000000a', 'other-project-alias@example.test'),
-  ('10000000-0000-0000-0000-00000000000b', 'direct-member@example.test'),
   ('10000000-0000-0000-0000-00000000000c', 'creator-only@example.test'),
-  ('10000000-0000-0000-0000-00000000000d', 'master@example.test'),
-  ('10000000-0000-0000-0000-00000000000e', 'unify-source@example.test'),
-  ('10000000-0000-0000-0000-00000000000f', 'second-alias@example.test');
+  ('10000000-0000-0000-0000-00000000000d', 'master@example.test');
 
 UPDATE public.profiles
 SET first_name = split_part(email, '@', 1);
@@ -51,17 +44,7 @@ VALUES
   ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000004', 'coordenador', false),
   ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000006', 'pesquisador', true),
   ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000008', 'pesquisador', false),
-  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-00000000000b', 'pesquisador', false),
-  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-00000000000e', 'pesquisador', false),
   ('20000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000009', 'coordenador', false);
-
-INSERT INTO public.member_email_links
-  (id, project_id, member_user_id, email, linked_user_id, created_by)
-VALUES
-  ('30000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', 'alias-researcher@example.test', '10000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000001'),
-  ('30000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000004', 'alias-coordinator@example.test', '10000000-0000-0000-0000-000000000005', '10000000-0000-0000-0000-000000000001'),
-  ('30000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000006', 'alias-resolver@example.test', '10000000-0000-0000-0000-000000000007', '10000000-0000-0000-0000-000000000001'),
-  ('30000000-0000-0000-0000-000000000004', '20000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000009', 'other-project-alias@example.test', '10000000-0000-0000-0000-00000000000a', '10000000-0000-0000-0000-000000000009');
 
 INSERT INTO public.documents (id, project_id, title, text) VALUES
   ('40000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', 'Documento próprio', 'texto 1'),
@@ -93,13 +76,7 @@ INSERT INTO public.reviews
   (id, project_id, document_id, field_name, reviewer_id, verdict)
 VALUES
   ('44000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 'campo', '10000000-0000-0000-0000-000000000001', 'humano'),
-  ('44000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000002', '40000000-0000-0000-0000-000000000003', 'campo', '10000000-0000-0000-0000-000000000009', 'humano'),
-  ('44000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 'campo', '10000000-0000-0000-0000-00000000000e', 'humano');
-
-UPDATE public.reviews
-SET resolved_at = now(),
-    resolved_by = '10000000-0000-0000-0000-000000000005'
-WHERE id = '44000000-0000-0000-0000-000000000003';
+  ('44000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000002', '40000000-0000-0000-0000-000000000003', 'campo', '10000000-0000-0000-0000-000000000009', 'humano');
 
 -- `acknowledged_verdict`: o veredito reconhecido, que o gatilho exige igual ao
 -- atual da review (20260927141000_verdict_ack_pinned_verdict.sql).
@@ -113,8 +90,7 @@ INSERT INTO public.project_comments
    resolved_by)
 VALUES
   ('47000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 'campo', '10000000-0000-0000-0000-000000000008', 'Comentário do projeto canônico', NULL, NULL),
-  ('47000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000002', '40000000-0000-0000-0000-000000000003', 'campo', '10000000-0000-0000-0000-000000000009', 'Comentário isolado', NULL, NULL),
-  ('47000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 'auditoria', '10000000-0000-0000-0000-000000000005', 'Autoria histórica', now(), '10000000-0000-0000-0000-000000000005');
+  ('47000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000002', '40000000-0000-0000-0000-000000000003', 'campo', '10000000-0000-0000-0000-000000000009', 'Comentário isolado', NULL, NULL);
 
 INSERT INTO public.project_comments
   (id, project_id, document_id, field_name, author_id, body, kind)
@@ -130,34 +106,14 @@ VALUES
   ('48000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', 'campo', '10000000-0000-0000-0000-000000000008', '{"description":"p1"}', 'sugestão p1'),
   ('48000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000002', 'campo', '10000000-0000-0000-0000-000000000009', '{"description":"p2"}', 'sugestão p2');
 
-INSERT INTO public.difficulty_resolutions
-  (id, project_id, response_id, document_id, resolved_by)
-VALUES
-  ('49000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '42000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000005');
-
-INSERT INTO public.error_resolutions
-  (id, project_id, document_id, field_name, resolved_by)
-VALUES
-  ('49000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 'auditoria', '10000000-0000-0000-0000-000000000005');
-
-INSERT INTO public.note_resolutions
-  (id, project_id, response_id, resolved_by)
-VALUES
-  ('49000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000001', '42000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000005');
-
-INSERT INTO public.assignment_batches
-  (id, project_id, created_by)
-VALUES
-  ('4a000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000005');
-
 INSERT INTO public.master_users (user_id)
 VALUES ('10000000-0000-0000-0000-00000000000d');
 
 -- O ambiente local não concede DML do schema public por padrão. O teste
 -- concede apenas SELECT e deixa a RLS decidir quais linhas são visíveis.
 GRANT SELECT ON public.profiles, public.projects, public.project_members,
-  public.member_email_links, public.assignments, public.field_reviews,
-  public.reviews, public.project_comments, public.schema_suggestions
+  public.assignments, public.field_reviews, public.reviews,
+  public.project_comments, public.schema_suggestions
   TO authenticated;
 GRANT UPDATE (role) ON public.project_members TO authenticated;
 -- INSERT em responses exercita o WITH CHECK (braço próprio do master); no
@@ -171,10 +127,10 @@ GRANT INSERT, UPDATE
   TO authenticated;
 GRANT DELETE ON public.project_comments TO authenticated;
 
--- ========== Alias de pesquisador: papel/flag brutos não vazam ==========
+-- ========== Pesquisador: só as próprias filas, só no próprio projeto ==========
 SELECT set_config(
   'request.jwt.claims',
-  '{"sub":"10000000-0000-0000-0000-000000000003","supabase_uid":"10000000-0000-0000-0000-000000000003"}',
+  '{"sub":"10000000-0000-0000-0000-000000000002","supabase_uid":"10000000-0000-0000-0000-000000000002"}',
   true
 );
 SET LOCAL ROLE authenticated;
@@ -186,39 +142,17 @@ BEGIN
   SELECT count(*) INTO n FROM public.auth_user_project_ids()
   WHERE auth_user_project_ids = '20000000-0000-0000-0000-000000000001';
   IF n <> 1 THEN
-    RAISE EXCEPTION 'FALHOU pesquisador alias: projeto canônico não resolvido';
+    RAISE EXCEPTION 'FALHOU pesquisador: projeto não resolvido';
   END IF;
 
   SELECT count(*) INTO n FROM public.auth_user_coordinator_project_ids();
   IF n <> 0 THEN
-    RAISE EXCEPTION 'FALHOU identidade: alias pesquisador ganhou coordenação';
+    RAISE EXCEPTION 'FALHOU pesquisador: ganhou coordenação';
   END IF;
 
   SELECT count(*) INTO n FROM public.auth_user_resolver_project_ids();
   IF n <> 0 THEN
-    RAISE EXCEPTION 'FALHOU identidade: alias pesquisador ganhou can_resolve';
-  END IF;
-
-  SELECT count(*) INTO n
-  FROM public.auth_user_member_identity_ids(
-    '20000000-0000-0000-0000-000000000001'
-  );
-  IF n <> 1 OR NOT EXISTS (
-    SELECT 1
-    FROM public.auth_user_member_identity_ids(
-      '20000000-0000-0000-0000-000000000001'
-    )
-    WHERE auth_user_member_identity_ids =
-      '10000000-0000-0000-0000-000000000002'
-  ) OR EXISTS (
-    SELECT 1
-    FROM public.auth_user_member_identity_ids(
-      '20000000-0000-0000-0000-000000000001'
-    )
-    WHERE auth_user_member_identity_ids =
-      '10000000-0000-0000-0000-000000000003'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU identidade: alias ainda exerce o id bruto';
+    RAISE EXCEPTION 'FALHOU pesquisador: ganhou can_resolve';
   END IF;
 
   SELECT count(*) INTO n FROM public.projects
@@ -228,7 +162,7 @@ BEGIN
     '20000000-0000-0000-0000-000000000003'
   );
   IF n <> 1 THEN
-    RAISE EXCEPTION 'FALHOU pesquisador alias: esperava 1 projeto, viu %', n;
+    RAISE EXCEPTION 'FALHOU pesquisador: esperava 1 projeto, viu %', n;
   END IF;
 
   IF NOT EXISTS (
@@ -238,7 +172,7 @@ BEGIN
     SELECT 1 FROM public.profiles
     WHERE id = '10000000-0000-0000-0000-000000000009'
   ) THEN
-    RAISE EXCEPTION 'FALHOU profiles: equipe canônica não foi isolada';
+    RAISE EXCEPTION 'FALHOU profiles: equipe do projeto não foi isolada';
   END IF;
 
   IF NOT EXISTS (
@@ -248,7 +182,7 @@ BEGIN
     SELECT 1 FROM public.assignments
     WHERE id = '41000000-0000-0000-0000-000000000002'
   ) THEN
-    RAISE EXCEPTION 'FALHOU assignments: acesso canônico/cross-project incorreto';
+    RAISE EXCEPTION 'FALHOU assignments: acesso ao projeto ou isolamento incorreto';
   END IF;
 
   SELECT count(*) INTO n FROM public.field_reviews
@@ -260,7 +194,7 @@ BEGIN
     SELECT 1 FROM public.field_reviews
     WHERE id = '43000000-0000-0000-0000-000000000001'
   ) THEN
-    RAISE EXCEPTION 'FALHOU field_reviews: pesquisador alias viu fila incorreta';
+    RAISE EXCEPTION 'FALHOU field_reviews: pesquisador viu fila incorreta';
   END IF;
 
   INSERT INTO public.verdict_acknowledgments
@@ -275,14 +209,14 @@ BEGIN
   WHERE id = '45000000-0000-0000-0000-000000000001';
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n <> 1 THEN
-    RAISE EXCEPTION 'FALHOU acknowledgment: UPDATE canônico alterou % linhas', n;
+    RAISE EXCEPTION 'FALHOU acknowledgment: UPDATE próprio alterou % linhas', n;
   END IF;
 
   BEGIN
     INSERT INTO public.verdict_acknowledgments
       (review_id, respondent_id, status, acknowledged_verdict)
     VALUES
-      ('44000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-00000000000a', 'pending', 'humano');
+      ('44000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000002', 'pending', 'humano');
     RAISE EXCEPTION 'TESTE FALHOU: acknowledgment cross-project foi aceito';
   EXCEPTION
     WHEN insufficient_privilege THEN
@@ -301,7 +235,7 @@ BEGIN
       AND respondent_id = '10000000-0000-0000-0000-000000000002'
       AND status = 'acknowledged'
   ) THEN
-    RAISE EXCEPTION 'FALHOU acknowledgment: leitura/escrita canônica ou isolamento';
+    RAISE EXCEPTION 'FALHOU acknowledgment: leitura/escrita própria ou isolamento';
   END IF;
 
   INSERT INTO public.researcher_field_orders
@@ -317,15 +251,15 @@ BEGIN
     AND user_id = '10000000-0000-0000-0000-000000000002';
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n <> 1 THEN
-    RAISE EXCEPTION 'FALHOU field order: UPDATE canônico alterou % linhas', n;
+    RAISE EXCEPTION 'FALHOU field order: UPDATE próprio alterou % linhas', n;
   END IF;
 
   BEGIN
     INSERT INTO public.researcher_field_orders
       (project_id, user_id, field_order)
     VALUES
-      ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000003', '["raw"]');
-    RAISE EXCEPTION 'TESTE FALHOU: field order aceitou identidade bruta do alias';
+      ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000008', '["alheia"]');
+    RAISE EXCEPTION 'TESTE FALHOU: field order aceitou gravar pela conta de outro membro';
   EXCEPTION
     WHEN insufficient_privilege THEN
       NULL;
@@ -337,7 +271,7 @@ BEGIN
       AND user_id = '10000000-0000-0000-0000-000000000002'
       AND field_order = '["campo", "outro"]'
   ) THEN
-    RAISE EXCEPTION 'FALHOU field order: linha canônica não é legível';
+    RAISE EXCEPTION 'FALHOU field order: linha própria não é legível';
   END IF;
 
   IF NOT EXISTS (
@@ -347,7 +281,7 @@ BEGIN
     SELECT 1 FROM public.project_comments
     WHERE id = '47000000-0000-0000-0000-000000000002'
   ) THEN
-    RAISE EXCEPTION 'FALHOU comments: acesso canônico/cross-project incorreto';
+    RAISE EXCEPTION 'FALHOU comments: acesso ao projeto ou isolamento incorreto';
   END IF;
 
   DELETE FROM public.project_comments
@@ -355,7 +289,7 @@ BEGIN
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n <> 1 THEN
     RAISE EXCEPTION
-      'FALHOU comments: alias não removeu ambiguidade do projeto canônico';
+      'FALHOU comments: pesquisador não removeu ambiguidade do próprio projeto';
   END IF;
 
   DELETE FROM public.project_comments
@@ -363,19 +297,19 @@ BEGIN
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n <> 0 THEN
     RAISE EXCEPTION
-      'FALHOU comments: alias removeu ambiguidade de outro projeto';
+      'FALHOU comments: pesquisador removeu ambiguidade de outro projeto';
   END IF;
 
   INSERT INTO public.project_comments
     (id, project_id, author_id, body)
   VALUES
-    ('47000000-0000-0000-0000-000000000004', '20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000003', 'Comentário do alias');
+    ('47000000-0000-0000-0000-000000000004', '20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', 'Comentário do pesquisador');
 
   BEGIN
     INSERT INTO public.project_comments
       (project_id, document_id, field_name, author_id, body, source_field_review_id)
     VALUES
-      ('20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 'campo', '10000000-0000-0000-0000-000000000003', 'Tentativa de forjar proveniência automática', '43000000-0000-0000-0000-000000000001');
+      ('20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 'campo', '10000000-0000-0000-0000-000000000002', 'Tentativa de forjar proveniência automática', '43000000-0000-0000-0000-000000000001');
     RAISE EXCEPTION
       'TESTE FALHOU: cliente autenticado forjou proveniência automática';
   EXCEPTION
@@ -387,7 +321,7 @@ BEGIN
     INSERT INTO public.project_comments
       (project_id, author_id, body)
     VALUES
-      ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', 'Autoria canônica indevida');
+      ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000008', 'Autoria de outro membro');
     RAISE EXCEPTION 'TESTE FALHOU: comment aceitou autoria não autenticada';
   EXCEPTION
     WHEN insufficient_privilege THEN
@@ -401,26 +335,26 @@ BEGIN
     SELECT 1 FROM public.schema_suggestions
     WHERE id = '48000000-0000-0000-0000-000000000002'
   ) THEN
-    RAISE EXCEPTION 'FALHOU suggestions: acesso canônico/cross-project incorreto';
+    RAISE EXCEPTION 'FALHOU suggestions: acesso ao projeto ou isolamento incorreto';
   END IF;
 
   INSERT INTO public.schema_suggestions
     (id, project_id, field_name, suggested_by, suggested_changes)
   VALUES
-    ('48000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000001', 'campo', '10000000-0000-0000-0000-000000000003', '{"description":"alias"}');
+    ('48000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000001', 'campo', '10000000-0000-0000-0000-000000000002', '{"description":"própria"}');
 
   BEGIN
     INSERT INTO public.schema_suggestions
       (project_id, field_name, suggested_by, suggested_changes)
     VALUES
-      ('20000000-0000-0000-0000-000000000002', 'campo', '10000000-0000-0000-0000-000000000003', '{"description":"cross"}');
+      ('20000000-0000-0000-0000-000000000002', 'campo', '10000000-0000-0000-0000-000000000002', '{"description":"cross"}');
     RAISE EXCEPTION 'TESTE FALHOU: suggestion cross-project foi aceita';
   EXCEPTION
     WHEN insufficient_privilege THEN
       NULL;
   END;
 
-  RAISE NOTICE 'OK: alias pesquisador usa uma identidade canônica em todas as filas';
+  RAISE NOTICE 'OK: pesquisador alcança só as próprias filas';
 END;
 $$;
 
@@ -436,17 +370,17 @@ BEGIN
     WHERE id = '47000000-0000-0000-0000-000000000011'
   ) THEN
     RAISE EXCEPTION
-      'FALHOU comments: DELETE canônico não preservou o isolamento por projeto';
+      'FALHOU comments: DELETE não preservou o isolamento por projeto';
   END IF;
   RAISE NOTICE
-    'OK: alias remove ambiguidade apenas no projeto canônico';
+    'OK: pesquisador remove ambiguidade apenas no próprio projeto';
 END;
 $$;
 
--- ========== Alias de coordenador: papel canônico libera viewAs ==========
+-- ========== Coordenador: gere as filas de terceiros, não o próprio papel ==========
 SELECT set_config(
   'request.jwt.claims',
-  '{"sub":"10000000-0000-0000-0000-000000000005","supabase_uid":"10000000-0000-0000-0000-000000000005"}',
+  '{"sub":"10000000-0000-0000-0000-000000000004","supabase_uid":"10000000-0000-0000-0000-000000000004"}',
   true
 );
 SET LOCAL ROLE authenticated;
@@ -458,7 +392,7 @@ BEGIN
   SELECT count(*) INTO n FROM public.auth_user_coordinator_project_ids()
   WHERE auth_user_coordinator_project_ids = '20000000-0000-0000-0000-000000000001';
   IF n <> 1 THEN
-    RAISE EXCEPTION 'FALHOU coordenador alias: papel canônico não herdado';
+    RAISE EXCEPTION 'FALHOU coordenador: papel não reconhecido';
   END IF;
 
   SELECT count(*) INTO n FROM public.field_reviews
@@ -467,14 +401,14 @@ BEGIN
     '43000000-0000-0000-0000-000000000002'
   );
   IF n <> 2 THEN
-    RAISE EXCEPTION 'FALHOU coordenador alias: esperava 2 field_reviews, viu %', n;
+    RAISE EXCEPTION 'FALHOU coordenador: esperava 2 field_reviews, viu %', n;
   END IF;
 
   IF NOT EXISTS (
     SELECT 1 FROM public.profiles
     WHERE id = '10000000-0000-0000-0000-000000000008'
   ) THEN
-    RAISE EXCEPTION 'FALHOU coordenador alias: perfil de pesquisador invisível';
+    RAISE EXCEPTION 'FALHOU coordenador: perfil de pesquisador invisível';
   END IF;
 
   BEGIN
@@ -483,7 +417,7 @@ BEGIN
     WHERE project_id = '20000000-0000-0000-0000-000000000001'
       AND user_id = '10000000-0000-0000-0000-000000000004';
     RAISE EXCEPTION
-      'TESTE FALHOU: alias coordenador alterou a membership canônica própria';
+      'TESTE FALHOU: coordenador alterou a própria membership';
   EXCEPTION
     WHEN insufficient_privilege THEN
       IF SQLERRM <> 'Members cannot change their own role on project_members' THEN
@@ -498,7 +432,7 @@ BEGIN
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n <> 1 THEN
     RAISE EXCEPTION
-      'FALHOU guard: coordenador alias não alterou membership de terceiro';
+      'FALHOU guard: coordenador não alterou membership de terceiro';
   END IF;
   UPDATE public.project_members
   SET role = 'pesquisador'
@@ -511,15 +445,15 @@ BEGIN
   WHERE id = '45000000-0000-0000-0000-000000000001';
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n <> 1 THEN
-    RAISE EXCEPTION 'FALHOU coordenador alias: acknowledgment não atualizável';
+    RAISE EXCEPTION 'FALHOU coordenador: acknowledgment não atualizável';
   END IF;
 
   UPDATE public.project_comments
-  SET body = 'Comentário atualizado pelo coordenador alias'
+  SET body = 'Comentário atualizado pelo coordenador'
   WHERE id = '47000000-0000-0000-0000-000000000001';
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n <> 1 THEN
-    RAISE EXCEPTION 'FALHOU coordenador alias: comment alheio não atualizável';
+    RAISE EXCEPTION 'FALHOU coordenador: comment alheio não atualizável';
   END IF;
 
   BEGIN
@@ -543,19 +477,19 @@ BEGIN
   WHERE id = '48000000-0000-0000-0000-000000000001';
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n <> 1 THEN
-    RAISE EXCEPTION 'FALHOU coordenador alias: suggestion não atualizável';
+    RAISE EXCEPTION 'FALHOU coordenador: suggestion não atualizável';
   END IF;
 
-  RAISE NOTICE 'OK: alias coordenador vê e gerencia filas de terceiros';
+  RAISE NOTICE 'OK: coordenador vê e gerencia filas de terceiros';
 END;
 $$;
 
 RESET ROLE;
 
--- ========== Alias de resolver ==========
+-- ========== Resolver ==========
 SELECT set_config(
   'request.jwt.claims',
-  '{"sub":"10000000-0000-0000-0000-000000000007","supabase_uid":"10000000-0000-0000-0000-000000000007"}',
+  '{"sub":"10000000-0000-0000-0000-000000000006","supabase_uid":"10000000-0000-0000-0000-000000000006"}',
   true
 );
 SET LOCAL ROLE authenticated;
@@ -567,24 +501,24 @@ BEGIN
   SELECT count(*) INTO n FROM public.auth_user_resolver_project_ids()
   WHERE auth_user_resolver_project_ids = '20000000-0000-0000-0000-000000000001';
   IF n <> 1 THEN
-    RAISE EXCEPTION 'FALHOU resolver alias: can_resolve canônico não herdado';
+    RAISE EXCEPTION 'FALHOU resolver: can_resolve não reconhecido';
   END IF;
 
   SELECT count(*) INTO n FROM public.auth_user_coordinator_project_ids();
   IF n <> 0 THEN
-    RAISE EXCEPTION 'FALHOU resolver alias: ganhou coordenação indevida';
+    RAISE EXCEPTION 'FALHOU resolver: ganhou coordenação indevida';
   END IF;
 
-  RAISE NOTICE 'OK: alias herda can_resolve sem herdar coordenação';
+  RAISE NOTICE 'OK: can_resolve não traz coordenação';
 END;
 $$;
 
 RESET ROLE;
 
--- ========== Isolamento, membro direto e ownership bruto ==========
+-- ========== Isolamento entre projetos e criador sem membership ==========
 SELECT set_config(
   'request.jwt.claims',
-  '{"sub":"10000000-0000-0000-0000-00000000000a","supabase_uid":"10000000-0000-0000-0000-00000000000a"}',
+  '{"sub":"10000000-0000-0000-0000-000000000009","supabase_uid":"10000000-0000-0000-0000-000000000009"}',
   true
 );
 SET LOCAL ROLE authenticated;
@@ -602,7 +536,7 @@ BEGIN
     SELECT 1 FROM public.projects
     WHERE id = '20000000-0000-0000-0000-000000000002'
   ) THEN
-    RAISE EXCEPTION 'FALHOU isolamento: alias de outro projeto atravessou escopo';
+    RAISE EXCEPTION 'FALHOU isolamento: membro de outro projeto atravessou escopo';
   END IF;
 
   IF EXISTS (
@@ -636,30 +570,7 @@ BEGIN
     RAISE EXCEPTION 'FALHOU isolamento de acknowledgments';
   END IF;
 
-  RAISE NOTICE 'OK: alias permanece isolado ao projeto do vínculo';
-END;
-$$;
-
-RESET ROLE;
-
-SELECT set_config(
-  'request.jwt.claims',
-  '{"sub":"10000000-0000-0000-0000-00000000000b","supabase_uid":"10000000-0000-0000-0000-00000000000b"}',
-  true
-);
-SET LOCAL ROLE authenticated;
-
-DO $$
-DECLARE
-  n integer;
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM public.auth_user_project_ids()
-    WHERE auth_user_project_ids = '20000000-0000-0000-0000-000000000001'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU membro direto: projeto deixou de ser acessível';
-  END IF;
-  RAISE NOTICE 'OK: membership direta não regrediu';
+  RAISE NOTICE 'OK: membro permanece isolado ao próprio projeto';
 END;
 $$;
 
@@ -690,7 +601,7 @@ BEGIN
 
   IF member_projects <> 0 OR accessible_projects <> 1 OR managed_projects <> 1 THEN
     RAISE EXCEPTION
-      'FALHOU creator raw: member=%, access=%, manage=%',
+      'FALHOU criador: member=%, access=%, manage=%',
       member_projects, accessible_projects, managed_projects;
   END IF;
 
@@ -699,10 +610,10 @@ BEGIN
   GET DIAGNOSTICS deleted_comments = ROW_COUNT;
   IF deleted_comments <> 1 THEN
     RAISE EXCEPTION
-      'FALHOU creator raw: comentário de ambiguidade não foi excluído';
+      'FALHOU criador: comentário de ambiguidade não foi excluído';
   END IF;
 
-  RAISE NOTICE 'OK: ownership continua ligado à conta bruta';
+  RAISE NOTICE 'OK: criador sem membership acessa e gere o projeto';
 END;
 $$;
 
@@ -965,7 +876,7 @@ SET self_verdict = 'contesta_llm',
     final_decided_at = now()
 WHERE id = '43000000-0000-0000-0000-000000000001';
 
--- Nem o auto-revisor (aqui a conta-alias dele), nem o árbitro, nem a
+-- Nem o auto-revisor, nem o árbitro, nem a
 -- coordenação escrevem a linha que leem: só as RPCs escrevem.
 DO $$
 DECLARE
@@ -975,9 +886,9 @@ DECLARE
 BEGIN
   FOR actor IN
     SELECT * FROM (VALUES
-      ('auto-revisor', '10000000-0000-0000-0000-000000000003'),
+      ('auto-revisor', '10000000-0000-0000-0000-000000000002'),
       ('árbitro', '10000000-0000-0000-0000-000000000006'),
-      ('coordenação', '10000000-0000-0000-0000-000000000005')
+      ('coordenação', '10000000-0000-0000-0000-000000000004')
     ) AS actors(label, user_id)
   LOOP
     PERFORM set_config(
@@ -1101,138 +1012,7 @@ $$;
 
 -- ========== Constraints ==========
 DO $$
-DECLARE
-  n integer;
-  malformed_email text;
 BEGIN
-  FOREACH malformed_email IN ARRAY ARRAY[
-    '',
-    ' Alias@Example.Test ',
-    'Alias@example.test'
-  ] LOOP
-    BEGIN
-      INSERT INTO public.member_email_links
-        (project_id, member_user_id, email, created_by)
-      VALUES
-        ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', malformed_email, '10000000-0000-0000-0000-000000000001');
-      RAISE EXCEPTION 'TESTE FALHOU: e-mail não canônico foi aceito: %', malformed_email;
-    EXCEPTION
-      WHEN check_violation THEN
-        NULL;
-    END;
-  END LOOP;
-
-  BEGIN
-    UPDATE public.member_email_links
-    SET email = 'ALIAS-RESEARCHER@EXAMPLE.TEST'
-    WHERE id = '30000000-0000-0000-0000-000000000001';
-    RAISE EXCEPTION 'TESTE FALHOU: UPDATE criou e-mail não canônico';
-  EXCEPTION
-    WHEN check_violation THEN
-      RAISE NOTICE 'OK: e-mail de alias é canônico em INSERT e UPDATE';
-  END;
-
-  BEGIN
-    INSERT INTO public.member_email_links
-      (project_id, member_user_id, email, linked_user_id, created_by)
-    VALUES
-      ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', 'member-cannot-be-alias@example.test', '10000000-0000-0000-0000-00000000000b', '10000000-0000-0000-0000-000000000001');
-    RAISE EXCEPTION 'TESTE FALHOU: membership existente virou alias';
-  EXCEPTION
-    WHEN check_violation THEN
-      RAISE NOTICE 'OK: membership terminal não pode virar alias';
-  END;
-
-  BEGIN
-    INSERT INTO public.project_members
-      (project_id, user_id, role, can_resolve)
-    VALUES
-      ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000003', 'pesquisador', false);
-    RAISE EXCEPTION 'TESTE FALHOU: alias existente recebeu membership';
-  EXCEPTION
-    WHEN check_violation THEN
-      RAISE NOTICE 'OK: alias terminal não pode receber membership';
-  END;
-
-  INSERT INTO public.member_email_links
-    (id, project_id, member_user_id, email, linked_user_id, created_by)
-  VALUES
-    ('30000000-0000-0000-0000-000000000008', '20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', 'second-email-same-account@example.test', '10000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000001');
-
-  PERFORM pg_catalog.set_config(
-    'request.jwt.claims',
-    '{"sub":"10000000-0000-0000-0000-000000000003","supabase_uid":"10000000-0000-0000-0000-000000000003"}',
-    true
-  );
-  SELECT count(*) INTO n
-  FROM public.auth_user_project_memberships() membership
-  WHERE membership.project_id = '20000000-0000-0000-0000-000000000001';
-  PERFORM pg_catalog.set_config('request.jwt.claims', '{}', true);
-  IF n <> 1 THEN
-    RAISE EXCEPTION
-      'FALHOU identidade: dois e-mails do mesmo target produziram % memberships', n;
-  END IF;
-
-  BEGIN
-    INSERT INTO public.member_email_links
-      (project_id, member_user_id, email, linked_user_id, created_by)
-    VALUES
-      ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000004', 'same-account-other-target@example.test', '10000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000001');
-    RAISE EXCEPTION
-      'TESTE FALHOU: a mesma conta resolveu para targets distintos';
-  EXCEPTION
-    WHEN check_violation THEN
-      RAISE NOTICE
-        'OK: vários e-mails convergem ao mesmo target, nunca a targets distintos';
-  END;
-
-  DELETE FROM public.member_email_links
-  WHERE id = '30000000-0000-0000-0000-000000000008';
-
-  BEGIN
-    INSERT INTO public.member_email_links
-      (project_id, member_user_id, email, linked_user_id, created_by)
-    VALUES
-      ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', 'self-alias@example.test', '10000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001');
-    RAISE EXCEPTION 'TESTE FALHOU: self-alias foi aceito';
-  EXCEPTION
-    WHEN check_violation THEN
-      RAISE NOTICE 'OK: self-alias falhou com 23514';
-  END;
-
-  BEGIN
-    INSERT INTO public.member_email_links
-      (project_id, member_user_id, email, linked_user_id, created_by)
-    VALUES
-      ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000009', 'target-outside-project@example.test', NULL, '10000000-0000-0000-0000-000000000001');
-    RAISE EXCEPTION 'TESTE FALHOU: target fora de project_members foi aceito';
-  EXCEPTION
-    WHEN foreign_key_violation THEN
-      RAISE NOTICE 'OK: target fora do projeto falhou com 23503';
-  END;
-
-  BEGIN
-    INSERT INTO public.member_email_links
-      (project_id, member_user_id, email, linked_user_id, created_by)
-    VALUES
-      ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000004', 'chain@example.test', '10000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001');
-    RAISE EXCEPTION 'TESTE FALHOU: cadeia de aliases foi aceita';
-  EXCEPTION
-    WHEN check_violation THEN
-      RAISE NOTICE 'OK: identidade canônica não pode virar alias intermediário';
-  END;
-
-  BEGIN
-    INSERT INTO public.member_email_links
-      (project_id, member_user_id, email, linked_user_id, created_by)
-    VALUES
-      ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000003', 'cycle@example.test', '10000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001');
-    RAISE EXCEPTION 'TESTE FALHOU: ciclo de aliases foi aceito';
-  EXCEPTION
-    WHEN check_violation THEN
-      RAISE NOTICE 'OK: ciclo de aliases foi rejeitado';
-  END;
-
   BEGIN
     UPDATE public.field_reviews
     SET arbitrator_id = self_reviewer_id
@@ -1468,7 +1248,7 @@ INSERT INTO public.project_comments (
 
 SELECT set_config(
   'request.jwt.claims',
-  '{"sub":"10000000-0000-0000-0000-000000000003","supabase_uid":"10000000-0000-0000-0000-000000000003"}',
+  '{"sub":"10000000-0000-0000-0000-000000000002","supabase_uid":"10000000-0000-0000-0000-000000000002"}',
   true
 );
 
@@ -1499,35 +1279,6 @@ BEGIN
     'OK: apagar field_review desanexa a proveniência e preserva a thread';
 END;
 $$;
-
--- Várias contas podem apontar diretamente para o mesmo target terminal.
-INSERT INTO public.member_email_links
-  (id, project_id, member_user_id, email, linked_user_id, created_by)
-VALUES
-  ('30000000-0000-0000-0000-000000000007', '20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', 'second-alias-same-target@example.test', '10000000-0000-0000-0000-00000000000f', '10000000-0000-0000-0000-000000000001');
-
-DO $$
-BEGIN
-  BEGIN
-    UPDATE public.member_email_links
-    SET member_user_id = '10000000-0000-0000-0000-000000000003'
-    WHERE id = '30000000-0000-0000-0000-000000000007';
-    RAISE EXCEPTION 'TESTE FALHOU: UPDATE criou uma cadeia de aliases';
-  EXCEPTION
-    WHEN check_violation THEN
-      RAISE NOTICE 'OK: UPDATE também preserva targets terminais';
-  END;
-END;
-$$;
-
-DELETE FROM public.member_email_links
-WHERE id = '30000000-0000-0000-0000-000000000007';
-
--- O mesmo linked_user em outro projeto é válido: a identidade é por projeto.
-INSERT INTO public.member_email_links
-  (id, project_id, member_user_id, email, linked_user_id, created_by)
-VALUES
-  ('30000000-0000-0000-0000-000000000005', '20000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000009', 'same-account-other-project@example.test', '10000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000009');
 
 -- Mesmo chamadas diretas das RPCs precisam revalidar o estado completo. A
 -- aplicação filtra o pool; a transação é o backstop da mesma invariante.
@@ -1774,537 +1525,12 @@ WHERE project_id = '20000000-0000-0000-0000-000000000001'
     '10000000-0000-0000-0000-000000000008'
   );
 
--- ========== RPC de unificação sob a nova unicidade ==========
--- Source e target em lados opostos de uma arbitragem aberta não podem virar a
--- mesma identidade. A operação aborta antes de migrar qualquer trabalho.
-UPDATE public.field_reviews
-SET self_reviewer_id = '10000000-0000-0000-0000-00000000000e',
-    self_verdict = 'contesta_llm',
-    self_reviewed_at = now(),
-    arbitrator_id = '10000000-0000-0000-0000-000000000004'
-WHERE id = '43000000-0000-0000-0000-000000000002';
-
-DO $$
-BEGIN
-  BEGIN
-    PERFORM public.unify_project_members(
-      '20000000-0000-0000-0000-000000000001',
-      '10000000-0000-0000-0000-00000000000e',
-      '10000000-0000-0000-0000-000000000004',
-      '10000000-0000-0000-0000-00000000000e',
-      'unify-source@example.test',
-      '10000000-0000-0000-0000-000000000001',
-      0
-    );
-    RAISE EXCEPTION 'TESTE FALHOU: unificação criou autoarbitragem pendente';
-  EXCEPTION
-    WHEN check_violation THEN
-      NULL;
-  END;
-
-  IF NOT EXISTS (
-    SELECT 1 FROM public.project_members
-    WHERE project_id = '20000000-0000-0000-0000-000000000001'
-      AND user_id = '10000000-0000-0000-0000-00000000000e'
-  ) OR NOT EXISTS (
-    SELECT 1 FROM public.field_reviews
-    WHERE id = '43000000-0000-0000-0000-000000000002'
-      AND self_reviewer_id = '10000000-0000-0000-0000-00000000000e'
-      AND arbitrator_id = '10000000-0000-0000-0000-000000000004'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU RPC: autoarbitragem alterou estado antes de abortar';
-  END IF;
-  RAISE NOTICE 'OK: unificação aborta diante de arbitragem pendente entre as identidades';
-END;
-$$;
-
-UPDATE public.field_reviews
-SET self_reviewer_id = '10000000-0000-0000-0000-00000000000e',
-    self_verdict = NULL,
-    self_justification = NULL,
-    self_reviewed_at = NULL,
-    arbitrator_id = NULL,
-    blind_verdict = NULL,
-    blind_decided_at = NULL
-WHERE id = '43000000-0000-0000-0000-000000000002';
-
--- A unificação também é bloqueada quando fundiria o autor de uma resposta com
--- um revisor ativo da mesma comparação. Preview e execução usam o mesmo dado.
-INSERT INTO public.responses
-  (id, project_id, document_id, respondent_id, respondent_type, answers)
-VALUES
-  ('42000000-0000-0000-0000-000000000008', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-00000000000e', 'humano', '{"campo":"source"}');
-
--- O teste anterior deixou uma comparação válida no documento. Fecha o ciclo
--- antes de criar a nova comparação ativa usada pelo cenário de unificação.
-UPDATE public.assignments
-SET status = 'concluido', completed_at = pg_catalog.now()
-WHERE project_id = '20000000-0000-0000-0000-000000000001'
-  AND document_id = '40000000-0000-0000-0000-000000000002'
-  AND type = 'comparacao'
-  AND status IS DISTINCT FROM 'concluido';
-
-INSERT INTO public.assignments
-  (id, project_id, document_id, user_id, status, type)
-VALUES
-  ('41000000-0000-0000-0000-000000000005', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000004', 'pendente', 'comparacao');
-
-DO $$
-DECLARE
-  conflicts bigint;
-BEGIN
-  SELECT preview.comparison_conflicts
-  INTO STRICT conflicts
-  FROM public.preview_project_member_unification(
-    '20000000-0000-0000-0000-000000000001',
-    '10000000-0000-0000-0000-00000000000e',
-    '10000000-0000-0000-0000-000000000004'
-  ) preview;
-  IF conflicts <> 1 THEN
-    RAISE EXCEPTION 'FALHOU preview: esperava 1 comparação conflitante, viu %', conflicts;
-  END IF;
-
-  BEGIN
-    PERFORM public.unify_project_members(
-      '20000000-0000-0000-0000-000000000001',
-      '10000000-0000-0000-0000-00000000000e',
-      '10000000-0000-0000-0000-000000000004',
-      '10000000-0000-0000-0000-00000000000e',
-      'unify-source@example.test',
-      '10000000-0000-0000-0000-000000000001',
-      0
-    );
-    RAISE EXCEPTION 'TESTE FALHOU: unificação criou autocomparação';
-  EXCEPTION
-    WHEN check_violation THEN
-      NULL;
-  END;
-
-  RAISE NOTICE 'OK: preview e unificação bloqueiam conflito de comparação';
-END;
-$$;
-
-DELETE FROM public.assignments
-WHERE id = '41000000-0000-0000-0000-000000000005';
-
--- Reviews concorrentes do mesmo campo são dados distintos. A unificação deve
--- abortar sem escolher uma delas nem apagar histórico.
-INSERT INTO public.reviews
-  (id, project_id, document_id, field_name, reviewer_id, verdict)
-VALUES
-  ('44000000-0000-0000-0000-000000000004', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 'campo', '10000000-0000-0000-0000-000000000004', 'llm');
-
-DO $$
-DECLARE
-  n integer;
-BEGIN
-  BEGIN
-    PERFORM public.unify_project_members(
-      '20000000-0000-0000-0000-000000000001',
-      '10000000-0000-0000-0000-00000000000e',
-      '10000000-0000-0000-0000-000000000004',
-      '10000000-0000-0000-0000-00000000000e',
-      'unify-source@example.test',
-      '10000000-0000-0000-0000-000000000001',
-      0
-    );
-    RAISE EXCEPTION 'TESTE FALHOU: unificação descartou uma review em colisão';
-  EXCEPTION
-    WHEN check_violation THEN
-      NULL;
-  END;
-
-  SELECT count(*) INTO n
-  FROM public.reviews
-  WHERE id IN (
-    '44000000-0000-0000-0000-000000000003',
-    '44000000-0000-0000-0000-000000000004'
-  );
-
-  IF n <> 2 OR NOT EXISTS (
-    SELECT 1 FROM public.reviews
-    WHERE id = '44000000-0000-0000-0000-000000000003'
-      AND reviewer_id = '10000000-0000-0000-0000-00000000000e'
-  ) OR NOT EXISTS (
-    SELECT 1 FROM public.reviews
-    WHERE id = '44000000-0000-0000-0000-000000000004'
-      AND reviewer_id = '10000000-0000-0000-0000-000000000004'
-  ) OR NOT EXISTS (
-    SELECT 1 FROM public.project_members
-    WHERE project_id = '20000000-0000-0000-0000-000000000001'
-      AND user_id = '10000000-0000-0000-0000-00000000000e'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU RPC: colisão de reviews não fez rollback integral';
-  END IF;
-
-  RAISE NOTICE 'OK: colisão de reviews aborta sem perder nenhuma linha';
-END;
-$$;
-
-DELETE FROM public.reviews
-WHERE id = '44000000-0000-0000-0000-000000000004';
-
--- Cobertura integral das tabelas tocadas pela unificação. Há uma colisão de
--- assignment em que o target prevalece, outra linha que precisa migrar, duas
--- respostas latest que precisam convergir e autoria histórica que deve ficar
--- associada à conta bruta.
-INSERT INTO public.assignments
-  (id, project_id, document_id, user_id, status, type, completed_at)
-VALUES
-  ('41000000-0000-0000-0000-000000000010', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-00000000000e', 'em_andamento', 'codificacao', NULL),
-  ('41000000-0000-0000-0000-000000000011', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000004', 'concluido', 'codificacao', '2001-01-01T00:00:00Z'),
-  ('41000000-0000-0000-0000-000000000012', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-00000000000e', 'pendente', 'auto_revisao', NULL);
-
-UPDATE public.responses
-SET created_at = '2000-01-01T00:00:00Z',
-    updated_at = '2000-01-01T00:00:00Z'
-WHERE id = '42000000-0000-0000-0000-000000000008';
-
-INSERT INTO public.responses
-  (id, project_id, document_id, respondent_id, respondent_type, answers)
-VALUES
-  ('42000000-0000-0000-0000-000000000009', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000004', 'humano', '{"campo":"target"}');
-
-INSERT INTO public.verdict_acknowledgments
-  (id, review_id, respondent_id, status, acknowledged_verdict)
-VALUES
-  ('45000000-0000-0000-0000-000000000003', '44000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-00000000000e', 'accepted', 'humano'),
-  ('45000000-0000-0000-0000-000000000004', '44000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000004', 'pending', 'humano');
-
-INSERT INTO public.value_equivalences
-  (id, project_id, field_name, field_hash, value_a, value_b, reviewer_id, source)
-VALUES
-  ('46000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000001', 'unification', 'unification-h1', '"a"', '"b"', '10000000-0000-0000-0000-00000000000e', 'comparacao');
-
-INSERT INTO public.researcher_field_orders
-  (project_id, user_id, field_order)
-VALUES
-  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-00000000000e', '["source-only"]');
-
-INSERT INTO public.member_email_links
-  (id, project_id, member_user_id, email, linked_user_id, created_by)
-VALUES
-  ('30000000-0000-0000-0000-000000000008', '20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-00000000000e', 'unify-secondary@example.test', '10000000-0000-0000-0000-00000000000f', '10000000-0000-0000-0000-000000000001');
-
-UPDATE public.field_reviews
-SET arbitrator_id = '10000000-0000-0000-0000-00000000000e'
-WHERE id = '43000000-0000-0000-0000-000000000001';
-
-UPDATE public.reviews
-SET resolved_by = '10000000-0000-0000-0000-00000000000e'
-WHERE id = '44000000-0000-0000-0000-000000000003';
-UPDATE public.project_comments
-SET author_id = '10000000-0000-0000-0000-00000000000e',
-    resolved_by = '10000000-0000-0000-0000-00000000000e'
-WHERE id = '47000000-0000-0000-0000-000000000003';
-UPDATE public.difficulty_resolutions
-SET resolved_by = '10000000-0000-0000-0000-00000000000e'
-WHERE id = '49000000-0000-0000-0000-000000000001';
-UPDATE public.error_resolutions
-SET resolved_by = '10000000-0000-0000-0000-00000000000e'
-WHERE id = '49000000-0000-0000-0000-000000000002';
-UPDATE public.note_resolutions
-SET resolved_by = '10000000-0000-0000-0000-00000000000e'
-WHERE id = '49000000-0000-0000-0000-000000000003';
-UPDATE public.assignment_batches
-SET created_by = '10000000-0000-0000-0000-00000000000e'
-WHERE id = '4a000000-0000-0000-0000-000000000001';
-
--- Source e target são memberships terminais. A RPC migra o trabalho, remove
--- a membership source e só então registra o novo alias permanente.
-SELECT public.unify_project_members(
-  '20000000-0000-0000-0000-000000000001',
-  '10000000-0000-0000-0000-00000000000e',
-  '10000000-0000-0000-0000-000000000004',
-  '10000000-0000-0000-0000-00000000000e',
-  'unify-source@example.test',
-  '10000000-0000-0000-0000-000000000001',
-  0
-);
-
-DO $$
-DECLARE
-  n integer;
-BEGIN
-  IF EXISTS (
-    SELECT 1 FROM public.project_members
-    WHERE project_id = '20000000-0000-0000-0000-000000000001'
-      AND user_id = '10000000-0000-0000-0000-00000000000e'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU RPC: membership source não foi removida';
-  END IF;
-
-  SELECT count(*) INTO n FROM public.member_email_links
-  WHERE project_id = '20000000-0000-0000-0000-000000000001'
-    AND linked_user_id = '10000000-0000-0000-0000-00000000000e'
-    AND member_user_id = '10000000-0000-0000-0000-000000000004';
-  IF n <> 1 THEN
-    RAISE EXCEPTION 'FALHOU RPC: esperava criar 1 alias, encontrou %', n;
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1 FROM public.member_email_links
-    WHERE id = '30000000-0000-0000-0000-000000000008'
-      AND member_user_id = '10000000-0000-0000-0000-000000000004'
-      AND linked_user_id = '10000000-0000-0000-0000-00000000000f'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU RPC: alias secundário não migrou para o target';
-  END IF;
-
-  IF EXISTS (
-    SELECT 1 FROM public.assignments
-    WHERE project_id = '20000000-0000-0000-0000-000000000001'
-      AND user_id = '10000000-0000-0000-0000-00000000000e'
-  ) OR NOT EXISTS (
-    SELECT 1 FROM public.assignments
-    WHERE id = '41000000-0000-0000-0000-000000000011'
-      AND user_id = '10000000-0000-0000-0000-000000000004'
-      AND status = 'concluido'
-      AND completed_at = '2001-01-01T00:00:00Z'::timestamptz
-  ) OR NOT EXISTS (
-    -- Desde a 20260725120000 (issue #177) esta asserção também é o que segura a
-    -- ORDEM interna do unify contra o trigger BEFORE DELETE de project_members:
-    -- o 012 entra na fixture como 'pendente' do SOURCE, então, se a membership
-    -- do source saísse antes do UPDATE que repontou os assignments, o trigger o
-    -- apagaria como pendência de ex-membro e o NOT EXISTS abaixo cairia. Não há
-    -- asserção separada para isso de propósito — reforço de ordem
-    -- intra-transação é comentário, não uma segunda asserção que envelhece.
-    --
-    -- 012 (auto_revisao no doc 002) migra para o target e fica 'concluido'. O
-    -- status de auto_revisao é DERIVADO dos field_reviews pelo trigger
-    -- archive_review_dependencies_on_response_change (migration 20260717120000),
-    -- cujo NOT EXISTS de pendência é escopado POR REVISOR
-    -- (self_reviewer_id = assignment.user_id AND self_verdict IS NULL) — NÃO por
-    -- documento (há sim um field_review pendente no doc 002, o 43..002). O
-    -- 'concluido' vem da ORDEM intra-transação do unify: os assignments migram
-    -- para o target ANTES dos field_reviews, então quando o flip de is_latest da
-    -- resposta humana do doc 002 dispara o trigger, o assignment 012 já é do
-    -- target (..004) mas o field_review 43..002 ainda é do source (..00e) — o
-    -- NOT EXISTS por ..004 não acha pendência e fecha o assignment. O
-    -- field_review só reassume ..004 depois, sem redisparar o trigger; por isso
-    -- 'concluido', não 'pendente'. A precedência de target segue verificada: 012
-    -- existe com user=target (distinto do 010, que colidiu e foi deletado).
-    SELECT 1 FROM public.assignments
-    WHERE id = '41000000-0000-0000-0000-000000000012'
-      AND user_id = '10000000-0000-0000-0000-000000000004'
-      AND status = 'concluido'
-  ) OR EXISTS (
-    SELECT 1 FROM public.assignments
-    WHERE id = '41000000-0000-0000-0000-000000000010'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU RPC: assignments não migraram com precedência do target';
-  END IF;
-
-  IF (
-    SELECT count(*)
-    FROM public.responses
-    WHERE id IN (
-      '42000000-0000-0000-0000-000000000008',
-      '42000000-0000-0000-0000-000000000009'
-    )
-      AND respondent_id = '10000000-0000-0000-0000-000000000004'
-  ) <> 2 OR (
-    SELECT count(*)
-    FROM public.responses
-    WHERE id IN (
-      '42000000-0000-0000-0000-000000000008',
-      '42000000-0000-0000-0000-000000000009'
-    )
-      AND is_latest
-  ) <> 1 OR NOT EXISTS (
-    SELECT 1 FROM public.responses
-    WHERE id = '42000000-0000-0000-0000-000000000009'
-      AND is_latest
-  ) THEN
-    RAISE EXCEPTION 'FALHOU RPC: responses não convergiram para um único latest';
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1 FROM public.reviews
-    WHERE id = '44000000-0000-0000-0000-000000000003'
-      AND reviewer_id = '10000000-0000-0000-0000-000000000004'
-  ) OR EXISTS (
-    SELECT 1 FROM public.verdict_acknowledgments
-    WHERE id = '45000000-0000-0000-0000-000000000003'
-  ) OR NOT EXISTS (
-    SELECT 1 FROM public.verdict_acknowledgments
-    WHERE id = '45000000-0000-0000-0000-000000000004'
-      AND respondent_id = '10000000-0000-0000-0000-000000000004'
-      AND status = 'pending'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU RPC: review ou acknowledgment não convergiu com precedência do target';
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1 FROM public.field_reviews
-    WHERE id = '43000000-0000-0000-0000-000000000001'
-      AND arbitrator_id = '10000000-0000-0000-0000-000000000004'
-  ) OR NOT EXISTS (
-    SELECT 1 FROM public.field_reviews
-    WHERE id = '43000000-0000-0000-0000-000000000002'
-      AND self_reviewer_id = '10000000-0000-0000-0000-000000000004'
-  ) OR NOT EXISTS (
-    SELECT 1 FROM public.value_equivalences
-    WHERE id = '46000000-0000-0000-0000-000000000003'
-      AND reviewer_id = '10000000-0000-0000-0000-000000000004'
-  ) OR EXISTS (
-    SELECT 1 FROM public.researcher_field_orders
-    WHERE project_id = '20000000-0000-0000-0000-000000000001'
-      AND user_id = '10000000-0000-0000-0000-00000000000e'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU RPC: fases, equivalências ou preferência pessoal não migraram corretamente';
-  END IF;
-
-  IF EXISTS (
-    SELECT 1 FROM public.responses
-    WHERE project_id = '20000000-0000-0000-0000-000000000001'
-      AND respondent_id = '10000000-0000-0000-0000-00000000000e'
-    UNION ALL
-    SELECT 1 FROM public.reviews
-    WHERE project_id = '20000000-0000-0000-0000-000000000001'
-      AND reviewer_id = '10000000-0000-0000-0000-00000000000e'
-    UNION ALL
-    SELECT 1 FROM public.field_reviews
-    WHERE project_id = '20000000-0000-0000-0000-000000000001'
-      AND (
-        self_reviewer_id = '10000000-0000-0000-0000-00000000000e'
-        OR arbitrator_id = '10000000-0000-0000-0000-00000000000e'
-      )
-    UNION ALL
-    SELECT 1 FROM public.value_equivalences
-    WHERE project_id = '20000000-0000-0000-0000-000000000001'
-      AND reviewer_id = '10000000-0000-0000-0000-00000000000e'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU RPC: identidade source permaneceu em coluna de trabalho';
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1 FROM public.reviews
-    WHERE id = '44000000-0000-0000-0000-000000000003'
-      AND reviewer_id = '10000000-0000-0000-0000-000000000004'
-      AND resolved_by = '10000000-0000-0000-0000-00000000000e'
-  ) OR NOT EXISTS (
-    SELECT 1 FROM public.project_comments
-    WHERE id = '47000000-0000-0000-0000-000000000003'
-      AND author_id = '10000000-0000-0000-0000-00000000000e'
-      AND resolved_by = '10000000-0000-0000-0000-00000000000e'
-  ) OR NOT EXISTS (
-    SELECT 1 FROM public.difficulty_resolutions
-    WHERE id = '49000000-0000-0000-0000-000000000001'
-      AND resolved_by = '10000000-0000-0000-0000-00000000000e'
-  ) OR NOT EXISTS (
-    SELECT 1 FROM public.error_resolutions
-    WHERE id = '49000000-0000-0000-0000-000000000002'
-      AND resolved_by = '10000000-0000-0000-0000-00000000000e'
-  ) OR NOT EXISTS (
-    SELECT 1 FROM public.note_resolutions
-    WHERE id = '49000000-0000-0000-0000-000000000003'
-      AND resolved_by = '10000000-0000-0000-0000-00000000000e'
-  ) OR NOT EXISTS (
-    SELECT 1 FROM public.assignment_batches
-    WHERE id = '4a000000-0000-0000-0000-000000000001'
-      AND created_by = '10000000-0000-0000-0000-00000000000e'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU RPC: identidade de trabalho ou autoria histórica incorreta';
-  END IF;
-
-  RAISE NOTICE 'OK: RPC migra trabalho e preserva autoria/auditoria bruta';
-END;
-$$;
-
--- Colisão inesperada do e-mail principal deve reverter a RPC inteira. O link
--- pendente usa o e-mail do source, mas não está ligado à conta source.
-INSERT INTO public.member_email_links
-  (id, project_id, member_user_id, email, linked_user_id, created_by)
-VALUES
-  ('30000000-0000-0000-0000-000000000006', '20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000006', 'direct-member@example.test', NULL, '10000000-0000-0000-0000-000000000001');
-
-DO $$
-BEGIN
-  BEGIN
-    PERFORM public.unify_project_members(
-      '20000000-0000-0000-0000-000000000001',
-      '10000000-0000-0000-0000-00000000000b',
-      '10000000-0000-0000-0000-000000000004',
-      '10000000-0000-0000-0000-00000000000b',
-      'direct-member@example.test',
-      '10000000-0000-0000-0000-000000000001',
-      0
-    );
-    RAISE EXCEPTION 'TESTE FALHOU: colisão de e-mail foi ignorada';
-  EXCEPTION
-    WHEN check_violation THEN
-      NULL;
-  END;
-
-  IF NOT EXISTS (
-    SELECT 1 FROM public.project_members
-    WHERE project_id = '20000000-0000-0000-0000-000000000001'
-      AND user_id = '10000000-0000-0000-0000-00000000000b'
-  ) OR NOT EXISTS (
-    SELECT 1 FROM public.member_email_links
-    WHERE id = '30000000-0000-0000-0000-000000000006'
-      AND linked_user_id IS NULL
-  ) THEN
-    RAISE EXCEPTION 'FALHOU RPC: colisão de e-mail não fez rollback integral';
-  END IF;
-  RAISE NOTICE 'OK: colisão de e-mail aborta e reverte a unificação';
-END;
-$$;
-
--- Excluir a membership canônica remove apenas os aliases daquele projeto.
-DELETE FROM public.project_members
-WHERE project_id = '20000000-0000-0000-0000-000000000001'
-  AND user_id = '10000000-0000-0000-0000-000000000002';
-
-DO $$
-BEGIN
-  IF EXISTS (
-    SELECT 1 FROM public.member_email_links
-    WHERE id = '30000000-0000-0000-0000-000000000001'
-  ) OR NOT EXISTS (
-    SELECT 1 FROM public.member_email_links
-    WHERE id = '30000000-0000-0000-0000-000000000005'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU cascade: alias errado removido ou preservado';
-  END IF;
-  RAISE NOTICE 'OK: FK composta faz cascade somente no projeto do target';
-END;
-$$;
-
 -- ========== Contratos estruturais ==========
 DO $$
 DECLARE
   definition text;
   n integer;
 BEGIN
-  SELECT pg_get_constraintdef(oid) INTO definition
-  FROM pg_constraint
-  WHERE conrelid = 'public.member_email_links'::regclass
-    AND conname = 'member_email_links_project_member_fkey';
-  IF definition NOT LIKE '%project_members(project_id, user_id)%ON DELETE CASCADE%' THEN
-    RAISE EXCEPTION 'FALHOU contrato: FK composta/cascade ausente: %', definition;
-  END IF;
-
-  SELECT count(*) INTO n
-  FROM pg_constraint
-  WHERE conrelid = 'public.member_email_links'::regclass
-    AND conname = 'member_email_links_member_user_id_fkey';
-  IF n <> 0 THEN
-    RAISE EXCEPTION 'FALHOU contrato: FK simples redundante permanece';
-  END IF;
-
-  SELECT pg_get_constraintdef(oid) INTO definition
-  FROM pg_constraint
-  WHERE conrelid = 'public.member_email_links'::regclass
-    AND conname = 'member_email_links_email_canonical_check';
-  IF definition IS NULL
-     OR definition NOT ILIKE '%email <>%'
-     OR definition NOT ILIKE '%lower(btrim(email))%'
-  THEN
-    RAISE EXCEPTION 'FALHOU contrato: e-mail de alias não é canônico';
-  END IF;
-
   SELECT pg_get_constraintdef(oid) INTO definition
   FROM pg_constraint
   WHERE conrelid = 'public.field_reviews'::regclass
@@ -2314,25 +1540,6 @@ BEGIN
   THEN
     RAISE EXCEPTION
       'FALHOU contrato: autoarbitragem pendente não é irrepresentável';
-  END IF;
-
-  SELECT count(*) INTO n
-  FROM pg_indexes
-  WHERE schemaname = 'public'
-    AND tablename = 'member_email_links'
-    AND indexname = 'member_email_links_linked_user_project_idx'
-    AND indexdef NOT LIKE '%UNIQUE INDEX%'
-    AND indexdef LIKE '%linked_user_id, project_id%WHERE (linked_user_id IS NOT NULL)%';
-  IF n <> 1 THEN
-    RAISE EXCEPTION 'FALHOU contrato: índice parcial de resolução ausente';
-  END IF;
-
-  SELECT count(*) INTO n
-  FROM pg_indexes
-  WHERE schemaname = 'public'
-    AND indexname = 'idx_member_email_links_linked_user';
-  IF n <> 0 THEN
-    RAISE EXCEPTION 'FALHOU contrato: índice simples redundante permanece';
   END IF;
 
   SELECT count(*) INTO n
@@ -2389,7 +1596,7 @@ BEGIN
     AND policyname = 'Users and teammates view profiles'
     AND qual LIKE '%auth_user_accessible_project_ids%';
   IF n <> 1 THEN
-    RAISE EXCEPTION 'FALHOU contrato: policy única de profiles não é alias-aware';
+    RAISE EXCEPTION 'FALHOU contrato: policy de profiles não deriva do acesso ao projeto';
   END IF;
 
   SELECT count(*) INTO n
@@ -2416,22 +1623,12 @@ BEGIN
   END IF;
 
   SELECT pg_get_functiondef(
-    'public.auth_user_project_memberships()'::regprocedure
-  ) INTO definition;
-  IF definition NOT ILIKE '%member_email_links%'
-     OR definition NOT ILIKE '%project_members%'
-  THEN
-    RAISE EXCEPTION
-      'FALHOU contrato: relação canônica não resolve identidade terminal';
-  END IF;
-
-  SELECT pg_get_functiondef(
     'public.auth_user_coordinator_project_ids()'::regprocedure
   ) INTO definition;
   IF definition NOT ILIKE '%auth_user_project_memberships%'
      OR definition NOT ILIKE '%role = ''coordenador''%'
   THEN
-    RAISE EXCEPTION 'FALHOU contrato: coordenação não deriva da relação canônica';
+    RAISE EXCEPTION 'FALHOU contrato: coordenação não deriva de auth_user_project_memberships';
   END IF;
 
   SELECT pg_get_functiondef(
@@ -2440,7 +1637,7 @@ BEGIN
   IF definition NOT ILIKE '%auth_user_project_memberships%'
      OR definition NOT ILIKE '%can_resolve%'
   THEN
-    RAISE EXCEPTION 'FALHOU contrato: resolver não usa identidade canônica';
+    RAISE EXCEPTION 'FALHOU contrato: resolver não deriva de auth_user_project_memberships';
   END IF;
 
   SELECT pg_get_functiondef(
@@ -2451,20 +1648,6 @@ BEGIN
   THEN
     RAISE EXCEPTION
       'FALHOU contrato: gestão de identidade não usa o lock global';
-  END IF;
-
-  SELECT count(*) INTO n
-  FROM pg_trigger
-  WHERE tgrelid = 'public.member_email_links'::regclass
-    AND tgname = 'lock_member_email_links_identity_changes_trigger'
-    AND NOT tgisinternal
-    AND (tgtype & 1) = 0
-    AND (tgtype & 2) = 2
-    AND (tgtype & 4) = 4
-    AND (tgtype & 16) = 16;
-  IF n <> 1 THEN
-    RAISE EXCEPTION
-      'FALHOU contrato: member_email_links não toma lock antes do statement';
   END IF;
 
   SELECT count(*) INTO n
@@ -2480,51 +1663,17 @@ BEGIN
       'FALHOU contrato: project_members não toma lock antes do statement';
   END IF;
 
-  SELECT pg_get_functiondef(
-    'public.enforce_terminal_member_email_alias()'::regprocedure
-  ) INTO definition;
-  IF definition NOT ILIKE '%linked_user_id = new.member_user_id%'
-     OR definition NOT ILIKE '%member_user_id = new.linked_user_id%'
-     OR definition NOT ILIKE '%project_members%'
-  THEN
-    RAISE EXCEPTION
-      'FALHOU contrato: aliases não permanecem terminais';
-  END IF;
-
-  SELECT pg_get_functiondef(
-    'public.enforce_terminal_project_membership()'::regprocedure
-  ) INTO definition;
-  IF definition NOT ILIKE '%member_email_links%'
-     OR definition NOT ILIKE '%project_id e user_id de uma membership são imutáveis%'
-  THEN
-    RAISE EXCEPTION
-      'FALHOU contrato: membership pode coexistir com alias ou mudar identidade';
-  END IF;
-
-  SELECT pg_get_functiondef(
-    'public.enforce_project_members_column_guard()'::regprocedure
-  ) INTO definition;
-  IF definition NOT ILIKE '%auth_user_member_identity_ids%'
-     OR definition ILIKE '%old.user_id = public.clerk_uid()%'
-  THEN
-    RAISE EXCEPTION
-      'FALHOU contrato: guard não usa exclusivamente a identidade canônica';
-  END IF;
-
-  -- Cada efeito da remoção mora em exatamente um lugar. Aliases saem pela FK
-  -- composta (ON DELETE CASCADE) desde esta migration; pendências saíram da RPC
-  -- para o trigger BEFORE DELETE na 20260725120000 (issue #177), de modo que
-  -- também sejam liberadas por DELETE direto, e não só pela RPC. A RPC, então,
-  -- não pode conter nenhum dos dois DELETEs.
+  -- Cada efeito da remoção mora em exatamente um lugar. As pendências saíram da
+  -- RPC para o trigger BEFORE DELETE na 20260725120000 (issue #177), de modo que
+  -- também sejam liberadas por DELETE direto, e não só pela RPC.
   SELECT pg_get_functiondef(
     'public.remove_project_member(uuid)'::regprocedure
   ) INTO definition;
   IF definition NOT ILIKE '%delete from public.project_members%'
      OR definition ILIKE '%delete from public.assignments%'
-     OR definition ILIKE '%delete from public.member_email_links%'
   THEN
     RAISE EXCEPTION
-      'FALHOU contrato: remoção duplica ou omite responsabilidades da FK';
+      'FALHOU contrato: remoção duplica o trigger ou não apaga a membership';
   END IF;
 
   -- O lado positivo do mesmo contrato: a liberação existe, está no trigger e
@@ -2540,24 +1689,6 @@ BEGIN
   END IF;
 
   SELECT pg_get_functiondef(
-    'public.unify_project_members(uuid,uuid,uuid,uuid,text,uuid,bigint)'::regprocedure
-  ) INTO definition;
-  IF definition NOT ILIKE '%pg_advisory_xact_lock%'
-     OR definition NOT ILIKE '%canonical-project-identity%'
-     OR definition NOT ILIKE '%order by pm.user_id%'
-     OR definition NOT ILIKE '%for update%'
-     OR definition NOT ILIKE '%v_locked_membership_count <> 2%'
-     OR definition NOT ILIKE '%lock table%'
-     OR definition NOT ILIKE '%share row exclusive mode%'
-     OR definition NOT ILIKE '%source e target participam da mesma arbitragem pendente%'
-     OR definition NOT ILIKE '%source e target possuem revisões do mesmo campo%'
-     OR definition ILIKE '%dataframeit.unifying_project_members%'
-  THEN
-    RAISE EXCEPTION
-      'FALHOU contrato: unificação não fecha concorrência ou não preserva reviews';
-  END IF;
-
-  SELECT pg_get_functiondef(
     'public.assign_comparison_if_eligible(uuid,uuid,uuid)'::regprocedure
   ) INTO definition;
   IF definition NOT ILIKE '%lock table public.responses, public.assignments in row exclusive mode%'
@@ -2565,7 +1696,6 @@ BEGIN
      OR pg_catalog.strpos(definition, 'LOCK TABLE public.responses') = 0
      OR pg_catalog.strpos(definition, 'FROM public.project_members') >
         pg_catalog.strpos(definition, 'LOCK TABLE public.responses')
-     OR definition ILIKE '%dataframeit.unifying_project_members%'
   THEN
     RAISE EXCEPTION
       'FALHOU contrato: comparison não segue membership→tabelas→advisory';
@@ -2630,7 +1760,6 @@ BEGIN
      OR definition NOT ILIKE '%respondent_type = ''humano''%'
      OR definition NOT ILIKE '%response.is_latest%'
      OR definition NOT ILIKE '%status IS NOT DISTINCT FROM ''concluido''%'
-     OR definition ILIKE '%dataframeit.unifying_project_members%'
   THEN
     RAISE EXCEPTION
       'FALHOU contrato: trigger de assignment não inspeciona response ativa sob a trava comum';
@@ -2644,7 +1773,6 @@ BEGIN
      OR definition NOT ILIKE '%assignment.type = ''comparacao''%'
      OR definition NOT ILIKE '%status IS DISTINCT FROM ''concluido''%'
      OR definition NOT ILIKE '%new.respondent_type <> ''humano''%'
-     OR definition ILIKE '%dataframeit.unifying_project_members%'
   THEN
     RAISE EXCEPTION
       'FALHOU contrato: trigger de response não inspeciona assignment ativa sob a trava comum';
@@ -2669,60 +1797,6 @@ BEGIN
   END IF;
 
   RAISE NOTICE 'OK: constraints, índices, functions e policy final conferidos';
-END;
-$$;
-
--- ========== A prova de identidade é o único caminho de escrita ==========
--- A policy "Coordinators manage member_email_links" é FOR ALL sem WITH CHECK,
--- então a RLS sozinha liberaria o INSERT/UPDATE direto pelo PostgREST e um
--- coordenador vincularia qualquer conta como alias de qualquer membro sem
--- prova de posse do e-mail. Quem fecha isso é o REVOKE, não a policy.
---
--- O privilégio é interrogado com has_table_privilege em vez de tentar o INSERT
--- porque este ambiente não concede DML do schema public por padrão, ao
--- contrário do Supabase remoto: um INSERT recusado aqui passaria mesmo sem o
--- REVOKE, e o teste seria cego justamente ao caso de produção.
-DO $$
-BEGIN
-  IF has_table_privilege(
-    'authenticated', 'public.member_email_links', 'INSERT'
-  ) THEN
-    RAISE EXCEPTION
-      'FALHOU prova de identidade: authenticated pode inserir alias direto';
-  END IF;
-
-  IF has_table_privilege(
-    'authenticated', 'public.member_email_links', 'UPDATE'
-  ) THEN
-    RAISE EXCEPTION
-      'FALHOU prova de identidade: authenticated pode alterar alias direto';
-  END IF;
-
-  IF has_table_privilege('anon', 'public.member_email_links', 'INSERT')
-     OR has_table_privilege('anon', 'public.member_email_links', 'UPDATE')
-  THEN
-    RAISE EXCEPTION
-      'FALHOU prova de identidade: anon pode gravar alias';
-  END IF;
-
-  -- A RPC é SECURITY DEFINER, então o REVOKE acima não a alcança: ela continua
-  -- sendo o caminho legítimo de criação/alteração de vínculo.
-  IF NOT has_function_privilege(
-    'authenticated',
-    'public.write_member_email_link_with_identity_proof'
-      || '(UUID, UUID, TEXT, UUID, UUID, UUID, UUID, BIGINT)',
-    'EXECUTE'
-  ) AND NOT has_function_privilege(
-    'service_role',
-    'public.write_member_email_link_with_identity_proof'
-      || '(UUID, UUID, TEXT, UUID, UUID, UUID, UUID, BIGINT)',
-    'EXECUTE'
-  ) THEN
-    RAISE EXCEPTION
-      'FALHOU prova de identidade: nenhum role pode executar a RPC de vínculo';
-  END IF;
-
-  RAISE NOTICE 'OK: alias só nasce pela RPC de prova de identidade';
 END;
 $$;
 

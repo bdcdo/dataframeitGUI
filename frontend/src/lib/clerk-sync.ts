@@ -242,9 +242,8 @@ async function applyClerkAccessSnapshot(
     p_supabase_user_id: supabaseUserId,
     p_snapshot_version: user.updatedAt,
   };
-  // A fase 1 recebe os e-mails porque as revogações de alias por posse moram
-  // nela: se a fase 2 nunca rodar, nenhum dono anterior conserva acesso
-  // residual (a concessão fica pendente, fail-closed).
+  // As duas funções ainda exigem `p_verified_emails` na assinatura, mas não o
+  // leem desde que a conta-alias saiu do banco (20261223140000).
   const { data: began, error: beginError } = await admin.rpc(
     "begin_clerk_access_snapshot",
     { ...snapshotIdentity, p_verified_emails: [...verifiedEmails] },
@@ -359,38 +358,18 @@ export async function reconcileClerkUserAccess(
 
 /**
  * Revoga o estado autenticável de uma conta removida ou sem identidade útil.
- * Profiles e histórico permanecem; mapping versão 0 e aliases vazios tornam
- * tokens antigos e endereços removidos inaptos a conceder acesso.
+ * Profiles e histórico permanecem; o mapping marcado como excluído torna os
+ * tokens antigos inaptos a conceder acesso.
  */
 export async function revokeClerkUserAccess(
   clerkUserId: string,
 ): Promise<void> {
   const admin = createSupabaseAdmin();
-  const { data: supabaseUserId, error: beginError } = await admin.rpc(
-    "begin_clerk_user_revocation",
-    {
-      p_clerk_user_id: clerkUserId,
-    },
-  );
-  if (beginError) {
-    throw new Error(`Erro ao iniciar revogação Clerk: ${beginError.message}`);
-  }
-  if (!supabaseUserId) return;
-
-  const { data: completed, error: completeError } = await admin.rpc(
-    "complete_clerk_user_revocation",
-    {
-      p_clerk_user_id: clerkUserId,
-      p_supabase_user_id: supabaseUserId,
-    },
-  );
-  if (completeError) {
-    throw new Error(
-      `Erro ao concluir revogação Clerk: ${completeError.message}`,
-    );
-  }
-  if (completed !== true) {
-    throw new Error("Erro ao concluir revogação Clerk: mapping mudou");
+  const { error } = await admin.rpc("begin_clerk_user_revocation", {
+    p_clerk_user_id: clerkUserId,
+  });
+  if (error) {
+    throw new Error(`Erro ao revogar acesso Clerk: ${error.message}`);
   }
 }
 

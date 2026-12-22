@@ -21,8 +21,7 @@ SET LOCAL request.jwt.claims = '{"role":"service_role"}';
 
 INSERT INTO auth.users (id, email) VALUES
   ('a1000000-0000-0000-0000-00000000000a', 'owner-a@example.test'),
-  ('a1000000-0000-0000-0000-00000000000b', 'coder-b@example.test'),
-  ('a1000000-0000-0000-0000-00000000000c', 'owner-a-other@example.test');
+  ('a1000000-0000-0000-0000-00000000000b', 'coder-b@example.test');
 
 INSERT INTO public.clerk_user_mapping
   (clerk_user_id, supabase_user_id, access_sync_version)
@@ -45,22 +44,12 @@ INSERT INTO public.documents (id, project_id, title, text, text_hash) VALUES (
   'b1000000-0000-0000-0000-000000000001', 'doc', 'text', 'history-owner-doc'
 );
 
--- A e B são membros. A conta ...000c é ligada a A por e-mail (a mesma pessoa)
--- e, como conta vinculada, não tem membership própria.
 INSERT INTO public.project_members (project_id, user_id, role, can_arbitrate)
 VALUES
   ('b1000000-0000-0000-0000-000000000001',
    'a1000000-0000-0000-0000-00000000000a', 'pesquisador', false),
   ('b1000000-0000-0000-0000-000000000001',
    'a1000000-0000-0000-0000-00000000000b', 'pesquisador', false);
-
-INSERT INTO public.member_email_links
-  (project_id, member_user_id, email, linked_user_id, created_by)
-VALUES
-  ('b1000000-0000-0000-0000-000000000001',
-   'a1000000-0000-0000-0000-00000000000a', 'owner-a-other@example.test',
-   'a1000000-0000-0000-0000-00000000000c',
-   'a1000000-0000-0000-0000-00000000000a');
 
 -- Resposta de A: ...0002; de B: ...0001 (vem antes no lote). LLM: ...0101.
 INSERT INTO public.responses (
@@ -163,67 +152,7 @@ BEGIN
 END;
 $$;
 
--- 2a. Alias na direção da unificação: o histórico guarda a conta ligada
---     (...000c) e a resposta corrente é da conta canônica de A. Monta-se o
---     histórico com o último ciclo na conta ligada; depois A volta a divergir
---     por uma resposta nova (...0004, depois de B no lote). O campo fica com A.
-SAVEPOINT owner_alias;
-UPDATE public.responses SET is_latest = false
-WHERE id = 'd1000000-0000-0000-0000-000000000002';
-INSERT INTO public.responses (
-  id, project_id, document_id, respondent_id, respondent_type, answers,
-  is_latest, is_partial, pydantic_hash, answer_field_hashes,
-  schema_version_major, schema_version_minor, schema_version_patch
-) VALUES (
-  'd1000000-0000-0000-0000-000000000003',
-  'b1000000-0000-0000-0000-000000000001',
-  'c1000000-0000-0000-0000-000000000001',
-  'a1000000-0000-0000-0000-00000000000c', 'humano', '{"q1":"talvez"}',
-  true, false, 'schema-hash', '{"q1":"q1-hash"}', 1, 0, 0
-);
-SELECT pg_temp.reconcile('d1000000-0000-0000-0000-000000000101', '{
-  "d1000000-0000-0000-0000-000000000003": ["q1"]
-}');
-UPDATE public.responses SET is_latest = false
-WHERE id = 'd1000000-0000-0000-0000-000000000003';
-INSERT INTO public.responses (
-  id, project_id, document_id, respondent_id, respondent_type, answers,
-  is_latest, is_partial, pydantic_hash, answer_field_hashes,
-  schema_version_major, schema_version_minor, schema_version_patch
-) VALUES (
-  'd1000000-0000-0000-0000-000000000004',
-  'b1000000-0000-0000-0000-000000000001',
-  'c1000000-0000-0000-0000-000000000001',
-  'a1000000-0000-0000-0000-00000000000a', 'humano', '{"q1":"talvez"}',
-  true, false, 'schema-hash', '{"q1":"q1-hash"}', 1, 0, 0
-);
-
-DO $$
-BEGIN
-  IF (
-    SELECT self_reviewer_id FROM public.field_review_cycle_history_entries
-    WHERE document_id = 'c1000000-0000-0000-0000-000000000001'
-      AND field_name = 'q1'
-    ORDER BY cycle_no DESC LIMIT 1
-  ) IS DISTINCT FROM 'a1000000-0000-0000-0000-00000000000c' THEN
-    RAISE EXCEPTION 'FALHOU: o último ciclo do histórico devia ser da conta ligada';
-  END IF;
-
-  PERFORM pg_temp.reconcile('d1000000-0000-0000-0000-000000000101', '{
-    "d1000000-0000-0000-0000-000000000004": ["q1"],
-    "d1000000-0000-0000-0000-000000000001": ["q1"]
-  }');
-  IF pg_temp.live_owner() IS DISTINCT FROM 'a1000000-0000-0000-0000-00000000000a' THEN
-    RAISE EXCEPTION
-      'FALHOU: dono cujo histórico está na conta ligada perdeu o ciclo para B (dono: %)',
-      pg_temp.live_owner();
-  END IF;
-END;
-$$;
-ROLLBACK TO SAVEPOINT owner_alias;
-
-
--- 2b. Resposta parcial do dono fica fora do lote e não segura o campo: o
+-- 2a. Resposta parcial do dono fica fora do lote e não segura o campo: o
 --     histórico nunca bloqueia sem que o preferido abra o ciclo, senão o campo
 --     ficaria sem revisão enquanto a codificação dele seguir incompleta.
 SAVEPOINT owner_partial;
@@ -247,34 +176,6 @@ BEGIN
 END;
 $$;
 ROLLBACK TO SAVEPOINT owner_partial;
-
--- 2c. Dono com e-mail ligado ainda pendente (linked_user_id NULL) mantém a
---     preferência: o NULL não pode anular a comparação de identidade.
-SAVEPOINT owner_pending_alias;
-INSERT INTO public.member_email_links
-  (project_id, member_user_id, email, linked_user_id, created_by)
-VALUES
-  ('b1000000-0000-0000-0000-000000000001',
-   'a1000000-0000-0000-0000-00000000000a', 'owner-a-pending@example.test',
-   NULL, 'a1000000-0000-0000-0000-00000000000a');
-UPDATE public.responses SET answers = '{"q1":"de novo"}'
-WHERE id = 'd1000000-0000-0000-0000-000000000002';
-
-DO $$
-BEGIN
-  PERFORM pg_temp.reconcile('d1000000-0000-0000-0000-000000000101', '{
-    "d1000000-0000-0000-0000-000000000002": ["q1"],
-    "d1000000-0000-0000-0000-000000000001": ["q1"]
-  }');
-  IF pg_temp.live_owner() IS DISTINCT FROM 'a1000000-0000-0000-0000-00000000000a' THEN
-    RAISE EXCEPTION
-      'FALHOU: alias pendente do dono fez B tomar o campo (dono: %)',
-      pg_temp.live_owner();
-  END IF;
-END;
-$$;
-ROLLBACK TO SAVEPOINT owner_pending_alias;
-
 
 -- 3. Geração nova do LLM concorda com A ("talvez"); trocar a geração corrente
 --    arquiva o ciclo de A (gatilho). B ("outro") segue divergindo.

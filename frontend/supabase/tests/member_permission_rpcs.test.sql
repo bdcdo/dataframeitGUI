@@ -16,9 +16,7 @@ INSERT INTO auth.users (id, email) VALUES
   ('93000000-0000-0000-0000-000000000013', 'target-happy-rpc@example.test'),
   ('93000000-0000-0000-0000-000000000014', 'target-rollback-rpc@example.test'),
   ('93000000-0000-0000-0000-000000000015', 'other-coordinator-rpc@example.test'),
-  ('93000000-0000-0000-0000-000000000016', 'other-target-rpc@example.test'),
-  ('93000000-0000-0000-0000-000000000017', 'alias-happy-rpc@example.test'),
-  ('93000000-0000-0000-0000-000000000018', 'alias-rollback-rpc@example.test');
+  ('93000000-0000-0000-0000-000000000016', 'other-target-rpc@example.test');
 
 INSERT INTO public.clerk_user_mapping
   (clerk_user_id, supabase_user_id, access_sync_version)
@@ -142,20 +140,9 @@ VALUES
   ('96000000-0000-0000-0000-000000000010', '90000000-0000-0000-0000-000000000001',
    '94000000-0000-0000-0000-000000000009', '93000000-0000-0000-0000-000000000013', 'concluido', 'arbitragem', '2000-01-01T00:00:00Z');
 
-INSERT INTO public.member_email_links
-  (id, project_id, member_user_id, email, linked_user_id, created_by)
-VALUES
-  ('98000000-0000-0000-0000-000000000001', '90000000-0000-0000-0000-000000000001',
-   '93000000-0000-0000-0000-000000000013', 'alias-happy-rpc@example.test',
-   '93000000-0000-0000-0000-000000000017', '93000000-0000-0000-0000-000000000011'),
-  ('98000000-0000-0000-0000-000000000002', '90000000-0000-0000-0000-000000000001',
-   '93000000-0000-0000-0000-000000000014', 'alias-rollback-rpc@example.test',
-   '93000000-0000-0000-0000-000000000018', '93000000-0000-0000-0000-000000000011');
-
 GRANT SELECT, UPDATE, DELETE ON public.project_members TO authenticated;
 GRANT SELECT ON public.field_reviews TO authenticated;
 GRANT SELECT, DELETE ON public.assignments TO authenticated;
-GRANT SELECT, DELETE ON public.member_email_links TO authenticated;
 GRANT SELECT, UPDATE ON public.project_members TO service_role;
 GRANT SELECT, UPDATE ON public.field_reviews TO service_role;
 GRANT SELECT, INSERT, UPDATE ON public.assignments TO service_role;
@@ -682,7 +669,7 @@ BEGIN
   RAISE NOTICE 'OK rollback: falhas de limpeza desfizeram flags, revisão e assignments';
 END $$;
 
--- ----- Remoção: membership, pendências e aliases formam uma transação -----
+-- ----- Remoção: membership e pendências formam uma transação -----
 SELECT set_config(
   'request.jwt.claims',
   '{"sub":"93000000-0000-0000-0000-000000000011","supabase_uid":"93000000-0000-0000-0000-000000000011"}',
@@ -725,9 +712,6 @@ BEGIN
     SELECT 1 FROM public.project_members
     WHERE id = '92000000-0000-0000-0000-000000000013'
   ) OR EXISTS (
-    SELECT 1 FROM public.member_email_links
-    WHERE id = '98000000-0000-0000-0000-000000000001'
-  ) OR EXISTS (
     SELECT 1 FROM public.assignments
     WHERE id = '96000000-0000-0000-0000-000000000009'
   ) THEN
@@ -754,13 +738,10 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM public.project_members
     WHERE id = '92000000-0000-0000-0000-000000000014'
-  ) OR NOT EXISTS (
-    SELECT 1 FROM public.member_email_links
-    WHERE id = '98000000-0000-0000-0000-000000000002'
   ) OR v_rollback_assignment_count <> 2 THEN
     RAISE EXCEPTION 'FALHOU remoção: erro deixou revogação parcial';
   END IF;
-  RAISE NOTICE 'OK remoção: sucesso revoga aliases e falha desfaz tudo';
+  RAISE NOTICE 'OK remoção: sucesso libera a pendência e falha desfaz tudo';
 END $$;
 
 ROLLBACK;
