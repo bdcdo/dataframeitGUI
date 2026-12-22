@@ -10,12 +10,24 @@
 -- exportava a resposta do LLM como consenso. Em produção eram 71 pares em 19
 -- documentos de um projeto.
 --
--- Sai só essa cláusula. Continua valendo um ciclo por (documento, campo): a
--- restrição única de `field_reviews` (o `ON CONFLICT ... DO NOTHING` do INSERT)
--- e a checagem de que nenhum outro revisor tem linha em `field_reviews`. O
--- histórico segue preservado, e `cycle_no` continua a numeração dele (gatilho
--- de `field_reviews`). O resto da função é cópia da versão de
+-- Agora o histórico só segura o campo para o ÚLTIMO dono (maior `cycle_no`), e
+-- só enquanto ele está na mesma reconciliação divergindo naquele campo. O
+-- worker manda num lote todo humano corrente do documento, e a RPC o percorre
+-- em ordem de `human_response_id`; sem essa ressalva, o dono que edita a
+-- própria resposta e continua divergindo (o gatilho arquiva o ciclo dele)
+-- perderia o campo para quem viesse antes no lote. Fora do lote (sem resposta
+-- corrente) ou sem divergir, o último dono não bloqueia mais ninguém.
+--
+-- Continua valendo um ciclo por (documento, campo): a restrição única de
+-- `field_reviews` (o `ON CONFLICT ... DO NOTHING` do INSERT) e a checagem de
+-- que nenhum outro revisor tem linha em `field_reviews`. O histórico segue
+-- preservado, e `cycle_no` continua a numeração dele (gatilho de
+-- `field_reviews`). O resto da função é cópia da versão de
 -- 20261112120000_value_equivalences.sql, com o alias `first_review` renomeado.
+--
+-- Os documentos já afetados só voltam a ser reconciliados quando alguém os
+-- reenfileira (save, publicação do LLM ou "Regenerar backlog"): o reparo é
+-- uma escrita em produção à parte.
 
 CREATE OR REPLACE FUNCTION public.reconcile_auto_review_cycles(p_groups jsonb)
  RETURNS jsonb
@@ -256,6 +268,34 @@ BEGIN
         WHERE other_review.document_id = v_human.document_id
           AND other_review.field_name = fields.field_name
           AND other_review.self_reviewer_id <> v_human.respondent_id
+      )
+      -- O histórico só segura o campo para o último dono enquanto ele ainda
+      -- diverge nesta mesma reconciliação, que traz todo humano corrente do
+      -- documento: quem editou a própria resposta e continua divergindo não
+      -- perde o ciclo para o codificador que vem antes na ordem do lote.
+      AND NOT EXISTS (
+        SELECT 1
+        FROM (
+          SELECT history.self_reviewer_id
+          FROM public.field_review_cycle_history_entries AS history
+          WHERE history.document_id = v_human.document_id
+            AND history.field_name = fields.field_name
+          ORDER BY history.cycle_no DESC
+          LIMIT 1
+        ) AS last_owner
+        JOIN pg_catalog.jsonb_array_elements(p_groups) AS owner_group(item)
+          ON owner_group.item->'divergent_field_names' ? fields.field_name
+        JOIN public.responses AS owner_response
+          ON owner_response.id = (owner_group.item->>'human_response_id')::UUID
+         AND owner_response.respondent_id = last_owner.self_reviewer_id
+        WHERE last_owner.self_reviewer_id <> v_human.respondent_id
+          AND NOT EXISTS (
+            SELECT 1
+            FROM public.member_email_links AS alias
+            WHERE alias.project_id = v_human.project_id
+              AND alias.member_user_id = v_human.respondent_id
+              AND alias.linked_user_id = last_owner.self_reviewer_id
+          )
       )
     ), inserted AS (
       INSERT INTO public.field_reviews (
