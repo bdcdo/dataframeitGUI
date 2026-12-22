@@ -109,7 +109,6 @@ try {
         "Crie-a uma única vez com os arquivos reais (fora de qualquer worktree):",
         `  mkdir -p ${requestedSource}`,
         `  cp frontend/.env.local.example ${requestedSource}/.env.local  # e preencha`,
-        `  cp frontend/.env.e2e.example ${requestedSource}/.env.e2e      # e preencha`,
       ].join("\n"),
     );
   }
@@ -222,5 +221,5 @@ if (repaired.length > 0) {
 }
 
 console.log(
-  "Worktree provisionada: frontend/.env.local e frontend/.env.e2e são symlinks para a fonte explícita.",
+  "Worktree provisionada: frontend/.env.local aponta para a fonte de configuração.",
 );
