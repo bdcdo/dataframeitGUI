@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 import cli
@@ -247,3 +249,14 @@ def test_prompt_imprime_o_prompt_final_do_projeto(monkeypatch, capsys):
 def test_reconcile_sai_conforme_o_sinal(monkeypatch, woke, code):
     monkeypatch.setattr(cli, "wake_auto_review_reconciliation", lambda: woke)
     assert cli.main(["reconcile"]) == code
+
+
+@pytest.mark.parametrize("name", ["httpx", "httpx2"])
+def test_requisicoes_http_nao_encobrem_o_progresso(monkeypatch, name) -> None:
+    monkeypatch.setattr(cli, "wake_auto_review_reconciliation", lambda: True)
+    logger = logging.getLogger(name)
+    monkeypatch.setattr(logger, "level", logging.NOTSET)
+
+    cli.main(["reconcile"])
+
+    assert logger.level == logging.WARNING
