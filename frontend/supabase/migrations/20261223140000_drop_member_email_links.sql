@@ -843,7 +843,8 @@ BEGIN
           AND other_review.field_name = fields.field_name
           AND other_review.self_reviewer_id <> v_human.respondent_id
       )
-      -- Preferência do último dono do histórico (regra no cabeçalho): só
+      -- Preferência do último dono do histórico (regra no cabeçalho de
+      -- 20261222193000_auto_review_cycle_without_history_owner.sql): só
       -- bloqueia quando ele está neste lote divergindo no campo.
       AND NOT EXISTS (
         SELECT 1

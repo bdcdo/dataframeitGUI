@@ -208,6 +208,30 @@ END;
 $$;
 RESET ROLE;
 
+-- ----- Projeto e pessoa de uma linha de membro não mudam, nem pelo owner -----
+-- Trocar a pessoa por UPDATE entregaria a membership a outra conta sem a prova
+-- de identidade de add_project_member_with_identity_proof.
+DO $$
+DECLARE
+  assignment TEXT;
+BEGIN
+  FOREACH assignment IN ARRAY ARRAY[
+    $sql$user_id = '24310000-0000-0000-0000-000000000005'$sql$,
+    $sql$project_id = '24300000-0000-0000-0000-000000000002'$sql$
+  ] LOOP
+    BEGIN
+      EXECUTE 'UPDATE public.project_members SET ' || assignment || $sql$
+        WHERE project_id = '24300000-0000-0000-0000-000000000001'
+          AND user_id = '24310000-0000-0000-0000-000000000003'$sql$;
+      RAISE EXCEPTION 'FALHOU: membership aceitou %', assignment;
+    EXCEPTION
+      WHEN check_violation THEN NULL;
+    END;
+  END LOOP;
+  RAISE NOTICE 'OK: projeto e pessoa de uma membership sao imutaveis';
+END;
+$$;
+
 -- ----- Criador sem membership faz bootstrap criador -> coordenador -----
 SELECT set_config(
   'request.jwt.claims',
