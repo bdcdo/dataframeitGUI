@@ -418,17 +418,17 @@ describe("computeLlmErrorMetrics — fonte Auto-revisão", () => {
         documentTitles: titles,
         responses: [llmDoc2, humanDoc2],
         autoReviewCells: [
-        cell({
-          documentId: "doc2", provenance,
-          decision: decision({
-            llm_response_id: "rllm2",
-            final_verdict: final_verdict ?? null,
-            human_answer_snapshot: "N/A",
-            llm_answer_snapshot: "NI",
-            final_decided_at: final_verdict ? "2026-03-01T00:00:00Z" : null,
+          cell({
+            documentId: "doc2", provenance,
+            decision: decision({
+              llm_response_id: "rllm2",
+              final_verdict: final_verdict ?? null,
+              human_answer_snapshot: "N/A",
+              llm_answer_snapshot: "NI",
+              final_decided_at: final_verdict ? "2026-03-01T00:00:00Z" : null,
+            }),
           }),
-        }),
-      ],
+        ],
       });
 
       const resumo = { provenance, final_verdict: final_verdict ?? null };
