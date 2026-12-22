@@ -30,7 +30,7 @@ A mudança veio de perda silenciosa observada em produção ([#417](https://gith
 
 ## Veredito do coordenador prevalece, e a divergência aparece
 
-Quando mais de um revisor deu veredito na mesma célula, vale o do coordenador e, entre revisores do mesmo papel, a decisão mais recente, inclusive uma rearbitragem ([#489](https://github.com/bdcdo/dataframeitGUI/issues/489)). O papel que conta é o do momento da decisão: promover ou rebaixar alguém depois não muda o Gabarito. Os vereditos anteriores à migration `20261222230000_reviews_decision_stamp.sql` são a exceção, porque o papel não era guardado: usam o que o revisor tinha quando ela foi aplicada.
+Quando mais de um revisor deu veredito na mesma célula, vale o do coordenador e, entre revisores do mesmo papel, a decisão mais recente, inclusive uma rearbitragem ([#489](https://github.com/bdcdo/dataframeitGUI/issues/489)). O papel que conta é o do momento da decisão: promover ou rebaixar alguém depois não muda o Gabarito. Os vereditos anteriores à migration `20261222233000_reviews_decision_stamp.sql` são a exceção, porque o papel não era guardado: usam o que o revisor tinha quando ela foi aplicada.
 
 O Gabarito e o export mostram o veredito que vale e avisam quando outro revisor decidiu diferente, com autor, papel e data. A alternativa de só aplicar a regra foi descartada: a plataforma existe para expor divergência, e antes dela um veredito podia substituir outro sem que nenhuma tela o dissesse. Vereditos marcados como equivalentes ("=") não contam como divergência. "Ambos corretos", do LLM Insights, é sobre um veredito: se passa a valer outro, a decisão perde a validade e o caso volta à triagem, porque ninguém comparou o novo com o LLM.
 

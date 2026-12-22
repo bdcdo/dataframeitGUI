@@ -206,7 +206,7 @@ export interface OrderableReview {
  * trabalho do chamador (ou de `resolveValidCells`).
  *
  * O papel e a data são carimbo do banco (migration
- * 20261222230000_reviews_decision_stamp.sql).
+ * 20261222233000_reviews_decision_stamp.sql).
  */
 export function pickCellReview<R extends OrderableReview>(reviews: readonly R[]): R | undefined {
   let winner: R | undefined;
