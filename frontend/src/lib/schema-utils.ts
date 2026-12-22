@@ -461,7 +461,7 @@ function sha256Hex(input: string): string {
 //   - snapshotOf (serialização para schema_change_log)
 //   - classifyChange (estrutural=minor vs textual=patch)
 //   - diffFields (entradas de auditoria por campo)
-//   - fieldDiffIsStructural (reclassificação no backfill)
+//   - fieldDiffIsStructural (classificação de uma entrada já gravada)
 // junto com generatePydanticCode (acima) e compile_pydantic (backend).
 
 // O hash de campo põe as opções na string pelo `repr(sorted(options))` do
@@ -707,8 +707,8 @@ export function fieldDiffIsStructural(
 
   if (before.subfields !== undefined || after.subfields !== undefined) {
     // Normalizado como em `snapshotOf`/`diffFields`: payloads gravados antes
-    // do #491 tem subcampo sem a chave `required`, e o backfill nao pode
-    // reclassificar como estrutural um default que so virou explicito.
+    // do #491 tem subcampo sem a chave `required`, e um default que so virou
+    // explicito nao e mudanca estrutural.
     const b = normalizeSubfields(before.subfields as SubfieldDef[] | null);
     const a = normalizeSubfields(after.subfields as SubfieldDef[] | null);
     if (stableStringify(b) !== stableStringify(a)) {
@@ -734,8 +734,7 @@ export function fieldDiffIsStructural(
     // que o respondente pode escolher, entao e estrutural — so reordenar dentro
     // do mesmo multiconjunto e que e textual. Sem o teste de comprimento, esta
     // funcao classificaria como patch o que `classifyChange` classifica como
-    // minor, e o backfill reclassificaria entradas historicas divergindo do
-    // save que as gravou.
+    // minor.
     if (!sameSet || bArr.length !== aArr.length) return true;
   }
   return false;
@@ -883,9 +882,9 @@ export function diffFields(
       before.justification_prompt = oldPrompt;
       after.justification_prompt = newPrompt;
     }
-    // Registrado porque entra no hash: o backfill e a invariante de
-    // `answer_field_hashes` reconstroem o hash de cada versão a partir de
-    // before/after, e sem o contador aqui reconstruiriam o hash anterior à
+    // Registrado porque entra no hash: a invariante de
+    // `answer_field_hashes` reconstrói o hash de cada versão a partir de
+    // before/after, e sem o contador aqui reconstruiria o hash anterior à
     // revisão. Não é estrutural (a classificação segue a da instrução, patch).
     if ((old.question_revision ?? null) !== (f.question_revision ?? null)) {
       diffs.push("revisão da pergunta");

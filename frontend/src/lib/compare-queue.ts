@@ -155,8 +155,8 @@ function extractRespondentNames(allResponses: readonly ResponseLabelRow[] | null
 }
 
 // Build distinct ordered version list desc — une versões do schema_change_log
-// com as efetivamente gravadas em responses (cobre respostas cuja versão veio
-// do backfill por hashes/created_at e não tem entry classificada no log).
+// com as efetivamente gravadas em responses (cobre respostas antigas cuja versão
+// foi inferida e não tem entry classificada no log).
 function buildAvailableVersions(
   versionLog: readonly VersionLogRow[] | null,
   allResponses: readonly ResponseLabelRow[] | null,

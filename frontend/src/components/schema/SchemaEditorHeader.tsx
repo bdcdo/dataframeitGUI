@@ -2,7 +2,7 @@
 
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { LayoutGrid, Code, Rocket, History } from "lucide-react";
+import { LayoutGrid, Code, Rocket } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface SchemaEditorHeaderProps {
@@ -13,7 +13,6 @@ interface SchemaEditorHeaderProps {
   fieldCount: number;
   llmOnlyCount: number;
   isPending: boolean;
-  onOpenBackfill: () => void;
   onOpenMajor: () => void;
 }
 
@@ -26,7 +25,6 @@ export function SchemaEditorHeader({
   fieldCount,
   llmOnlyCount,
   isPending,
-  onOpenBackfill,
   onOpenMajor,
 }: SchemaEditorHeaderProps) {
   return (
@@ -78,17 +76,6 @@ export function SchemaEditorHeader({
             {llmOnlyCount} LLM-only
           </Badge>
         )}
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-7 gap-1.5 text-xs text-muted-foreground"
-          onClick={onOpenBackfill}
-          disabled={isPending}
-          title="Reconstruir versão a partir do histórico de mudanças"
-        >
-          <History className="size-3.5" />
-          Reconstruir histórico
-        </Button>
         <Button
           variant="outline"
           size="sm"

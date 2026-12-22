@@ -6,7 +6,6 @@ import { toast } from "sonner";
 import {
   saveSchemaFromGUI,
   publishMajorVersion,
-  backfillSchemaVersionHistory,
 } from "@/actions/schema";
 import { validateGUIFields } from "@/lib/schema-utils";
 import {
@@ -21,17 +20,16 @@ import type {
 } from "@/lib/types";
 import type { SchemaDraftConflict } from "@/hooks/useSchemaDraft";
 import { actionErrorMessage } from "@/lib/server-error";
-import { formatHistoryVersion } from "@/lib/schema-change-format";
 
 /**
- * As três ações de servidor do SchemaEditor — salvar, publicar MAJOR e
- * reconstruir histórico. Extraídas do corpo do
+ * As duas ações de servidor do SchemaEditor: salvar e publicar MAJOR.
+ * Extraídas do corpo do
  * componente (que passava de 300 linhas) para um hook co-localizado, no mesmo
  * espírito de `useSchemaDraft`/`useSchemaEditorDialogs`. A lógica é idêntica: o
  * hook só recebe do componente o estado do rascunho e os setters de diálogo de
  * que cada ação precisa, e devolve os handlers já embrulhados no `startTransition`.
  *
- * `isPending` sai daqui porque é o `useTransition` que envolve as três ações;
+ * `isPending` sai daqui porque é o `useTransition` que envolve as duas ações;
  * o rodapé e os botões o consomem para desabilitar durante a escrita.
  */
 export interface SchemaEditorActionsDeps {
@@ -48,7 +46,6 @@ export interface SchemaEditorActionsDeps {
   };
   setValidationAttempted: (attempted: boolean) => void;
   setMajorDialogOpen: (open: boolean) => void;
-  setBackfillDialogOpen: (open: boolean) => void;
 }
 
 export function useSchemaEditorActions({
@@ -61,7 +58,6 @@ export function useSchemaEditorActions({
   prepareSubmission,
   setValidationAttempted,
   setMajorDialogOpen,
-  setBackfillDialogOpen,
 }: SchemaEditorActionsDeps) {
   const { refresh } = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -91,37 +87,6 @@ export function useSchemaEditorActions({
         refresh();
       } catch (e: unknown) {
         toast.error(actionErrorMessage(e, "Erro ao publicar MAJOR"));
-      }
-    });
-  };
-
-  const handleBackfill = () => {
-    if (isDirty || conflict) {
-      toast.warning("Resolva e salve as alterações pendentes antes de reconstruir o histórico.");
-      return;
-    }
-    startTransition(async () => {
-      try {
-        const r = await backfillSchemaVersionHistory(projectId, baseline);
-        if (r.status === "error") {
-          toast.error(r.message);
-          return;
-        }
-        if (r.status === "conflict") {
-          registerRemoteConflict(r.current);
-          toast.error("O schema mudou em outra sessão. Revise o conflito antes de reconstruir.");
-          return;
-        }
-        const m = r.stats.byMethod;
-        toast.success(
-          `${formatHistoryVersion(r.stats.finalVersion)} · ${r.stats.logEntriesUpdated} entradas, ${r.stats.responsesProcessed} respostas — hashes: ${m.hashes}, created_at: ${m.created_at}, fallback: ${m.fallback_created_at}, live_save: ${m.live_save}`,
-          { duration: 10000 },
-        );
-        markSaved(r.snapshot);
-        setBackfillDialogOpen(false);
-        refresh();
-      } catch (e: unknown) {
-        toast.error(actionErrorMessage(e, "Erro ao reconstruir"));
       }
     });
   };
@@ -194,7 +159,6 @@ export function useSchemaEditorActions({
   return {
     isPending,
     handlePublishMajor,
-    handleBackfill,
     handleSave,
     instructionDialogProps,
   };

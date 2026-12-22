@@ -43,9 +43,6 @@ function renderDialogs(conflict: SchemaDraftConflict) {
   const onApplyResolvedDraft = vi.fn();
   const view = render(
     <SchemaEditorDialogs
-      backfillOpen={false}
-      onBackfillOpenChange={() => {}}
-      onConfirmBackfill={() => {}}
       majorOpen={false}
       onMajorOpenChange={() => {}}
       onConfirmPublishMajor={() => {}}
