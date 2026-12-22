@@ -100,11 +100,13 @@ describe("disparo pelo diff do push", () => {
     fs.rmSync(repo, { recursive: true, force: true });
   });
 
-  it("migration removida dispara as suítes", () => {
+  it.each([
+    ["migration removida", () => fs.rmSync(path.join(repo, "frontend/supabase/migrations/1_inicial.sql"))],
+    ["push só do docs/DATABASE.md", () => write("docs/DATABASE.md", "mapa\n")],
+  ])("%s dispara as suítes", (_, change) => {
     const base = commit("base");
-    fs.rmSync(path.join(repo, "frontend/supabase/migrations/1_inicial.sql"));
-    const removed = commit("remove migration");
-    const { status, stdout } = push(base, removed);
+    change();
+    const { status, stdout } = push(base, commit("mudança"));
     expect(status).toBe(0);
     expect(stdout).toContain("vitest run src/lib/__tests__/le-migration.test.ts");
   });

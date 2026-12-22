@@ -2,8 +2,9 @@
 #
 # Hook de pre-push `vitest-non-ts-inputs`: roda as suítes do vitest que leem
 # arquivos que não são TS e mudam fora do frontend/src — migrations e suítes
-# SQL do Supabase, o backend e o .pre-commit-config.yaml. O hook do vitest casa
-# só por extensão TS, então um push só de migration não as rodava.
+# SQL do Supabase, o backend, o .pre-commit-config.yaml e o docs/DATABASE.md.
+# O hook do vitest casa só por extensão TS, então um push só de migration não
+# as rodava.
 #
 # Duas decisões, cada uma contra um furo do desenho anterior (lista à mão no
 # `files:` e no `entry` do .pre-commit-config.yaml):
@@ -23,8 +24,8 @@ cd "$(dirname "$0")/.."
 
 # Caminhos de entrada, relativos à raiz do repositório, e o mesmo padrão como
 # aparece no código dos testes (literal de caminho ou argumentos de join).
-INPUTS='^(frontend/supabase/(migrations|tests)/|backend/|\.pre-commit-config\.yaml$)'
-REFERENCE='"supabase", "(migrations|tests)"|supabase/(migrations|tests)([^[:alnum:]_]|$)|backend/|"backend"|pre-commit-config|@vitest-non-ts-inputs'
+INPUTS='^(frontend/supabase/(migrations|tests)/|backend/|\.pre-commit-config\.yaml$|docs/DATABASE\.md$)'
+REFERENCE='"supabase", "(migrations|tests)"|supabase/(migrations|tests)([^[:alnum:]_]|$)|backend/|"backend"|pre-commit-config|DATABASE\.md|@vitest-non-ts-inputs'
 
 derive_suites() {
   # Duas etapas, e não um pipe numa substituição de processo, para que uma falha
@@ -62,7 +63,7 @@ if [[ -n "${PRE_COMMIT_FROM_REF:-}" && -n "${PRE_COMMIT_TO_REF:-}" ]]; then
   grep -qE "${INPUTS}" <<<"${changed}" || {
     code=$?
     [[ $code -eq 1 ]] || exit "$code"
-    echo "nenhuma migration, suíte SQL, arquivo do backend ou config de hooks no push: pulado"
+    echo "nenhuma migration, suíte SQL, arquivo do backend, config de hooks ou docs/DATABASE.md no push: pulado"
     exit 0
   }
 fi

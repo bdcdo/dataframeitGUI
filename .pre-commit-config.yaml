@@ -232,14 +232,15 @@ repos:
         stages: [pre-push]
 
       # Suites do vitest que leem arquivos que nao sao TS e que mudam fora do
-      # frontend/src (migrations e suites SQL, o backend, a config dos hooks), que
+      # frontend/src (migrations e suites SQL, o backend, a config dos hooks e o
+      # docs/DATABASE.md), que
       # o hook do vitest, por extensao TS, nao pega. Roda so essas suites, e nao
       # a suite inteira, para que um push so de backend nao pague o frontend
       # todo. As suites saem de uma varredura no script, e o disparo tambem e
       # dele (always_run): pelo diff do push, que enxerga arquivo removido, o que
       # o `files:` do pre-commit nao enxerga.
       - id: vitest-non-ts-inputs
-        name: vitest das suites que leem SQL, Python e JSON do backend (pre-push)
+        name: vitest das suites que leem SQL, backend, config de hooks e docs/DATABASE.md (pre-push)
         entry: bash frontend/scripts/vitest-non-ts-inputs.sh
         language: system
         always_run: true
