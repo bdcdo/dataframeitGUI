@@ -18,7 +18,7 @@ import type {
   UploadOptions,
 } from "@/lib/upload-types";
 
-export type { DocumentRow, DuplicateMatch, UploadDoc, UploadOptions };
+export type { DuplicateMatch, UploadDoc, UploadOptions };
 import { serverErrorScope, type ServerError } from "@/lib/server-error";
 import { fetchAllAfterId, fetchAllIn, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import { byUploadOrder } from "@/lib/document-order";

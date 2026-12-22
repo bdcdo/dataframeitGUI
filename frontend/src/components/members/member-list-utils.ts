@@ -1,7 +1,7 @@
 import type { MemberEmailLink } from "@/lib/types";
 import type { MemberAccessState, MemberRow } from "@/lib/member-types";
 
-export type { MemberAccessState, MemberRow };
+export type { MemberRow };
 
 export type MemberEmailLinkView = MemberEmailLink & {
   accessReady: boolean;
