@@ -1,4 +1,5 @@
 import { beforeAll, describe, it, expect, vi, beforeEach } from "vitest";
+import { projectIdentityAuthModuleMock } from "@/test-utils/auth-mock";
 import { copyWithRef, loggedLine } from "@/test-utils/error-ref";
 
 import {
@@ -39,13 +40,7 @@ const projectRow = (pydanticFields: unknown[], id = "p1") => ({
 });
 
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
-vi.mock("@/lib/auth", () => ({
-  resolveProjectMemberActor: async () => ({
-    ok: true,
-    user: { id: "account-alias" },
-    memberUserId: "canonical-reviewer",
-  }),
-}));
+vi.mock("@/lib/auth", () => projectIdentityAuthModuleMock(async () => "reviewer-1"));
 vi.mock("@/lib/supabase/server", () => ({
   createSupabaseServer: async () => makeClient(),
 }));
@@ -81,7 +76,7 @@ describe("submitVerdict — veredito ambiguo vira comentario automatico", () => 
     { id: "00000000-0000-4000-8000-000000000001", name: "q1", type: "text", options: null, description: "", hash: "aaaaaaaaaaaa" },
   ]);
 
-  it("grava o review no membro canônico e mantém a autoria na conta autenticada", async () => {
+  it("grava o review e a autoria do comentário na conta autenticada", async () => {
     tableData = { project_comments: [] };
     const submitVerdict = await loadSubmit();
 
@@ -94,12 +89,12 @@ describe("submitVerdict — veredito ambiguo vira comentario automatico", () => 
 
     expect(
       payloadOf(opCalls.find((call) => call.op === "upsert" && call.table === "reviews")),
-    ).toMatchObject({ reviewer_id: "canonical-reviewer" });
+    ).toMatchObject({ reviewer_id: "reviewer-1" });
     expect(
       payloadOf(opCalls.find(
         (call) => call.op === "insert" && call.table === "project_comments",
       )),
-    ).toMatchObject({ author_id: "account-alias" });
+    ).toMatchObject({ author_id: "reviewer-1" });
   });
 
   it("ambiguo sem comentario existente → insere project_comments kind='ambiguity'", async () => {

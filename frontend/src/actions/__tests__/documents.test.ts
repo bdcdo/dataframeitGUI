@@ -31,9 +31,6 @@ const hoisted = vi.hoisted(() => ({
     id: "userCoord",
   })),
   isCoord: vi.fn<() => Promise<boolean>>(async () => true),
-  resolveMemberUserId: vi.fn<(projectId: string) => Promise<string>>(
-    async () => "canonical-member",
-  ),
   // Espiões, e não no-ops: QUAIS rotas são revalidadas é contrato observável —
   // a fila de Atribuições depende do path para não servir do Router Cache um
   // documento já excluído (#664).
@@ -45,24 +42,12 @@ vi.mock("next/cache", () => ({
 }));
 vi.mock("@/lib/auth", () => ({
   getAuthUser: () => hoisted.getUser(),
-  resolveProjectMemberActor: async (projectId: string) => {
+  resolveActor: async () => {
     const user = await hoisted.getUser();
     if (!user) {
       return { ok: false, code: "unauthenticated", error: "Não autenticado" };
     }
-    try {
-      return {
-        ok: true,
-        user,
-        memberUserId: await hoisted.resolveMemberUserId(projectId),
-      };
-    } catch {
-      return {
-        ok: false,
-        code: "identity_unavailable",
-        error: "Não foi possível verificar sua identidade no projeto.",
-      };
-    }
+    return { ok: true, user };
   },
   // Reimplementa a lógica real de requireCoordinator sobre os mesmos mocks
   // hoisted, para excludeDocuments/restoreDocuments/hardDeleteDocuments
@@ -102,8 +87,6 @@ beforeEach(() => {
   serverRpcResults = {};
   hoisted.getUser.mockResolvedValue({ id: "userCoord" });
   hoisted.isCoord.mockResolvedValue(true);
-  hoisted.resolveMemberUserId.mockReset();
-  hoisted.resolveMemberUserId.mockResolvedValue("canonical-member");
   hoisted.revalidatePath.mockClear();
 });
 
@@ -153,8 +136,8 @@ beforeAll(async () => {
   await import("@/actions/documents");
 }, 30_000);
 
-describe("getDocumentsForBrowse — identidade canônica", () => {
-  it("reconhece como própria a resposta do membro canônico da conta-alias", async () => {
+describe("getDocumentsForBrowse — identidade", () => {
+  it("reconhece como própria a resposta da própria conta", async () => {
     tableData = {
       documents: [
         {
@@ -166,7 +149,7 @@ describe("getDocumentsForBrowse — identidade canônica", () => {
           external_id: "EXT-2", title: "Excluído", created_at: "2026-07-16T00:00:00Z", exclusion_pending_at: null,
         },
       ],
-      responses: [{ project_id: "project-1", respondent_type: "humano", document_id: "doc-1", respondent_id: "canonical-member" }],
+      responses: [{ project_id: "project-1", respondent_type: "humano", document_id: "doc-1", respondent_id: "userCoord" }],
       project_comments: [],
     };
     const browse = await loadBrowse();
@@ -175,7 +158,6 @@ describe("getDocumentsForBrowse — identidade canônica", () => {
 
     expect(result).toHaveLength(1);
     expect(result[0]?.userAlreadyResponded).toBe(true);
-    expect(hoisted.resolveMemberUserId).toHaveBeenCalledWith("project-1");
   });
 
   it("lista e conta tudo acima do corte de 1000 linhas do PostgREST, na ordem do envio", async () => {
@@ -188,7 +170,7 @@ describe("getDocumentsForBrowse — identidade canônica", () => {
         created_at: "2026-07-15T00:00:00Z", exclusion_pending_at: "2026-07-16T00:00:00Z",
       })),
       responses: indexes.map((i) => ({
-        id: `r${pad(i)}`, project_id: "project-1", respondent_type: "humano", document_id: `d${pad(i)}`, respondent_id: "canonical-member",
+        id: `r${pad(i)}`, project_id: "project-1", respondent_type: "humano", document_id: `d${pad(i)}`, respondent_id: "userCoord",
       })),
       project_comments: indexes.map((i) => ({
         id: `c${pad(i)}`, project_id: "project-1", document_id: `d${pad(i)}`, author_id: "userCoord", kind: "exclusion_request",

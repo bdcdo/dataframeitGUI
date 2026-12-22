@@ -18,15 +18,13 @@ export default async function AnalyzeLayout({
   // Quais abas de revisão aparecem depende do modo de automação do projeto e
   // do trabalho ativo do usuário. Auto-revisão deriva de field_reviews,
   // arbitragem de assignments e field_reviews, e comparação de assignments.
-  const [{ id }, user] = await Promise.all([params, requirePageAuthUser()]);
-  const [supabase, rawAccess] = await Promise.all([
+  const [{ id }, user, supabase] = await Promise.all([
+    params,
+    requirePageAuthUser(),
     createSupabaseServer(),
-    getProjectAccessContext(id, user),
   ]);
-  const access = requireResolvedProjectAccess(rawAccess);
-  const { memberUserId, isCoordinator, isMaster } = access;
   // Queries direcionadas com .limit(1) em vez de uma genérica com .limit(50),
-  // que poderia mascarar um tipo se o membro canônico tiver muitos assignments
+  // que poderia mascarar um tipo se o membro tiver muitos assignments
   // de outro. O probe da auto-revisão usa a regra da própria fila e, por
   // conferir o documento de cada linha, para na primeira que não é de
   // documento excluído; o da arbitragem cruza as duas regras da fila dela.
@@ -35,17 +33,18 @@ export default async function AnalyzeLayout({
     { data: hasPendingArbitragem, error: arbitragemError },
     { data: comparacaoRow, error: comparacaoError },
     { data: project, error: projectError },
+    rawAccess,
   ] = await Promise.all([
     pendingAutoReviewsQuery(supabase, id)
-      .eq("self_reviewer_id", memberUserId)
+      .eq("self_reviewer_id", user.id)
       .limit(1)
       .maybeSingle(),
-    hasPendingArbitration(supabase, id, memberUserId),
+    hasPendingArbitration(supabase, id, user.id),
     supabase
       .from("assignments")
       .select("id")
       .eq("project_id", id)
-      .eq("user_id", memberUserId)
+      .eq("user_id", user.id)
       .eq("type", "comparacao")
       .limit(1)
       .maybeSingle(),
@@ -54,7 +53,9 @@ export default async function AnalyzeLayout({
       .select("automation_mode")
       .eq("id", id)
       .single(),
+    getProjectAccessContext(id, user),
   ]);
+  const { isCoordinator, isMaster } = requireResolvedProjectAccess(rawAccess);
 
   // A aba some quando a leitura dela falha, e a área continua usável: derrubar
   // o layout tiraria também Codificar. Sem o log, some sem rastro.

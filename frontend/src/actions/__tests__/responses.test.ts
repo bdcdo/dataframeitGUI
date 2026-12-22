@@ -22,10 +22,9 @@ vi.mock("next/cache", () => ({
 }));
 
 vi.mock("@/lib/auth", () => ({
-  resolveProjectMemberActor: vi.fn(async () => ({
+  resolveActor: vi.fn(async () => ({
     ok: true,
     user: { id: "user-1", email: "u@test.com" },
-    memberUserId: "user-1",
   })),
 }));
 vi.mock("@/lib/auto-review-reconciler", () => ({
@@ -747,10 +746,8 @@ describe("saveResponse — autoria acompanha o perfil (#622)", () => {
     expect(displayedAuthorship()).toBe("Ana Lima");
   });
 
-  // Conta vinculada grava como o membro canônico: sem nome no perfil, a
-  // autoria caía no e-mail da conta logada, e o membro aparecia sob um
-  // endereço que não é o dele.
-  it("sem nome no perfil, a autoria é o e-mail do membro, e não o da conta logada", async () => {
+  // O e-mail do perfil pode diferir do e-mail da sessão do Clerk.
+  it("sem nome no perfil, a autoria é o e-mail do perfil, e não o da sessão", async () => {
     state.profile = { first_name: null, last_name: null, email: "membro@test.com" };
     const saveResponse = await loadSaveResponse();
     const r = await saveResponse("proj-1", "doc-1", { q1: "a" });

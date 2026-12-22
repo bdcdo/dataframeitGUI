@@ -42,13 +42,13 @@ function renderEmptyQueue(queueUserId: string, ownQueueUserId: string) {
 }
 
 describe("AutoReviewPage — fila própria e viewAs", () => {
-  it("mantém editável a fila canônica da própria conta-alias", () => {
-    renderEmptyQueue("canonical-member", "canonical-member");
+  it("mantém editável a própria fila", () => {
+    renderEmptyQueue("member-1", "member-1");
     expect(screen.getByTestId("empty-state").dataset.readOnly).toBe("false");
   });
 
   it("torna somente leitura a fila selecionada pelo viewAs do coordenador", () => {
-    renderEmptyQueue("selected-member", "canonical-member");
+    renderEmptyQueue("selected-member", "member-1");
     expect(screen.getByTestId("empty-state").dataset.readOnly).toBe("true");
   });
 });

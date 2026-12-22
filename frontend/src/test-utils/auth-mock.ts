@@ -14,8 +14,8 @@
 // topo do arquivo, imports inclusive, já ter executado).
 //
 // Um mock GLOBAL via `vitest.config.ts` (setupFiles) foi cogitado e
-// descartado: `src/lib/__tests__/auth-effective-member.test.ts` testa a
-// implementação REAL de `resolveProjectMemberActor`/`getAuthUser` (só mocka as
+// descartado: `src/lib/__tests__/auth-project-access.test.ts` testa a
+// implementação REAL de `resolveActor`/`getAuthUser` (só mocka as
 // dependências transitivas — Clerk, supabase/admin — não `@/lib/auth` em
 // si); um `vi.mock("@/lib/auth", ...)` em setupFiles substituiria esse
 // módulo incondicionalmente para TODOS os arquivos, quebrando esse teste.
@@ -39,19 +39,12 @@ export function authModuleMock(
 }
 
 export function projectIdentityAuthModuleMock(
-  resolveMemberUserId: (projectId: string) => Promise<string>,
-  accountUserId = "linked-account",
+  resolveUserId: () => Promise<string>,
 ) {
-  const user = { id: accountUserId };
   return {
-    getAuthUser: async () => user,
-    resolveProjectMemberActor: async (projectId: string) => {
+    resolveActor: async () => {
       try {
-        return {
-          ok: true,
-          user,
-          memberUserId: await resolveMemberUserId(projectId),
-        };
+        return { ok: true, user: { id: await resolveUserId() } };
       } catch {
         return {
           ok: false,

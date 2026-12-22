@@ -42,8 +42,8 @@ export function profileDisplayName(
 }
 
 // Parte dos membros do projeto, e não dos ids das respostas, para correr em
-// paralelo com a leitura das respostas. `respondent_id` é sempre o membro
-// canônico, e a RLS de `profiles` só mostra colegas de projeto: quem saiu do
+// paralelo com a leitura das respostas. `respondent_id` é sempre a conta
+// que respondeu, e a RLS de `profiles` só mostra colegas de projeto: quem saiu do
 // projeto fica com o nome gravado.
 export async function readProfileNames(
   supabase: Pick<SupabaseServerClient, "from">,

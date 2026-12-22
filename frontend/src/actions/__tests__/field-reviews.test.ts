@@ -20,7 +20,7 @@ let rpcResults: Record<string, RpcResult>;
 let tableData: Record<string, unknown[]>;
 let projectAccessible: boolean;
 let adminFactoryCalls: number;
-let memberUserId: string;
+let actorUserId: string;
 
 const updateCallsOf = (table?: string) =>
   writeCalls.filter((c) => c.op === "update" && (!table || c.table === table));
@@ -54,10 +54,9 @@ const { afterTasks, propagateValueEquivalenceChange } = vi.hoisted(() => ({
 vi.mock("next/server", () => ({ after: (task: () => unknown) => { afterTasks.push(task); } }));
 vi.mock("@/lib/value-equivalence-effects", () => ({ propagateValueEquivalenceChange }));
 vi.mock("@/lib/auth", () => ({
-  resolveProjectMemberActor: async () => ({
+  resolveActor: async () => ({
     ok: true,
-    user: { id: "user1", isMaster: false },
-    memberUserId,
+    user: { id: actorUserId, isMaster: false },
   }),
   getProjectAccessContext: async () => ({
     status: "resolved",
@@ -82,7 +81,7 @@ beforeEach(() => {
   rpcCalls = [];
   rpcResults = {};
   projectAccessible = true;
-  memberUserId = "user1";
+  actorUserId = "user1";
   adminFactoryCalls = 0;
   tableData = {
     // O SELECT do ciclo lê os snapshots — testes de equivalente/ambíguo
@@ -124,9 +123,9 @@ describe("submitAutoReview — justificativa obrigatoria ao contestar o LLM", ()
     expect(writeCalls).toHaveLength(0);
   });
 
-  it("usa a identidade canônica do membro na RPC", async () => {
-    memberUserId = "canonical-reviewer";
-    tableData.field_reviews = [autoReview({ self_reviewer_id: "canonical-reviewer" })];
+  it("usa a identidade da conta logada na RPC", async () => {
+    actorUserId = "reviewer-1";
+    tableData.field_reviews = [autoReview({ self_reviewer_id: "reviewer-1" })];
     const submitAutoReview = await loadSubmit();
 
     const result = await submitAutoReview("p1", "doc1", [
@@ -135,7 +134,7 @@ describe("submitAutoReview — justificativa obrigatoria ao contestar o LLM", ()
 
     expect(result.success).toBe(true);
     expect(autoSubmitCall()?.args).toMatchObject({
-      p_reviewer_id: "canonical-reviewer",
+      p_reviewer_id: "reviewer-1",
     });
   });
 

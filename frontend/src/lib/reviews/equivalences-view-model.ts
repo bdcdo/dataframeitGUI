@@ -83,12 +83,12 @@ function fieldLabel(field: Pick<PydanticField, "name" | "description">): string 
 export interface ViewerAuthority {
   /** Coordenação, criadora ou master: desfaz qualquer equivalência. */
   isCoordinator: boolean;
-  /** Identidade de trabalho de quem vê; desfaz as próprias. */
-  memberUserId: string | null;
+  /** Quem vê; desfaz as próprias. */
+  userId: string;
 }
 
 function canUndo(reviewerId: string | null, viewer: ViewerAuthority): boolean {
-  return viewer.isCoordinator || (viewer.memberUserId !== null && reviewerId === viewer.memberUserId);
+  return viewer.isCoordinator || reviewerId === viewer.userId;
 }
 
 /**

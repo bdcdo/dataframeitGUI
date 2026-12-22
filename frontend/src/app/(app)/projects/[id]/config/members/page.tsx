@@ -140,7 +140,7 @@ export default async function MembersPage({
       <MemberList
         projectId={id}
         members={typedMembers}
-        currentUserId={access.memberUserId}
+        currentUserId={access.userId}
       />
     </div>
   );
