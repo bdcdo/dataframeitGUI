@@ -288,6 +288,8 @@ CREATE TRIGGER release_arbitration_without_contest
 -- Corpo de 20261112120000_value_equivalences.sql, mais o DELETE das decisões
 -- "equivalente" do mesmo par: elas declaram a igualdade que está sendo desfeita,
 -- e sem o DELETE o campo seguiria resolvido em vez de voltar à fila.
+-- Quem marcou é a conta logada: sem vínculo em `member_email_links`, é o mesmo
+-- que `auth_user_member_identity_ids` devolvia, e a conta-alias está saindo.
 CREATE OR REPLACE FUNCTION public.remove_value_equivalence(
   p_project_id UUID,
   p_equivalence_id UUID
@@ -307,8 +309,9 @@ BEGIN
   WHERE equivalence.id = p_equivalence_id
     AND equivalence.project_id = p_project_id
     AND (
-      equivalence.reviewer_id IN (
-        SELECT public.auth_user_member_identity_ids(p_project_id)
+      (
+        equivalence.reviewer_id = public.clerk_uid()
+        AND equivalence.project_id IN (SELECT public.auth_user_project_ids())
       )
       OR equivalence.project_id IN (
         SELECT public.auth_user_coordinator_or_creator_project_ids()
