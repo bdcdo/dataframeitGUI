@@ -33,6 +33,7 @@ case "$1" in
   inspect)
     case "$*" in
       *State.Running*) echo true ;;
+      *NetworkSettings.Ports*) echo 54322 ;;
       *Networks*) echo 172.17.0.2 ;;
     esac ;;
   exec)
@@ -52,6 +53,13 @@ esac
 case "$*" in
   "supabase status -o env") printf 'API_URL="http://127.0.0.1:54321"\\nSERVICE_ROLE_KEY="chave"\\n' ;;
   "supabase test db "*)
+    echo "$*" >>"$FAKE_BIN/npx.log"
+    # Como a CLI 3.x: --local e --db-url são da 2.x, e --remote=<url> sem
+    # --yes recusa fora de um terminal (HostedMutationConsentRequiredError).
+    case " $* " in
+      *" --local "*|*" --db-url"*) echo "flag da CLI 2.x: $*" >&2; exit 64 ;;
+      *" --remote="*) [[ " $* " == *" --yes "* ]] || { echo "HostedMutationConsentRequiredError" >&2; exit 1; } ;;
+    esac
     suite="$4"
     same_suite() { [[ $suite -ef "$1" ]]; }
     ${failIfListed("same_suite")} ;;
@@ -182,6 +190,24 @@ describe("run-db-tests.sh", () => {
     expect(unknown.stderr).toContain("suíte desconhecida: nao_existe");
     expect(run([], {}, [""]).status).toBe(2);
     expect(run([], {}, ["rls_*"]).status).toBe(2);
+  });
+
+  it("pgTAP vai à pilha local sem alvo e a outro banco por --remote com --yes", () => {
+    const npxLog = () => fs.readFileSync(path.join(bin, "npx.log"), "utf8").trim().split("\n");
+
+    const local = run([], {}, ["responses_llm_actor_integrity"]);
+    expect(local.status, local.stderr || local.stdout).toBe(0);
+    expect(npxLog()).toEqual([expect.stringMatching(/^supabase test db \S+\/responses_llm_actor_integrity\.test\.sql$/)]);
+
+    fs.rmSync(path.join(bin, "npx.log"));
+    const other = run([], { SUPABASE_DB_NAME: "outro" }, ["responses_llm_actor_integrity"]);
+    expect(other.status, other.stderr || other.stdout).toBe(0);
+    expect(other.stdout).toContain("  PASS  responses_llm_actor_integrity");
+    expect(npxLog()).toEqual([
+      expect.stringMatching(
+        /^supabase test db \S+\/responses_llm_actor_integrity\.test\.sql --remote=postgresql:\/\/postgres@127\.0\.0\.1:54322\/outro --yes$/,
+      ),
+    ]);
   });
 
   it("reprova a suíte de gate que falha, com a cauda da saída", () => {

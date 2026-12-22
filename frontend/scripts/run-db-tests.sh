@@ -163,10 +163,12 @@ run_pgtap() {
       echo "container sem porta PostgreSQL publicada"
       return 2
     fi
+    # A CLI 3.x pede confirmação para todo alvo --remote, mesmo de loopback, e
+    # sem terminal recusa sem `--yes`; o alvo aqui é sempre o container local.
     PGPASSWORD=postgres npx supabase test db "${TESTS_DIR}/$1.test.sql" \
-      --db-url "postgresql://postgres@127.0.0.1:${port}/${SUPABASE_DB_NAME:-postgres}"
+      --remote="postgresql://postgres@127.0.0.1:${port}/${SUPABASE_DB_NAME:-postgres}" --yes
   else
-    npx supabase test db "${TESTS_DIR}/$1.test.sql" --local
+    npx supabase test db "${TESTS_DIR}/$1.test.sql"
   fi
 }
 

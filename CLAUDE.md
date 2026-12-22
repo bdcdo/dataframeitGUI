@@ -65,7 +65,7 @@ export SUPABASE_ACCESS_TOKEN=$(grep SUPABASE_ACCESS_TOKEN .env.local | cut -d= -
 npx supabase link --project-ref nryebmwlmxuwvynfuzsv
 ```
 
-Para aplicar migrations pendentes: `npx supabase db push`
+Para aplicar migrations pendentes no projeto remoto: `npx supabase db push --remote --dry-run` para conferir e depois `npx supabase db push --remote`, que pede confirmação. Desde a CLI 3.x, `db push`, `migration list` e os outros comandos de banco sem `--remote` miram a pilha local.
 
 ## Deploy
 

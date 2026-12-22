@@ -31,7 +31,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npx supabase start
-      - run: npx supabase db reset --local --no-seed
+      - run: npx supabase db reset --no-seed
 
       # O mesmo runner do hook `db-tests` (pre-push): a lista de suítes vive só
       # em GATE_SUITES/PGTAP_SUITES/KNOWN_RED (run-db-tests.sh), e o runner

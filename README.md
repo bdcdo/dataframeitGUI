@@ -97,7 +97,7 @@ Se um deploy falhar, o workflow abre um incidente atribuído ao owner com a apli
 ### 1. Supabase Cloud
 
 1. Criar projeto em [supabase.com](https://supabase.com)
-2. Antes do deploy da aplicação, revisar `npx supabase db push --dry-run` e aplicar manualmente apenas as migrations esperadas de `frontend/supabase/migrations/` (`npx supabase db push`); não usar `--include-all` para incorporar migrations retroativas
+2. Antes do deploy da aplicação, revisar `npx supabase db push --remote --dry-run` e aplicar manualmente apenas as migrations esperadas de `frontend/supabase/migrations/` (`npx supabase db push --remote`; sem `--remote`, a CLI 3.x mira a pilha local); não usar `--include-all` para incorporar migrations retroativas
 3. Auth é via **Clerk** (não o Auth nativo do Supabase); o RLS valida o JWT do Clerk
 4. Anotar: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_KEY`
 
