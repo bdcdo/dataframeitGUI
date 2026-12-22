@@ -3,9 +3,9 @@ import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
 import { warmUpJsdom } from "@/test-utils/jsdom-warm-up";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import {
-  AutoReviewDocList,
-  type AutoReviewDocListEntry,
-} from "../AutoReviewDocList";
+  ReviewQueueDocList,
+  type ReviewQueueDocListEntry,
+} from "../ReviewQueueDocList";
 
 // Exigido pela regra test-jsdom-warm-up (eslint-rules/test-jsdom-warm-up.mjs).
 beforeAll(() => warmUpJsdom(), 30_000);
@@ -13,26 +13,27 @@ beforeAll(() => warmUpJsdom(), 30_000);
 afterEach(cleanup);
 
 function entry(
-  over: Partial<AutoReviewDocListEntry> = {},
-): AutoReviewDocListEntry {
+  over: Partial<ReviewQueueDocListEntry> = {},
+): ReviewQueueDocListEntry {
   return {
     id: "doc-id-abcdefgh-rest",
     title: "Documento Um",
     externalId: null,
     totalFields: 3,
-    pendingFields: 0,
+    decidedFields: 0,
     ...over,
   };
 }
 
-describe("AutoReviewDocList — integração com DocListPanel", () => {
+describe("ReviewQueueDocList — integração com DocListPanel", () => {
   // Comportamento genérico de colapsar/expandir/estado-vazio/onToggle já é
   // coberto em DocListPanel.test.tsx; aqui só confirmamos que este
   // consumidor wireia collapsed/onToggle/docs corretamente.
   it("colapsada mostra só o botão de expandir; expandida e vazia mostra mensagem; recolher dispara onToggle", () => {
     const onToggle = vi.fn();
     const { rerender } = render(
-      <AutoReviewDocList
+      <ReviewQueueDocList
+        label="Fila de auto-revisão"
         docs={[]}
         currentIndex={0}
         onSelect={vi.fn()}
@@ -45,7 +46,8 @@ describe("AutoReviewDocList — integração com DocListPanel", () => {
     expect(onToggle).toHaveBeenCalledTimes(1);
 
     rerender(
-      <AutoReviewDocList
+      <ReviewQueueDocList
+        label="Fila de auto-revisão"
         docs={[]}
         currentIndex={0}
         onSelect={vi.fn()}
@@ -59,10 +61,11 @@ describe("AutoReviewDocList — integração com DocListPanel", () => {
   });
 });
 
-describe("AutoReviewDocList — expandida", () => {
+describe("ReviewQueueDocList — expandida", () => {
   it("título cai para externalId e depois para os 8 primeiros chars do id", () => {
     render(
-      <AutoReviewDocList
+      <ReviewQueueDocList
+        label="Fila de auto-revisão"
         docs={[
           entry({ id: "a", title: "Tem título" }),
           entry({ id: "b", title: null, externalId: "EXT-9" }),
@@ -79,10 +82,11 @@ describe("AutoReviewDocList — expandida", () => {
     expect(screen.getByText("abcdefgh")).toBeTruthy();
   });
 
-  it("badge de progresso mostra (total - pendentes)/total", () => {
+  it("badge de progresso mostra decididos/total", () => {
     render(
-      <AutoReviewDocList
-        docs={[entry({ totalFields: 3, pendingFields: 1 })]}
+      <ReviewQueueDocList
+        label="Fila de auto-revisão"
+        docs={[entry({ totalFields: 3, decidedFields: 2 })]}
         currentIndex={0}
         onSelect={vi.fn()}
         collapsed={false}
@@ -95,7 +99,8 @@ describe("AutoReviewDocList — expandida", () => {
   it("clicar num documento chama onSelect com o índice", () => {
     const onSelect = vi.fn();
     render(
-      <AutoReviewDocList
+      <ReviewQueueDocList
+        label="Fila de auto-revisão"
         docs={[
           entry({ id: "a", title: "Primeiro" }),
           entry({ id: "b", title: "Segundo" }),

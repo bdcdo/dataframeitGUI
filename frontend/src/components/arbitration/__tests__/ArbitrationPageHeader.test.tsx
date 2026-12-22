@@ -13,45 +13,19 @@ type Props = Parameters<typeof ArbitrationPageHeader>[0];
 
 function renderHeader(overrides: Partial<Props> = {}) {
   const props: Props = {
-    phase: "blind",
     docIndex: 0,
     docsLength: 3,
     submitting: false,
-    allBlindChosen: true,
-    allFinalChosen: true,
+    complete: true,
     onNavigate: vi.fn(),
-    onBackToBlind: vi.fn(),
-    onBlindSubmit: vi.fn(),
-    onFinalSubmit: vi.fn(),
+    onSubmit: vi.fn(),
     ...overrides,
   };
   render(<ArbitrationPageHeader {...props} />);
   return props;
 }
 
-describe("ArbitrationPageHeader — fase e contagem", () => {
-  it("fase blind: badge 'Cega', botão 'Avançar para revelação' e sem 'Voltar à cega'", () => {
-    renderHeader({ phase: "blind" });
-    expect(screen.getByText("Cega")).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "Avançar para revelação" }),
-    ).toBeTruthy();
-    expect(
-      screen.queryByRole("button", { name: "Voltar à cega" }),
-    ).toBeNull();
-  });
-
-  it("fase reveal: badge 'Revelação', botões 'Voltar à cega' e 'Enviar arbitragem'", () => {
-    renderHeader({ phase: "reveal" });
-    expect(screen.getByText("Revelação")).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "Voltar à cega" }),
-    ).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "Enviar arbitragem" }),
-    ).toBeTruthy();
-  });
-
+describe("ArbitrationPageHeader — contagem", () => {
   it("mostra a contagem de docs (plural e singular) e a posição atual", () => {
     renderHeader({ docIndex: 1, docsLength: 3 });
     expect(screen.getByText("3 docs")).toBeTruthy();
@@ -87,57 +61,20 @@ describe("ArbitrationPageHeader — navegação", () => {
   });
 });
 
-describe("ArbitrationPageHeader — ações de submit", () => {
-  it("clicar em 'Voltar à cega' chama onBackToBlind", () => {
-    const props = renderHeader({ phase: "reveal" });
-    fireEvent.click(screen.getByRole("button", { name: "Voltar à cega" }));
-    expect(props.onBackToBlind).toHaveBeenCalledTimes(1);
+describe("ArbitrationPageHeader — envio", () => {
+  const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+
+  it("só envia com todos os campos votados", () => {
+    renderHeader({ complete: false });
+    expect(button("Enviar arbitragem").disabled).toBe(true);
+    cleanup();
+    const props = renderHeader();
+    fireEvent.click(button("Enviar arbitragem"));
+    expect(props.onSubmit).toHaveBeenCalledTimes(1);
   });
 
-  it("submit cego desabilitado quando !allBlindChosen; habilitado dispara onBlindSubmit", () => {
-    const blocked = renderHeader({ phase: "blind", allBlindChosen: false });
-    expect(
-      (
-        screen.getByRole("button", {
-          name: "Avançar para revelação",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true);
-    cleanup();
-    const props = renderHeader({ phase: "blind", allBlindChosen: true });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Avançar para revelação" }),
-    );
-    expect(props.onBlindSubmit).toHaveBeenCalledTimes(1);
-    expect(blocked.onBlindSubmit).not.toHaveBeenCalled();
-  });
-
-  it("submit final desabilitado quando !allFinalChosen; habilitado dispara onFinalSubmit", () => {
-    renderHeader({ phase: "reveal", allFinalChosen: false });
-    expect(
-      (
-        screen.getByRole("button", {
-          name: "Enviar arbitragem",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true);
-    cleanup();
-    const props = renderHeader({ phase: "reveal", allFinalChosen: true });
-    fireEvent.click(screen.getByRole("button", { name: "Enviar arbitragem" }));
-    expect(props.onFinalSubmit).toHaveBeenCalledTimes(1);
-  });
-
-  it("submitting mostra rótulos de progresso e desabilita os botões", () => {
-    renderHeader({ phase: "blind", submitting: true });
-    const blindBtn = screen.getByRole("button", {
-      name: "Salvando…",
-    }) as HTMLButtonElement;
-    expect(blindBtn.disabled).toBe(true);
-    cleanup();
-    renderHeader({ phase: "reveal", submitting: true });
-    const finalBtn = screen.getByRole("button", {
-      name: "Enviando…",
-    }) as HTMLButtonElement;
-    expect(finalBtn.disabled).toBe(true);
+  it("enquanto envia, mostra o progresso e trava o botão", () => {
+    renderHeader({ submitting: true });
+    expect(button("Enviando…").disabled).toBe(true);
   });
 });

@@ -156,7 +156,7 @@ A divergência que põe um documento na fila da Comparação não é query: é c
 
 | Tabela | Para que serve |
 |---|---|
-| `field_reviews` | auto-revisão (humano diante do LLM) e arbitragem em duas fases, uma linha por documento e campo divergente |
+| `field_reviews` | auto-revisão (humano diante do LLM) e arbitragem em voto único (`blind_*` só nos vereditos do modelo antigo, de duas fases), uma linha por documento e campo divergente |
 | `field_review_cycle_history_entries` | ciclos de `field_reviews` superados |
 | `auto_review_reconciliation_requests` | fila de reconciliação da auto-revisão após nova resposta do LLM; sem policy |
 

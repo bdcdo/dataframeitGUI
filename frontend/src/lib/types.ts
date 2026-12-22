@@ -81,7 +81,6 @@ export interface Project {
   allow_researcher_review: boolean;
   round_strategy: RoundStrategy;
   current_round_id: string | null;
-  arbitration_blind: boolean;
   automation_mode: AutomationMode;
   // Só relevante em automation_mode = "compare_humans": inclui a resposta do LLM
   // (quando existe) no cálculo de divergência que dispara a comparação.

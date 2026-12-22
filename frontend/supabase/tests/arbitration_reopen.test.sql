@@ -61,8 +61,8 @@ VALUES
    '82c00000-0000-0000-0000-000000000001', NULL,
    'llm', '{"q1":"llm","q2":"llm","q3":"llm"}');
 
--- fr1 (q1): contestação já arbitrada por X na fase blind — é o ciclo que X
--- vai fechar. fr2 (q2): auto-revisão ainda sem veredito próprio.
+-- fr1 (q1): contestação com o voto cego do modelo de duas fases e sem final — é
+-- o ciclo que X vai fechar, com voto diferente do cego. fr2 (q2): auto-revisão ainda sem veredito próprio.
 INSERT INTO public.field_reviews
   (id, project_id, document_id, field_name, human_response_id, llm_response_id,
    self_reviewer_id, self_verdict, self_reviewed_at, self_justification,
@@ -72,7 +72,7 @@ VALUES
    '82c00000-0000-0000-0000-000000000001', 'q1',
    '82d00000-0000-0000-0000-000000000001', '82d00000-0000-0000-0000-000000000003',
    '82a00000-0000-0000-0000-000000000001', 'contesta_llm', now(), 'difere',
-   '82a00000-0000-0000-0000-000000000003', 'humano', now()),
+   '82a00000-0000-0000-0000-000000000003', 'llm', '2026-01-01T00:00:00Z'),
   ('82f00000-0000-0000-0000-000000000002', '82b00000-0000-0000-0000-000000000001',
    '82c00000-0000-0000-0000-000000000001', 'q2',
    '82d00000-0000-0000-0000-000000000001', '82d00000-0000-0000-0000-000000000003',
@@ -105,6 +105,14 @@ BEGIN
   IF (SELECT status FROM public.assignments
       WHERE id = '82e00000-0000-0000-0000-000000000001') <> 'concluido' THEN
     RAISE EXCEPTION 'FALHOU: fecho não concluiu o assignment de arbitragem';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.field_reviews
+    WHERE id = '82f00000-0000-0000-0000-000000000001'
+      AND final_verdict = 'humano'
+      AND blind_verdict = 'llm' AND blind_decided_at = '2026-01-01T00:00:00Z'
+  ) THEN
+    RAISE EXCEPTION 'FALHOU: o voto único não preservou o voto cego anterior';
   END IF;
   -- O lock é xact-scoped: dentro desta transação ele ainda aparece em
   -- pg_locks. Os locks são identificados pela CHAVE (classid = 32 bits altos
@@ -176,31 +184,45 @@ BEGIN
   RAISE NOTICE 'OK 2: nova contestação reabre o assignment concluído';
 END $$;
 
--- ========== 3. Guarda preservada: veredito llm exige sugestão ==========
--- A redefinição copiou o corpo do outbox; este contrato fixa que a guarda
--- não evaporou na cópia (lição do #557: reescrita de RPC dropa guardas).
-UPDATE public.field_reviews
-SET blind_verdict = 'humano', blind_decided_at = now()
-WHERE id = '82f00000-0000-0000-0000-000000000002';
+-- ========== 3. Voto único: sem voto cego e sem sugestão obrigatória ==========
+-- fr2 ainda não tem voto cego (só o modelo de duas fases o grava).
+SELECT public.submit_final_review_verdicts(
+  '82b00000-0000-0000-0000-000000000001',
+  '82c00000-0000-0000-0000-000000000001',
+  '82a00000-0000-0000-0000-000000000003',
+  '[{"field_review_id":"82f00000-0000-0000-0000-000000000002",
+     "field_name":"q2","verdict":"llm"}]'::jsonb
+);
 
 DO $$
 BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.field_reviews
+    WHERE id = '82f00000-0000-0000-0000-000000000002'
+      AND final_verdict = 'llm' AND blind_verdict IS NULL
+      AND question_improvement_suggestion IS NULL
+  ) THEN
+    RAISE EXCEPTION 'FALHOU: voto único no LLM, sem sugestão, não foi gravado';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.project_comments
+             WHERE field_review_id = '82f00000-0000-0000-0000-000000000002') THEN
+    RAISE EXCEPTION 'FALHOU: voto sem sugestão abriu nota de discussão';
+  END IF;
+
   BEGIN
     PERFORM public.submit_final_review_verdicts(
       '82b00000-0000-0000-0000-000000000001',
       '82c00000-0000-0000-0000-000000000001',
       '82a00000-0000-0000-0000-000000000003',
       '[{"field_review_id":"82f00000-0000-0000-0000-000000000002",
-         "field_name":"q2","verdict":"llm"}]'::jsonb
+         "field_name":"q2","verdict":"humano"}]'::jsonb
     );
-    RAISE EXCEPTION 'FALHOU: veredito llm sem sugestão deveria ser rejeitado';
+    RAISE EXCEPTION 'FALHOU: voto já gravado foi trocado';
   EXCEPTION
     WHEN raise_exception THEN
-      IF SQLERRM LIKE 'FALHOU:%' THEN
-        RAISE;
-      END IF;
-      RAISE NOTICE 'OK 3: veredito llm sem sugestão segue rejeitado (%)', SQLERRM;
+      IF SQLERRM LIKE 'FALHOU:%' THEN RAISE; END IF;
   END;
+  RAISE NOTICE 'OK 3: voto único grava, não exige sugestão e não troca';
 END $$;
 
 -- ========== 4. retry (assign_arbitration_cycles_if_eligible) também reabre ==========
@@ -238,18 +260,13 @@ BEGIN
 END $$;
 
 -- ========== 5. Fecho volta a concluir quando tudo é decidido ==========
-UPDATE public.field_reviews
-SET blind_verdict = 'humano', blind_decided_at = now()
-WHERE id = '82f00000-0000-0000-0000-000000000003';
-
 SELECT public.submit_final_review_verdicts(
   '82b00000-0000-0000-0000-000000000001',
   '82c00000-0000-0000-0000-000000000001',
   '82a00000-0000-0000-0000-000000000003',
-  '[{"field_review_id":"82f00000-0000-0000-0000-000000000002",
-     "field_name":"q2","verdict":"humano"},
-    {"field_review_id":"82f00000-0000-0000-0000-000000000003",
-     "field_name":"q3","verdict":"humano"}]'::jsonb
+  '[{"field_review_id":"82f00000-0000-0000-0000-000000000003",
+     "field_name":"q3","verdict":"humano",
+     "question_improvement_suggestion":"clarificar","comment_body":"nota"}]'::jsonb
 );
 
 DO $$
@@ -258,7 +275,40 @@ BEGIN
       WHERE id = '82e00000-0000-0000-0000-000000000001') <> 'concluido' THEN
     RAISE EXCEPTION 'FALHOU: fecho não concluiu após todos os vereditos';
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.project_comments
+                 WHERE field_review_id = '82f00000-0000-0000-0000-000000000003') THEN
+    RAISE EXCEPTION 'FALHOU: sugestão na vitória do humano não abriu nota';
+  END IF;
   RAISE NOTICE 'OK 5: fecho conclui quando não resta contestação pendente';
+END $$;
+
+-- ========== 6. Reenvio do mesmo voto não muda nada ==========
+-- q2 foi votado sem sugestão: a nota de um reenvio divergiria do veredito.
+UPDATE public.assignments SET completed_at = '2026-01-01T00:00:00Z'
+WHERE id = '82e00000-0000-0000-0000-000000000001';
+
+SELECT public.submit_final_review_verdicts(
+  '82b00000-0000-0000-0000-000000000001',
+  '82c00000-0000-0000-0000-000000000001',
+  '82a00000-0000-0000-0000-000000000003',
+  '[{"field_review_id":"82f00000-0000-0000-0000-000000000003",
+     "field_name":"q3","verdict":"humano"},
+    {"field_review_id":"82f00000-0000-0000-0000-000000000002",
+     "field_name":"q2","verdict":"llm",
+     "question_improvement_suggestion":"tardia","comment_body":"nota tardia"}]'::jsonb
+);
+
+DO $$
+BEGIN
+  IF (SELECT completed_at FROM public.assignments
+      WHERE id = '82e00000-0000-0000-0000-000000000001') <> '2026-01-01T00:00:00Z' THEN
+    RAISE EXCEPTION 'FALHOU: reenvio trocou a data de conclusão';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.project_comments
+             WHERE field_review_id = '82f00000-0000-0000-0000-000000000002') THEN
+    RAISE EXCEPTION 'FALHOU: reenvio criou nota que o veredito não tem';
+  END IF;
+  RAISE NOTICE 'OK 6: reenvio não muda a data de conclusão nem cria nota';
 END $$;
 
 ROLLBACK;

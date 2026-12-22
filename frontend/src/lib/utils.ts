@@ -54,8 +54,8 @@ export function normalizeText(s: string): string {
 }
 
 // Título de exibição de um documento na fila: título > id externo > 8
-// primeiros chars do id interno. Compartilhado por ArbitrationDocList,
-// AutoReviewDocList e CompareDocList.
+// primeiros chars do id interno. Compartilhado por ReviewQueueDocList e
+// CompareDocList.
 export function resolveDocTitle(
   title: string | null,
   externalId: string | null,

@@ -9,9 +9,9 @@ import {
 } from "@/components/ui/resizable";
 import { DocumentReader } from "@/components/coding/DocumentReader";
 import {
-  AutoReviewDocList,
-  type AutoReviewDocListEntry,
-} from "./AutoReviewDocList";
+  ReviewQueueDocList,
+  type ReviewQueueDocListEntry,
+} from "@/components/shared/ReviewQueueDocList";
 import type { AutoReviewField } from "./AutoReviewFieldPanel";
 import { AutoReviewEmptyState } from "./AutoReviewEmptyState";
 import { AutoReviewPageHeader } from "./AutoReviewPageHeader";
@@ -102,29 +102,19 @@ function AutoReviewPageInner({
     push(`?${params.toString()}`);
   }
 
-  const docListEntries: AutoReviewDocListEntry[] = useMemo(
+  const docListEntries: ReviewQueueDocListEntry[] = useMemo(
     () =>
-      docs.map((d) => {
-        const total = d.fields.length;
-        // Pendente = ainda não enviado e ainda não pronto pra enviar (um
-        // contesta_llm sem justificativa conta como pendente).
-        const pending = d.fields.filter((f) => {
-          if (f.alreadyAnswered) return false;
+      docs.map((d) => ({
+        id: d.docId,
+        title: d.title,
+        externalId: d.externalId,
+        totalFields: d.fields.length,
+        // Um contesta_llm sem justificativa ainda não está pronto para enviar.
+        decidedFields: d.fields.filter((f) => {
           const k = choiceKey(f.fieldReviewId);
-          return !isAutoReviewFieldDecided(
-            false,
-            choices[k],
-            justifications[k],
-          );
-        }).length;
-        return {
-          id: d.docId,
-          title: d.title,
-          externalId: d.externalId,
-          totalFields: total,
-          pendingFields: pending,
-        };
-      }),
+          return isAutoReviewFieldDecided(f.alreadyAnswered, choices[k], justifications[k]);
+        }).length,
+      })),
     [docs, choices, justifications],
   );
 
@@ -163,7 +153,8 @@ function AutoReviewPageInner({
       />
 
       <div className="flex flex-1 overflow-hidden">
-        <AutoReviewDocList
+        <ReviewQueueDocList
+          label="Fila de auto-revisão"
           docs={docListEntries}
           currentIndex={docIndex}
           onSelect={navigate}
