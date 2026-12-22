@@ -229,7 +229,7 @@ describe("run-db-tests.sh", () => {
     expect(stdout).not.toContain("::group::");
   });
 
-  // As suítes concorrentes commitam na pilha que o app e o e2e também usam: um
+  // As suítes concorrentes commitam na pilha que o app também usa: um
   // REVOKE no teardown de uma delas deixava `projects` em 403 (#735).
   it("reprova quando as suítes tiram um privilégio dos papéis da API", () => {
     const { status, stdout, stderr } = run([], { FAKE_LOST_GRANT: "projects authenticated SELECT" }, ["rls_audit"]);
