@@ -7,19 +7,20 @@
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { requireCoordinator } from "@/lib/auth";
 import type { PydanticField } from "@/lib/types";
-import { fetchAllAfterId, fetchAllAfterDocumentField } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId } from "@/lib/supabase/fetch-all-paged";
 import { fetchLatestResponses } from "@/lib/supabase/fetch-latest-responses";
 import { serverErrorCopy } from "@/lib/server-error";
 import type { ErrorResolutionRow } from "@/lib/error-resolution";
 import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
-import { usesAutoReviewSource } from "@/lib/llm-error-metrics";
+import { computeAutoReviewCells } from "@/lib/auto-review-computed";
+import { fetchAutoReviewDecisions } from "@/lib/auto-review-query";
+import { groupValueEquivalencesByField } from "@/lib/equivalence";
 import { readProfileNames, withProfileNames } from "@/lib/respondent-names";
 import { readReviewerNames } from "@/lib/reviews/reviewer-names";
 import {
   assembleExport,
   type ExportDataset,
   type ExportDocument,
-  type ExportFinalAnswer,
   type ExportResponse,
   type ExportReview,
 } from "@/lib/export/assemble";
@@ -41,8 +42,7 @@ const EXPORT_READ_FAILED = "Não foi possível carregar os dados da exportação
 // já montado como planilhas de strings. Gate coordinator-only (fail-closed);
 // lê documents.metadata APENAS aqui, nunca na listagem da página. As queries
 // são paralelas e usam colunas explícitas (regras de performance do
-// CLAUDE.md), exceto `final_answers`, que depende do modo de automação lido
-// no projeto.
+// CLAUDE.md).
 export async function getExportDataset(
   projectId: string,
   options: ExportOptions = {},
@@ -71,6 +71,7 @@ export async function getExportDataset(
     { data: comparisons, error: comparisonsError },
     { data: profileNames, error: profileNamesError },
     { data: reviewerNames, error: reviewerNamesError },
+    { data: decisions, error: decisionsError },
   ] = await Promise.all([
     supabase
       .from("projects")
@@ -109,6 +110,7 @@ export async function getExportDataset(
     reviewsRead.then(({ data, error }) =>
       error ? { data: new Map<string, string>(), error } : readReviewerNames(supabase, data.map((review) => review.reviewer_id)),
     ),
+    fetchAutoReviewDecisions(supabase, projectId),
   ]);
 
   const error = [
@@ -121,23 +123,12 @@ export async function getExportDataset(
     comparisonsError,
     profileNamesError,
     reviewerNamesError,
+    decisionsError,
   ].find(Boolean);
   if (error) return { error: serverErrorCopy("[export] leitura falhou", error, { generic: EXPORT_READ_FAILED }) };
   if (!project) return { error: "Projeto não encontrado." };
 
-  // Fora de 'auto_review_llm', `field_reviews` não é materializado e a view
-  // devolveria 'consenso' para todo campo, o que aqui não decide nada.
-  // `final_answers` é view sem PK: (documento, campo) é a ordem total, pela
-  // invariante de uma única resposta LLM `is_latest` por documento.
-  const finalAnswers = usesAutoReviewSource(project.automation_mode)
-    ? await fetchAllAfterDocumentField<ExportFinalAnswer>(() =>
-        supabase
-          .from("final_answers")
-          .select("document_id, field_name, provenance, answer")
-          .eq("project_id", projectId),
-      )
-    : { data: [], error: null };
-  if (finalAnswers.error) return { error: serverErrorCopy("[export] leitura do gabarito falhou", finalAnswers.error, { generic: EXPORT_READ_FAILED }) };
+  const fields = (project.pydantic_fields || []) as PydanticField[];
 
   // Projeto sem rodada atual não tem como dizer quem foi atribuído: sem o
   // conjunto, a montagem mantém "aguarda arbitragem".
@@ -149,7 +140,7 @@ export async function getExportDataset(
   // documents/responses/reviews já são arrays (as leituras paginadas nunca devolvem null).
   return assembleExport({
     projectName: project.name || "Projeto",
-    fields: (project.pydantic_fields || []) as PydanticField[],
+    fields,
     minResponses: project.min_responses_for_comparison || 2,
     documents,
     // A mesma pessoa saía sob dois nomes (e-mail e nome) conforme a data de
@@ -159,7 +150,13 @@ export async function getExportDataset(
     reviewerNames,
     errorResolutions,
     equivalences,
-    finalAnswers: finalAnswers.data,
+    autoReviewCells: computeAutoReviewCells({
+      automationMode: project.automation_mode,
+      fields,
+      responses,
+      equivalencesByField: groupValueEquivalencesByField(equivalences),
+      decisions,
+    }),
     comparedDocumentIds,
     // O argumento chega do cliente: só o `true` literal liga as opções.
     fillFromLlm: options.fillFromLlm === true,

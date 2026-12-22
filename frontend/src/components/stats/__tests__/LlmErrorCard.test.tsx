@@ -52,7 +52,7 @@ describe("LlmErrorCard — affordance de equivalência", () => {
     expect(screen.getByTitle("Marcar respostas como equivalentes")).toBeTruthy();
   });
 
-  // `markLlmEquivalent` grava em `response_equivalences`, e a classificação da
+  // `markLlmEquivalent` grava em `value_equivalences`, e a classificação da
   // auto-revisão lê só `provenance`/`final_verdict` de `field_reviews`: ali o
   // botão daria toast de sucesso e devolveria o mesmo erro intacto (#705).
   it("esconde o botão em erro vindo da auto-revisão", () => {

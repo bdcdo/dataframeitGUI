@@ -4,7 +4,7 @@ import {
   resolveOriginalHeaders,
   type AssembleInput,
   type ExportDocument,
-  type ExportFinalAnswer,
+  type ExportAutoReviewCell,
   type ExportResponse,
   type ExportSheet,
 } from "@/lib/export/assemble";
@@ -1046,7 +1046,7 @@ describe("assembleExport: células sem veredito", () => {
         const d = withChain({
           responses: [answering("h1", "humano", { pai: "não" }), answering("l", "llm", { pai: "sim", filho: "Sim" })],
           reviews: [paiVerdict("não")],
-          finalAnswers: [{ document_id: "A", field_name: "filho", provenance: "arbitrado", answer: "Sim" }],
+          autoReviewCells: [{ documentId: "A", fieldName: "filho", provenance: "arbitrado", answer: "Sim" }],
         });
         expect(cell(d, "filho")).toBe("");
         expect(pendingOf(d)).toEqual([["A", "filho", "julgamento contradiz o campo pai"]]);
@@ -1059,7 +1059,7 @@ describe("assembleExport: células sem veredito", () => {
             answering("h2", "humano", { pai: "não" }),
             answering("l", "llm", { pai: "sim", filho: "Não" }),
           ],
-          finalAnswers: [{ document_id: "A", field_name: "filho", provenance: "arbitrado", answer: "Sim" }],
+          autoReviewCells: [{ documentId: "A", fieldName: "filho", provenance: "arbitrado", answer: "Sim" }],
         });
         expect(cell(d, "filho")).toBe("Sim");
         expect(pendingOf(d)).toEqual([["A", "pai", "divergência entre pesquisadores"]]);
@@ -1317,26 +1317,25 @@ describe("assembleExport: células sem veredito", () => {
     });
   });
 
-  describe("auto-revisão (view final_answers)", () => {
-    const answer = (provenance: ExportFinalAnswer["provenance"], value: unknown = null): ExportFinalAnswer => ({
-      document_id: "A", field_name: "campo", provenance, answer: value,
+  describe("auto-revisão", () => {
+    const answer = (provenance: ExportAutoReviewCell["provenance"], value: unknown = null): ExportAutoReviewCell => ({
+      documentId: "A", fieldName: "campo", provenance, answer: value,
     });
     const responses = [resp("h1", "humano", "Sim"), resp("l", "llm", "Não")];
 
-    it.each(["auto_corrigido", "equivalente", "arbitrado"] as const)("%s resolvida preenche com o valor da view", (provenance) => {
-      const d = exported({ responses, finalAnswers: [answer(provenance, "Não")] });
+    it.each(["auto_corrigido", "equivalente", "arbitrado"] as const)("%s resolvida preenche com o valor dela", (provenance) => {
+      const d = exported({ responses, autoReviewCells: [answer(provenance, "Não")] });
       expect(cellOf(d)).toBe("Não");
       expect(d.pending.rows).toEqual([]);
     });
 
     it.each([
       ["aguarda_auto_revisao", "auto-revisão pendente"],
-      ["aguarda_reconciliacao", "auto-revisão pendente"],
       ["aguarda_arbitragem", "aguarda arbitragem"],
       ["ambiguo", "ambíguo ou pular"],
       ["pergunta_alterada", "pergunta alterada"],
-    ] as const)("%s deixa em branco com o motivo da view", (provenance, reason) => {
-      const d = exported({ responses, finalAnswers: [answer(provenance)] });
+    ] as const)("%s deixa em branco com o motivo dela", (provenance, reason) => {
+      const d = exported({ responses, autoReviewCells: [answer(provenance)] });
       expect(cellOf(d)).toBe("");
       expect(pendingOf(d)).toEqual([["A", "campo", reason]]);
     });
@@ -1344,7 +1343,7 @@ describe("assembleExport: células sem veredito", () => {
     it("pesquisadores divergentes entre si: o motivo aponta a Comparação, não o ciclo pendente", () => {
       const d = exported({
         responses: [resp("h1", "humano", "Saúde suplementar"), resp("h2", "humano", "Saúde pública"), resp("l", "llm", "Saúde pública")],
-        finalAnswers: [answer("aguarda_auto_revisao")],
+        autoReviewCells: [answer("aguarda_auto_revisao")],
       });
       expect(pendingOf(d)).toEqual([["A", "campo", "divergência entre pesquisadores"]]);
     });
@@ -1352,13 +1351,13 @@ describe("assembleExport: células sem veredito", () => {
     it("auto-revisão resolvida vale acima do consenso das respostas", () => {
       const d = exported({
         responses: [resp("h1", "humano", "Sim"), resp("h2", "humano", "Sim"), resp("l", "llm", "Não")],
-        finalAnswers: [answer("arbitrado", "Não")],
+        autoReviewCells: [answer("arbitrado", "Não")],
       });
       expect(cellOf(d)).toBe("Não");
     });
 
-    it("consenso da view não decide nada: a concordância das respostas é que vale", () => {
-      const d = exported({ responses, finalAnswers: [answer("consenso", "Não")] });
+    it("consenso da auto-revisão não decide nada: a concordância das respostas é que vale", () => {
+      const d = exported({ responses, autoReviewCells: [answer("consenso", "Não")] });
       expect(cellOf(d)).toBe("");
     });
   });
@@ -1495,9 +1494,9 @@ describe("assembleExport: células sem veredito", () => {
 
     it("auto-revisão decidida sobre um rascunho vale nas duas posições da opção", () => {
       const responses = [draft("h1", "Sim"), resp("l", "llm", "Não")];
-      const finalAnswers: ExportFinalAnswer[] = [{ document_id: "A", field_name: "campo", provenance: "arbitrado", answer: "Sim" }];
+      const autoReviewCells: ExportAutoReviewCell[] = [{ documentId: "A", fieldName: "campo", provenance: "arbitrado", answer: "Sim" }];
       for (const includeDrafts of [false, true]) {
-        const d = exported({ responses, finalAnswers, includeDrafts });
+        const d = exported({ responses, autoReviewCells, includeDrafts });
         expect(cellOf(d)).toBe("Sim");
         expect(d.pending.rows).toEqual([]);
       }

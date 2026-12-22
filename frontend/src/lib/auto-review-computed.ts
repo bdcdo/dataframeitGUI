@@ -1,7 +1,7 @@
 // Gabarito e fila da auto-revisão calculados na leitura, a partir das respostas
-// correntes, das equivalências "=" e das decisões gravadas. Nenhum leitor usa
-// este módulo ainda: ele roda ao lado da view `final_answers` e da fila de
-// `field_reviews` para medir as diferenças (scripts/auto-review-parallel).
+// correntes, das equivalências "=" e das decisões gravadas. O export e o LLM
+// Insights leem daqui; a fila ainda sai de `field_reviews`, e
+// scripts/auto-review-parallel mede as diferenças.
 //
 // O banco passa a guardar só a DECISÃO. A pendência é uma conta (humano ≠ LLM,
 // sem "=" e sem decisão que valha), então não há linha a sincronizar: uma
@@ -23,17 +23,19 @@ import {
 } from "@/lib/compare-divergence";
 import { multiSelectionsAgree, multiSelectionSet } from "@/lib/compare-multi-options";
 import { equivalenceValueKey, type ValueEquivalencesByField } from "@/lib/equivalence";
-import type { AutoReviewProvenance } from "@/lib/llm-error-metrics";
+import { isSubmittedResponse } from "@/lib/compare-version";
 import type { AnswerFieldHashes, ArbitrationVerdict, PydanticField, SelfVerdict } from "@/lib/types";
 import { groupBy } from "@/lib/utils";
 
-/** Resposta corrente e enviada (`is_latest`, sem `is_partial`). */
+/** Resposta corrente (`is_latest`), humana ou do LLM. */
 export interface AutoReviewResponse {
   id: string;
   document_id: string;
-  respondent_id: string | null;
-  answers: Record<string, unknown>;
-  answer_field_hashes: AnswerFieldHashes;
+  respondent_type: string;
+  respondent_id?: string | null;
+  answers: Record<string, unknown> | null;
+  answer_field_hashes?: AnswerFieldHashes;
+  is_partial: boolean;
 }
 
 /**
@@ -47,25 +49,34 @@ export interface AutoReviewDecision {
   field_name: string;
   field_hash: string | null;
   self_reviewer_id: string;
+  human_response_id: string;
+  llm_response_id: string;
   human_answer_snapshot: unknown;
   llm_answer_snapshot: unknown;
   self_verdict: SelfVerdict;
   self_reviewed_at: string | null;
   final_verdict: ArbitrationVerdict | null;
+  final_decided_at: string | null;
+  arbitrator_comment: string | null;
 }
 
-/**
- * Os estados da view, menos a espera pelo reconciliador, que aqui não existe, e
- * mais `sem_comparacao`: não há codificação completa que se compare com o LLM
- * neste campo. A view chama isto de "consenso", e cada leitor refaz a conta para
- * descontar.
- */
-export type ComputedProvenance = Exclude<AutoReviewProvenance, "aguarda_reconciliacao"> | "sem_comparacao";
+export type AutoReviewProvenance =
+  /** Não há codificação completa que se compare com o LLM neste campo. */
+  | "sem_comparacao"
+  | "consenso"
+  | "auto_corrigido"
+  | "equivalente"
+  | "ambiguo"
+  | "arbitrado"
+  | "aguarda_auto_revisao"
+  | "aguarda_arbitragem"
+  /** A geração LLM não respondeu o campo: ele foi criado ou renomeado depois. */
+  | "pergunta_alterada";
 
 export interface AutoReviewCell {
   documentId: string;
   fieldName: string;
-  provenance: ComputedProvenance;
+  provenance: AutoReviewProvenance;
   /** O valor do gabarito; `null` enquanto não há um. */
   answer: unknown;
   llmResponseId: string;
@@ -79,11 +90,14 @@ export interface AutoReviewCell {
 }
 
 export interface AutoReviewInput {
+  /** `projects.automation_mode`. */
+  automationMode: string | null;
   fields: PydanticField[];
-  /** Humanas correntes e enviadas, inclusive as de quem já saiu do projeto. */
-  humans: readonly AutoReviewResponse[];
-  /** Gerações LLM correntes e completas, uma por documento. */
-  llms: readonly AutoReviewResponse[];
+  /**
+   * As correntes do projeto, inclusive as de quem já saiu dele. O rascunho só
+   * sustenta decisão já tomada. Há uma geração LLM corrente por documento.
+   */
+  responses: readonly AutoReviewResponse[];
   equivalencesByField: ValueEquivalencesByField;
   decisions: readonly AutoReviewDecision[];
 }
@@ -100,12 +114,27 @@ export interface PendingSelfReview {
   human: AutoReviewResponse | null;
 }
 
-/** Uma célula por (documento com geração LLM, campo do schema), como a view. */
+/**
+ * Se o projeto usa auto-revisão. Nos outros modos a divergência com o LLM é
+ * julgada na Comparação, e tratá-la aqui contaria a mesma célula duas vezes.
+ */
+export function usesAutoReview(automationMode: string | null): boolean {
+  return automationMode === "auto_review_llm";
+}
+
+/**
+ * Uma célula por (documento com geração LLM, campo do schema). Vazio fora do
+ * modo de auto-revisão.
+ */
 export function computeAutoReviewCells(input: AutoReviewInput): AutoReviewCell[] {
-  const humansByDoc = groupBy(input.humans, (human) => human.document_id);
+  if (!usesAutoReview(input.automationMode)) return [];
+  const { llm: llms = [], humano: humans = [] } = Object.fromEntries(
+    groupBy(input.responses, (response) => response.respondent_type),
+  );
+  const humansByDoc = groupBy(humans, (human) => human.document_id);
   const decisionsByCell = groupBy(input.decisions, (d) => coverageKey(d.document_id, d.field_name));
-  return input.llms.flatMap((response) => {
-    const llm = { response, ...withProvenance(response) };
+  return llms.filter(isSubmittedResponse).flatMap((response) => {
+    const llm = answered(response);
     const coders = documentCoders(humansByDoc.get(response.document_id) ?? [], llm, input);
     return input.fields.map((field) =>
       computeCell(field, llm, coders, decisionsByCell.get(coverageKey(response.document_id, field.name)) ?? []),
@@ -127,19 +156,30 @@ export function pendingSelfReviews(
       documentId,
       fieldName,
       llmResponseId,
-      human: awaiting.find((r) => r.respondent_id !== null && memberIds.has(r.respondent_id)) ?? null,
+      human: awaiting.find((r) => r.respondent_id && memberIds.has(r.respondent_id)) ?? null,
     }));
 }
 
 interface Answered extends ProvenancedAnswers {
   response: AutoReviewResponse;
+  answers: Record<string, unknown>;
+}
+
+function answered(response: AutoReviewResponse): Answered {
+  return { response, ...withProvenance(response), answers: response.answers ?? {} };
 }
 
 interface Coder extends Answered {
   divergent: ReadonlySet<string>;
+  /**
+   * Codificação enviada e completa, a única que forma consenso ou pendência. A
+   * decisão já tomada não depende disso: reabrir a codificação, ou tornar
+   * obrigatória outra pergunta, não desfaz o que foi julgado neste campo.
+   */
+  finished: boolean;
 }
 
-// Os codificadores que contam no documento, na ordem de responsabilidade: a do
+// Os codificadores do documento, na ordem de responsabilidade: a do
 // id da resposta, a mesma em que `reconcile_auto_review_cycles` os percorre. A
 // edição grava na mesma linha, então a ordem não muda durante a rodada, e o id
 // aleatório funciona como sorteio, sem concentrar a fila em quem codifica
@@ -150,11 +190,13 @@ function documentCoders(
   { fields, equivalencesByField }: Pick<AutoReviewInput, "fields" | "equivalencesByField">,
 ): Coder[] {
   return humans
-    .flatMap((response) => {
-      const human = { response, ...withProvenance(response) };
-      if (!isCodingComplete(fields, response.answers, human.provenance)) return [];
-      const divergent = new Set(computeDivergentFieldNames(fields, [human, llm], equivalencesByField));
-      return [{ ...human, divergent }];
+    .map((response) => {
+      const human = answered(response);
+      return {
+        ...human,
+        divergent: new Set(computeDivergentFieldNames(fields, [human, llm], equivalencesByField)),
+        finished: isSubmittedResponse(response) && isCodingComplete(fields, human.answers, human.provenance),
+      };
     })
     .sort((a, b) => (a.id < b.id ? -1 : 1));
 }
@@ -174,16 +216,18 @@ function computeCell(
     decision: null,
     awaiting: [],
   };
+  if (!isComparedField(field)) return cell;
   if (!fieldExistedWhenCoded(llm.provenance, field.name)) return { ...cell, provenance: "pergunta_alterada" };
-  if (!isComparedField(field) || !isFieldApplicable(field, llm.answers, llm.provenance)) return cell;
-  const comparable = coders.filter((coder) => isFieldApplicable(field, coder.answers, coder.provenance));
-  if (comparable.length === 0) return cell;
+  if (!isFieldApplicable(field, llm.answers, llm.provenance)) return cell;
+  const applicable = coders.filter((coder) => isFieldApplicable(field, coder.answers, coder.provenance));
 
-  const llmAnswer = llm.response.answers[field.name];
-  const decision = latestValidDecision(field, llmAnswer, comparable, decisions);
+  const llmAnswer = llm.answers[field.name];
+  const decision = latestValidDecision(field, llmAnswer, applicable, decisions);
   if (decision) return { ...cell, ...outcome(decision), decision };
 
-  const divergent = comparable.filter((coder) => coder.divergent.has(field.name));
+  const finished = applicable.filter((coder) => coder.finished);
+  if (finished.length === 0) return cell;
+  const divergent = finished.filter((coder) => coder.divergent.has(field.name));
   if (divergent.length === 0) return { ...cell, provenance: "consenso", answer: llmAnswer ?? null };
   return { ...cell, provenance: "aguarda_auto_revisao", awaiting: divergent.map((coder) => coder.response) };
 }
@@ -223,7 +267,7 @@ function isStillValid(
   if (!coder || decision.field_hash !== field.hash) return false;
   if (!coder.divergent.has(field.name) && decision.self_verdict !== "equivalente") return false;
   return (
-    sameValue(field, decision.human_answer_snapshot, coder.response.answers[field.name]) &&
+    sameValue(field, decision.human_answer_snapshot, coder.answers[field.name]) &&
     sameValue(field, decision.llm_answer_snapshot, llmAnswer)
   );
 }
@@ -242,7 +286,7 @@ function decidedAt(decision: AutoReviewDecision): number {
   return decision.self_reviewed_at === null ? 0 : Date.parse(decision.self_reviewed_at);
 }
 
-// O que cada decisão produz, como no `CASE` de `final_answers`.
+// O que cada decisão produz.
 function outcome(decision: AutoReviewDecision): Pick<AutoReviewCell, "provenance" | "answer"> {
   const { human_answer_snapshot: human, llm_answer_snapshot: llm } = decision;
   switch (decision.self_verdict) {

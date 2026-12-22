@@ -13,6 +13,7 @@
 import { readFileSync } from "node:fs";
 import {
   computeAutoReviewCells,
+  usesAutoReview,
   pendingSelfReviews,
   type AutoReviewCell,
   type AutoReviewDecision,
@@ -22,12 +23,11 @@ import { coverageKey } from "@/lib/auto-review-coverage";
 import { groupValueEquivalencesByField, type ValueEquivalence } from "@/lib/equivalence";
 import {
   assembleExport,
-  type ExportFinalAnswer,
   type ExportResponse,
   type ExportReview,
   type ExportSheet,
 } from "@/lib/export/assemble";
-import { usesAutoReviewSource } from "@/lib/llm-error-metrics";
+import { computeLlmErrorMetrics, type MetricsResponse } from "@/lib/llm-error-metrics";
 import { stableStringify } from "@/lib/schema-utils";
 import type { PydanticField, SelfVerdict } from "@/lib/types";
 
@@ -42,13 +42,16 @@ interface ProjectSnapshot {
   /** `exported`: o export só deixa de fora a exclusão confirmada. */
   documents: { id: string; active: boolean; exported: boolean }[];
   members: string[];
-  responses: (AutoReviewResponse & ExportResponse)[];
+  responses: (AutoReviewResponse & ExportResponse & MetricsResponse)[];
   equivalences: ValueEquivalence[];
   reviews: ExportReview[];
   cycles: Cycle[];
   history: Cycle[];
-  view_rows: ExportFinalAnswer[];
+  view_rows: ViewRow[];
 }
+
+/** Linha da view `final_answers`. */
+type ViewRow = { document_id: string; field_name: string; provenance: string; answer: unknown };
 
 const isDecision = (cycle: Cycle): cycle is AutoReviewDecision => cycle.self_verdict !== null;
 
@@ -59,36 +62,54 @@ function tally(keys: Iterable<string>): [string, number][] {
 }
 
 function computeCells(project: ProjectSnapshot, decisions: AutoReviewDecision[]): AutoReviewCell[] {
-  const submitted = project.responses.filter((response) => !response.is_partial);
   return computeAutoReviewCells({
+    // Mede também os projetos que saíram da auto-revisão com pendência gravada.
+    automationMode: "auto_review_llm",
     fields: project.fields,
-    humans: submitted.filter((response) => response.respondent_type === "humano"),
-    llms: submitted.filter((response) => response.respondent_type === "llm"),
+    responses: project.responses,
     equivalencesByField: groupValueEquivalencesByField(project.equivalences),
     decisions,
   });
 }
 
 /** "hoje -> calculado", com o que mais mudou na célula. */
-function transition(view: ExportFinalAnswer | undefined, ownerChanged: boolean, cell: AutoReviewCell): string {
+function transition(view: ViewRow | undefined, ownerChanged: boolean, cell: AutoReviewCell): string {
   const notes: string[] = [];
   if (stableStringify(view?.answer ?? null) !== stableStringify(cell.answer)) notes.push("valor diferente");
   if (ownerChanged) notes.push("outro responsável");
   return [`${view?.provenance ?? "sem linha"} -> ${cell.provenance}`, ...notes].join(", ");
 }
 
-// O que o export faria com a célula calculada: `sem_comparacao` não decide nada
-// lá, como o "consenso" da view, então a troca de rótulo não muda o arquivo.
-function asFinalAnswer(cell: AutoReviewCell): ExportFinalAnswer {
+// A célula como a view a descreve. O "consenso" dela cobre também o campo sem
+// comparação, que cada leitor descontava, e a espera pelo reconciliador é
+// pendência.
+function asViewCell(cell: AutoReviewCell, view: ViewRow | undefined, cycle: Cycle | undefined): AutoReviewCell {
+  const provenance = view?.provenance ?? "sem_comparacao";
+  const uncompared = provenance === "consenso" && cell.provenance === "sem_comparacao";
   return {
-    document_id: cell.documentId,
-    field_name: cell.fieldName,
-    provenance: cell.provenance === "sem_comparacao" ? "consenso" : cell.provenance,
-    answer: cell.answer,
+    ...cell,
+    provenance: (uncompared
+      ? "sem_comparacao"
+      : provenance === "aguarda_reconciliacao" ? "aguarda_auto_revisao" : provenance) as AutoReviewCell["provenance"],
+    answer: view?.answer ?? null,
+    decision: cycle && isDecision(cycle) ? cycle : null,
   };
 }
 
-function exportWith(project: ProjectSnapshot, finalAnswers: ExportFinalAnswer[]) {
+function insightsWith(project: ProjectSnapshot, cells: AutoReviewCell[]): string {
+  const { errors, reviewedEntries } = computeLlmErrorMetrics({
+    fields: project.fields,
+    documentTitles: new Map(project.documents.filter((d) => d.active).map((d) => [d.id, d.id])),
+    responses: project.responses,
+    reviews: project.reviews,
+    autoReviewCells: cells,
+    equivalences: project.equivalences,
+    errorResolutions: new Map(),
+  });
+  return `${errors.length} erro(s) em ${reviewedEntries.length} campo(s) medidos`;
+}
+
+function exportWith(project: ProjectSnapshot, autoReviewCells: AutoReviewCell[]) {
   return assembleExport({
     projectName: project.name,
     fields: project.fields,
@@ -99,7 +120,7 @@ function exportWith(project: ProjectSnapshot, finalAnswers: ExportFinalAnswer[])
     responses: project.responses,
     reviews: project.reviews,
     equivalences: project.equivalences,
-    finalAnswers,
+    autoReviewCells,
   });
 }
 
@@ -153,14 +174,19 @@ function report(project: ProjectSnapshot): void {
   const revived = computeCells(project, [...decisions, ...archived]).filter((c) => c.decision && archived.has(c.decision));
   console.log(`decisões do histórico que voltariam a valer: ${revived.length}`);
 
-  if (!usesAutoReviewSource(project.automation_mode)) {
+  if (!usesAutoReview(project.automation_mode)) {
     console.log("export: não lê a auto-revisão neste modo");
     return;
   }
-  const today = exportWith(project, project.view_rows);
-  const computed = exportWith(project, cells.map(asFinalAnswer));
+  const viewCells = cells.map((cell) => {
+    const key = coverageKey(cell.documentId, cell.fieldName);
+    return asViewCell(cell, viewByCell.get(key), cycleByCell.get(key));
+  });
+  const today = exportWith(project, viewCells);
+  const computed = exportWith(project, cells);
   console.log(`export, Gabarito: ${sheetDiff(today.verdicts, computed.verdicts)}`);
   console.log(`export, Pendências: ${sheetDiff(today.pending, computed.pending)}`);
+  console.log(`LLM Insights: hoje ${insightsWith(project, viewCells)}, calculado ${insightsWith(project, cells)}`);
 }
 
 const path = process.argv[2];

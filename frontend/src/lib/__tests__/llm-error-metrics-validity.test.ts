@@ -79,11 +79,10 @@ function equiv(a: string, b: string, valueA: unknown, valueB: unknown): ValueEqu
 function run(overrides: Partial<LlmErrorMetricsInput> = {}) {
   return computeLlmErrorMetrics({
     fields: [field()],
-    automationMode: "compare_llm",
     documentTitles: new Map([["doc1", "Documento 1"]]),
     responses: [],
     reviews: [],
-    finalAnswers: [],
+    autoReviewCells: [],
     equivalences: [],
     errorResolutions: new Map(),
     // Rodada corrente que a versão anterior filtrava; a regra nova a ignora.
