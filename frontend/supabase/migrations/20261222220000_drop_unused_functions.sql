@@ -16,8 +16,9 @@
 -- `projects_pydantic_fields_shape` a chama. As funções de
 -- `response_equivalences` saem junto com a tabela, em outra migration.
 --
--- Sem IF EXISTS nem CASCADE: nome divergente ou dependência esquecida tem de
--- falhar aqui.
+-- Sem IF EXISTS nem CASCADE: nome divergente, policy, CHECK ou view esquecida
+-- faz o DROP falhar. O Postgres não registra o que o corpo de uma função chama,
+-- então o bloco do fim procura chamador nos corpos que ficaram.
 
 BEGIN;
 
@@ -39,6 +40,36 @@ DROP FUNCTION public.review_inferred_field_hash(uuid);
 DROP FUNCTION public.consume_llm_rate_limit(uuid, uuid, integer, integer);
 DROP TABLE public.llm_rate_limit_buckets;
 
+LOCK TABLE public.question_meta IN ACCESS EXCLUSIVE MODE;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.question_meta) THEN
+    RAISE EXCEPTION 'question_meta tem linhas; confira o conteúdo antes de remover';
+  END IF;
+END;
+$$;
 DROP TABLE public.question_meta;
+
+DO $$
+DECLARE
+  v_callers text;
+BEGIN
+  SELECT string_agg(DISTINCT procedure.proname, ', ') INTO v_callers
+  FROM pg_catalog.pg_proc AS procedure
+  WHERE procedure.pronamespace = 'public'::regnamespace
+    AND procedure.prosrc ~ ('\m(assign_auto_reviews_if_eligible'
+      || '|reconcile_auto_review_assignments_with_pending'
+      || '|sync_auto_review_assignment_status|lock_auto_review_assignment'
+      || '|assign_arbitration_if_eligible|sync_arbitration_assignment_status'
+      || '|auto_review_reconciliation_capability'
+      || '|backfill_error_resolution_cell_answers_hash'
+      || '|error_resolution_diverges_from_verdict'
+      || '|pydantic_code_visibility_renamed|review_inferred_field_hash'
+      || '|consume_llm_rate_limit)\s*\(');
+  IF v_callers IS NOT NULL THEN
+    RAISE EXCEPTION 'função removida ainda tem chamador: %', v_callers;
+  END IF;
+END;
+$$;
 
 COMMIT;

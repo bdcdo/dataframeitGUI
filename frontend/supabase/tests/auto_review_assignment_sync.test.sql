@@ -58,6 +58,16 @@ VALUES
   ('d0000000-0000-0000-0000-000000000004', 'b0000000-0000-0000-0000-000000000001',
    'c0000000-0000-0000-0000-000000000002', NULL, 'llm', '{"q1":"a"}');
 
+-- Versões antigas do doc 2, para os lotes inválidos.
+INSERT INTO public.responses
+  (id, project_id, document_id, respondent_id, respondent_type, answers, is_latest)
+VALUES
+  ('d0000000-0000-0000-0000-000000000005', 'b0000000-0000-0000-0000-000000000001',
+   'c0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000002',
+   'humano', '{"q1":"antes"}', false),
+  ('d0000000-0000-0000-0000-000000000006', 'b0000000-0000-0000-0000-000000000001',
+   'c0000000-0000-0000-0000-000000000002', NULL, 'llm', '{"q1":"antes"}', false);
+
 -- Um grupo do lote, com as versões correntes, como o worker monta.
 CREATE FUNCTION pg_temp.grupo(p_human uuid, p_llm uuid, p_divergent jsonb) RETURNS jsonb
 LANGUAGE sql AS $$
@@ -126,7 +136,9 @@ BEGIN
     WHEN SQLSTATE 'ZZ001' THEN
       RAISE EXCEPTION 'FALHOU autoria: outro membro enviou veredito no ciclo alheio';
     WHEN raise_exception THEN
-      NULL;
+      IF SQLERRM NOT LIKE 'review cycle is missing%' THEN
+        RAISE;
+      END IF;
   END;
   RAISE NOTICE 'OK 2: só o revisor do ciclo envia o veredito';
 
@@ -152,24 +164,48 @@ BEGIN
 END;
 $$;
 
--- A RPC percorre o lote por `human_response_id`. O grupo inválido tem o id
--- maior, então o válido já foi gravado quando o erro acontece.
+-- A RPC percorre o lote por `human_response_id` e depois `llm_response_id`. O
+-- grupo inválido vem sempre depois, então o válido já foi gravado quando o erro
+-- acontece.
 DO $$
 DECLARE
-  v_valido CONSTANT jsonb := pg_temp.grupo(
-    'd0000000-0000-0000-0000-000000000003', 'd0000000-0000-0000-0000-000000000004', '["q1"]');
+  v_human CONSTANT uuid := 'd0000000-0000-0000-0000-000000000003';
+  v_llm CONSTANT uuid := 'd0000000-0000-0000-0000-000000000004';
+  v_valido CONSTANT jsonb := pg_temp.grupo(v_human, v_llm, '["q1"]');
+  v_caso record;
 BEGIN
+  FOR v_caso IN
+    SELECT * FROM (VALUES
+      ('resposta humana inexistente', v_valido || '{"human_response_id":"d0000000-0000-0000-0000-0000000000ff"}'),
+      ('resposta humana antiga', pg_temp.grupo('d0000000-0000-0000-0000-000000000005', v_llm, '["q1"]')),
+      ('resposta do LLM antiga', pg_temp.grupo(v_human, 'd0000000-0000-0000-0000-000000000006', '["q1"]'))
+    ) AS casos(nome, grupo)
+  LOOP
+    BEGIN
+      PERFORM public.reconcile_auto_review_cycles(
+        pg_catalog.jsonb_build_array(v_valido, v_caso.grupo));
+      RAISE EXCEPTION 'aceitou' USING ERRCODE = 'ZZ001';
+    EXCEPTION
+      WHEN SQLSTATE 'ZZ001' THEN
+        RAISE EXCEPTION 'FALHOU validação: lote com % passou', v_caso.nome;
+      WHEN raise_exception THEN
+        IF SQLERRM NOT LIKE 'auto-review responses must be current%' THEN
+          RAISE;
+        END IF;
+    END;
+  END LOOP;
+
   BEGIN
     PERFORM public.reconcile_auto_review_cycles(pg_catalog.jsonb_build_array(
-      v_valido,
-      v_valido || '{"human_response_id":"d0000000-0000-0000-0000-0000000000ff"}'
-    ));
+      pg_temp.grupo(v_human, 'd0000000-0000-0000-0000-000000000002', '["q1"]')));
     RAISE EXCEPTION 'aceitou' USING ERRCODE = 'ZZ001';
   EXCEPTION
     WHEN SQLSTATE 'ZZ001' THEN
-      RAISE EXCEPTION 'FALHOU validação: lote com resposta inexistente passou';
+      RAISE EXCEPTION 'FALHOU validação: humano e LLM de documentos diferentes passaram';
     WHEN raise_exception THEN
-      NULL;
+      IF SQLERRM NOT LIKE 'auto-review responses must be current%' THEN
+        RAISE;
+      END IF;
   END;
 
   IF EXISTS (SELECT 1 FROM public.field_reviews

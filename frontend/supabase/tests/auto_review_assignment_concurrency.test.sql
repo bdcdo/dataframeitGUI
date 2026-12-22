@@ -87,12 +87,20 @@ LANGUAGE sql AS $$
     AND review.field_name = p_field
 $$;
 
-CREATE FUNCTION pg_temp.exigir_espera(p_caso text) RETURNS void
+-- `p_advisory`: B tem de estar parada no advisory lock do documento. Parar na
+-- linha de `assignments` também a deixaria ocupada, mas depois de já ter lido os
+-- campos pendentes.
+CREATE FUNCTION pg_temp.exigir_espera(p_caso text, p_advisory boolean) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
   PERFORM pg_catalog.pg_sleep(0.3);
   IF extensions.dblink_is_busy('auto_review_b') <> 1 THEN
     RAISE EXCEPTION 'FALHOU %: a segunda conexão não esperou o lock', p_caso;
+  END IF;
+  IF p_advisory AND NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND NOT granted
+  ) THEN
+    RAISE EXCEPTION 'FALHOU %: a segunda conexão não parou no advisory lock', p_caso;
   END IF;
 END;
 $$;
@@ -141,7 +149,7 @@ SELECT extensions.dblink_exec('auto_review_a', 'BEGIN');
 SELECT * FROM extensions.dblink('auto_review_a', pg_temp.sql_enviar('q1')) AS result(value text);
 SELECT extensions.dblink_send_query('auto_review_b', pg_temp.sql_reconciliar(pg_temp.grupo(
   '7d000000-0000-0000-0000-000000000001', '7d000000-0000-0000-0000-000000000002', '["q1","q2"]')));
-SELECT pg_temp.exigir_espera('envio e reconciliação');
+SELECT pg_temp.exigir_espera('envio e reconciliação', true);
 SELECT pg_temp.concluir();
 SELECT pg_temp.exigir_fila_aberta('envio e reconciliação', 'q2');
 
@@ -152,7 +160,7 @@ SELECT * FROM extensions.dblink('auto_review_a', pg_temp.sql_reconciliar(pg_temp
   '7d000000-0000-0000-0000-000000000001', '7d000000-0000-0000-0000-000000000002',
   '["q1","q2","q3"]'))) AS result(value text);
 SELECT extensions.dblink_send_query('auto_review_b', pg_temp.sql_enviar('q2'));
-SELECT pg_temp.exigir_espera('reconciliação e envio');
+SELECT pg_temp.exigir_espera('reconciliação e envio', true);
 SELECT pg_temp.concluir();
 SELECT pg_temp.exigir_fila_aberta('reconciliação e envio', 'q3');
 
@@ -169,7 +177,7 @@ SELECT extensions.dblink_send_query('auto_review_b', pg_temp.sql_reconciliar(
     '7d000000-0000-0000-0000-000000000004', '["q1"]'),
   pg_temp.grupo('7d000000-0000-0000-0000-000000000001',
     '7d000000-0000-0000-0000-000000000002', '["q1","q2","q3"]')));
-SELECT pg_temp.exigir_espera('lotes opostos');
+SELECT pg_temp.exigir_espera('lotes opostos', false);
 SELECT * FROM extensions.dblink('auto_review_a', pg_temp.sql_reconciliar(
   pg_temp.grupo('7d000000-0000-0000-0000-000000000003',
     '7d000000-0000-0000-0000-000000000004', '["q1"]'))) AS result(value text);
