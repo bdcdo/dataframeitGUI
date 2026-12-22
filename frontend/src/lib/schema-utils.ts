@@ -92,21 +92,15 @@ function fieldExtra(field: PydanticField): string {
   // identidade do campo (regra do CLAUDE.md: pydantic_code e fonte de verdade
   // reconstruivel). O texto do codigo de todo projeto muda no proximo save —
   // aceitavel porque save ja muda `pydantic_hash`; o que nao pode acontecer e
-  // reescrever codigo/hash historicos em massa fora de um save (ver
-  // 20260505000001_revive_orphan_llm_responses.sql), e o backfill da #473 nao
-  // os toca.
+  // reescrever codigo/hash em massa fora de um save, porque o hash e a trava da
+  // reconciliacao da auto-revisao, e o backfill da #473 nao os toca.
   extras.push(`"id": "${escapeString(field.id)}"`);
   if (resolveTarget(field.target) !== "all") {
     extras.push(`"target": "${field.target}"`);
   }
   // Só o caso não-default entra, como em `target` e `allowOther`. Emitir
-  // `"required": True` mudaria o texto do código de TODO projeto, e
-  // `pydantic_hash` é sha256 do texto: no save seguinte, as respostas LLM
-  // legadas — as sem `answer_field_hashes` e sem semver gravado, cujo único
-  // vínculo com o schema é esse hash — sairiam da fila de Comparação. É o
-  // estrago que a 20260505000001_revive_orphan_llm_responses.sql conserta.
-  // Omitindo no default, o texto fica byte-idêntico para quem não usa campo
-  // opcional, e o blast radius se limita a quem já perdia a propriedade aqui.
+  // `"required": True` mudaria o texto do código, e o `pydantic_hash` derivado
+  // dele, de TODO projeto sem o schema ter mudado.
   if (!resolveRequired(field.required)) {
     extras.push(`"required": False`);
   }

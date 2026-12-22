@@ -18,7 +18,7 @@ Três regras de identidade que o banco impõe:
 
 - **O vínculo Clerk↔profile é permanente.** O trigger de `clerk_user_mapping` recusa trocar qualquer dos dois lados; excluir a conta no Clerk marca `clerk_deleted`, revoga o acesso e não libera o UUID para outra conta.
 - **Membro convidado existe antes da conta.** Adicionar alguém por e-mail cria, pela service key, um usuário em `auth.users` e o profile placeholder dele (`activated_at` nulo). No primeiro login, `claim_clerk_supabase_identity` liga a conta Clerk a esse UUID pelo e-mail verificado, e nunca reatribui um profile já ativado.
-- **Uma pessoa, uma conta por projeto.** A conta logada é a única identidade: nenhuma conta age como outra. O vínculo de uma segunda conta a um membro, a conta-alias, nunca foi usado e saiu em `20261223140000_drop_member_email_links.sql`.
+- **Uma pessoa, uma conta por projeto.** A conta logada é a única identidade: nenhuma conta age como outra. O vínculo de uma segunda conta a um membro, a conta-alias, nunca foi usado e saiu em `20261223210000_drop_member_email_links.sql`.
 
 ## Papéis e flags
 
@@ -155,14 +155,14 @@ O formato de cada item de `projects.pydantic_fields` é o schema Zod `PydanticFi
 
 | Tabela | Para que serve |
 |---|---|
-| `responses` | respostas de humanos e do LLM por documento; `is_latest` marca a vigente, e `answer_field_hashes` a versão de cada pergunta respondida |
+| `responses` | respostas de humanos e do LLM por documento; `is_latest` marca a vigente, `answer_field_hashes` a versão de cada pergunta respondida, e `schema_version_*` a versão do schema inteiro, obrigatória na vigente |
 | `llm_runs` | execuções do CLI de LLM (status, progresso, erro) |
 
 **Comparação**
 
 | Tabela | Para que serve |
 |---|---|
-| `reviews` | veredito da Comparação por documento, campo e revisor, preso à versão da pergunta (`field_hash`) |
+| `reviews` | veredito da Comparação por documento, campo e revisor, preso à versão da pergunta (`field_hash`); `reviewer_role` e `decided_at` são o papel do revisor e a data da última decisão, carimbados por gatilho, e decidem qual veredito vale quando há mais de um |
 | `verdict_acknowledgments` | ciência ou contestação do respondente diante de um veredito |
 | `value_equivalences` | equivalência "=" entre valores de um campo, no projeto inteiro (ver `docs/UI.md`) |
 | `value_equivalence_history_entries` | equivalências de valor desfeitas ou superadas |

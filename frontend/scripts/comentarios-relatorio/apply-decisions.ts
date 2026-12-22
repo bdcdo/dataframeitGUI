@@ -8,7 +8,8 @@
  *      - update projects.{pydantic_code, pydantic_hash, pydantic_fields, schema_version_*}
  *      - insert schema_change_log entries
  *      (sem invalidar responses: is_latest não é flipado na troca de schema —
- *       staleness é por pydantic_hash/answer_field_hashes; ver issue #349)
+ *       staleness é por answer_field_hashes, ou por schema_version_* sem
+ *       proveniência por campo; ver issue #349)
  *   2. Resolução dos comentários via INSERT/UPDATE nas tabelas corretas.
  *
  * Uso:
@@ -180,7 +181,8 @@ async function applySchemaChanges(
   // "última resposta ativa por respondente", não "compatível com o schema
   // vigente" (rename + semântica em 20260514190000; saveSchema também não
   // flipa — src/actions/schema.ts). Staleness é detectada por
-  // pydantic_hash/answer_field_hashes. Flipar aqui reintroduziria o bug de
+  // answer_field_hashes, ou por schema_version_* quando a resposta não tem
+  // proveniência por campo. Flipar aqui reintroduziria o bug de
   // respostas LLM órfãs revivido pela migration 20260505000001 (issue #349).
 
   const { data: commitData, error: commitError } = await supabase

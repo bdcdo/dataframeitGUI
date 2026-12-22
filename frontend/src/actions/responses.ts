@@ -10,7 +10,7 @@ import {
 import { buildPersistedResponseSnapshot } from "@/lib/response-snapshot";
 import { missingRequiredHumanFields } from "@/lib/coding-completeness";
 import { syncCodingAssignmentStatus } from "@/lib/coding-sync";
-import { deriveProjectVersionContext } from "@/lib/compare-version";
+import { projectSchemaVersion } from "@/lib/compare-version";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import { caughtErrorCopy, serverErrorCopy, type ServerError } from "@/lib/server-error";
 import { profileFullName } from "@/lib/respondent-names";
@@ -157,7 +157,7 @@ interface BuildResponsePayloadParams {
 //
 // 1. STALENESS (legacy, #520/#528/#548). Enquanto a proveniência da response é
 //    `legacy_unknown`, `isFieldStale` cai no fallback do
-//    schema INTEIRO e compara `pydantic_hash`. Promovê-lo aqui tornaria o fallback
+//    schema INTEIRO e compara a versão. Promovê-la aqui tornaria o fallback
 //    permissivo — a codificação antiga seria lida como feita contra o schema de
 //    hoje e nada apareceria stale, reintroduzindo o falso "(vazio)" divergente de
 //    answer-staleness.ts. O legado só acaba (e `stampsCurrentSchema` fica
@@ -174,25 +174,19 @@ interface BuildResponsePayloadParams {
 //
 // Custo assumido (#548): preservar prende a linha fora do gate `latest_major` até
 // que ela seja de fato recodificada. É o comportamento desejado — uma codificação
-// não revisada sob o novo schema não deve contar como da versão nova. A raiz é
-// `pydantic_hash` servir a dois consumidores opostos: o staleness quer o hash da
-// época, o gate de versão quer o de hoje; os dois só coincidem na recodificação
-// completa, e é exatamente aí que `stampsCurrentSchema` vira true.
+// não revisada sob o novo schema não deve contar como da versão nova.
+//
+// `pydantic_hash` segue gravado, mas nenhum leitor de respostas o consulta: o
+// texto do código muda sem o schema mudar (#657).
 function resolveSchemaProvenance({
   project,
   stampsCurrentSchema,
   existing,
 }: Pick<BuildResponsePayloadParams, "project" | "stampsCurrentSchema" | "existing">) {
   if (!!existing && !stampsCurrentSchema) return {};
-  // O fallback {major 0, minor 1, patch 0} é canônico e vive uma única vez em
-  // `deriveProjectVersionContext` — reusá-lo evita a duplicação que o cabeçalho
-  // de compare-version.ts sinaliza como load-bearing (uma cópia "corrigida" para
-  // minor 0 aqui dessincronizaria a fila/fecho da Comparação). O `ctx.pydanticHash`
-  // do MESMO helper é `pydantic_hash ?? null`, então hash e versão vêm de uma
-  // fonte única — não re-derivar o hash à parte.
-  const { version, ctx } = deriveProjectVersionContext(project ?? {});
+  const version = projectSchemaVersion(project ?? {});
   return {
-    pydantic_hash: ctx.pydanticHash,
+    pydantic_hash: project?.pydantic_hash ?? null,
     schema_version_major: version.major,
     schema_version_minor: version.minor,
     schema_version_patch: version.patch,

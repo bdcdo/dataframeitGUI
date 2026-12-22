@@ -16,7 +16,6 @@ export interface CompareResponse {
   // `responseQualifiesForVersion` decide sobre o dado, não sobre o WHERE da
   // query — ver regra 2 do predicado e #678.
   is_partial: boolean;
-  pydantic_hash: string | null;
   answer_field_hashes: AnswerFieldHashes;
   schema_version_major: number | null;
   schema_version_minor: number | null;

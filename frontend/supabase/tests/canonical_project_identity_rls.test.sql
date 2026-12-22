@@ -58,12 +58,12 @@ VALUES
   ('41000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000002', '40000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000009', 'pendente', 'auto_revisao');
 
 INSERT INTO public.responses
-  (id, project_id, document_id, respondent_id, respondent_type, answers)
+  (id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch)
 VALUES
-  ('42000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', 'humano', '{"campo":"humano 1"}'),
-  ('42000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', NULL, 'llm', '{"campo":"llm 1"}'),
-  ('42000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000008', 'humano', '{"campo":"humano 2"}'),
-  ('42000000-0000-0000-0000-000000000004', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002', NULL, 'llm', '{"campo":"llm 2"}');
+  ('42000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', 'humano', '{"campo":"humano 1"}', 0, 1, 0),
+  ('42000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', NULL, 'llm', '{"campo":"llm 1"}', 0, 1, 0),
+  ('42000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000008', 'humano', '{"campo":"humano 2"}', 0, 1, 0),
+  ('42000000-0000-0000-0000-000000000004', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002', NULL, 'llm', '{"campo":"llm 2"}', 0, 1, 0);
 
 INSERT INTO public.field_reviews
   (id, project_id, document_id, field_name, human_response_id,
@@ -704,9 +704,9 @@ BEGIN
   -- WITH CHECK de responses; sem ele o submit da codificação falhava com
   -- 42501 — a base permitia via uid cru no helper de identidades).
   INSERT INTO public.responses
-    (id, project_id, document_id, respondent_id, respondent_type, answers)
+    (id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch)
   VALUES
-    ('42000000-0000-0000-0000-00000000009d', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-00000000000d', 'humano', '{"campo":"master próprio"}');
+    ('42000000-0000-0000-0000-00000000009d', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-00000000000d', 'humano', '{"campo":"master próprio"}', 0, 1, 0);
 
   SELECT count(*) INTO n
   FROM public.responses
@@ -719,9 +719,9 @@ BEGIN
   -- forjar resposta humana em nome de terceiro.
   BEGIN
     INSERT INTO public.responses
-      (id, project_id, document_id, respondent_id, respondent_type, answers)
+      (id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch)
     VALUES
-      ('42000000-0000-0000-0000-00000000009e', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000008', 'humano', '{"campo":"forjada"}');
+      ('42000000-0000-0000-0000-00000000009e', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000008', 'humano', '{"campo":"forjada"}', 0, 1, 0);
     RAISE EXCEPTION 'TESTE FALHOU: master gravou resposta em nome de terceiro';
   EXCEPTION
     WHEN insufficient_privilege THEN
@@ -1044,7 +1044,7 @@ VALUES (
 );
 
 INSERT INTO public.responses
-  (id, project_id, document_id, respondent_id, respondent_type, answers)
+  (id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch)
 VALUES
   (
     '42000000-0000-0000-0000-00000000000d',
@@ -1052,7 +1052,7 @@ VALUES
     '40000000-0000-0000-0000-00000000000d',
     '10000000-0000-0000-0000-000000000002',
     'humano',
-    '{}'
+    '{}', 0, 1, 0
   ),
   (
     '42000000-0000-0000-0000-00000000000e',
@@ -1060,7 +1060,7 @@ VALUES
     '40000000-0000-0000-0000-00000000000d',
     NULL,
     'llm',
-    '{}'
+    '{}', 0, 1, 0
   );
 
 INSERT INTO public.field_reviews (
@@ -1149,7 +1149,7 @@ VALUES (
 );
 
 INSERT INTO public.responses
-  (id, project_id, document_id, respondent_id, respondent_type, answers)
+  (id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch)
 VALUES
   (
     '42000000-0000-0000-0000-00000000000f',
@@ -1157,7 +1157,7 @@ VALUES
     '40000000-0000-0000-0000-00000000000e',
     '10000000-0000-0000-0000-000000000002',
     'humano',
-    '{}'
+    '{}', 0, 1, 0
   ),
   (
     '42000000-0000-0000-0000-000000000010',
@@ -1165,7 +1165,7 @@ VALUES
     '40000000-0000-0000-0000-00000000000e',
     NULL,
     'llm',
-    '{}'
+    '{}', 0, 1, 0
   );
 
 INSERT INTO public.field_reviews (
@@ -1266,9 +1266,9 @@ WHERE project_id = '20000000-0000-0000-0000-000000000001'
 -- Resposta histórica não torna o autor codificador vigente do documento.
 INSERT INTO public.responses
   (id, project_id, document_id, respondent_id, respondent_type, answers,
-   is_latest)
+   is_latest, schema_version_major, schema_version_minor, schema_version_patch)
 VALUES
-  ('42000000-0000-0000-0000-000000000007', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000006', 'humano', '{"campo":"histórica"}', false);
+  ('42000000-0000-0000-0000-000000000007', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000006', 'humano', '{"campo":"histórica"}', false, 0, 1, 0);
 
 -- Uma comparação ativa basta para provar o lado assignment→response; desde a
 -- #496 o banco rejeita um segundo revisor ativo para o mesmo documento.
@@ -1281,9 +1281,9 @@ DO $$
 BEGIN
   BEGIN
     INSERT INTO public.responses
-      (project_id, document_id, respondent_id, respondent_type, answers)
+      (project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch)
     VALUES
-      ('20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000006', 'humano', '{"campo":"autoavaliação"}');
+      ('20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000006', 'humano', '{"campo":"autoavaliação"}', 0, 1, 0);
     RAISE EXCEPTION
       'TESTE FALHOU: revisor de comparação codificou o mesmo documento';
   EXCEPTION

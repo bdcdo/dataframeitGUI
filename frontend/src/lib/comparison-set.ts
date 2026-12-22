@@ -33,7 +33,6 @@ import { withProvenance } from "@/lib/answer-staleness";
 import { computeDivergentFieldNames } from "@/lib/compare-divergence";
 import {
   responseQualifiesForVersion,
-  type ProjectVersionContext,
   type SchemaVersion,
   type VersionedResponse,
 } from "@/lib/compare-version";
@@ -57,7 +56,6 @@ export interface ComparisonSetInput<R extends ComparisonCandidate> {
   // Humanas e LLM do documento, numa lista só.
   responses: readonly R[];
   minVersion: SchemaVersion | null;
-  versionCtx: ProjectVersionContext;
   equivalencesByField?: ValueEquivalencesByField;
 }
 
@@ -123,9 +121,9 @@ function divergence(
 export function comparisonSet<R extends ComparisonCandidate>(
   input: ComparisonSetInput<R>,
 ): ComparisonSet<R> {
-  const { fields, minVersion, versionCtx, equivalencesByField } = input;
+  const { fields, minVersion, equivalencesByField } = input;
   const counted = input.responses.filter((r) =>
-    responseQualifiesForVersion(r, minVersion, versionCtx),
+    responseQualifiesForVersion(r, minVersion),
   );
   const humans = counted.filter((r) => r.respondent_type === "humano");
   const llm = counted.find((r) => r.respondent_type === "llm") ?? null;

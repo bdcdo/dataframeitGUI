@@ -104,24 +104,24 @@ INSERT INTO public.documents (id, project_id, title, text) VALUES
 
 -- Uma resposta humana e uma LLM por documento.
 INSERT INTO public.responses
-  (id, project_id, document_id, respondent_type, respondent_id, answers, is_latest)
+  (id, project_id, document_id, respondent_type, respondent_id, answers, is_latest, schema_version_major, schema_version_minor, schema_version_patch)
 VALUES
   ('62540000-0000-0000-000a-0000000000aa',
    '62520000-0000-0000-0000-000000000001',
    '62530000-0000-0000-0000-00000000000A',
-   'humano', '62510000-0000-0000-0000-000000000002', '{"q1": "a"}'::jsonb, true),
+   'humano', '62510000-0000-0000-0000-000000000002', '{"q1": "a"}'::jsonb, true, 0, 1, 0),
   ('62540000-0000-0000-000b-0000000000aa',
    '62520000-0000-0000-0000-000000000001',
    '62530000-0000-0000-0000-00000000000B',
-   'humano', '62510000-0000-0000-0000-000000000002', '{"q1": "b"}'::jsonb, true),
+   'humano', '62510000-0000-0000-0000-000000000002', '{"q1": "b"}'::jsonb, true, 0, 1, 0),
   ('62540000-0000-0000-000a-0000000000cc',
    '62520000-0000-0000-0000-000000000001',
    '62530000-0000-0000-0000-00000000000A',
-   'llm', NULL, '{"q1": "a-llm"}'::jsonb, true),
+   'llm', NULL, '{"q1": "a-llm"}'::jsonb, true, 0, 1, 0),
   ('62540000-0000-0000-000b-0000000000cc',
    '62520000-0000-0000-0000-000000000001',
    '62530000-0000-0000-0000-00000000000B',
-   'llm', NULL, '{"q1": "b-llm"}'::jsonb, true);
+   'llm', NULL, '{"q1": "b-llm"}'::jsonb, true, 0, 1, 0);
 
 -- ========== reviews.chosen_response_id ======================================
 

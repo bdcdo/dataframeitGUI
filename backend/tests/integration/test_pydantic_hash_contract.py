@@ -4,10 +4,10 @@ Dois escritores calculam o mesmo hash por caminhos diferentes: o banco, em
 `commit_project_schema`, ao salvar o schema (`substring(encode(digest(code,
 'sha256'), 'hex') FROM 1 FOR 16)`), e o runner, em Python, que carimba o hash em
 cada resposta LLM e o regrava em `projects` ao fim da run. Se as duas regras
-divergirem (outra codificação do texto, outro corte), nada falha: o runner
-troca o hash do projeto, e as respostas legadas, que só se ligam ao schema por
-ele, saem da fila de Comparação (ver o CLAUDE.md, "Cuidado com o
-pydantic_hash"). Os fakes dos testes unitários não calculam o lado do banco.
+divergirem (outra codificação do texto, outro corte), nada falha na run: o
+runner troca o hash do projeto sem o schema ter mudado, e a reconciliação da
+auto-revisão, que usa o hash como trava (`expected_project_pydantic_hash`),
+passa a recusar. Os fakes dos testes unitários não calculam o lado do banco.
 
 O código de teste tem acento e emoji de propósito: é onde uma codificação
 diferente de UTF-8 divergiria.

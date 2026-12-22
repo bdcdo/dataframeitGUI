@@ -276,6 +276,7 @@ export default async function CodePage({
       <CodingPage
         projectId={id}
         userId={ownMemberUserId}
+        viewedUserId={queueUserId}
         documents={filteredDocuments}
         codedAtByDoc={codedAtByDoc}
         statusByDoc={statusByDoc}

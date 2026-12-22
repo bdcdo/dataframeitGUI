@@ -26,7 +26,7 @@ import {
   parseSaveablePydanticFields,
 } from "@/lib/pydantic-field";
 import {
-  deriveProjectVersionContext,
+  projectSchemaVersion,
   formatVersion,
 } from "@/lib/compare-version";
 import {
@@ -51,7 +51,6 @@ type SupabaseServerClient = Awaited<ReturnType<typeof createSupabaseServer>>;
 interface SchemaProjectRow {
   pydantic_fields: PydanticField[];
   pydantic_code: string | null;
-  pydantic_hash: string | null;
   schema_version_major: number | null;
   schema_version_minor: number | null;
   schema_version_patch: number | null;
@@ -63,7 +62,7 @@ interface SchemaProjectRow {
 }
 
 const SCHEMA_PROJECT_SELECT =
-  "pydantic_fields, pydantic_code, pydantic_hash, schema_version_major, schema_version_minor, schema_version_patch, schema_revision";
+  "pydantic_fields, pydantic_code, schema_version_major, schema_version_minor, schema_version_patch, schema_revision";
 
 // Todo caminho que vá escrever schema recusa antes de escrever quando o que
 // está persistido não passa no Zod. O backfill é o caso que obriga a copy a ser
@@ -95,7 +94,7 @@ function projectSnapshot(
 ): SchemaSnapshot {
   return {
     fields: project.pydantic_fields,
-    version: formatVersion(deriveProjectVersionContext(project).version),
+    version: formatVersion(projectSchemaVersion(project)),
     revision: project.schema_revision,
   };
 }
@@ -170,7 +169,7 @@ async function loadSchemaSaveContext(
     context: {
       project,
       oldFields: persistedFields,
-      current: deriveProjectVersionContext(project).version,
+      current: projectSchemaVersion(project),
     },
   };
 }
@@ -739,8 +738,7 @@ export async function publishMajorVersion(
   const typedProject = context.project;
   // Publicar MAJOR reapresenta à RPC o código já armazenado, sem regerá-lo. Um
   // projeto sem código não tem o que publicar, e deixar passar gravaria
-  // `pydantic_hash` nulo — que `compare-version.ts` lê como "anterior ao
-  // versionamento", rebaixando silenciosamente o projeto recém-publicado.
+  // `pydantic_hash` nulo.
   const storedCode = typedProject.pydantic_code;
   if (!storedCode) {
     return {
@@ -749,7 +747,7 @@ export async function publishMajorVersion(
         "Este projeto ainda não tem um schema salvo para publicar. Salve o schema antes de publicar uma versão MAJOR.",
     };
   }
-  const current = deriveProjectVersionContext(typedProject).version;
+  const current = projectSchemaVersion(typedProject);
   const bumped = bumpVersion(current, "major");
   const fields = typedProject.pydantic_fields;
   const { data, error } = await supabase

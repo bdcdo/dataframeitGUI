@@ -14,7 +14,7 @@ import {
 } from "@/lib/schema-utils";
 import {
   formatVersion,
-  lenientStoredVersion,
+  storedVersion,
   parseVersionStr,
   versionGte,
   type SchemaVersion,
@@ -229,7 +229,7 @@ function resolveEntryVersion(
   entry: PersistedLogEntryRow,
   synth: Version,
 ): { version: Version; changeType: ChangeType } {
-  const version = lenientStoredVersion(
+  const version = storedVersion(
     entry.version_major,
     entry.version_minor,
     entry.version_patch,

@@ -240,7 +240,7 @@ async function applyClerkAccessSnapshot(
     p_clerk_user_id: user.id,
     p_supabase_user_id: supabaseUserId,
     p_snapshot_version: user.updatedAt,
-    // Exigido pela assinatura; não é lido desde 20261223140000.
+    // Exigido pela assinatura; não é lido desde 20261223210000.
     p_verified_emails: [],
   };
   const { data: began, error: beginError } = await admin.rpc(

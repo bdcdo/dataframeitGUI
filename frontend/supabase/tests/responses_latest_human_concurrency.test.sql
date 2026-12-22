@@ -87,12 +87,12 @@ SELECT extensions.dblink_exec(
     BEGIN
       INSERT INTO public.responses
         (project_id, document_id, respondent_id, respondent_type,
-         respondent_name, answers, is_latest, is_partial)
+         respondent_name, answers, is_latest, is_partial, schema_version_major, schema_version_minor, schema_version_patch)
       VALUES
         ('6b000000-0000-0000-0000-000000000001',
          '6c000000-0000-0000-0000-000000000001',
          '6a000000-0000-0000-0000-000000000001', 'humano', 'Ana',
-         '{"q1":"de B"}'::jsonb, true, false);
+         '{"q1":"de B"}'::jsonb, true, false, 0, 1, 0);
       RETURN 'unexpected-success';
     EXCEPTION WHEN unique_violation THEN
       RETURN pg_catalog.format('rejected:%s', SQLERRM);
@@ -105,13 +105,13 @@ SELECT extensions.dblink_exec(
   'issue609_a',
   $$INSERT INTO public.responses
       (id, project_id, document_id, respondent_id, respondent_type,
-       respondent_name, answers, is_latest, is_partial)
+       respondent_name, answers, is_latest, is_partial, schema_version_major, schema_version_minor, schema_version_patch)
     VALUES
       ('6d000000-0000-0000-0000-000000000001',
        '6b000000-0000-0000-0000-000000000001',
        '6c000000-0000-0000-0000-000000000001',
        '6a000000-0000-0000-0000-000000000001', 'humano', 'Ana',
-       '{"q1":"de A"}'::jsonb, true, false)$$
+       '{"q1":"de A"}'::jsonb, true, false, 0, 1, 0)$$
 );
 
 SELECT extensions.dblink_send_query(
@@ -232,13 +232,13 @@ SELECT extensions.dblink_exec(
     BEGIN
       INSERT INTO public.responses
         (id, project_id, document_id, respondent_id, respondent_type,
-         respondent_name, answers, is_latest, is_partial)
+         respondent_name, answers, is_latest, is_partial, schema_version_major, schema_version_minor, schema_version_patch)
       VALUES
         ('6d000000-0000-0000-0000-000000000002',
          '6b000000-0000-0000-0000-000000000001',
          '6c000000-0000-0000-0000-000000000001',
          '6a000000-0000-0000-0000-000000000002', 'humano', 'Bruno',
-         '{"q1":"do bruno"}'::jsonb, true, false);
+         '{"q1":"do bruno"}'::jsonb, true, false, 0, 1, 0);
       RETURN 'inserted';
     EXCEPTION WHEN unique_violation THEN
       RETURN pg_catalog.format('rejected:%s', SQLERRM);

@@ -25,7 +25,7 @@ describe("o default de `target` da Comparação vem de `resolveTarget` (issue #5
   it("gabarito, fila de divergência e métricas do LLM seguem o resolvedor", async () => {
     const client = makeFilterAwareSupabaseMock({
       tableData: {
-        projects: [{ id: "p1", pydantic_fields: [legacy, all], pydantic_hash: null, created_by: "owner" }],
+        projects: [{ id: "p1", pydantic_fields: [legacy, all], created_by: "owner" }],
         responses: [],
         reviews: [],
         documents: [],

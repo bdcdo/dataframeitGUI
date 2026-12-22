@@ -3,8 +3,6 @@ import {
   versionGte,
   parseVersionStr,
   formatVersion,
-  comparisonResponseVersionLabel,
-  lenientStoredVersion,
   responseVersionLabel,
   storedVersion,
   compareVersions,
@@ -35,7 +33,6 @@ function resp(overrides: Partial<VersionedResponse>): VersionedResponse {
     respondent_type: "llm",
     is_latest: true,
     is_partial: false,
-    pydantic_hash: "hash-atual",
     schema_version_major: 0,
     schema_version_minor: 20,
     schema_version_patch: 0,
@@ -78,23 +75,9 @@ describe("storedVersion / responseVersionLabel", () => {
       schema_version_patch: patch,
     });
     expect(responseVersionLabel(row(0, 3, 1))).toBe("0.3.1");
-    // Leitura estrita (fila de versões, métricas do LLM, rodadas): sem uma das
-    // colunas, não há versão. A Comparação lê tolerante (`lenientStoredVersion`).
     expect(responseVersionLabel(row(1, null, null))).toBeNull();
     expect(responseVersionLabel(row(null, null, null))).toBeNull();
     expect(responseVersionLabel({})).toBeNull();
-  });
-
-  it("leitura tolerante: o major decide, minor/patch ausentes valem 0", () => {
-    expect(lenientStoredVersion(1, null, null)).toEqual(v(1, 0, 0));
-    expect(lenientStoredVersion(null, 2, 3)).toBeNull();
-    expect(
-      comparisonResponseVersionLabel({
-        schema_version_major: 2,
-        schema_version_minor: 1,
-        schema_version_patch: null,
-      }),
-    ).toBe("2.1.0");
   });
 });
 
@@ -160,11 +143,10 @@ describe("resolveMinVersion", () => {
 
 describe("responseQualifiesForVersion", () => {
   const floor = v(0, 20, 0); // piso latest_major de um projeto 0.20.0
-  const proj = { pydanticHash: "hash-atual", version: v(0, 20, 0) };
 
   it("descarta resposta LLM superseded (is_latest=false)", () => {
     expect(
-      responseQualifiesForVersion(resp({ is_latest: false }), floor, proj),
+      responseQualifiesForVersion(resp({ is_latest: false }), floor),
     ).toBe(false);
   });
   it("descarta resposta humana superseded (is_latest=false) — fix PR #213", () => {
@@ -172,7 +154,6 @@ describe("responseQualifiesForVersion", () => {
       responseQualifiesForVersion(
         resp({ respondent_type: "humano", is_latest: false }),
         floor,
-        proj,
       ),
     ).toBe(false);
   });
@@ -185,7 +166,6 @@ describe("responseQualifiesForVersion", () => {
       responseQualifiesForVersion(
         resp({ respondent_type: "humano", is_partial: true }),
         floor,
-        proj,
       ),
     ).toBe(false);
   });
@@ -196,7 +176,6 @@ describe("responseQualifiesForVersion", () => {
       responseQualifiesForVersion(
         resp({ respondent_type: "humano", is_partial: true }),
         null,
-        proj,
       ),
     ).toBe(false);
   });
@@ -207,7 +186,6 @@ describe("responseQualifiesForVersion", () => {
       responseQualifiesForVersion(
         resp({ respondent_type: "humano", is_partial: false }),
         floor,
-        proj,
       ),
     ).toBe(true);
   });
@@ -218,7 +196,7 @@ describe("responseQualifiesForVersion", () => {
     const semColuna = resp({ respondent_type: "humano" }) as Partial<VersionedResponse>;
     delete semColuna.is_partial;
     expect(
-      responseQualifiesForVersion(semColuna as VersionedResponse, null, proj),
+      responseQualifiesForVersion(semColuna as VersionedResponse, null),
     ).toBe(false);
   });
   it("descarta rascunho LLM — redundante com a CHECK do banco, mas não confia nela", () => {
@@ -229,7 +207,6 @@ describe("responseQualifiesForVersion", () => {
       responseQualifiesForVersion(
         resp({ respondent_type: "llm", is_partial: true }),
         floor,
-        proj,
       ),
     ).toBe(false);
   });
@@ -238,19 +215,26 @@ describe("responseQualifiesForVersion", () => {
       responseQualifiesForVersion(
         resp({ respondent_type: "humano", is_latest: false }),
         null,
-        proj,
       ),
     ).toBe(false);
   });
-  it("com filtro ativo, descarta resposta pré-versionamento (pydantic_hash NULL)", () => {
-    expect(
-      responseQualifiesForVersion(resp({ pydantic_hash: null }), floor, proj),
-    ).toBe(false);
+  const semVersao = resp({
+    schema_version_major: null,
+    schema_version_minor: null,
+    schema_version_patch: null,
   });
-  it("sem filtro (minVersion null), pré-versionamento passa", () => {
-    expect(
-      responseQualifiesForVersion(resp({ pydantic_hash: null }), null, proj),
-    ).toBe(true);
+  it("com piso, descarta resposta sem versão", () => {
+    expect(responseQualifiesForVersion(semVersao, floor)).toBe(false);
+  });
+  it("sem piso (minVersion null), resposta sem versão passa", () => {
+    expect(responseQualifiesForVersion(semVersao, null)).toBe(true);
+  });
+  // O hash do texto do código não participa: o texto muda sem o schema mudar
+  // (#657). Antes, a linha sem hash caía fora mesmo com versão no piso.
+  it("a versão decide sozinha, com hash nulo ou de outro texto", () => {
+    for (const pydantic_hash of [null, "hash-de-outro-texto"]) {
+      expect(responseQualifiesForVersion({ ...resp({}), pydantic_hash } as VersionedResponse, floor)).toBe(true);
+    }
   });
   it("regressão B3: resposta humana de minor antiga (0.19.x) reprovada sob piso 0.20.0", () => {
     const old = resp({
@@ -258,32 +242,12 @@ describe("responseQualifiesForVersion", () => {
       schema_version_minor: 19,
       schema_version_patch: 5,
     });
-    expect(responseQualifiesForVersion(old, floor, proj)).toBe(false);
+    expect(responseQualifiesForVersion(old, floor)).toBe(false);
   });
-  it("resposta da minor corrente (0.20.x) qualifica via semver", () => {
+  it("resposta da minor corrente (0.20.x) qualifica", () => {
     expect(
-      responseQualifiesForVersion(resp({ schema_version_patch: 2 }), floor, proj),
+      responseQualifiesForVersion(resp({ schema_version_patch: 2 }), floor),
     ).toBe(true);
-  });
-
-  // Fallback por hash (cláusula 5): respostas LLM legadas têm schema_version
-  // NULL. Sem o fallback, B2 esvaziaria a comparação dessas respostas.
-  const nullVer = (hash: string | null) =>
-    resp({
-      schema_version_major: null,
-      schema_version_minor: null,
-      schema_version_patch: null,
-      pydantic_hash: hash,
-    });
-  it("schema_version NULL + hash atual qualifica (proxy de versão corrente)", () => {
-    expect(responseQualifiesForVersion(nullVer("hash-atual"), floor, proj)).toBe(
-      true,
-    );
-  });
-  it("schema_version NULL + hash antigo reprova (schema anterior)", () => {
-    expect(responseQualifiesForVersion(nullVer("hash-antigo"), floor, proj)).toBe(
-      false,
-    );
   });
 });
 
@@ -312,7 +276,7 @@ describe("fecho espelha o filtro default da UI (#217/#218/#247)", () => {
 
   // Incidente Zolgensma sob o default vivo latest_major: doc com codificações
   // humanas — uma SUPERSEDED (is_latest=false), uma pré-versionamento
-  // (pydantic_hash NULL), uma de minor antiga (0.18.0) divergindo em "decisao",
+  // (sem versão), uma de minor antiga (0.18.0) divergindo em "decisao",
   // e duas da MAJOR corrente (0.20.0) concordando. Sob latest_major o fecho
   // descarta superseded, pré-versionamento E a minor antiga, sobrando só a major
   // corrente — exatamente o que a revisora vê na fila default. A divergência que
@@ -322,7 +286,6 @@ describe("fecho espelha o filtro default da UI (#217/#218/#247)", () => {
     id: string;
     answers: Record<string, unknown>;
   };
-  const proj = { pydanticHash: "hash-atual", version: v(0, 20, 0) };
   const minVersion = resolveMinVersion(COMPARE_DEFAULT_VERSION, v(0, 20, 0));
   // Piso antigo ('all' = null), para contraste com o comportamento que travava.
   const minVersionLegado = resolveMinVersion(
@@ -340,7 +303,6 @@ describe("fecho espelha o filtro default da UI (#217/#218/#247)", () => {
     respondent_type: "humano",
     is_latest: true,
     is_partial: false,
-    pydantic_hash: "hash-atual",
     schema_version_major: 0,
     schema_version_minor: 20,
     schema_version_patch: 0,
@@ -351,13 +313,12 @@ describe("fecho espelha o filtro default da UI (#217/#218/#247)", () => {
     human(
       "sup",
       { decisao: "improc", obs: "irrelevante" },
-      { is_latest: false, pydantic_hash: "hash-antigo", schema_version_minor: 18 },
+      { is_latest: false, schema_version_minor: 18 },
     ),
     human(
       "pre",
       { decisao: "improc", obs: "irrelevante" },
       {
-        pydantic_hash: null,
         schema_version_major: null,
         schema_version_minor: null,
         schema_version_patch: null,
@@ -366,7 +327,7 @@ describe("fecho espelha o filtro default da UI (#217/#218/#247)", () => {
     human(
       "v18",
       { decisao: "improc", obs: "irrelevante" },
-      { pydantic_hash: "hash-018", schema_version_minor: 18 },
+      { schema_version_minor: 18 },
     ),
     human("v20a", { decisao: "proc", obs: "irrelevante" }, {}),
     human("v20b", { decisao: "proc", obs: "irrelevante" }, {}),
@@ -392,10 +353,10 @@ describe("fecho espelha o filtro default da UI (#217/#218/#247)", () => {
   ];
 
   const active = rows.filter((r) =>
-    responseQualifiesForVersion(r, minVersion, proj),
+    responseQualifiesForVersion(r, minVersion),
   );
   const activeLegado = rows.filter((r) =>
-    responseQualifiesForVersion(r, minVersionLegado, proj),
+    responseQualifiesForVersion(r, minVersionLegado),
   );
 
   it("sob latest_major o fecho mantém só a major corrente (descarta antigas)", () => {

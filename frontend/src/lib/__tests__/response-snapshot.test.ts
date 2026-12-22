@@ -387,12 +387,12 @@ describe("buildPersistedResponseSnapshot", () => {
       expect(
         isFieldStale({
           provenance,
-          // O pydantic_hash antigo (legacy) divergiria do atual: se o snapshot
+          // A versão antiga (legacy) está abaixo da atual: se o snapshot
           // per-campo NÃO tivesse sido promovido, o fallback marcaria stale.
-          pydanticHash: "hash-legacy",
+          responseVersion: { major: 0, minor: 1, patch: 0 },
           fieldName: f.name,
           currentFieldHashes,
-          projectPydanticHash: "hash-atual",
+          projectVersion: { major: 0, minor: 2, patch: 0 },
         }),
       ).toBe(false);
     }

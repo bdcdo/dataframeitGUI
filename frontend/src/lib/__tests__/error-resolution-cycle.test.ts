@@ -89,7 +89,7 @@ const metrics = computeLlmErrorMetrics({
   reviews: input.cells.map((c): MetricsReview => ({
     id: c.review_id, document_id: c.document_id, field_name: field.name,
     verdict: c.human_answer, chosen_response_id: c.human_response_id, comment: null,
-    created_at: "2026-11-02T00:00:00Z", field_hash: field.hash ?? null,
+    reviewer_role: null, decided_at: "2026-11-02T00:00:00Z", field_hash: field.hash ?? null,
   })),
   autoReviewCells: [],
   equivalences: expected.value_equivalences,

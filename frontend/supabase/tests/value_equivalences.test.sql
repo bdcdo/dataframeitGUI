@@ -113,18 +113,18 @@ INSERT INTO public.documents (id, project_id, title, text) VALUES
 
 -- LLM …0n, humano …1n. Nos dois documentos o LLM diz "Não informado" e o
 -- humano "nao identificavel" em `f`; em `g` os dois dizem o mesmo.
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial) VALUES
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial, schema_version_major, schema_version_minor, schema_version_patch) VALUES
   ('5e300000-0000-0000-0000-000000000001', '5e100000-0000-0000-0000-000000000001', '5e200000-0000-0000-0000-000000000001',
-   NULL, 'llm', '{"f":"Não informado","g":"x"}', '{"f":"f00000000001","g":"g00000000001"}', false),
+   NULL, 'llm', '{"f":"Não informado","g":"x"}', '{"f":"f00000000001","g":"g00000000001"}', false, 0, 1, 0),
   ('5e300000-0000-0000-0000-000000000011', '5e100000-0000-0000-0000-000000000001', '5e200000-0000-0000-0000-000000000001',
-   '5e000000-0000-0000-0000-000000000003', 'humano', '{"f":"nao identificavel","g":"x"}', '{"f":"f00000000001","g":"g00000000001"}', false),
+   '5e000000-0000-0000-0000-000000000003', 'humano', '{"f":"nao identificavel","g":"x"}', '{"f":"f00000000001","g":"g00000000001"}', false, 0, 1, 0),
   ('5e300000-0000-0000-0000-000000000002', '5e100000-0000-0000-0000-000000000001', '5e200000-0000-0000-0000-000000000002',
-   NULL, 'llm', '{"f":"Não informado","g":"x"}', '{"f":"f00000000001","g":"g00000000001"}', false),
+   NULL, 'llm', '{"f":"Não informado","g":"x"}', '{"f":"f00000000001","g":"g00000000001"}', false, 0, 1, 0),
   ('5e300000-0000-0000-0000-000000000012', '5e100000-0000-0000-0000-000000000001', '5e200000-0000-0000-0000-000000000002',
-   '5e000000-0000-0000-0000-000000000004', 'humano', '{"f":"nao identificavel","g":"x"}', '{"f":"f00000000001","g":"g00000000001"}', false),
+   '5e000000-0000-0000-0000-000000000004', 'humano', '{"f":"nao identificavel","g":"x"}', '{"f":"f00000000001","g":"g00000000001"}', false, 0, 1, 0),
   -- Resposta do documento 1 dada a outra versao de `f`.
   ('5e300000-0000-0000-0000-000000000021', '5e100000-0000-0000-0000-000000000001', '5e200000-0000-0000-0000-000000000001',
-   '5e000000-0000-0000-0000-000000000004', 'humano', '{"f":"outra versao"}', '{"f":"f0000000000f"}', false);
+   '5e000000-0000-0000-0000-000000000004', 'humano', '{"f":"outra versao"}', '{"f":"f0000000000f"}', false, 0, 1, 0);
 
 DELETE FROM public.auto_review_reconciliation_requests
 WHERE project_id IN ('5e100000-0000-0000-0000-000000000001', '5e100000-0000-0000-0000-000000000002');
@@ -298,9 +298,9 @@ SET LOCAL SESSION AUTHORIZATION postgres;
 -- (e) Execucao nova do LLM no documento 1, com o mesmo valor em `f`, e o
 -- humano do documento 2 salvo de novo com o mesmo valor: a equivalencia fica.
 UPDATE public.responses SET is_latest = false WHERE id = '5e300000-0000-0000-0000-000000000001';
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial) VALUES
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial, schema_version_major, schema_version_minor, schema_version_patch) VALUES
   ('5e300000-0000-0000-0000-000000000031', '5e100000-0000-0000-0000-000000000001', '5e200000-0000-0000-0000-000000000001',
-   NULL, 'llm', '{"f":"Não informado","g":"y"}', '{"f":"f00000000001","g":"g00000000001"}', false);
+   NULL, 'llm', '{"f":"Não informado","g":"y"}', '{"f":"f00000000001","g":"g00000000001"}', false, 0, 1, 0);
 UPDATE public.responses SET answers = answers || '{"g":"z"}' WHERE id = '5e300000-0000-0000-0000-000000000012';
 
 DO $$

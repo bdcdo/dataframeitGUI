@@ -40,7 +40,7 @@ As 8 substituições preservam a fonte de autorização na policy. Em particular
 
 ## Inventário restante no runtime Next
 
-> Desde 12/2026 não existem mais `member_email_links` nem `unify_project_members` (`20261223140000_drop_member_email_links.sql`): o vínculo por e-mail e a unificação de membros, citados acima e abaixo, saíram do app e do banco.
+> Desde 12/2026 não existem mais `member_email_links` nem `unify_project_members` (`20261223210000_drop_member_email_links.sql`): o vínculo por e-mail e a unificação de membros, citados acima e abaixo, saíram do app e do banco.
 
 | Arquivo | Chamadas | Superfície | Classificação e justificativa |
 |---|---:|---|---|

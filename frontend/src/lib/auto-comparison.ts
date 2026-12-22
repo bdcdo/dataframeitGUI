@@ -8,8 +8,8 @@ import {
   type TriggerVerdict,
 } from "@/lib/comparison-set";
 import {
+  defaultMinVersion,
   responseQualifiesForVersion,
-  versionGate,
   type ProjectVersionRow,
   type VersionedResponse,
 } from "@/lib/compare-version";
@@ -63,7 +63,6 @@ interface ResponseRow {
   // PostgREST; `toVersioned` é quem normaliza para o campo obrigatório de
   // `VersionedResponse`.
   is_partial?: boolean;
-  pydantic_hash?: string | null;
   schema_version_major?: number | null;
   schema_version_minor?: number | null;
   schema_version_patch?: number | null;
@@ -81,7 +80,7 @@ interface ResponseRow {
 // filtra por ela no WHERE. Trazê-la aqui é o que faz o #678 ficar corrigido nas
 // cinco queries de uma vez, em vez de exigir a cláusula repetida em cada uma.
 const RESPONSE_VERSION_COLS =
-  "is_latest, is_partial, pydantic_hash, schema_version_major, schema_version_minor, schema_version_patch";
+  "is_latest, is_partial, schema_version_major, schema_version_minor, schema_version_patch";
 
 // Monta o shape `VersionedResponse` a partir de uma linha de `responses`.
 // `is_latest` vem do SELECT (ver RESPONSE_VERSION_COLS), mas a coluna é
@@ -94,7 +93,6 @@ function toVersioned(
     ResponseRow,
     | "is_latest"
     | "is_partial"
-    | "pydantic_hash"
     | "schema_version_major"
     | "schema_version_minor"
     | "schema_version_patch"
@@ -109,7 +107,6 @@ function toVersioned(
     // como parcial falha fechado, pelo mesmo motivo da regra 2 de
     // `responseQualifiesForVersion` (#678).
     is_partial: r.is_partial !== false,
-    pydantic_hash: r.pydantic_hash ?? null,
     schema_version_major: r.schema_version_major ?? null,
     schema_version_minor: r.schema_version_minor ?? null,
     schema_version_patch: r.schema_version_patch ?? null,
@@ -279,14 +276,12 @@ function analyzeComparison({
   equivalencesByField,
   mode,
 }: ComparisonAnalysisInput): { verdict: TriggerVerdict; coderIds: Set<string> } {
-  const { minVersion, ctx } = versionGate(project);
   const responses = humanResponses.map((r) => toCandidate(r, "humano"));
   if (llmResponse) responses.push(toCandidate(llmResponse, "llm"));
   const verdict = comparisonSet({
     fields,
     responses,
-    minVersion,
-    versionCtx: ctx,
+    minVersion: defaultMinVersion(project),
     equivalencesByField,
   }).trigger({
     mode,
@@ -317,7 +312,7 @@ async function loadAutoComparisonContext(
     admin
       .from("projects")
       .select(
-        `pydantic_fields, min_responses_for_comparison, comparison_includes_llm, pydantic_hash, schema_version_major, schema_version_minor, schema_version_patch`,
+        `pydantic_fields, min_responses_for_comparison, comparison_includes_llm, schema_version_major, schema_version_minor, schema_version_patch`,
       )
       .eq("id", projectId)
       .single(),
@@ -460,7 +455,6 @@ interface HumanResponseMeta extends Pick<
   ResponseRow,
   | "is_latest"
   | "is_partial"
-  | "pydantic_hash"
   | "schema_version_major"
   | "schema_version_minor"
   | "schema_version_patch"
@@ -479,19 +473,11 @@ function candidateDocumentIds(
   activeDocumentIds: Set<string>,
   mode: ComparisonMode,
 ): string[] {
-  const gate = versionGate(project);
+  const minVersion = defaultMinVersion(project);
   const humansByDoc = new Map<string, Set<string>>();
   for (const response of humanMeta) {
     if (!response.respondent_id) continue;
-    if (
-      !responseQualifiesForVersion(
-        toVersioned(response, "humano"),
-        gate.minVersion,
-        gate.ctx,
-      )
-    ) {
-      continue;
-    }
+    if (!responseQualifiesForVersion(toVersioned(response, "humano"), minVersion)) continue;
     const respondents =
       humansByDoc.get(response.document_id) ?? new Set<string>();
     respondents.add(response.respondent_id);
@@ -523,7 +509,7 @@ async function loadBacklogCandidates(
       admin
         .from("projects")
         .select(
-          `pydantic_fields, min_responses_for_comparison, comparison_includes_llm, pydantic_hash, schema_version_major, schema_version_minor, schema_version_patch`,
+          `pydantic_fields, min_responses_for_comparison, comparison_includes_llm, schema_version_major, schema_version_minor, schema_version_patch`,
         )
         .eq("id", projectId)
         .single(),
