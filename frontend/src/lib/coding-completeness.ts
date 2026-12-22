@@ -1,6 +1,6 @@
 import { isFieldVisible } from "@/lib/conditional";
 import { isIncompleteOther } from "@/lib/other-option";
-import { fieldExistedWhenCoded } from "@/lib/answer-staleness";
+import { fieldExistedWhenCoded, type AnswerProvenance } from "@/lib/answer-staleness";
 import {
   resolveRequired,
   resolveSubfieldRequired,
@@ -8,12 +8,12 @@ import {
   resolveTarget,
 } from "@/lib/pydantic-field";
 import { isSubfieldRecord } from "@/lib/subfield-value";
-import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
+import type { PydanticField } from "@/lib/types";
 
 function isRequiredHumanField(
   field: PydanticField,
   answers: Record<string, unknown>,
-  answerFieldHashes?: AnswerFieldHashes,
+  provenance?: AnswerProvenance,
 ): boolean {
   const target = resolveTarget(field.target);
   return (
@@ -21,13 +21,13 @@ function isRequiredHumanField(
     target !== "none" &&
     resolveRequired(field.required) &&
     isFieldVisible(field, answers) &&
-    fieldExistedWhenCoded(answerFieldHashes, field.name)
+    (provenance === undefined || fieldExistedWhenCoded(provenance, field.name))
   );
 }
 
 // Campos que o humano precisa responder para a codificação contar como
 // completa: visíveis para humano, obrigatórios, com a condição de visibilidade
-// satisfeita pelas respostas atuais e — quando `answerFieldHashes` é fornecido —
+// satisfeita pelas respostas atuais e — quando `provenance` é fornecida —
 // que já existiam no schema contra o qual a resposta foi codificada
 // (staleness-aware). Os defaults de `target` e `required` saem dos resolvedores
 // de pydantic-field, nunca de uma re-derivação local. Exportado para que a régua
@@ -36,9 +36,9 @@ function isRequiredHumanField(
 export function requiredHumanFields(
   fields: PydanticField[],
   answers: Record<string, unknown>,
-  answerFieldHashes?: AnswerFieldHashes,
+  provenance?: AnswerProvenance,
 ): PydanticField[] {
-  return fields.filter((field) => isRequiredHumanField(field, answers, answerFieldHashes));
+  return fields.filter((field) => isRequiredHumanField(field, answers, provenance));
 }
 
 // Predicado por-campo: `true` quando o valor conta como resposta válida para
@@ -106,10 +106,10 @@ function isSubfieldFilled(value: unknown): boolean {
 function isMissingRequiredHumanField(
   field: PydanticField,
   answers: Record<string, unknown>,
-  answerFieldHashes?: AnswerFieldHashes,
+  provenance?: AnswerProvenance,
 ): boolean {
   return (
-    isRequiredHumanField(field, answers, answerFieldHashes) &&
+    isRequiredHumanField(field, answers, provenance) &&
     !isFieldAnswered(field, answers[field.name])
   );
 }
@@ -122,9 +122,9 @@ function isMissingRequiredHumanField(
 export function missingRequiredHumanFields(
   fields: PydanticField[],
   answers: Record<string, unknown>,
-  answerFieldHashes?: AnswerFieldHashes,
+  provenance?: AnswerProvenance,
 ): PydanticField[] {
-  return fields.filter((field) => isMissingRequiredHumanField(field, answers, answerFieldHashes));
+  return fields.filter((field) => isMissingRequiredHumanField(field, answers, provenance));
 }
 
 // True quando todos os campos obrigatórios e visíveis para o humano estão
@@ -135,7 +135,7 @@ export function missingRequiredHumanFields(
 // apareciam como "(vazio)" em diversos campos. Puro/client-safe — usado tanto
 // em server actions quanto em testes Vitest.
 //
-// `answerFieldHashes` (opcional): passar o snapshot per-campo da resposta torna a
+// `provenance` (opcional): passar o snapshot per-campo da resposta torna a
 // avaliação staleness-aware — um campo obrigatório recém-adicionado ao schema não
 // rebaixa uma codificação que estava completa à época, porque o carimbo prova
 // quais campos existiam (ver fieldExistedWhenCoded). Dois consumidores passam o
@@ -158,7 +158,7 @@ export function missingRequiredHumanFields(
 export function isCodingComplete(
   fields: PydanticField[],
   answers: Record<string, unknown>,
-  answerFieldHashes?: AnswerFieldHashes,
+  provenance?: AnswerProvenance,
 ): boolean {
-  return !fields.some((field) => isMissingRequiredHumanField(field, answers, answerFieldHashes));
+  return !fields.some((field) => isMissingRequiredHumanField(field, answers, provenance));
 }

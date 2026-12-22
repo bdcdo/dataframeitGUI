@@ -21,6 +21,7 @@ import {
   groupValueEquivalencesByField,
   type ValueEquivalence,
 } from "@/lib/equivalence";
+import { parseAnswerProvenance, withProvenance } from "@/lib/answer-staleness";
 import { isComparedField, isFieldApplicable } from "@/lib/compare-divergence";
 import {
   multiSelectionSet,
@@ -368,7 +369,7 @@ function buildContext(input: LlmErrorMetricsInput): MetricsContext {
     // `chosen_response_id` pode apontar para uma resposta que não é mais a
     // `is_latest`, e é justamente por essas que o fecho transitivo passa.
     const groupKeys = answerGroupKeys(
-      responsesByDoc.get(docId) ?? [],
+      (responsesByDoc.get(docId) ?? []).map(withProvenance),
       equivalencesFor(fieldName),
       fieldMap.get(fieldName),
       fieldName,
@@ -389,7 +390,7 @@ function buildContext(input: LlmErrorMetricsInput): MetricsContext {
     const complete = isCodingComplete(
       fields,
       response.answers ?? {},
-      response.answer_field_hashes ?? undefined,
+      parseAnswerProvenance(response.answer_field_hashes),
     );
     completeCache.set(response.id, complete);
     return complete;
@@ -582,7 +583,12 @@ export function bothCorrectCommonValue(input: BothCorrectInput): { value: unknow
     return null;
   }
 
-  const groupKeys = answerGroupKeys(input.documentResponses, input.equivalences, field, field.name);
+  const groupKeys = answerGroupKeys(
+    input.documentResponses.map(withProvenance),
+    input.equivalences,
+    field,
+    field.name,
+  );
   if (!verdictDivergesFromLlm({ ...input, groupKeys })) return null;
   if (currentHumans.length === 0) return null;
   const llmKey = groupKeys.get(llmResponse.id);
@@ -732,7 +738,7 @@ function hasComparableHumanCoding(
     !isFieldApplicable(
       field,
       llmResponse.answers,
-      llmResponse.answer_field_hashes ?? undefined,
+      parseAnswerProvenance(llmResponse.answer_field_hashes),
     )
   )
     return false;
@@ -744,7 +750,7 @@ function hasComparableHumanCoding(
       isFieldApplicable(
         field,
         response.answers,
-        response.answer_field_hashes ?? undefined,
+        parseAnswerProvenance(response.answer_field_hashes),
       ) &&
       ctx.codingIsComplete(response),
   );

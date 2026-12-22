@@ -3,6 +3,11 @@
 import { createSupabaseServer, type SupabaseServerClient } from "@/lib/supabase/server";
 import { resolveProjectMemberActor } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
+import {
+  parseAnswerProvenance,
+  serializeAnswerProvenance,
+  type AnswerProvenance,
+} from "@/lib/answer-staleness";
 import { buildPersistedResponseSnapshot } from "@/lib/response-snapshot";
 import { missingRequiredHumanFields } from "@/lib/coding-completeness";
 import { syncCodingAssignmentStatus } from "@/lib/coding-sync";
@@ -120,7 +125,7 @@ interface BuildResponsePayloadParams {
   /** Régua de completude já aplicada ao conjunto a gravar — ver `saveResponse`. */
   codingIsComplete: boolean;
   answersToPersist: Record<string, unknown>;
-  answerFieldHashes: Exclude<AnswerFieldHashes, null>;
+  provenance: AnswerProvenance;
   stampsCurrentSchema: boolean;
   project: SaveResponseProjectFields | null | undefined;
   existing: { is_partial: boolean | null } | null | undefined;
@@ -140,11 +145,11 @@ interface BuildResponsePayloadParams {
 // as colunas são preservadas, em dois casos que antes tinham tratamento separado:
 //
 // 1. STALENESS (legacy, #520/#528/#548). Enquanto a response conserva o sentinela
-//    legacy (`answer_field_hashes` vazio), `isFieldStale` cai no fallback do
+//    legacy (`answer_field_hashes` nulo), `isFieldStale` cai no fallback do
 //    schema INTEIRO e compara `pydantic_hash`. Promovê-lo aqui tornaria o fallback
 //    permissivo — a codificação antiga seria lida como feita contra o schema de
 //    hoje e nada apareceria stale, reintroduzindo o falso "(vazio)" divergente de
-//    answer-staleness.ts. O sentinela só desliga (e `stampsCurrentSchema` fica
+//    answer-staleness.ts. O legado só acaba (e `stampsCurrentSchema` fica
 //    true) quando um submit explícito RECODIFICA a legacy por completo contra o
 //    schema atual (#548) — aí o staleness ser permissivo é o correto, porque tudo
 //    foi de fato recodificado.
@@ -187,7 +192,7 @@ function resolveSchemaProvenance({
 function buildResponsePayload({
   codingIsComplete,
   answersToPersist,
-  answerFieldHashes,
+  provenance,
   stampsCurrentSchema,
   project,
   existing,
@@ -223,7 +228,7 @@ function buildResponsePayload({
   const payload = {
     answers: answersToPersist,
     justifications,
-    answer_field_hashes: answerFieldHashes,
+    answer_field_hashes: serializeAnswerProvenance(provenance),
     ...resolveSchemaProvenance({ project, stampsCurrentSchema, existing }),
     // O id vem da tela, não da releitura feita durante o save. O trigger do
     // banco compara este valor sob lock com projects.current_round_id.
@@ -372,7 +377,10 @@ function buildSaveWrite({
   const snapshot = buildPersistedResponseSnapshot({
     fields,
     existing: existing
-      ? { answers: existing.answers, hashes: existing.answer_field_hashes }
+      ? {
+          answers: existing.answers,
+          provenance: parseAnswerProvenance(existing.answer_field_hashes),
+        }
       : null,
     rawSubmittedAnswers: answers,
   });
@@ -387,13 +395,13 @@ function buildSaveWrite({
   const missingRequiredFields = missingRequiredHumanFields(
     fields,
     snapshot.persistedAnswers,
-    snapshot.answerFieldHashes,
+    snapshot.provenance,
   ).map((f) => f.name);
 
   const payload = buildResponsePayload({
     codingIsComplete: missingRequiredFields.length === 0,
     answersToPersist: snapshot.persistedAnswers,
-    answerFieldHashes: snapshot.answerFieldHashes,
+    provenance: snapshot.provenance,
     stampsCurrentSchema: snapshot.stampsCurrentSchema,
     project,
     existing,

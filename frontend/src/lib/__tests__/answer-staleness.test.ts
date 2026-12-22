@@ -4,8 +4,11 @@ import {
   buildFieldHashMap,
   fieldExistedWhenCoded,
   isFieldStale,
+  parseAnswerProvenance,
+  serializeAnswerProvenance,
+  withProvenance,
 } from "@/lib/answer-staleness";
-import type { PydanticField } from "@/lib/types";
+import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 
 const field = (input: Partial<PydanticField> & { name: string }): PydanticField =>
   ({ type: "text", options: null, description: input.name, ...input }) as PydanticField;
@@ -23,17 +26,48 @@ describe("buildFieldHashMap", () => {
   });
 });
 
+// O único lugar que olha o valor cru da coluna: os demais leitores só conhecem a
+// união, e por isso não têm como esquecer um dos vazios (#575, #654).
+describe("parseAnswerProvenance", () => {
+  it.each([
+    ["NULL", null],
+    ["coluna ausente", undefined],
+    ["{}", {}],
+  ])("%s é legado", (_label, raw) => {
+    expect(parseAnswerProvenance(raw)).toEqual({ kind: "legacy_unknown" });
+  });
+
+  it("mapa populado é por campo, mesmo só com hash null", () => {
+    expect(parseAnswerProvenance({ q: "h1" })).toEqual({ kind: "per_field", hashes: { q: "h1" } });
+    expect(parseAnswerProvenance({ q: null })).toEqual({ kind: "per_field", hashes: { q: null } });
+  });
+
+  it("legado volta ao banco como NULL, nunca como {}", () => {
+    expect(serializeAnswerProvenance(parseAnswerProvenance({}))).toBeNull();
+    expect(serializeAnswerProvenance(parseAnswerProvenance(null))).toBeNull();
+    expect(serializeAnswerProvenance(parseAnswerProvenance({ q: "h1" }))).toEqual({ q: "h1" });
+  });
+
+  it("withProvenance interpreta a coluna da linha", () => {
+    expect(withProvenance({ id: "r1", answers: { q: "a" }, answer_field_hashes: {} })).toEqual({
+      id: "r1",
+      answers: { q: "a" },
+      provenance: { kind: "legacy_unknown" },
+    });
+  });
+});
+
 describe("fieldExistedWhenCoded", () => {
   it("usa a presença própria da chave, inclusive quando o hash é null", () => {
-    expect(fieldExistedWhenCoded({ q: null }, "q")).toBe(true);
-    expect(fieldExistedWhenCoded({ a: "h1" }, "b")).toBe(false);
-    expect(fieldExistedWhenCoded({ a: "h1" }, "constructor")).toBe(false);
+    expect(fieldExistedWhenCoded(parseAnswerProvenance({ q: null }), "q")).toBe(true);
+    expect(fieldExistedWhenCoded(parseAnswerProvenance({ a: "h1" }), "b")).toBe(false);
+    expect(fieldExistedWhenCoded(parseAnswerProvenance({ a: "h1" }), "constructor")).toBe(false);
   });
 
   it("trata null, undefined e objeto vazio como legacy", () => {
-    expect(fieldExistedWhenCoded(null, "q")).toBe(true);
-    expect(fieldExistedWhenCoded(undefined, "q")).toBe(true);
-    expect(fieldExistedWhenCoded({}, "q")).toBe(true);
+    expect(fieldExistedWhenCoded(parseAnswerProvenance(null), "q")).toBe(true);
+    expect(fieldExistedWhenCoded(parseAnswerProvenance(undefined), "q")).toBe(true);
+    expect(fieldExistedWhenCoded(parseAnswerProvenance({}), "q")).toBe(true);
   });
 });
 
@@ -46,8 +80,8 @@ describe("isFieldStale", () => {
   };
 
   it("compara hashes conhecidos", () => {
-    expect(isFieldStale({ ...base, answerFieldHashes: { q: "h1" } })).toBe(false);
-    expect(isFieldStale({ ...base, answerFieldHashes: { q: "h-old" } })).toBe(true);
+    expect(isFieldStale({ ...base, provenance: parseAnswerProvenance({ q: "h1" }) })).toBe(false);
+    expect(isFieldStale({ ...base, provenance: parseAnswerProvenance({ q: "h-old" }) })).toBe(true);
   });
 
   it("um hash próprio prevalece sobre o schema, mesmo com nome do protótipo", () => {
@@ -55,19 +89,19 @@ describe("isFieldStale", () => {
       ...base,
       pydanticHash: "p-old",
       fieldName: "constructor",
-      answerFieldHashes: { constructor: "hc" },
+      provenance: parseAnswerProvenance({ constructor: "hc" }),
     };
     expect(isFieldStale({ ...input, currentFieldHashes: { constructor: "hc" } })).toBe(false);
     expect(isFieldStale(input)).toBe(true);
   });
 
   it("hash null ou chave própria ausente é stale", () => {
-    expect(isFieldStale({ ...base, answerFieldHashes: { q: null } })).toBe(true);
+    expect(isFieldStale({ ...base, provenance: parseAnswerProvenance({ q: null }) })).toBe(true);
     expect(
       isFieldStale({
         ...base,
         fieldName: "constructor",
-        answerFieldHashes: { q: "h1" },
+        provenance: parseAnswerProvenance({ q: "h1" }),
         currentFieldHashes: { constructor: "hc" },
       }),
     ).toBe(true);
@@ -77,16 +111,16 @@ describe("isFieldStale", () => {
     expect(
       isFieldStale({
         ...base,
-        answerFieldHashes: null,
+        provenance: parseAnswerProvenance(null),
         pydanticHash: "p-old",
         projectPydanticHash: "p-new",
       }),
     ).toBe(true);
-    expect(isFieldStale({ ...base, answerFieldHashes: {} })).toBe(false);
+    expect(isFieldStale({ ...base, provenance: parseAnswerProvenance({}) })).toBe(false);
     expect(
       isFieldStale({
         ...base,
-        answerFieldHashes: {},
+        provenance: parseAnswerProvenance({}),
         pydanticHash: "p-old",
         projectPydanticHash: "p-new",
       }),
@@ -101,7 +135,7 @@ describe("answersCurrentQuestion", () => {
   const current = { name: "q", hash: "aaaaaaaaaaaa" };
   const cases: Array<{
     label: string;
-    hashes: Parameters<typeof answersCurrentQuestion>[0];
+    hashes: AnswerFieldHashes | undefined;
     field: Parameters<typeof answersCurrentQuestion>[1];
     expected: boolean;
   }> = [
@@ -118,11 +152,11 @@ describe("answersCurrentQuestion", () => {
   ];
 
   it.each(cases)("$label", ({ hashes, field: currentField, expected }) => {
-    expect(answersCurrentQuestion(hashes, currentField)).toBe(expected);
+    expect(answersCurrentQuestion(parseAnswerProvenance(hashes), currentField)).toBe(expected);
   });
 
   it("campo com nome de propriedade do protótipo não confunde a leitura", () => {
-    expect(answersCurrentQuestion({ q: "aaaaaaaaaaaa" }, { name: "constructor", hash: "x" })).toBe(true);
-    expect(answersCurrentQuestion({ constructor: "velho0000000" }, { name: "constructor", hash: "x" })).toBe(false);
+    expect(answersCurrentQuestion(parseAnswerProvenance({ q: "aaaaaaaaaaaa" }), { name: "constructor", hash: "x" })).toBe(true);
+    expect(answersCurrentQuestion(parseAnswerProvenance({ constructor: "velho0000000" }), { name: "constructor", hash: "x" })).toBe(false);
   });
 });

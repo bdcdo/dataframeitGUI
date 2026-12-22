@@ -3,6 +3,7 @@
 // só podem exportar funções async (regra do Next), então o que é puro e
 // testável vive aqui e a action importa.
 
+import { parseAnswerProvenance } from "@/lib/answer-staleness";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import {
   computeFieldHash,
@@ -418,10 +419,10 @@ function inferResponseVersion(
   hashesByVersion: Map<string, Record<string, string>>,
   versionTs: Map<string, number>,
 ): VersionInference {
-  const hashEntries = Object.entries(response.answer_field_hashes ?? {});
+  const provenance = parseAnswerProvenance(response.answer_field_hashes);
   const responseTs = new Date(response.created_at).getTime();
 
-  if (hashEntries.length === 0) {
+  if (provenance.kind === "legacy_unknown") {
     return {
       key:
         chooseVersionByTimestamp(versionTs.keys(), versionTs, responseTs) ??
@@ -430,6 +431,7 @@ function inferResponseVersion(
     };
   }
 
+  const hashEntries = Object.entries(provenance.hashes);
   // Toda chave prova que o campo existia, mesmo quando o hash é null. Apenas
   // hashes conhecidos pontuam as versões que contêm todos esses campos.
   const compatibleVersions = findStructurallyCompatibleVersions(hashEntries, hashesByVersion);

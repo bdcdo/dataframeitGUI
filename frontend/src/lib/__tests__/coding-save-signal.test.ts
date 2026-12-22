@@ -7,6 +7,7 @@
 // aqui fixamos só a régua que se apoia nele.
 import { describe, it, expect } from "vitest";
 import { missingRequiredHumanFields } from "@/lib/coding-completeness";
+import { parseAnswerProvenance } from "@/lib/answer-staleness";
 import type { PydanticField } from "@/lib/types";
 
 const field = (partial: Partial<PydanticField> & { name: string }): PydanticField =>
@@ -21,7 +22,7 @@ const schemaAntigo = [
 const schemaAtual = [...schemaAntigo, field({ name: "q3_novo", hash: "h-q3" })];
 
 const codificacaoCompleta = { q1: "a", q2: "texto" };
-const carimboDaEpoca = { q1: "h-q1", q2: "h-q2" };
+const carimboDaEpoca = parseAnswerProvenance({ q1: "h-q1", q2: "h-q2" });
 
 describe("missingRequiredHumanFields — régua única de UI e servidor", () => {
   it("conta apenas obrigatórias visíveis para humano", () => {

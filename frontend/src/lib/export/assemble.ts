@@ -23,6 +23,7 @@ import {
   type ValueEquivalence,
   type ValueEquivalencesByField,
 } from "@/lib/equivalence";
+import { parseAnswerProvenance, withProvenance } from "@/lib/answer-staleness";
 import { isComparedField, isFieldApplicable } from "@/lib/compare-divergence";
 import { isFieldVisible } from "@/lib/conditional";
 import type { AutoReviewProvenance } from "@/lib/llm-error-metrics";
@@ -379,7 +380,12 @@ function groupAgreement(
         responses.map((response) => multiSelectionSet(response.answers?.[field.name])),
       );
   }
-  const keys = answerGroupKeys(applicable.all, equivalences, field, field.name);
+  const keys = answerGroupKeys(
+    applicable.all.map(withProvenance),
+    equivalences,
+    field,
+    field.name,
+  );
   return (responses) => new Set(responses.map((r) => keys.get(r.id))).size === 1;
 }
 
@@ -413,7 +419,7 @@ function applicableResponses(field: PydanticField, doc: DocResponses): DocRespon
   return splitResponses(
     doc.all.filter((r) =>
       (field.target !== "llm_only" || r.respondent_type === "llm") &&
-      isFieldApplicable(field, r.answers, r.answer_field_hashes ?? undefined)),
+      isFieldApplicable(field, r.answers, parseAnswerProvenance(r.answer_field_hashes))),
   );
 }
 

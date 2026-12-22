@@ -438,7 +438,9 @@ class _RunMetadata:
     llm_provider: str
     llm_model: str
     pydantic_hash: str
-    answer_field_hashes: dict[str, str | None]
+    # None quando o projeto não tem `pydantic_fields`: legado, sem proveniência
+    # por campo. Nunca `{}`, que diria a mesma coisa com outro valor.
+    answer_field_hashes: dict[str, str | None] | None
     schema_version_major: int
     schema_version_minor: int
     schema_version_patch: int
@@ -2412,7 +2414,7 @@ def run_llm(
         # seguinte de cada projeto.
         answer_field_hashes = {
             f["name"]: f.get("hash") for f in (project.get("pydantic_fields") or [])
-        }
+        } or None
 
         docs = _load_documents_for_run(
             sb,

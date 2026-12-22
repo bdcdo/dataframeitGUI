@@ -29,6 +29,7 @@
 // entram aqui como regra: o chamador filtra antes, e elas não redefinem
 // "concluído".
 
+import { withProvenance } from "@/lib/answer-staleness";
 import { computeDivergentFieldNames } from "@/lib/compare-divergence";
 import {
   responseQualifiesForVersion,
@@ -114,11 +115,7 @@ function divergence(
 ): string[] {
   return computeDivergentFieldNames(
     fields,
-    responses.map((r) => ({
-      id: r.id,
-      answers: r.answers ?? {},
-      answerFieldHashes: r.answer_field_hashes ?? undefined,
-    })),
+    responses.map(withProvenance),
     equivalencesByField,
   );
 }

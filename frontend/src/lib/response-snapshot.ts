@@ -1,10 +1,14 @@
-import { buildFieldHashMap } from "@/lib/answer-staleness";
+import {
+  buildFieldHashMap,
+  parseAnswerProvenance,
+  type AnswerProvenance,
+} from "@/lib/answer-staleness";
 import { isCodingComplete } from "@/lib/coding-completeness";
 import { dropHiddenConditionals, isFieldVisible } from "@/lib/conditional";
 import { isOtherValue } from "@/lib/other-option";
 import { resolveAllowOther, resolveTarget } from "@/lib/pydantic-field";
 import { stableStringify } from "@/lib/schema-utils";
-import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
+import type { PydanticField } from "@/lib/types";
 
 const hasOwn = (value: object, key: string): boolean => Object.hasOwn(value, key);
 
@@ -57,15 +61,15 @@ export function sanitizeStoredAnswers(
 export interface PersistedResponseSnapshot {
   submittedAnswers: Record<string, unknown>;
   persistedAnswers: Record<string, unknown>;
-  answerFieldHashes: Exclude<AnswerFieldHashes, null>;
+  provenance: AnswerProvenance;
   // True quando ESTE save gravou proveniência do schema de HOJE no mapa
   // per-campo — o sinal único que autoriza promover as colunas de versão da
   // response (`pydantic_hash` + `schema_version_*`, ver `buildResponsePayload`).
   // É simétrico ao mapa por construção: vem do MESMO ponto que decide quais
-  // hashes ficam com a época de hoje (`buildReconciledFieldHashes`), cobrindo os
+  // hashes ficam com a época de hoje (`reconcileProvenance`), cobrindo os
   // três ramos em que isso acontece:
   //   - codificação nova (o schema de hoje é o da codificação);
-  //   - recodificação COMPLETA que desliga o sentinela legacy (#548) — submit
+  //   - recodificação COMPLETA que tira a linha do legado (#548) — submit
   //     explícito que estampa o mapa corrente inteiro;
   //   - revisão de valor numa response não-legacy (#529) — `changedFieldNames ∩
   //     persistedAnswers ≠ ∅`.
@@ -85,7 +89,7 @@ export interface PersistedResponseSnapshot {
  */
 interface ExistingResponseSnapshot {
   answers: Record<string, unknown> | null | undefined;
-  hashes: AnswerFieldHashes;
+  provenance: AnswerProvenance;
 }
 
 interface BuildPersistedResponseSnapshotParams {
@@ -182,15 +186,17 @@ function dropConditionalsAffectedByChanges(
 }
 
 function withAnswerProvenanceFallback(
-  hashes: Exclude<AnswerFieldHashes, null>,
+  hashes: Record<string, string | null>,
   persistedAnswers: Record<string, unknown>,
-): Exclude<AnswerFieldHashes, null> {
+): AnswerProvenance {
   // Resposta preservada de um campo que saiu do schema: a chave prova que ele
   // existia, o `null` admite que a proveniência não é mais reconstruível.
   for (const fieldName of Object.keys(persistedAnswers)) {
     if (!hasOwn(hashes, fieldName)) hashes[fieldName] = null;
   }
-  return hashes;
+  // Pelo parse porque o mapa ainda pode estar vazio: projeto sem campos e sem
+  // respostas não tem proveniência por campo a declarar.
+  return parseAnswerProvenance(hashes);
 }
 
 // O conjunto de CHAVES responde "quais campos existiam quando esta codificação
@@ -201,7 +207,7 @@ function withAnswerProvenanceFallback(
 // pesquisador ter feito nada (#520). Um campo novo só entra quando é de fato
 // respondido — aí a chave é verdadeira e o hash atual é a proveniência correta.
 // Nomes dos campos revisados neste save cujo valor persiste — o conjunto que
-// ganha o hash de HOJE no ramo de herança de `buildReconciledFieldHashes`. Um
+// ganha o hash de HOJE no ramo de herança de `reconcileProvenance`. Um
 // campo revisado que ficou oculto/apagado (fora de `persistedAnswers`) não
 // entra.
 function revisedPersistedFieldNames(
@@ -217,58 +223,56 @@ function revisedPersistedFieldNames(
 // aconteceu ao fundir #529 com #548 — o sinal derivado de `changedFieldNames`
 // não enxergava a via de saída legacy). `stampsCurrentSchema` é o que autoriza
 // promover as colunas de versão em `buildResponsePayload`.
-interface ReconciledFieldHashes {
-  hashes: Exclude<AnswerFieldHashes, null>;
+interface ReconciledProvenance {
+  provenance: AnswerProvenance;
   stampsCurrentSchema: boolean;
 }
 
-function buildReconciledFieldHashes(
+function reconcileProvenance(
   fields: PydanticField[],
   existing: ExistingResponseSnapshot | null,
   persistedAnswers: Record<string, unknown>,
   changedFieldNames: Set<string>,
-): ReconciledFieldHashes {
+): ReconciledProvenance {
   const currentHashes = buildFieldHashMap(fields);
 
   // Codificação nova: o schema de hoje É o schema da codificação, então todo
   // campo dele existia e nenhum obrigatório em branco deve ser perdoado.
   if (!existing) {
     return {
-      hashes: withAnswerProvenanceFallback(currentHashes, persistedAnswers),
+      provenance: withAnswerProvenanceFallback(currentHashes, persistedAnswers),
       stampsCurrentSchema: true,
     };
   }
-  const storedHashes = existing.hashes;
 
-  // `null`/`{}` são o sentinela legacy — "não dá para inferir quais campos
-  // existiam", lido como "todos existiam". Herdar dele e acrescentar chaves
-  // inverteria o sentinela em "só estes existiam", perdoando obrigatórios que
-  // ficaram em branco de verdade. Permanece grosseiro até que uma codificação
-  // nova estabeleça proveniência.
+  // `legacy_unknown` é "não dá para inferir quais campos existiam", lido como
+  // "todos existiam". Acrescentar chaves a ele inverteria o sentido em "só
+  // estes existiam", perdoando obrigatórios que ficaram em branco de verdade.
+  // Permanece grosseiro até que uma codificação nova estabeleça proveniência.
   //
   // Via de saída (#548): uma recodificação COMPLETA contra o schema ATUAL é o
   // único momento em que dá para afirmar que todos os campos de hoje existiam.
-  // Aí estampamos o schema inteiro como uma codificação nova, desligando o
-  // sentinela e marcando `stampsCurrentSchema` — o que libera
+  // Aí estampamos o schema inteiro como uma codificação nova, saindo do
+  // legado e marcando `stampsCurrentSchema` — o que libera
   // `buildResponsePayload` a promover `pydantic_hash` + `schema_version_*`, e a
   // response volta à fila `latest_major`. Uma gravação parcial conserva o
-  // sentinela, mantendo o fallback de staleness conservador.
+  // legado, mantendo o fallback de staleness conservador.
   //
   // Até o #608 a promoção era gateada também pelo canal de escrita
   // (`promoteLegacyIfComplete`, falso no auto-save, que não atestava nada).
   // Removido o auto-save, toda escrita que chega aqui é submit explícito: a
   // completude do conjunto gravado voltou a ser a condição inteira.
-  if (!storedHashes || Object.keys(storedHashes).length === 0) {
+  if (existing.provenance.kind === "legacy_unknown") {
     if (isCodingComplete(fields, persistedAnswers)) {
       return {
-        hashes: withAnswerProvenanceFallback(currentHashes, persistedAnswers),
+        provenance: withAnswerProvenanceFallback(currentHashes, persistedAnswers),
         stampsCurrentSchema: true,
       };
     }
-    return { hashes: {}, stampsCurrentSchema: false };
+    return { provenance: existing.provenance, stampsCurrentSchema: false };
   }
 
-  const hashes: Exclude<AnswerFieldHashes, null> = { ...storedHashes };
+  const hashes = { ...existing.provenance.hashes };
   // Só o que o pesquisador revisou neste save ganha a proveniência de hoje;
   // o resto conserva a versão contra a qual foi respondido. Se algum campo foi
   // de fato revisado (#529), este save estampou proveniência corrente.
@@ -277,7 +281,7 @@ function buildReconciledFieldHashes(
     hashes[fieldName] = hasOwn(currentHashes, fieldName) ? currentHashes[fieldName] : null;
   }
   return {
-    hashes: withAnswerProvenanceFallback(hashes, persistedAnswers),
+    provenance: withAnswerProvenanceFallback(hashes, persistedAnswers),
     stampsCurrentSchema: revised.length > 0,
   };
 }
@@ -307,12 +311,12 @@ export function buildPersistedResponseSnapshot({
     reconciled.persistedAnswers,
     reconciled.changedFieldNames,
   );
-  const { hashes: answerFieldHashes, stampsCurrentSchema } = buildReconciledFieldHashes(
+  const { provenance, stampsCurrentSchema } = reconcileProvenance(
     fields,
     existing,
     persistedAnswers,
     reconciled.changedFieldNames,
   );
 
-  return { submittedAnswers, persistedAnswers, answerFieldHashes, stampsCurrentSchema };
+  return { submittedAnswers, persistedAnswers, provenance, stampsCurrentSchema };
 }

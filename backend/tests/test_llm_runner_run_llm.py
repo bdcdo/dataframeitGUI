@@ -703,6 +703,20 @@ def teardown_function(_fn):
     _jobs.clear()
 
 
+def test_run_llm_sem_pydantic_fields_grava_proveniencia_nula(monkeypatch):
+    # Projeto anterior ao #197, com código escrito à mão: não há hash por campo
+    # a registrar. `{}` diria "legado" com um segundo valor (#654).
+    docs = _docs(1)
+    row_specs = {
+        d["id"]: {"campo_a": "a", "campo_b": "b", "campo_c": "c"} for d in docs
+    }
+    for pydantic_fields in (None, []):
+        sb = _build_supabase(_project_row(pydantic_fields=pydantic_fields), docs)
+        _run_llm_sync(monkeypatch, sb, row_specs)
+        (row,) = _published_responses(sb)
+        assert row["answer_field_hashes"] is None
+
+
 def test_run_llm_happy_path(monkeypatch):
     docs = _docs(2)
     row_specs = {

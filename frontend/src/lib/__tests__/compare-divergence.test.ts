@@ -1,7 +1,18 @@
 import { describe, it, expect } from "vitest";
-import { computeDivergentFieldNames, isComparedField } from "@/lib/compare-divergence";
-import type { ValueEquivalence } from "@/lib/equivalence";
+import { withProvenance } from "@/lib/answer-staleness";
+import * as divergence from "@/lib/compare-divergence";
+import type { ValueEquivalence, ValueEquivalencesByField } from "@/lib/equivalence";
 import type { PydanticField } from "@/lib/types";
+
+const { isComparedField } = divergence;
+
+// Os casos descrevem linhas do banco; a coluna crua vira proveniência aqui,
+// como nos chamadores reais.
+const computeDivergentFieldNames = (
+  fields: PydanticField[],
+  rows: Parameters<typeof withProvenance>[0][],
+  equivalencesByField?: ValueEquivalencesByField,
+) => divergence.computeDivergentFieldNames(fields, rows.map(withProvenance), equivalencesByField);
 
 let fieldIdSeq = 0;
 function nextFieldId(): string {
@@ -128,13 +139,13 @@ describe("computeDivergentFieldNames", () => {
   it("equivalência não funde resposta dada a outra versão da pergunta", () => {
     const fields = [field({ name: "a", type: "text", hash: "novo00000000" })];
     const responses = [
-      { id: "1", answers: { a: "alpha" }, answerFieldHashes: { a: "novo00000000" } },
-      { id: "2", answers: { a: "beta" }, answerFieldHashes: { a: "velho0000000" } },
+      { id: "1", answers: { a: "alpha" }, answer_field_hashes: { a: "novo00000000" } },
+      { id: "2", answers: { a: "beta" }, answer_field_hashes: { a: "velho0000000" } },
     ];
     const equivalencesByField = new Map<string, ValueEquivalence[]>([["a", [eq("a", "alpha", "beta", "novo00000000")]]]);
     expect(computeDivergentFieldNames(fields, responses, equivalencesByField)).toEqual(["a"]);
 
-    const current = responses.map((r) => ({ ...r, answerFieldHashes: { a: "novo00000000" } }));
+    const current = responses.map((r) => ({ ...r, answer_field_hashes: { a: "novo00000000" } }));
     expect(computeDivergentFieldNames(fields, current, equivalencesByField)).toEqual([]);
   });
 
@@ -276,21 +287,21 @@ describe("computeDivergentFieldNames", () => {
     expect(computeDivergentFieldNames(fields, responses)).toEqual([]);
   });
 
-  it("staleness: a field absent from a response's answerFieldHashes is excluded from comparison", () => {
+  it("staleness: a field absent from a response's answer_field_hashes is excluded from comparison", () => {
     // `b` foi adicionado ao schema depois que a response 1 foi codificada:
-    // o answerFieldHashes dela não tem a chave `b`. Sem a resposta 1, sobra
+    // o answer_field_hashes dela não tem a chave `b`. Sem a resposta 1, sobra
     // só 1 response aplicável para `b` → não pode divergir (não vira "(vazio)").
     const fields = [field({ name: "a" }), field({ name: "b" })];
     const responses = [
       {
         id: "1",
         answers: { a: "same" },
-        answerFieldHashes: { a: "ha" } as Record<string, string>,
+        answer_field_hashes: { a: "ha" } as Record<string, string>,
       },
       {
         id: "2",
         answers: { a: "same", b: "novo" },
-        answerFieldHashes: { a: "ha", b: "hb" } as Record<string, string>,
+        answer_field_hashes: { a: "ha", b: "hb" } as Record<string, string>,
       },
     ];
     expect(computeDivergentFieldNames(fields, responses)).toEqual([]);
@@ -299,31 +310,31 @@ describe("computeDivergentFieldNames", () => {
   it("staleness: field present in both responses' hashes still diverges normally", () => {
     const fields = [field({ name: "a" })];
     const responses = [
-      { id: "1", answers: { a: "alpha" }, answerFieldHashes: { a: "ha" } },
-      { id: "2", answers: { a: "beta" }, answerFieldHashes: { a: "ha" } },
+      { id: "1", answers: { a: "alpha" }, answer_field_hashes: { a: "ha" } },
+      { id: "2", answers: { a: "beta" }, answer_field_hashes: { a: "ha" } },
     ];
     expect(computeDivergentFieldNames(fields, responses)).toEqual(["a"]);
   });
 
-  it("staleness: null/absent answerFieldHashes (legacy) preserves old behavior", () => {
+  it("staleness: null/absent answer_field_hashes (legacy) preserves old behavior", () => {
     // Sem o snapshot de hashes não dá para inferir staleness — mantém o
     // comportamento antigo de comparar tudo (undefined vs valor = divergente).
     const fields = [field({ name: "a" })];
     const responses = [
-      { id: "1", answers: {}, answerFieldHashes: null },
+      { id: "1", answers: {}, answer_field_hashes: null },
       { id: "2", answers: { a: "valor" } },
     ];
     expect(computeDivergentFieldNames(fields, responses)).toEqual(["a"]);
   });
 
-  it("staleness: empty answerFieldHashes {} is treated as legacy, not 'no fields'", () => {
+  it("staleness: empty answer_field_hashes {} is treated as legacy, not 'no fields'", () => {
     // Um objeto vazio (ex: PydanticFields sem `.hash` populado) não pode
     // excluir todos os campos silenciosamente — deve cair no comportamento
     // legacy de comparar tudo.
     const fields = [field({ name: "a" })];
     const responses = [
-      { id: "1", answers: { a: "alpha" }, answerFieldHashes: {} },
-      { id: "2", answers: { a: "beta" }, answerFieldHashes: {} },
+      { id: "1", answers: { a: "alpha" }, answer_field_hashes: {} },
+      { id: "2", answers: { a: "beta" }, answer_field_hashes: {} },
     ];
     expect(computeDivergentFieldNames(fields, responses)).toEqual(["a"]);
   });
@@ -336,11 +347,11 @@ describe("computeDivergentFieldNames", () => {
     // re-rodar). Só 1 response aplicável → não diverge.
     const fields = [field({ name: "removido" })];
     const responses = [
-      { id: "1", answers: { removido: "humano" }, answerFieldHashes: null },
+      { id: "1", answers: { removido: "humano" }, answer_field_hashes: null },
       {
         id: "2",
         answers: { removido: "llm" },
-        answerFieldHashes: { outro: "h" } as Record<string, string>,
+        answer_field_hashes: { outro: "h" } as Record<string, string>,
       },
     ];
     expect(computeDivergentFieldNames(fields, responses)).toEqual([]);

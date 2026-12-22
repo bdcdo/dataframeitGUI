@@ -216,8 +216,9 @@ export type AssignedDoc = Omit<Document, "text"> & {
 // Snapshot por campo do schema contra o qual cada resposta foi codificada.
 // String = hash conhecido; chave presente com null = o campo existia, mas sua
 // proveniência é desconhecida; chave ausente em mapa não vazio = o campo não
-// existia. `null`/`{}` são snapshots legacy sem informação por campo.
-export type AnswerFieldHashes = Record<string, string | null> | null;
+// existia. É o valor cru da coluna: `null` e `{}` querem dizer legado, e só
+// `parseAnswerProvenance` (answer-staleness.ts) os interpreta.
+export type AnswerFieldHashes = Readonly<Record<string, string | null>> | null;
 
 // Vereditos da auto-revisao. Todos resolvem o campo; só `contesta_llm` abre
 // arbitragem. `equivalente` registra a equivalência de valor humano = LLM em
