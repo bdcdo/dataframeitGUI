@@ -260,15 +260,12 @@ async function assignArbitrator(
   // Codificadores humanos do documento, pré-buscados em batch pelo único
   // chamador (retryPendingArbitrations), cuja query cobre os filtros.
   coderIds: Set<string>,
+  // Membros com can_arbitrate, lidos uma vez pelo chamador.
+  arbitrators: ReadonlyArray<{ user_id: string; role: string }>,
 ): Promise<{ count: number; noPool: boolean }> {
   // Elegíveis (can_arbitrate) menos o auto-revisor original — esse nunca
   // arbitra, sob nenhuma circunstância, porque julgaria a própria resposta.
-  const { data: eligibleMembers } = await admin
-    .from("project_members")
-    .select("user_id, role")
-    .eq("project_id", projectId)
-    .eq("can_arbitrate", true);
-  const eligible = (eligibleMembers ?? []).filter(
+  const eligible = arbitrators.filter(
     (m) => m.user_id !== excludeUserId,
   );
 
@@ -595,6 +592,14 @@ export async function retryPendingArbitrations(
       }
     }
 
+    // Antes do laço: a falha aqui não deixa parte dos grupos já distribuída, e
+    // não passa por "não há árbitro elegível".
+    const arbitrators = rowsOrThrow("árbitros elegíveis", await supabase
+      .from("project_members")
+      .select("user_id, role")
+      .eq("project_id", projectId)
+      .eq("can_arbitrate", true));
+
     // Sequencial intencionalmente: cada assignArbitrator lê openCounts
     // recalculado, preservando o balanceamento entre grupos. Paralelizar com
     // Promise.all faria todos os groups verem o mesmo minLoad e sortearem
@@ -614,6 +619,7 @@ export async function retryPendingArbitrations(
         g.selfReviewerId,
         g.fieldReviewIds,
         codersByDoc.get(g.documentId) ?? new Set<string>(),
+        arbitrators,
       );
       assigned += result.count;
       if (result.noPool) stillNoPool++;

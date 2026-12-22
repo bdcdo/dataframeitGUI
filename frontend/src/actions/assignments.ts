@@ -377,16 +377,21 @@ async function isHumanCoder(
   return (count ?? 0) > 0;
 }
 
-async function getCurrentRoundId(
+async function getCurrentRound(
   supabase: SupabaseServerClient,
   projectId: string,
-): Promise<string | null> {
-  const { data: project } = await supabase
+): Promise<{ id: string } | { error: string }> {
+  const { data: project, error } = await supabase
     .from("projects")
     .select("current_round_id")
     .eq("id", projectId)
-    .single();
-  return project?.current_round_id ?? null;
+    .maybeSingle();
+  if (error) {
+    return { error: assignmentServerError("leitura da rodada atual", error, "Não foi possível ler a rodada atual do projeto. Tente novamente.") };
+  }
+  return project?.current_round_id
+    ? { id: project.current_round_id }
+    : { error: "O projeto não possui uma rodada atual." };
 }
 
 async function insertCodingAssignmentOrThrow(
@@ -469,8 +474,8 @@ export async function cycleAssignment(
   const gate = await requireCoordinator(projectId, "Apenas coordenadores podem alterar atribuições.");
   if (!gate.ok) return { error: gate.error };
   const supabase = await createSupabaseServer();
-  const currentRoundId = await getCurrentRoundId(supabase, projectId);
-  if (!currentRoundId) return { error: "O projeto não possui uma rodada atual." };
+  const currentRound = await getCurrentRound(supabase, projectId);
+  if ("error" in currentRound) return currentRound;
 
   try {
     // Independentes: as linhas do par na rodada e a autoria do documento.
@@ -481,7 +486,7 @@ export async function cycleAssignment(
         .eq("document_id", documentId)
         .eq("user_id", userId)
         .eq("project_id", projectId)
-        .eq("round_id", currentRoundId),
+        .eq("round_id", currentRound.id),
       isHumanCoder(supabase, projectId, documentId, userId),
     ]);
     if (existingError) throw new PostgrestWriteError(existingError);
@@ -524,8 +529,8 @@ export async function clearPendingAssignments(
   const gate = await requireCoordinator(projectId, "Apenas coordenadores podem limpar atribuições.");
   if (!gate.ok) return { error: gate.error };
   const supabase = await createSupabaseServer();
-  const currentRoundId = await getCurrentRoundId(supabase, projectId);
-  if (!currentRoundId) return { error: "O projeto não possui uma rodada atual." };
+  const currentRound = await getCurrentRound(supabase, projectId);
+  if ("error" in currentRound) return currentRound;
 
   const { count, error } = await supabase
     .from("assignments")
@@ -533,7 +538,7 @@ export async function clearPendingAssignments(
     .eq("project_id", projectId)
     .eq("status", "pendente")
     .eq("type", type)
-    .eq("round_id", currentRoundId);
+    .eq("round_id", currentRound.id);
 
   if (error) {
     return { error: assignmentServerError("limpeza das pendentes", error, "Não foi possível limpar as atribuições pendentes. Tente novamente.") };

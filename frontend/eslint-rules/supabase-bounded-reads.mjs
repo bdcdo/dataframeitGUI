@@ -29,9 +29,6 @@
 // aplicado depois não se vê daqui. Ela não enxerga embed para-muitos acima de
 // 1000 por linha, nem RPC de linhas sem o prefixo `read_`.
 
-// O helper devolve o que já leu junto com o `error`. Desestruturar só o `data`
-// é reprovado: a falha viraria lista curta.
-
 const RULE_NAME = "require-bounded-read";
 
 const MAX_ROWS = 1000;
@@ -64,6 +61,12 @@ const ROWS_RPC_NAME = /^read_/;
 
 // `Array.from(...)` e afins têm o mesmo nome de método.
 const NATIVE_FROM = /^(Array|Buffer)$/;
+
+// O `callee` de `x.from(...)`. `storage.from(bucket)` não lê tabela.
+const isTableRead = ({ object }) =>
+  !NATIVE_FROM.test(object.name ?? "") && object.property?.name !== "storage";
+
+const isQueryBuilderCall = (name) => QUERY_BUILDER_NAME.test(name) && !HOOK_OR_SETTER.test(name);
 
 const literalOf = (node) => (node?.type === "Literal" ? node.value : undefined);
 
@@ -125,16 +128,6 @@ function isInsidePagedHelper(node) {
   return false;
 }
 
-// `const { data } = await fetchAll...(...)`.
-function dropsError(call) {
-  const declarator = call.parent.type === "AwaitExpression" ? call.parent.parent : null;
-  return (
-    declarator?.type === "VariableDeclarator" &&
-    declarator.id.type === "ObjectPattern" &&
-    !declarator.id.properties.some((property) => property.key?.name === "error" || property.type === "RestElement")
-  );
-}
-
 // A query é o valor devolvido por uma função `xQuery`.
 function isReturnedByQueryBuilder(top) {
   const { parent } = top;
@@ -164,8 +157,6 @@ const requireBoundedRead = {
     },
     schema: [],
     messages: {
-      errorDropped:
-        "Falha na leitura vira lista curta: o helper devolve as linhas já lidas junto com o `error`. Use rowsOrThrow ou trate o `error`.",
       unbounded:
         "Leitura sem teto: o PostgREST corta em 1000 linhas, sem erro. Leia com fetchAllAfterId(() => supabase.from(...)...) de @/lib/supabase/fetch-all-paged (o select precisa de `id`), ou ponha o teto na própria expressão. Ver docs/DATABASE.md, \"Leitura acima de 1.000 linhas\".",
       ceilingAboveMaxRows:
@@ -197,34 +188,28 @@ const requireBoundedRead = {
       context.report({ node, messageId: "unbounded" });
     }
 
-    function checkFunctionCall(node, name) {
-      if (PAGED_HELPERS.has(name) && dropsError(node)) context.report({ node, messageId: "errorDropped" });
-      if (QUERY_BUILDER_NAME.test(name) && !HOOK_OR_SETTER.test(name)) check(node);
-    }
-
-    // `storage.from(bucket)` não lê tabela.
-    const readsTable = ({ object }) =>
-      !NATIVE_FROM.test(object.name ?? "") && object.property?.name !== "storage";
-
     return {
       'CallExpression[callee.type="Identifier"]'(node) {
-        checkFunctionCall(node, node.callee.name);
+        if (isQueryBuilderCall(node.callee.name)) check(node);
       },
       'CallExpression[callee.property.name="rpc"]'(node) {
         if (ROWS_RPC_NAME.test(literalOf(node.arguments[0]) ?? "")) check(node);
       },
       'CallExpression[callee.property.name="from"]'(node) {
-        if (!readsTable(node.callee)) return;
+        if (!isTableRead(node.callee)) return;
         check(node, { alwaysSmall: ROWS_PER_PERSON_OR_ROUND.has(literalOf(node.arguments[0])) });
       },
     };
   },
 };
 
-export const supabaseBoundedReadsPlugin = {
-  rules: {
-    [RULE_NAME]: requireBoundedRead,
-  },
+export {
+  PAGED_HELPERS,
+  RULE_NAME,
+  isInsidePagedHelper,
+  isQueryBuilderCall,
+  isTableRead,
+  readChain,
+  requireBoundedRead,
+  skipTransparent,
 };
-
-export { RULE_NAME };

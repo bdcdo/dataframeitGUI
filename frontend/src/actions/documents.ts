@@ -19,8 +19,8 @@ import type {
 } from "@/lib/upload-types";
 
 export type { DuplicateMatch, UploadDoc, UploadOptions };
-import { serverErrorScope, type ServerError } from "@/lib/server-error";
-import { fetchAllAfterId, fetchAllIn, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { serverErrorCopy, serverErrorScope, type ServerError } from "@/lib/server-error";
+import { fetchAllAfterId, fetchAllIn, rowOrThrow, rowsOrThrow, writeIn } from "@/lib/supabase/fetch-all-paged";
 import { byUploadOrder } from "@/lib/document-order";
 
 // Erro do Postgres ou PostgREST: o texto vai para o log, e o toast recebe a
@@ -490,7 +490,7 @@ export async function getDocumentForCoding(
   // Sem filtro de exclusion_pending_at: quem sinalizou precisa continuar
   // abrindo o doc (bloqueado) para poder desfazer; deep-link de terceiro
   // mostra o estado "pendente por outro".
-  const [{ data: rawDoc }, { data: project }, { data: myPending }] =
+  const [docRead, projectRead, myPendingRead] =
     await Promise.all([
       supabase
         .from("documents")
@@ -498,12 +498,12 @@ export async function getDocumentForCoding(
         .eq("id", documentId)
         .eq("project_id", projectId)
         .is("excluded_at", null)
-        .single(),
+        .maybeSingle(),
       supabase
         .from("projects")
         .select("pydantic_fields")
         .eq("id", projectId)
-        .single(),
+        .maybeSingle(),
       supabase
         .from("project_comments")
         .select("body")
@@ -513,9 +513,17 @@ export async function getDocumentForCoding(
         .eq("kind", "exclusion_request")
         .is("resolved_at", null)
         .is("rejected_at", null)
+        // Nada no banco impede dois pedidos pendentes do mesmo autor (clique
+        // duplo), e com duas linhas o `maybeSingle` sozinho erra.
+        .limit(1)
         .maybeSingle(),
     ]);
 
+  // Falha não é "não encontrado", nem formulário sem perguntas, nem pedido de
+  // exclusão alheio.
+  const rawDoc = rowOrThrow("[documents] documento", docRead);
+  const project = rowOrThrow("[documents] projeto", projectRead);
+  const myPending = rowOrThrow("[documents] pedido de exclusão", myPendingRead);
   if (!rawDoc) throw new Error("Documento não encontrado");
 
   const exclusionPending: DocumentExclusionPending | null =
@@ -593,21 +601,36 @@ export async function getDocumentText(
   return { text: data.text, title: data.title || documentId };
 }
 
-// Rodapé comum às mutações de exclusão/restauração de documents: as 3 funções
-// abaixo só divergem na query em si (update com payloads opostos vs delete),
-// não no que fazem depois dela.
+// Escrita em lotes comum à exclusão, à restauração e ao apagar: "selecionar
+// todos" manda milhares de ids, que num `.in` só estouram a URL. Não é tudo ou
+// nada: a falha no meio deixa os lotes anteriores gravados, e a mensagem diz
+// quantos. Repetir com a mesma lista é seguro nas três: excluir e restaurar
+// gravam de novo o mesmo estado, e apagar não encontra o que já saiu.
 // Sem anotação de retorno explícita (de propósito): os 3 callers dependem da
 // inferência "solta" que o TS produz a partir de returns de object literal
 // (equivalente a {error?, count?}), não de uma união discriminada estrita —
 // os call sites em useDocumentActions.ts fazem `result?.error` sem narrowing.
-async function finishDocumentsMutation(
+async function mutateDocuments(
   projectId: string,
-  error: ServerError | null,
-  count: number,
+  documentIds: string[],
+  build: (chunk: string[]) => PromiseLike<{ data: null; error: ServerError | null }>,
 ) {
-  if (error) return { error: documentsServerError("alteração dos documentos", error, "Não foi possível alterar os documentos. Tente novamente.") };
-  await revalidateProjectDocumentsCache(projectId);
-  return { count };
+  const { processed, error } = await writeIn(documentIds, build);
+  if (processed > 0) await revalidateProjectDocumentsCache(projectId);
+  if (!error) return { count: processed };
+  const done = processed > 0
+    ? `A operação parou no meio: ${processed} de ${documentIds.length} documentos foram processados.`
+    : "Não foi possível alterar os documentos.";
+  return {
+    error: serverErrorCopy("[documents] alteração dos documentos falhou", error, {
+      generic: `${done} Tente novamente${processed > 0 ? " para concluir os demais" : ""}.`,
+      // documents_project_external_id_active_uniq, só alcançável ao restaurar.
+      // Repetir não resolve: o lote esbarra sempre no mesmo documento.
+      byCode: {
+        "23505": `${done} Há documento na seleção com o mesmo identificador de outro já ativo no projeto. Tire-o da seleção ou exclua o ativo antes de restaurar.`,
+      },
+    }),
+  };
 }
 
 // Soft delete: marca documents.excluded_at. Reads default filtram excluidos.
@@ -631,17 +654,14 @@ export async function excludeDocuments(
 
   const supabase = await createSupabaseServer();
 
-  const { error } = await supabase
-    .from("documents")
-    .update({
-      excluded_at: new Date().toISOString(),
-      excluded_reason: reason.trim(),
-      excluded_by: gate.user.id,
-    })
-    .eq("project_id", projectId)
-    .in("id", documentIds);
-
-  return finishDocumentsMutation(projectId, error, documentIds.length);
+  const exclusion = {
+    excluded_at: new Date().toISOString(),
+    excluded_reason: reason.trim(),
+    excluded_by: gate.user.id,
+  };
+  return mutateDocuments(projectId, documentIds, (chunk) =>
+    supabase.from("documents").update(exclusion).eq("project_id", projectId).in("id", chunk),
+  );
 }
 
 export async function restoreDocuments(
@@ -656,17 +676,13 @@ export async function restoreDocuments(
 
   const supabase = await createSupabaseServer();
 
-  const { error } = await supabase
-    .from("documents")
-    .update({
-      excluded_at: null,
-      excluded_reason: null,
-      excluded_by: null,
-    })
-    .eq("project_id", projectId)
-    .in("id", documentIds);
-
-  return finishDocumentsMutation(projectId, error, documentIds.length);
+  return mutateDocuments(projectId, documentIds, (chunk) =>
+    supabase
+      .from("documents")
+      .update({ excluded_at: null, excluded_reason: null, excluded_by: null })
+      .eq("project_id", projectId)
+      .in("id", chunk),
+  );
 }
 
 // Hard delete: remove DB permanente (CASCADE em responses/reviews/assignments).
@@ -684,11 +700,7 @@ export async function hardDeleteDocuments(
 
   const supabase = await createSupabaseServer();
 
-  const { error } = await supabase
-    .from("documents")
-    .delete()
-    .eq("project_id", projectId)
-    .in("id", documentIds);
-
-  return finishDocumentsMutation(projectId, error, documentIds.length);
+  return mutateDocuments(projectId, documentIds, (chunk) =>
+    supabase.from("documents").delete().eq("project_id", projectId).in("id", chunk),
+  );
 }

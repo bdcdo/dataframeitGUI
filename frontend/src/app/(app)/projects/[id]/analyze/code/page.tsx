@@ -10,7 +10,7 @@ import { CodingPage } from "@/components/coding/CodingPage";
 import { sanitizeStoredAnswers } from "@/lib/response-snapshot";
 import { sortByAssignmentStatus } from "@/lib/coding-sort";
 import { byUploadOrder } from "@/lib/document-order";
-import { fetchAllAfterId, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type {
   Document,
   Assignment,
@@ -151,14 +151,14 @@ export default async function CodePage({
 
   const supabase = await createSupabaseServer();
 
-  const [{ data: project }, { data: rounds }, pendingExclusionsRead] = await Promise.all([
+  const [projectRead, roundsRead, pendingExclusionsRead] = await Promise.all([
     supabase
       .from("projects")
       .select(
         "pydantic_fields, current_round_id, out_of_scope_enabled",
       )
       .eq("id", id)
-      .single(),
+      .maybeSingle(),
     supabase
       .from("rounds")
       .select("id, project_id, label, created_at")
@@ -177,13 +177,16 @@ export default async function CodePage({
         .is("rejected_at", null),
     ),
   ]);
+  // Sem a rodada, a fila abriria vazia, como se não houvesse trabalho.
+  const project = rowOrThrow("[code] projeto", projectRead);
+  const rounds = rowsOrThrow("[code] rodadas", roundsRead);
   const pendingExclusions = rowsOrThrow("[code] pedidos de exclusão", pendingExclusionsRead);
 
   const ctx: RoundContext = {
     strategy: "manual",
     currentRoundId: project?.current_round_id ?? null,
     currentVersion: { major: 0, minor: 0, patch: 0 },
-    rounds: (rounds ?? []) as Round[],
+    rounds: rounds as Round[],
   };
   const roundsById = new Map(ctx.rounds.map((r) => [r.id, r]));
   const { key: currentRoundKey, label: currentRoundLabel } =

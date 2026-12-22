@@ -53,6 +53,8 @@ interface ExistingResponseRow {
   answer_field_hashes: AnswerFieldHashes;
 }
 
+type SaveReadErrors = Array<[step: string, error: ServerError | null]>;
+
 // Fetch profile, existing response, and project config in parallel.
 // O lookup de existing filtra is_latest: após uma unificação de membros o
 // conjunto fundido pode ter respostas antigas (is_latest=false) no mesmo
@@ -60,11 +62,8 @@ interface ExistingResponseRow {
 // migration 20260727120000 quem garante a linha única é o índice
 // responses_one_latest_human_per_document, não este filtro.
 //
-// O erro DESTA leitura é propagado (existingErr), e não descartado como era
-// até a #609: `existing` ausente por falha de rede/RLS levava o save a
-// construir o snapshot com storedAnswers indefinido, apagando os valores
-// brutos que buildPersistedResponseSnapshot preserva (#484) — e, antes do
-// índice, a criar uma linha duplicada por cima.
+// O erro de cada leitura volta em `readErrors`, e `rejectedSaveContext` aborta o
+// save no primeiro.
 async function fetchSaveContext(
   supabase: SupabaseServerClient,
   projectId: string,
@@ -82,16 +81,16 @@ async function fetchSaveContext(
     .eq("round_id", expectedRoundId);
 
   const [
-    { data: profile },
+    { data: profile, error: profileErr },
     { data: existing, error: existingErr },
     { data: project, error: projErr },
-    { data: doc },
+    { data: doc, error: docErr },
   ] = await Promise.all([
     supabase
       .from("profiles")
       .select("first_name, last_name, email")
       .eq("id", userId)
-      .single(),
+      .maybeSingle(),
     existingQuery
       .eq("is_latest", true)
       .maybeSingle<ExistingResponseRow>(),
@@ -109,7 +108,20 @@ async function fetchSaveContext(
       .eq("project_id", projectId)
       .maybeSingle(),
   ]);
-  return { profile, existing, existingErr, project, projErr, doc };
+  return {
+    profile,
+    existing,
+    project,
+    doc,
+    readErrors: [
+      ["leitura do projeto", projErr],
+      ["leitura da resposta corrente", existingErr],
+      // Sem o perfil, a autoria sairia com o e-mail da conta logada; sem o
+      // documento, a resposta entraria num documento já excluído.
+      ["leitura do perfil", profileErr],
+      ["leitura do documento", docErr],
+    ] satisfies SaveReadErrors,
+  };
 }
 
 interface SaveResponseProjectFields {
@@ -438,21 +450,19 @@ function isComparisonReviewerRefusal(error: ServerError): boolean {
 // Nenhum deles depende do que foi digitado — só do estado do projeto, da
 // leitura da resposta corrente e do documento.
 function rejectedSaveContext({
-  projErr,
-  existingErr,
+  readErrors,
   doc,
 }: {
-  projErr: ServerError | null;
-  existingErr: ServerError | null;
+  readErrors: SaveReadErrors;
   doc: { excluded_at: string | null } | null;
 }): SaveResponseResult | null {
-  if (projErr) return { success: false, error: serverErrorCopy("[responses] leitura do projeto falhou", projErr, { generic: SAVE_READ_FAILED }) };
-
-  // Falha ao LER a resposta corrente aborta o save. Seguir como se não
-  // existisse gravaria por cima dela um snapshot construído sem os valores
+  // Falha em qualquer leitura aborta o save. Na da resposta corrente, seguir como
+  // se não existisse gravaria por cima dela um snapshot construído sem os valores
   // preservados (#484) — perda silenciosa, sem rastro. Falhar fechado aqui é
   // o que a #609 corrige junto com o índice.
-  if (existingErr) return { success: false, error: serverErrorCopy("[responses] leitura da resposta corrente falhou", existingErr, { generic: SAVE_READ_FAILED }) };
+  for (const [step, error] of readErrors) {
+    if (error) return { success: false, error: serverErrorCopy(`[responses] ${step} falhou`, error, { generic: SAVE_READ_FAILED }) };
+  }
 
   // Doc já excluído (soft delete) não aceita mais respostas. Pedido de
   // exclusão apenas PENDENTE não bloqueia: é reversível e o dado humano
@@ -496,7 +506,7 @@ async function runSaveAttempt({
   notes,
   expectedRoundId,
 }: SaveAttemptParams): Promise<SaveResponseResult | { conflict: true }> {
-  const { profile, existing, existingErr, project, projErr, doc } =
+  const { profile, existing, project, doc, readErrors } =
     await fetchSaveContext(
       supabase,
       projectId,
@@ -505,7 +515,7 @@ async function runSaveAttempt({
       expectedRoundId,
     );
 
-  const rejection = rejectedSaveContext({ projErr, existingErr, doc });
+  const rejection = rejectedSaveContext({ readErrors, doc });
   if (rejection) return rejection;
 
   if (!project?.current_round_id) {

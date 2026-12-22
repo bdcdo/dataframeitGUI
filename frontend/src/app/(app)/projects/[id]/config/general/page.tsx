@@ -1,4 +1,5 @@
 import { createSupabaseServer } from "@/lib/supabase/server";
+import { rowOrThrow } from "@/lib/supabase/fetch-all-paged";
 import { GeneralForm } from "./GeneralForm";
 
 export default async function GeneralConfigPage({
@@ -8,11 +9,13 @@ export default async function GeneralConfigPage({
 }) {
   const [{ id }, supabase] = await Promise.all([params, createSupabaseServer()]);
 
-  const { data: project } = await supabase
+  const projectRead = await supabase
     .from("projects")
     .select("name, description")
     .eq("id", id)
-    .single();
+    .maybeSingle();
+  // Formulário em branco por falha seria salvo por cima do nome e da descrição.
+  const project = rowOrThrow("[config] projeto", projectRead);
 
   return (
     <GeneralForm
