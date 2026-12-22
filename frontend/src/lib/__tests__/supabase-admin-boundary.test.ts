@@ -429,8 +429,9 @@ describe("fronteira do Supabase admin client", () => {
     // todas as leituras do retry continuam no client autenticado. O
     // reconciliador interno acrescenta o uso necessário para drenar a outbox.
     // A #545 acrescenta 1: o sync documento-wide pós-unmark precisa alcançar
-    // assignments de peers, fora da RLS do chamador.
-    expect(adminFactoryCalls).toBe(20);
+    // assignments de peers, fora da RLS do chamador. A #648 tira 2: vincular
+    // e-mail e unificar membros saíram do app.
+    expect(adminFactoryCalls).toBe(18);
   });
 
   it("varre o que o git enxerga e deixa de fora o ignorado", () => {

@@ -10,5 +10,4 @@ export type MemberAccessState = "ready" | "pending" | "unavailable";
 export type MemberRow = Omit<ProjectMember, "profiles"> & {
   profiles: Profile | null;
   accessState: MemberAccessState;
-  isClaimable: boolean;
 };
