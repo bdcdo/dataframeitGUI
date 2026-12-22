@@ -31,7 +31,7 @@ describe("buildEquivalenceFieldViews", () => {
   ];
 
   it("por campo, na ordem do schema, só a versão atual, com classes encadeadas", () => {
-    const views = buildEquivalenceFieldViews(FIELDS, rows, NAMES, { isCoordinator: false, memberUserId: "u1" });
+    const views = buildEquivalenceFieldViews(FIELDS, rows, NAMES, { isCoordinator: false, userId: "u1" });
     expect(views.map((v) => [v.name, v.label])).toEqual([["q1", "Data de nascimento"], ["q2", "q2"]]);
     expect(views[0].classes).toHaveLength(1);
     // Data parcial sai como nos cards da Comparação (`formatCardAnswer`).
@@ -45,7 +45,7 @@ describe("buildEquivalenceFieldViews", () => {
   });
 
   it("coordenação desfaz qualquer uma", () => {
-    const views = buildEquivalenceFieldViews(FIELDS, rows, NAMES, { isCoordinator: true, memberUserId: null });
+    const views = buildEquivalenceFieldViews(FIELDS, rows, NAMES, { isCoordinator: true, userId: null });
     expect(views.flatMap((v) => v.classes.flatMap((c) => c.equivalences.map((e) => e.canUndo)))).toEqual([true, true, true]);
   });
 });

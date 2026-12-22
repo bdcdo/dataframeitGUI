@@ -25,7 +25,7 @@ export function requireResolvedProjectAccess(
 // affordances que são re-checadas na mutation (`requireCoordinator`,
 // fail-closed). Onde `isCoordinator` recorta DADOS por papel (fila de
 // comparação, gabarito de terceiros) — ou onde a página precisa da identidade
-// resolvida (`memberUserId`) — use `requireResolvedProjectAccess`: tratar
+// resolvida (`userId`) — use `requireResolvedProjectAccess`: tratar
 // "unavailable" como coordenador ali exporia dados de terceiros num erro
 // transitório.
 export function coordinatorGate(

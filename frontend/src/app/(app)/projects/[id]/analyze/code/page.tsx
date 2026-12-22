@@ -78,12 +78,9 @@ function splitPendingExclusions(
   const pendingByOthers = new Set<string>();
   for (const pc of requests) {
     if (!pc.document_id) continue;
-    // Pedidos preservam autoria da conta bruta, mas a fila é da identidade
-    // canônica: o pedido criado pela conta-irmã da MESMA fila (canônica vs.
-    // alias, ou o pesquisador visto sob viewAsUser) é "próprio" para efeito
-    // de exibição — sem o id da fila em `ownUserIds`, o doc sumia da única fila do
-    // membro em vez de aparecer bloqueado com opção de desfazer (regressão
-    // sobre o comportamento da main, que casava o effectiveUserId).
+    // Sob viewAsUser, o pedido do pesquisador observado também é "próprio"
+    // para efeito de exibição: sem o id da fila em `ownUserIds`, o doc sumiria
+    // da fila dele em vez de aparecer bloqueado com opção de desfazer.
     if (pc.author_id && ownUserIds.has(pc.author_id)) {
       pendingExclusionByDoc[pc.document_id] = pc.body as string;
     } else {
@@ -139,8 +136,7 @@ export default async function CodePage({
     requirePageAuthUser(),
   ]);
 
-  // Impersonação master (viewAsUser) tem precedência; sem ela, contas
-  // vinculadas por e-mail trabalham como o membro canônico do projeto.
+  // Impersonação master (viewAsUser) tem precedência sobre a própria conta.
   // resolveProjectQueueIdentity é a fonte única dessa precedência, compartilhada
   // com Comparação e Arbitragem.
   const access = requireResolvedProjectAccess(

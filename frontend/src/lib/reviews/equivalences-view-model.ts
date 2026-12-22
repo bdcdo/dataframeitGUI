@@ -84,11 +84,11 @@ export interface ViewerAuthority {
   /** Coordenação, criadora ou master: desfaz qualquer equivalência. */
   isCoordinator: boolean;
   /** Identidade de trabalho de quem vê; desfaz as próprias. */
-  memberUserId: string | null;
+  userId: string | null;
 }
 
 function canUndo(reviewerId: string | null, viewer: ViewerAuthority): boolean {
-  return viewer.isCoordinator || (viewer.memberUserId !== null && reviewerId === viewer.memberUserId);
+  return viewer.isCoordinator || (viewer.userId !== null && reviewerId === viewer.userId);
 }
 
 /**

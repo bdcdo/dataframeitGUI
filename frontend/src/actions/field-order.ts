@@ -1,13 +1,13 @@
 "use server";
 
 import { createSupabaseServer } from "@/lib/supabase/server";
-import { resolveProjectMemberActor } from "@/lib/auth";
+import { resolveActor } from "@/lib/auth";
 import { serverErrorCopy } from "@/lib/server-error";
 
 export async function getResearcherFieldOrder(
   projectId: string,
 ): Promise<{ order: string[] | null; error?: string }> {
-  const actor = await resolveProjectMemberActor(projectId);
+  const actor = await resolveActor();
   if (!actor.ok) return { order: null, error: actor.error };
 
   const supabase = await createSupabaseServer();
@@ -15,7 +15,7 @@ export async function getResearcherFieldOrder(
     .from("researcher_field_orders")
     .select("field_order")
     .eq("project_id", projectId)
-    .eq("user_id", actor.memberUserId)
+    .eq("user_id", actor.user.id)
     .maybeSingle();
 
   if (error) {
@@ -33,7 +33,7 @@ export async function saveResearcherFieldOrder(
   projectId: string,
   fieldOrder: string[],
 ): Promise<{ success: boolean; error?: string }> {
-  const actor = await resolveProjectMemberActor(projectId);
+  const actor = await resolveActor();
   if (!actor.ok) return { success: false, error: actor.error };
 
   if (!Array.isArray(fieldOrder) || !fieldOrder.every((x) => typeof x === "string")) {
@@ -44,7 +44,7 @@ export async function saveResearcherFieldOrder(
   const { error } = await supabase.from("researcher_field_orders").upsert(
     {
       project_id: projectId,
-      user_id: actor.memberUserId,
+      user_id: actor.user.id,
       field_order: fieldOrder,
       updated_at: new Date().toISOString(),
     },

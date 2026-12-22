@@ -26,10 +26,9 @@ let rpcResults: Record<string, {
 
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/lib/auth", () => ({
-  resolveProjectMemberActor: async () => ({
+  resolveActor: async () => ({
     ok: true,
-    user: { id: "linked-account" },
-    memberUserId: "canonical-reviewer",
+    user: { id: "reviewer-1" },
   }),
 }));
 vi.mock("@/lib/supabase/server", () => ({
@@ -96,7 +95,7 @@ function upsertsOn(table: string) {
 type Actions = Awaited<ReturnType<typeof loadActions>>;
 
 const TARGET_EQUIVALENCE_ROW = {
-  id: "eq1", project_id: "p1", field_name: "q1", field_hash: "aaaaaaaaaaaa", value_a: "NI", value_b: "N/A", reviewer_id: "canonical-reviewer",
+  id: "eq1", project_id: "p1", field_name: "q1", field_hash: "aaaaaaaaaaaa", value_a: "NI", value_b: "N/A", reviewer_id: "reviewer-1",
 };
 const Q1_FIELD = {
   id: "00000000-0000-4000-8000-000000000001", name: "q1", type: "text", options: null, description: "", hash: "aaaaaaaaaaaa",
@@ -269,7 +268,7 @@ describe("confirmEquivalentVerdict", () => {
         field_name: "q1",
         response_a_id: "r2",
         response_b_id: "r1",
-        reviewer_id: "canonical-reviewer",
+        reviewer_id: "reviewer-1",
         source: "comparacao",
       }] },
     });
@@ -287,7 +286,7 @@ describe("confirmEquivalentVerdict", () => {
       project_id: "p1",
       document_id: "doc1",
       field_name: "q1",
-      reviewer_id: "canonical-reviewer",
+      reviewer_id: "reviewer-1",
       verdict: "resposta fundida",
       chosen_response_id: "r2",
     });
@@ -376,7 +375,7 @@ describe("markLlmEquivalent", () => {
         field_name: "q1",
         response_a_id: "human1",
         response_b_id: "llm1",
-        reviewer_id: "canonical-reviewer",
+        reviewer_id: "reviewer-1",
         source: "llm_insights",
       }] },
     }]);
@@ -451,7 +450,7 @@ describe("unmarkEquivalencePair", () => {
 
     expect(result).toEqual({});
     expect(mockSyncCompareAssignment).toHaveBeenCalledExactlyOnceWith(
-      expect.anything(), "p1", "doc1", "canonical-reviewer",
+      expect.anything(), "p1", "doc1", "reviewer-1",
     );
   });
 

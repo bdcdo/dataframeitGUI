@@ -24,9 +24,9 @@ export default async function AnalyzeLayout({
     getProjectAccessContext(id, user),
   ]);
   const access = requireResolvedProjectAccess(rawAccess);
-  const { memberUserId, isCoordinator, isMaster } = access;
+  const { userId, isCoordinator, isMaster } = access;
   // Queries direcionadas com .limit(1) em vez de uma genérica com .limit(50),
-  // que poderia mascarar um tipo se o membro canônico tiver muitos assignments
+  // que poderia mascarar um tipo se o membro tiver muitos assignments
   // de outro. O probe da auto-revisão usa a regra da própria fila e, por
   // conferir o documento de cada linha, para na primeira que não é de
   // documento excluído; o da arbitragem cruza as duas regras da fila dela.
@@ -37,15 +37,15 @@ export default async function AnalyzeLayout({
     { data: project },
   ] = await Promise.all([
     pendingAutoReviewsQuery(supabase, id)
-      .eq("self_reviewer_id", memberUserId)
+      .eq("self_reviewer_id", userId)
       .limit(1)
       .maybeSingle(),
-    hasPendingArbitration(supabase, id, memberUserId),
+    hasPendingArbitration(supabase, id, userId),
     supabase
       .from("assignments")
       .select("id")
       .eq("project_id", id)
-      .eq("user_id", memberUserId)
+      .eq("user_id", userId)
       .eq("type", "comparacao")
       .limit(1)
       .maybeSingle(),

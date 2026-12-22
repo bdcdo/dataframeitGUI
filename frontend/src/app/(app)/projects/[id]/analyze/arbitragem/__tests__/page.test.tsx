@@ -18,8 +18,8 @@ vi.mock("@/lib/auth", () => ({
     authMocks.getAuthUser,
     authMocks.getProjectAccessContext,
   ),
-  resolveProjectQueueIdentity: (access: { memberUserId: string }) => ({
-    queueUserId: access.memberUserId,
+  resolveProjectQueueIdentity: (access: { userId: string }) => ({
+    queueUserId: access.userId,
   }),
 }));
 vi.mock("@/lib/page-auth", () => ({
@@ -133,8 +133,7 @@ beforeEach(() => {
   authMocks.getAuthUser.mockResolvedValue({ id: "arbitrator", isMaster: false });
   authMocks.getProjectAccessContext.mockResolvedValue({
     status: "resolved",
-    accountUserId: "arbitrator",
-    memberUserId: "arbitrator",
+    userId: "arbitrator",
     project: { id: "project-1", name: "Projeto", created_by: "coordinator" },
     membershipRole: "pesquisador",
     isMaster: false,

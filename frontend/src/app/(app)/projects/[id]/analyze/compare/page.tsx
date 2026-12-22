@@ -29,7 +29,7 @@ export default async function ComparePageRoute({
     cookies(),
   ]);
 
-  // Fila pessoal pertence à identidade canônica; a impersonação master
+  // A fila pessoal é a da própria conta; a impersonação master
   // (?viewAsUser=, mesmo param do Codificar) tem precedência. Uma falha na
   // resolução interrompe a rota em vez de parecer uma fila vazia. Vai como
   // Promise para correr junto com as buscas do carregador.

@@ -43,7 +43,7 @@ export interface AutoReviewPageProps {
   queueUserId: string;
   /** lista de pesquisadores do projeto, para o seletor do coordenador */
   reviewers: AutoReviewQueueOwner[];
-  /** membro canônico dono da fila própria */
+  /** dono da fila própria: a conta logada */
   ownQueueUserId: string;
   /** ver `AutoReviewEmptyState`; calculado só com a fila vazia */
   docsWithoutLlm?: Promise<number | null>;

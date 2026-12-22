@@ -52,7 +52,7 @@ beforeEach(() => {
       {
         id: "review-1",
         project_id: "project-1",
-        self_reviewer_id: "canonical-member",
+        self_reviewer_id: "member-1",
         superseded_at: null,
         self_verdict: null,
         "documents.excluded_at": null,
@@ -64,13 +64,12 @@ beforeEach(() => {
     makeFilterAwareSupabaseMock({ tableData, writeCalls: [] }),
   );
   mocks.getAuthUser.mockResolvedValue({
-    id: "linked-account",
+    id: "member-1",
     isMaster: false,
   });
   mocks.getProjectAccessContext.mockResolvedValue({
     status: "resolved",
-    accountUserId: "linked-account",
-    memberUserId: "canonical-member",
+    userId: "member-1",
     project: { id: "project-1", name: "Projeto", created_by: "coordinator" },
     membershipRole: "pesquisador",
     isMaster: false,
@@ -84,7 +83,7 @@ beforeAll(async () => {
 }, 30_000);
 
 describe("AnalyzeLayout — identidade efetiva da fila", () => {
-  it("mantém a aba visível para ciclo ativo do membro canônico da conta-alias", async () => {
+  it("mantém a aba visível para ciclo ativo da própria conta", async () => {
     const layout = await loadLayout();
 
     const result = await layout({
@@ -94,7 +93,7 @@ describe("AnalyzeLayout — identidade efetiva da fila", () => {
 
     expect(mocks.getProjectAccessContext).toHaveBeenCalledWith(
       "project-1",
-      expect.objectContaining({ id: "linked-account", isMaster: false }),
+      expect.objectContaining({ id: "member-1", isMaster: false }),
     );
     expect(getAnalyzeNavProps(result)).toMatchObject({
       showAutoReview: true,
@@ -137,7 +136,7 @@ describe("AnalyzeLayout — arbitragem fora da fila", () => {
       {
         id: "assignment-1",
         project_id: "project-1",
-        user_id: "canonical-member",
+        user_id: "member-1",
         type: "arbitragem",
         status: "pendente",
         document_id: "doc-1",
@@ -151,7 +150,7 @@ describe("AnalyzeLayout — arbitragem fora da fila", () => {
         id: "review-arbitragem",
         project_id: "project-1",
         document_id: "doc-1",
-        arbitrator_id: "canonical-member",
+        arbitrator_id: "member-1",
         self_verdict: "contesta_llm",
         superseded_at: null,
         final_verdict: null,

@@ -1,7 +1,7 @@
 "use server";
 
 import { createSupabaseServer, type SupabaseServerClient } from "@/lib/supabase/server";
-import { resolveProjectMemberActor } from "@/lib/auth";
+import { resolveActor } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import {
   parseAnswerProvenance,
@@ -69,7 +69,7 @@ async function fetchSaveContext(
   supabase: SupabaseServerClient,
   projectId: string,
   documentId: string,
-  effectiveId: string,
+  userId: string,
   expectedRoundId: string,
 ) {
   const existingQuery = supabase
@@ -77,7 +77,7 @@ async function fetchSaveContext(
     .select("id, is_partial, answers, answer_field_hashes")
     .eq("project_id", projectId)
     .eq("document_id", documentId)
-    .eq("respondent_id", effectiveId)
+    .eq("respondent_id", userId)
     .eq("respondent_type", "humano")
     .eq("round_id", expectedRoundId);
 
@@ -90,7 +90,7 @@ async function fetchSaveContext(
     supabase
       .from("profiles")
       .select("first_name, last_name, email")
-      .eq("id", effectiveId)
+      .eq("id", userId)
       .single(),
     existingQuery
       .eq("is_latest", true)
@@ -250,7 +250,7 @@ interface PersistResponseRowParams {
   supabase: SupabaseServerClient;
   projectId: string;
   documentId: string;
-  effectiveId: string;
+  userId: string;
   /** Nome do perfil; `null` enquanto o perfil não tem nome. */
   profileName: string | null;
   /** Autoria de quem ainda não tem nome no perfil. Só vale para o INSERT. */
@@ -297,7 +297,7 @@ async function persistResponseRow({
   supabase,
   projectId,
   documentId,
-  effectiveId,
+  userId,
   profileName,
   fallbackName,
   payload,
@@ -315,7 +315,7 @@ async function persistResponseRow({
     .update(updatePayload)
     .eq("project_id", projectId)
     .eq("document_id", documentId)
-    .eq("respondent_id", effectiveId)
+    .eq("respondent_id", userId)
     .eq("respondent_type", "humano")
     .eq("round_id", roundId)
     .eq("is_latest", true)
@@ -326,7 +326,7 @@ async function persistResponseRow({
   const { error: insErr } = await supabase.from("responses").insert({
     project_id: projectId,
     document_id: documentId,
-    respondent_id: effectiveId,
+    respondent_id: userId,
     respondent_type: "humano",
     respondent_name: profileName ?? fallbackName,
     is_latest: true,
@@ -468,7 +468,7 @@ interface SaveAttemptParams {
   supabase: SupabaseServerClient;
   projectId: string;
   documentId: string;
-  effectiveId: string;
+  userId: string;
   userEmail: string;
   answers: Record<string, unknown>;
   notes?: string;
@@ -490,7 +490,7 @@ async function runSaveAttempt({
   supabase,
   projectId,
   documentId,
-  effectiveId,
+  userId,
   userEmail,
   answers,
   notes,
@@ -501,7 +501,7 @@ async function runSaveAttempt({
       supabase,
       projectId,
       documentId,
-      effectiveId,
+      userId,
       expectedRoundId,
     );
 
@@ -532,10 +532,8 @@ async function runSaveAttempt({
     supabase,
     projectId,
     documentId,
-    effectiveId,
+    userId,
     profileName: profileFullName(profile),
-    // O e-mail é o do membro por quem a resposta é gravada: com conta
-    // vinculada, o da conta logada poria a autoria sob outro endereço.
     fallbackName: profile?.email || userEmail,
     payload,
     roundId: expectedRoundId,
@@ -564,7 +562,7 @@ async function runSaveAttempt({
     supabase,
     projectId,
     documentId,
-    effectiveId,
+    userId,
     fields,
     project,
     existing,
@@ -584,7 +582,7 @@ async function syncAssignmentAfterSave({
   supabase,
   projectId,
   documentId,
-  effectiveId,
+  userId,
   fields,
   project,
   existing,
@@ -594,7 +592,7 @@ async function syncAssignmentAfterSave({
   supabase: SupabaseServerClient;
   projectId: string;
   documentId: string;
-  effectiveId: string;
+  userId: string;
   fields: PydanticField[];
   project: { automation_mode?: string | null } | null | undefined;
   existing: { is_partial: boolean | null } | null | undefined;
@@ -605,7 +603,7 @@ async function syncAssignmentAfterSave({
   const { error } = await syncCodingAssignmentStatus(supabase, {
     projectId,
     documentId,
-    userId: effectiveId,
+    userId,
     fields,
     sanitizedAnswers: snapshot.submittedAnswers,
     automationMode: project?.automation_mode,
@@ -634,9 +632,9 @@ export async function saveResponse(
   const { notes, expectedRoundId } = opts;
 
   try {
-    const actor = await resolveProjectMemberActor(projectId);
+    const actor = await resolveActor();
     if (!actor.ok) return { success: false, error: actor.error };
-    const { user, memberUserId: effectiveId } = actor;
+    const { id: userId, email: userEmail } = actor.user;
 
     const supabase = await createSupabaseServer();
 
@@ -645,8 +643,8 @@ export async function saveResponse(
         supabase,
         projectId,
         documentId,
-        effectiveId,
-        userEmail: user.email,
+        userId,
+        userEmail,
         answers,
         notes,
         expectedRoundId,
@@ -660,7 +658,7 @@ export async function saveResponse(
       // react-doctor-disable-next-line react-doctor/server-after-nonblocking
       console.warn(
         `[saveResponse] conflito de resposta corrente (tentativa ${attempt}/${SAVE_ATTEMPTS})`,
-        { projectId, documentId, respondentId: effectiveId },
+        { projectId, documentId, respondentId: userId },
       );
     }
 

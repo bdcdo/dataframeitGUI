@@ -207,8 +207,7 @@ export const getAuthUser = cache(async (): Promise<AuthUser | null> => {
 
 export interface ResolvedProjectAccessContext {
   status: "resolved";
-  accountUserId: string;
-  memberUserId: string;
+  userId: string;
   project: Pick<Project, "id" | "name" | "created_by"> | null;
   membershipRole: ProjectMember["role"] | null;
   isMaster: boolean;
@@ -223,9 +222,6 @@ export interface UnavailableProjectAccessContext {
 export type ProjectAccessContext =
   ResolvedProjectAccessContext | UnavailableProjectAccessContext;
 
-type ProjectMemberIdentity =
-  { status: "resolved"; memberUserId: string } | { status: "unavailable" };
-
 type ProjectAccessRead =
   | {
       status: "resolved";
@@ -235,54 +231,9 @@ type ProjectAccessRead =
     }
   | UnavailableProjectAccessContext;
 
-// A identidade é uma operação independente das leituras de projeto/papel e é
-// reutilizada por actions pessoais que não precisam dessas duas queries.
-const resolveProjectMemberIdentity = cache(
-  async (
-    projectId: string,
-    accountUserId: string,
-  ): Promise<ProjectMemberIdentity> => {
-    try {
-      const supabase = await createSupabaseServer();
-      const { data: alias, error } = await supabase
-        .from("member_email_links")
-        .select("member_user_id")
-        .eq("project_id", projectId)
-        .eq("linked_user_id", accountUserId)
-        // A migration torna impossível uma conta apontar para dois membros
-        // canônicos no mesmo projeto. O limite evita materializar aliases
-        // redundantes sem duplicar essa validação na aplicação.
-        .limit(1)
-        .maybeSingle();
-
-      if (error) {
-        console.error("resolveProjectMemberIdentity: query failed", {
-          projectId,
-          accountUserId,
-          error: error.message,
-        });
-        return { status: "unavailable" };
-      }
-
-      return {
-        status: "resolved",
-        memberUserId: alias?.member_user_id ?? accountUserId,
-      };
-    } catch (error) {
-      console.error("resolveProjectMemberIdentity: query rejected", {
-        projectId,
-        accountUserId,
-        error,
-      });
-      return { status: "unavailable" };
-    }
-  },
-);
-
 async function readProjectAccess(
   projectId: string,
-  accountUserId: string,
-  memberUserId: string,
+  userId: string,
 ): Promise<ProjectAccessRead> {
   try {
     const supabase = await createSupabaseServer();
@@ -296,22 +247,21 @@ async function readProjectAccess(
         .from("project_members")
         .select("role, can_resolve")
         .eq("project_id", projectId)
-        .eq("user_id", memberUserId)
+        .eq("user_id", userId)
         .maybeSingle(),
     ]);
 
     if (projectResult.error) {
       console.error("getProjectAccessContext: project query failed", {
         projectId,
-        accountUserId,
+        userId,
         error: projectResult.error.message,
       });
     }
     if (membershipResult.error) {
       console.error("getProjectAccessContext: membership query failed", {
         projectId,
-        accountUserId,
-        memberUserId,
+        userId,
         error: membershipResult.error.message,
       });
     }
@@ -329,8 +279,7 @@ async function readProjectAccess(
   } catch (error) {
     console.error("getProjectAccessContext: access queries failed", {
       projectId,
-      accountUserId,
-      memberUserId,
+      userId,
       error,
     });
     return { status: "unavailable" };
@@ -343,38 +292,22 @@ async function readProjectAccess(
 const getProjectAccessContextCached = cache(
   async (
     projectId: string,
-    accountUserId: string,
+    userId: string,
     isMaster: boolean,
   ): Promise<ProjectAccessContext> => {
-    const identity = await resolveProjectMemberIdentity(
-      projectId,
-      accountUserId,
-    );
-    if (identity.status === "unavailable") {
-      return { status: "unavailable" };
-    }
-    const { memberUserId } = identity;
-
-    const access = await readProjectAccess(
-      projectId,
-      accountUserId,
-      memberUserId,
-    );
+    const access = await readProjectAccess(projectId, userId);
     if (access.status === "unavailable") {
       return access;
     }
     const { project, membershipRole, membershipCanResolve } = access;
-    const isCoordinator = isMaster || project?.created_by === accountUserId || membershipRole === "coordenador";
+    const isCoordinator = isMaster || project?.created_by === userId || membershipRole === "coordenador";
 
     return {
       status: "resolved",
-      accountUserId,
-      memberUserId,
+      userId,
       project,
       membershipRole,
       isMaster,
-      // A autoria do projeto pertence à conta que o criou; o papel pertence ao
-      // membro canônico. Não combinar a membership bruta com a canônica.
       isCoordinator,
       canResolve: isCoordinator || membershipCanResolve,
     };
@@ -390,50 +323,30 @@ export function getProjectAccessContext(
   return getProjectAccessContextCached(projectId, user.id, user.isMaster);
 }
 
-type ProjectMemberActorResult =
-  | { ok: true; user: AuthUser; memberUserId: string }
+type ActorResult =
+  | { ok: true; user: AuthUser }
   | {
       ok: false;
       code: "unauthenticated" | "identity_unavailable";
       error: string;
     };
 
-// Porta única para mutations pessoais: resolve a conta autenticada e sua
-// identidade canônica no projeto como um único contrato, sem transformar
-// falhas técnicas em "não autenticado".
-export const resolveProjectMemberActor = cache(
-  async (projectId: string): Promise<ProjectMemberActorResult> => {
-    const resolution = await resolveAuth();
-    if (resolution.status === "signed-out") {
-      return { ok: false, code: "unauthenticated", error: "Não autenticado" };
-    }
-    if (resolution.status !== "authenticated") {
-      return {
-        ok: false,
-        code: "identity_unavailable",
-        error: PROJECT_IDENTITY_UNAVAILABLE_MESSAGE,
-      };
-    }
-
-    const identity = await resolveProjectMemberIdentity(
-      projectId,
-      resolution.user.id,
-    );
-    if (identity.status === "unavailable") {
-      return {
-        ok: false,
-        code: "identity_unavailable",
-        error: PROJECT_IDENTITY_UNAVAILABLE_MESSAGE,
-      };
-    }
-
+// Porta única para mutations pessoais: resolve a conta autenticada sem
+// transformar falhas técnicas em "não autenticado".
+export async function resolveActor(): Promise<ActorResult> {
+  const resolution = await resolveAuth();
+  if (resolution.status === "signed-out") {
+    return { ok: false, code: "unauthenticated", error: "Não autenticado" };
+  }
+  if (resolution.status !== "authenticated") {
     return {
-      ok: true,
-      user: resolution.user,
-      memberUserId: identity.memberUserId,
+      ok: false,
+      code: "identity_unavailable",
+      error: PROJECT_IDENTITY_UNAVAILABLE_MESSAGE,
     };
-  },
-);
+  }
+  return { ok: true, user: resolution.user };
+}
 
 // Resolve apenas a identidade exibida pela fila. O ?viewAsUser= global só tem
 // efeito para master e não altera o ator autenticado usado pelas mutations.
@@ -447,14 +360,14 @@ export function resolveProjectQueueIdentity(
 } {
   if (access.isMaster && viewAsUser) {
     return {
-      ownMemberUserId: access.memberUserId,
+      ownMemberUserId: access.userId,
       queueUserId: viewAsUser,
       isImpersonating: true,
     };
   }
   return {
-    ownMemberUserId: access.memberUserId,
-    queueUserId: access.memberUserId,
+    ownMemberUserId: access.userId,
+    queueUserId: access.userId,
     isImpersonating: false,
   };
 }
@@ -472,7 +385,7 @@ const AUTHORIZATION_UNAVAILABLE_MESSAGE =
 
 // Gate único das mutations coordinator-only. Falhas técnicas são observáveis e
 // retornadas como estado, nunca rebaixadas para "forbidden" nem propagadas como
-// rejection. Master mantém o atalho global e não consulta identidade/projeto.
+// rejection. Master mantém o atalho global e não consulta o projeto.
 export async function requireCoordinator(
   projectId: string,
   deniedMessage: string,

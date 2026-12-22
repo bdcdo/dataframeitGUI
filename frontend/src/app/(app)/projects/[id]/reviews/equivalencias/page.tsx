@@ -26,7 +26,7 @@ function rowsOrEmpty<T>(rows: unknown): T[] {
 function viewerAuthority(access: ProjectAccessContext): ViewerAuthority {
   return {
     isCoordinator: coordinatorGate(access, { failOpen: true }),
-    memberUserId: access.status === "resolved" ? access.memberUserId : null,
+    userId: access.status === "resolved" ? access.userId : null,
   };
 }
 

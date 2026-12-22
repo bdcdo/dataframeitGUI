@@ -5,7 +5,7 @@ import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import {
   getProjectAccessContext,
   requireCoordinator,
-  resolveProjectMemberActor,
+  resolveActor,
 } from "@/lib/auth";
 import { buildLoadMap } from "@/lib/load-balancing";
 import { resolveBlindVerdict } from "@/lib/arbitration-order";
@@ -171,7 +171,7 @@ export async function submitAutoReview(
   arbitrated?: number;
 }> {
   try {
-    const actor = await resolveProjectMemberActor(projectId);
+    const actor = await resolveActor();
     if (!actor.ok) return { success: false, error: actor.error };
 
     // contesta_llm e ambiguo exigem justificativa — o arbitro precisa do
@@ -187,7 +187,7 @@ export async function submitAutoReview(
     if (access.status !== "resolved" || !access.project) {
       return { success: false, error: "Projeto não encontrado ou inacessível." };
     }
-    const effectiveId = actor.memberUserId;
+    const userId = actor.user.id;
 
     const admin = createSupabaseAdmin();
 
@@ -196,7 +196,7 @@ export async function submitAutoReview(
       .select("id, field_name, human_answer_snapshot, llm_answer_snapshot")
       .eq("project_id", projectId)
       .eq("document_id", documentId)
-      .eq("self_reviewer_id", effectiveId)
+      .eq("self_reviewer_id", userId)
       .is("superseded_at", null)
       .in("id", verdicts.map((verdict) => verdict.fieldReviewId));
     if (requestedReviewsError) {
@@ -212,7 +212,7 @@ export async function submitAutoReview(
     const { data, error } = await admin.rpc("submit_auto_review_verdicts", {
       p_project_id: projectId,
       p_document_id: documentId,
-      p_reviewer_id: effectiveId,
+      p_reviewer_id: userId,
       p_rows: rpcRows,
     });
     if (error) return { success: false, error: reviewServerError("envio da auto-revisão", error, AUTO_REVIEW_FAILED) };
@@ -350,9 +350,9 @@ export async function submitBlindVerdicts(
   choices: BlindChoice[],
 ): Promise<{ success: boolean; error?: string }> {
   try {
-    const actor = await resolveProjectMemberActor(projectId);
+    const actor = await resolveActor();
     if (!actor.ok) return { success: false, error: actor.error };
-    const effectiveId = actor.memberUserId;
+    const userId = actor.user.id;
 
     const supabase = await createSupabaseServer();
     const now = new Date().toISOString();
@@ -366,7 +366,7 @@ export async function submitBlindVerdicts(
           .eq("project_id", projectId)
           .eq("document_id", documentId)
           .eq("id", c.fieldReviewId)
-          .eq("arbitrator_id", effectiveId)
+          .eq("arbitrator_id", userId)
           .is("superseded_at", null)
           .is("blind_verdict", null)
           .select("id");
@@ -392,7 +392,7 @@ export async function submitBlindVerdicts(
           .from("field_reviews")
           .select("id, blind_verdict")
           .in("id", failedIds)
-          .eq("arbitrator_id", effectiveId)
+          .eq("arbitrator_id", userId)
           .is("superseded_at", null),
       );
       const existingById = new Map(
@@ -522,9 +522,9 @@ export async function submitFinalVerdicts(
   choices: FinalChoice[],
 ): Promise<{ success: boolean; error?: string }> {
   try {
-    const actor = await resolveProjectMemberActor(projectId);
+    const actor = await resolveActor();
     if (!actor.ok) return { success: false, error: actor.error };
-    const effectiveId = actor.memberUserId;
+    const userId = actor.user.id;
 
     // Validacao: se humano perdeu (final='llm'), sugestao obrigatoria
     const suggestionError = validateFinalChoiceSuggestions(choices);
@@ -545,7 +545,7 @@ export async function submitFinalVerdicts(
       .eq("project_id", projectId)
       .eq("document_id", documentId)
       .in("id", choices.map((choice) => choice.fieldReviewId))
-      .eq("arbitrator_id", effectiveId)
+      .eq("arbitrator_id", userId)
       .is("superseded_at", null);
     if (frErr) return { success: false, error: reviewServerError("leitura da arbitragem", frErr, ARBITRATION_FAILED) };
 
@@ -564,7 +564,7 @@ export async function submitFinalVerdicts(
       {
         p_project_id: projectId,
         p_document_id: documentId,
-        p_arbitrator_id: effectiveId,
+        p_arbitrator_id: userId,
         p_rows: rpcRows,
       },
     );

@@ -22,10 +22,9 @@ vi.mock("next/cache", () => ({
 }));
 
 vi.mock("@/lib/auth", () => ({
-  resolveProjectMemberActor: vi.fn(async () => ({
+  resolveActor: vi.fn(async () => ({
     ok: true,
     user: { id: "user-1", email: "u@test.com" },
-    memberUserId: "user-1",
   })),
 }));
 vi.mock("@/lib/auto-review-reconciler", () => ({

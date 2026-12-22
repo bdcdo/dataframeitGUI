@@ -23,7 +23,7 @@ const first = "00000000-0000-4000-8000-000000000004";
 const second = "00000000-0000-4000-8000-000000000005";
 const third = "00000000-0000-4000-8000-000000000006";
 const access = {
-  status: "resolved", project: { id: projectId }, memberUserId: member,
+  status: "resolved", project: { id: projectId }, userId: member,
   membershipRole: "pesquisador", isCoordinator: false, isMaster: false,
 };
 const request = { projectId, documentIds: [first, second, third], showingAll: false };

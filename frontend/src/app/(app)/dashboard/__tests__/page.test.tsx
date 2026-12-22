@@ -51,11 +51,11 @@ function makeSupabaseMock() {
 
 vi.mock("@/lib/page-auth", () => ({
   requirePageAuthUser: async () => ({
-    id: "linked-account",
-    email: "alias@example.com",
+    id: "member-1",
+    email: "ana@example.com",
     firstName: "Conta",
     lastName: "Alias",
-    clerkId: "clerk-alias",
+    clerkId: "clerk-1",
     isMaster: false,
   }),
 }));
