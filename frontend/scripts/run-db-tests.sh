@@ -83,6 +83,7 @@ GATE_SUITES=(
   response_round_serialization
   unmark_equivalence_atomic
   auto_review_reconciliation_outbox
+  auto_review_cycle_history_owner
   arbitration_reopen
   rls_audit
   remove_project_member_self_identity
