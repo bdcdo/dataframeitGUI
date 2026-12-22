@@ -10,16 +10,17 @@
 -- exportava a resposta do LLM como consenso. Em produção eram 71 pares em 19
 -- documentos de um projeto.
 --
--- Agora o histórico só segura o campo para o ÚLTIMO dono (maior `cycle_no`,
--- contando as contas ligadas a ele por alias), e só enquanto ele tem resposta
--- corrente no documento que diverge naquele campo na mesma reconciliação, ou
--- que está parcial. O worker manda num lote os humanos correntes e completos do
--- documento, e a RPC o percorre em ordem de `human_response_id`; sem essa
--- ressalva, o dono que edita a própria resposta e continua divergindo (o
--- gatilho arquiva o ciclo dele) perderia o campo para quem viesse antes no
--- lote. Sem resposta corrente ou sem divergir, o último dono não bloqueia
--- mais ninguém.
---
+-- Agora o histórico só dá preferência ao ÚLTIMO dono (maior `cycle_no`,
+-- contando as contas ligadas a ele por alias): ele bloqueia os outros só quando
+-- está na mesma reconciliação, divergindo naquele campo, e então abre o ciclo
+-- na mesma chamada. Nunca há bloqueio sem quem abra o ciclo. O worker manda num
+-- lote os humanos correntes e completos do documento, e a RPC o percorre em
+-- ordem de `human_response_id`; sem a preferência, o dono que edita a própria
+-- resposta e continua divergindo (o gatilho arquiva o ciclo dele) perderia o
+-- campo para quem viesse antes no lote. Fora do lote (sem resposta corrente,
+-- resposta parcial, lote lido antes de ele salvar) ou sem divergir, o último
+-- dono perde a preferência, e o campo vai a quem diverge.
+
 -- Continua valendo um ciclo por (documento, campo): a restrição única de
 -- `field_reviews` (o `ON CONFLICT ... DO NOTHING` do INSERT) e a checagem de
 -- que nenhum outro revisor tem linha em `field_reviews`. O histórico segue
@@ -271,11 +272,11 @@ BEGIN
           AND other_review.field_name = fields.field_name
           AND other_review.self_reviewer_id <> v_human.respondent_id
       )
-      -- O histórico só segura o campo para o último dono (ou conta dele ligada
-      -- por alias) enquanto ele tem resposta corrente neste documento que ainda
-      -- diverge no lote, ou que está parcial (edição em andamento, que o
-      -- worker não manda no lote): quem editou a própria resposta e continua
-      -- divergindo não perde o ciclo para quem vem antes na ordem do lote.
+      -- O histórico só dá preferência ao último dono (ou a conta ligada a ele
+      -- por alias): bloqueia os outros apenas quando ele está neste lote, neste
+      -- documento, divergindo no campo, e portanto abre o ciclo nesta mesma
+      -- chamada. Sem isso, o dono que editou a própria resposta e segue
+      -- divergindo perderia o campo para quem vem antes na ordem do lote.
       AND NOT EXISTS (
         WITH last_owner AS (
           SELECT history.self_reviewer_id AS user_id
@@ -296,23 +297,18 @@ BEGIN
           JOIN last_owner
             ON last_owner.user_id IN (alias.member_user_id, alias.linked_user_id)
           WHERE alias.project_id = v_human.project_id
+            AND alias.linked_user_id IS NOT NULL
         )
         SELECT 1
-        FROM public.responses AS owner_response
-        WHERE owner_response.respondent_id IN (SELECT user_id FROM owner_identity)
-          AND v_human.respondent_id NOT IN (SELECT user_id FROM owner_identity)
-          AND owner_response.project_id = v_human.project_id
+        FROM pg_catalog.jsonb_array_elements(p_groups) AS owner_group(item)
+        JOIN public.responses AS owner_response
+          ON owner_response.id = (owner_group.item->>'human_response_id')::UUID
+        WHERE owner_group.item->'divergent_field_names' ? fields.field_name
           AND owner_response.document_id = v_human.document_id
-          AND owner_response.respondent_type = 'humano'
-          AND owner_response.is_latest = true
-          AND (
-            owner_response.is_partial
-            OR EXISTS (
-              SELECT 1
-              FROM pg_catalog.jsonb_array_elements(p_groups) AS owner_group(item)
-              WHERE (owner_group.item->>'human_response_id')::UUID = owner_response.id
-                AND owner_group.item->'divergent_field_names' ? fields.field_name
-            )
+          AND owner_response.respondent_id IN (SELECT user_id FROM owner_identity)
+          AND NOT EXISTS (
+            SELECT 1 FROM owner_identity
+            WHERE owner_identity.user_id = v_human.respondent_id
           )
       )
     ), inserted AS (

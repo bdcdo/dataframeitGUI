@@ -4,8 +4,9 @@
 -- se outro revisor já tivesse tido ciclo naquele campo, mesmo com o ciclo dele
 -- encerrado e só no histórico. O codificador que seguia divergindo ficava sem
 -- auto-revisão, e `final_answers` exportava a resposta do LLM como consenso.
--- A regra agora: o histórico só segura o campo para o último dono, e só
--- enquanto ele está no mesmo lote divergindo naquele campo.
+-- A regra agora: o histórico só dá preferência ao último dono, e só bloqueia
+-- os outros quando ele está no mesmo lote divergindo naquele campo (e abre o
+-- ciclo na mesma chamada).
 --
 -- Cada chamada manda o lote como o worker: todo humano corrente do documento,
 -- com os campos em que diverge. A RPC percorre o lote em ordem de
@@ -197,8 +198,9 @@ END;
 $$;
 ROLLBACK TO SAVEPOINT owner_alias;
 
--- 2b. Dono no meio de uma edição incompleta: o save parcial arquiva o ciclo
---     dele, e o worker não manda resposta parcial no lote. B não toma o campo.
+-- 2b. Resposta parcial do dono fica fora do lote e não segura o campo: o
+--     histórico nunca bloqueia sem que o preferido abra o ciclo, senão o campo
+--     ficaria sem revisão enquanto a codificação dele seguir incompleta.
 SAVEPOINT owner_partial;
 UPDATE public.responses SET answers = '{"q1":"de novo"}', is_partial = true
 WHERE id = 'd1000000-0000-0000-0000-000000000002';
@@ -212,14 +214,47 @@ BEGIN
   PERFORM pg_temp.reconcile('d1000000-0000-0000-0000-000000000101', '{
     "d1000000-0000-0000-0000-000000000001": ["q1"]
   }');
-  IF pg_temp.live_owner() IS NOT NULL THEN
+  IF pg_temp.live_owner() IS DISTINCT FROM 'a1000000-0000-0000-0000-00000000000b' THEN
     RAISE EXCEPTION
-      'FALHOU: B tomou o campo do dono com edição parcial em andamento (dono: %)',
+      'FALHOU: resposta parcial do dono deixou o campo sem ciclo (dono: %)',
       pg_temp.live_owner();
   END IF;
 END;
 $$;
 ROLLBACK TO SAVEPOINT owner_partial;
+
+-- 2c. Dono com e-mail ligado ainda pendente (linked_user_id NULL) mantém a
+--     preferência: o NULL não pode anular a comparação de identidade.
+SAVEPOINT owner_pending_alias;
+DELETE FROM public.member_email_links
+WHERE linked_user_id = 'a1000000-0000-0000-0000-00000000000a';
+INSERT INTO public.project_members (project_id, user_id, role, can_arbitrate)
+VALUES ('b1000000-0000-0000-0000-000000000001',
+        'a1000000-0000-0000-0000-00000000000a', 'pesquisador', false);
+INSERT INTO public.member_email_links
+  (project_id, member_user_id, email, linked_user_id, created_by)
+VALUES
+  ('b1000000-0000-0000-0000-000000000001',
+   'a1000000-0000-0000-0000-00000000000a', 'owner-a-pending@example.test',
+   NULL, 'a1000000-0000-0000-0000-00000000000a');
+UPDATE public.responses SET answers = '{"q1":"de novo"}'
+WHERE id = 'd1000000-0000-0000-0000-000000000002';
+
+DO $$
+BEGIN
+  PERFORM pg_temp.reconcile('d1000000-0000-0000-0000-000000000101', '{
+    "d1000000-0000-0000-0000-000000000002": ["q1"],
+    "d1000000-0000-0000-0000-000000000001": ["q1"]
+  }');
+  IF pg_temp.live_owner() IS DISTINCT FROM 'a1000000-0000-0000-0000-00000000000a' THEN
+    RAISE EXCEPTION
+      'FALHOU: alias pendente do dono fez B tomar o campo (dono: %)',
+      pg_temp.live_owner();
+  END IF;
+END;
+$$;
+ROLLBACK TO SAVEPOINT owner_pending_alias;
+
 
 -- 3. Geração nova do LLM concorda com A ("talvez"); trocar a geração corrente
 --    arquiva o ciclo de A (gatilho). B ("outro") segue divergindo.
@@ -239,8 +274,11 @@ INSERT INTO public.responses (
 
 SAVEPOINT owner_left;
 
--- 3a. O caso do #708 com o dono fora do lote (perdeu a resposta corrente numa
---     troca de rodada): B ganha o ciclo, numerado depois dos de A.
+-- 3a. O caso do #708 com o dono sem resposta corrente (troca de rodada): B
+--     ganha o ciclo, numerado depois dos de A.
+UPDATE public.responses SET is_latest = false
+WHERE id = 'd1000000-0000-0000-0000-000000000002';
+
 DO $$
 DECLARE
   v_result JSONB;
