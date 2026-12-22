@@ -73,7 +73,6 @@ $$;
 INSERT INTO auth.users (id, email) VALUES
   ('91000000-0000-0000-0000-000000000001', 'snapshot-account@example.test'),
   ('91000000-0000-0000-0000-000000000002', 'canonical-a@example.test'),
-  ('91000000-0000-0000-0000-000000000003', 'canonical-b@example.test'),
   ('91000000-0000-0000-0000-000000000004', 'fixture-owner@example.test'),
   ('91000000-0000-0000-0000-000000000005', 'matrix-account@example.test'),
   ('91000000-0000-0000-0000-000000000006', 'cascade-account@example.test'),
@@ -462,8 +461,8 @@ DROP TRIGGER fail_snapshot_profile_update_trigger ON public.profiles;
 -- compostas: (1) o begin NÃO derruba o marker para 0 (a versão só-`>` zerava o
 -- marker de conta sincronizada, revogando o acesso até a segunda fase); (2) o
 -- begin devolve TRUE — devolver false classificava o estado convergido como
--- "superseded" nos callers, quebrando addMember para conta estável, pondo o webhook em loop de 500 e tornando o reparo de
--- metadata inalcançável. O ciclo begin+complete do replay precisa concluir
+-- "superseded" nos callers, quebrando addMember para conta estável, pondo o
+-- webhook em loop de 500 e tornando o reparo de metadata inalcançável. O ciclo begin+complete do replay precisa concluir
 -- idempotente, com o marker em 1 durante e depois.
 -- Conta dedicada: o teste precisa concluir uma geração para reentregá-la, e
 -- fazer isso na conta compartilhada avançaria a generation dela e quebraria o

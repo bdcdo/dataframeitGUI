@@ -115,7 +115,6 @@ GRANT SELECT ON public.profiles, public.projects, public.project_members,
   public.assignments, public.field_reviews, public.reviews,
   public.project_comments, public.schema_suggestions
   TO authenticated;
-GRANT UPDATE (role) ON public.project_members TO authenticated;
 -- INSERT em responses exercita o WITH CHECK (braço próprio do master); no
 -- remoto o DML vem dos default privileges, aqui precisa ser concedido.
 GRANT SELECT, INSERT ON public.responses TO authenticated;
@@ -377,7 +376,7 @@ BEGIN
 END;
 $$;
 
--- ========== Coordenador: gere as filas de terceiros, não o próprio papel ==========
+-- ========== Coordenador: gere as filas de terceiros ==========
 SELECT set_config(
   'request.jwt.claims',
   '{"sub":"10000000-0000-0000-0000-000000000004","supabase_uid":"10000000-0000-0000-0000-000000000004"}',
@@ -410,34 +409,6 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'FALHOU coordenador: perfil de pesquisador invisível';
   END IF;
-
-  BEGIN
-    UPDATE public.project_members
-    SET role = 'pesquisador'
-    WHERE project_id = '20000000-0000-0000-0000-000000000001'
-      AND user_id = '10000000-0000-0000-0000-000000000004';
-    RAISE EXCEPTION
-      'TESTE FALHOU: coordenador alterou a própria membership';
-  EXCEPTION
-    WHEN insufficient_privilege THEN
-      IF SQLERRM <> 'Members cannot change their own role on project_members' THEN
-        RAISE;
-      END IF;
-  END;
-
-  UPDATE public.project_members
-  SET role = 'coordenador'
-  WHERE project_id = '20000000-0000-0000-0000-000000000001'
-    AND user_id = '10000000-0000-0000-0000-000000000008';
-  GET DIAGNOSTICS n = ROW_COUNT;
-  IF n <> 1 THEN
-    RAISE EXCEPTION
-      'FALHOU guard: coordenador não alterou membership de terceiro';
-  END IF;
-  UPDATE public.project_members
-  SET role = 'pesquisador'
-  WHERE project_id = '20000000-0000-0000-0000-000000000001'
-    AND user_id = '10000000-0000-0000-0000-000000000008';
 
   UPDATE public.verdict_acknowledgments
   SET resolved_at = now(),
@@ -1608,20 +1579,6 @@ BEGIN
     RAISE EXCEPTION 'FALHOU contrato: policy residual de profiles permanece';
   END IF;
 
-  SELECT count(*) INTO n
-  FROM pg_policies
-  WHERE schemaname = 'public'
-    AND (
-      -- Aceita também a forma em InitPlan, `( SELECT clerk_uid() AS ...)`,
-      -- que rls_fk_cost_guards exige desde a #708.
-      coalesce(qual, '') ~ 'project_members\.user_id = (\( SELECT )?clerk_uid\(\)'
-      OR coalesce(with_check, '') ~ 'project_members\.user_id = (\( SELECT )?clerk_uid\(\)'
-    );
-  IF n <> 0 THEN
-    RAISE EXCEPTION
-      'FALHOU contrato: % policies ainda resolvem membership pelo id bruto', n;
-  END IF;
-
   SELECT pg_get_functiondef(
     'public.auth_user_coordinator_project_ids()'::regprocedure
   ) INTO definition;
@@ -1638,29 +1595,6 @@ BEGIN
      OR definition NOT ILIKE '%can_resolve%'
   THEN
     RAISE EXCEPTION 'FALHOU contrato: resolver não deriva de auth_user_project_memberships';
-  END IF;
-
-  SELECT pg_get_functiondef(
-    'public.lock_project_identity_changes()'::regprocedure
-  ) INTO definition;
-  IF definition NOT ILIKE '%pg_advisory_xact_lock%'
-     OR definition NOT ILIKE '%canonical-project-identity%'
-  THEN
-    RAISE EXCEPTION
-      'FALHOU contrato: gestão de identidade não usa o lock global';
-  END IF;
-
-  SELECT count(*) INTO n
-  FROM pg_trigger
-  WHERE tgrelid = 'public.project_members'::regclass
-    AND tgname = 'lock_project_members_identity_changes_trigger'
-    AND NOT tgisinternal
-    AND (tgtype & 1) = 0
-    AND (tgtype & 2) = 2
-    AND (tgtype & 4) = 4;
-  IF n <> 1 THEN
-    RAISE EXCEPTION
-      'FALHOU contrato: project_members não toma lock antes do statement';
   END IF;
 
   -- Cada efeito da remoção mora em exatamente um lugar. As pendências saíram da

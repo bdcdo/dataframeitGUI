@@ -234,19 +234,18 @@ async function applyClerkAccessSnapshot(
   admin: SupabaseAdmin,
   user: User,
   supabaseUserId: string,
-  verifiedEmails: readonly string[],
   activate: boolean,
 ): Promise<boolean> {
   const snapshotIdentity = {
     p_clerk_user_id: user.id,
     p_supabase_user_id: supabaseUserId,
     p_snapshot_version: user.updatedAt,
+    // Exigido pela assinatura; não é lido desde 20261223140000.
+    p_verified_emails: [],
   };
-  // As duas funções ainda exigem `p_verified_emails` na assinatura, mas não o
-  // leem desde que a conta-alias saiu do banco (20261223140000).
   const { data: began, error: beginError } = await admin.rpc(
     "begin_clerk_access_snapshot",
-    { ...snapshotIdentity, p_verified_emails: [...verifiedEmails] },
+    snapshotIdentity,
   );
   if (beginError) {
     throw new Error(
@@ -259,7 +258,6 @@ async function applyClerkAccessSnapshot(
     "complete_clerk_access_snapshot",
     {
       ...snapshotIdentity,
-      p_verified_emails: [...verifiedEmails],
       p_first_name: user.firstName,
       p_last_name: user.lastName,
       p_activate: activate,
@@ -302,7 +300,6 @@ async function reconcileCurrentClerkUserAccess(
         admin,
         user,
         existingMapping.supabaseUserId,
-        [],
         false,
       );
       if (!applied) return { status: "superseded" };
@@ -320,7 +317,6 @@ async function reconcileCurrentClerkUserAccess(
     admin,
     user,
     supabaseUserId,
-    emailIdentity.verifiedEmails,
     true,
   );
   if (!applied) return { status: "superseded" };

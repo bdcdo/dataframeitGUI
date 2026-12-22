@@ -78,8 +78,8 @@ INSERT INTO public.assignments (id, project_id, document_id, user_id, status, ty
    '17700000-0000-0000-0000-000000000002',
    '17740000-0000-0000-0000-000000000003',
    '17710000-0000-0000-0000-000000000005', 'pendente', 'codificacao', NULL),
-  -- Pendência de uma conta sem membership no projeto. É o caso que separa "varrer o que é do
-  -- removido" de "varrer tudo que não tem membership": tem de sobreviver à
+  -- Pendência de uma conta sem membership no projeto. É o caso que separa
+  -- "varrer o que é do removido" de "varrer tudo que não tem membership": tem de sobreviver à
   -- remoção de qualquer outro membro.
   ('17750000-0000-0000-0000-000000000004',
    '17700000-0000-0000-0000-000000000001',

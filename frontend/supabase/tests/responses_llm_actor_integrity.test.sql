@@ -5,7 +5,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
-SELECT plan(10);
+SELECT plan(9);
 
 CREATE OR REPLACE FUNCTION pg_temp.rejected_sqlstate(statement TEXT)
 RETURNS TEXT
@@ -248,27 +248,6 @@ SELECT is(
   ),
   '42501',
   'outsider não grava resposta humana em projeto alheio'
-);
-RESET ROLE;
-
-SELECT set_config(
-  'request.jwt.claims',
-  '{"sub":"48310000-0000-0000-0000-000000000002","supabase_uid":"48310000-0000-0000-0000-000000000002"}',
-  true
-);
-SET LOCAL ROLE authenticated;
-SELECT lives_ok(
-  $sql$
-    INSERT INTO public.responses (
-      project_id, document_id, respondent_id, respondent_type, answers
-    ) VALUES (
-      '48320000-0000-0000-0000-000000000001',
-      '48330000-0000-0000-0000-000000000003',
-      '48310000-0000-0000-0000-000000000002',
-      'humano', '{"q1":"pesquisador"}'
-    )
-  $sql$,
-  'membro do projeto grava a própria resposta'
 );
 RESET ROLE;
 

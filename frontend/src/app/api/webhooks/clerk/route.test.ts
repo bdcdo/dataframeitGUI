@@ -150,7 +150,7 @@ describe("webhook Clerk — reconciliação de acesso", () => {
 
   it("falha de resolução ou ativação responde 500 para o provedor repetir", async () => {
     hoisted.reconcile.mockRejectedValueOnce(
-      new Error("falha ao ativar membro canônico"),
+      new Error("falha ao ativar membro"),
     );
 
     const response = await POST(webhookRequest());

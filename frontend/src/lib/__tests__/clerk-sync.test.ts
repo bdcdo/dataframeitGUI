@@ -142,9 +142,7 @@ vi.mock("@/lib/supabase/admin", () => ({
         fn === "begin_clerk_access_snapshot" ||
         fn === "complete_clerk_access_snapshot"
           ? true
-          : fn === "begin_clerk_user_revocation"
-            ? (mappingReadResult.data?.supabase_user_id ?? null)
-            : null;
+          : null;
       return {
         data: defaultData,
         error: rpcErrorQueue.length > 0 ? rpcErrorQueue.shift() : linkRpcError,
@@ -467,7 +465,7 @@ describe("reconcileClerkUserAccess (mapping Clerk-Supabase)", () => {
       fn: "complete_clerk_access_snapshot",
       args: {
         p_snapshot_version: 200,
-        p_verified_emails: ["ana@exemplo.com", "new@example.com"],
+        p_verified_emails: [],
       },
     });
   });
@@ -628,7 +626,7 @@ describe("reconcileClerkUserAccess", () => {
     expectSnapshotAttemptWithoutMetadataPublication();
   });
 
-  it("completeAccess recupera webhook perdido, ativa a conta real", async () => {
+  it("completeAccess recupera webhook perdido e ativa a conta real", async () => {
     mappingReadResult.data = {
       supabase_user_id: "accountUid",
       access_sync_version: 1,
@@ -654,40 +652,13 @@ describe("reconcileClerkUserAccess", () => {
         p_clerk_user_id: "clerk_1",
         p_supabase_user_id: "accountUid",
         p_snapshot_version: 100,
-        p_verified_emails: ["pessoa@exemplo.com", "secundario@exemplo.com"],
+        p_verified_emails: [],
         p_first_name: "Pessoa",
         p_last_name: null,
         p_activate: true,
       },
     });
     expect(effectOrder.at(-1)).toBe("clerk:metadata");
-  });
-
-  it("snapshot leva todos os e-mails verificados da conta", async () => {
-    mappingReadResult.data = {
-      supabase_user_id: "accountUid",
-      access_sync_version: 1,
-    };
-    const { reconcileClerkUserAccess } = await loadClerkSync();
-
-    await reconcileClerkUserAccess(
-      reconciliationInput({
-        verifiedEmails: ["ana@exemplo.com", "secundario@exemplo.com"],
-      }),
-    );
-
-    expect(linkRpcCalls).toContainEqual({
-      fn: "complete_clerk_access_snapshot",
-      args: {
-        p_clerk_user_id: "clerk_1",
-        p_supabase_user_id: "accountUid",
-        p_snapshot_version: 100,
-        p_verified_emails: ["ana@exemplo.com", "secundario@exemplo.com"],
-        p_first_name: null,
-        p_last_name: null,
-        p_activate: true,
-      },
-    });
   });
 
   it("delega marker e efeitos a duas transações ordenadas", async () => {
@@ -706,7 +677,7 @@ describe("reconcileClerkUserAccess", () => {
           p_clerk_user_id: "clerk_1",
           p_supabase_user_id: "accountUid",
           p_snapshot_version: 100,
-          p_verified_emails: ["ana@exemplo.com"],
+          p_verified_emails: [],
         },
       },
       {
@@ -715,7 +686,7 @@ describe("reconcileClerkUserAccess", () => {
           p_clerk_user_id: "clerk_1",
           p_supabase_user_id: "accountUid",
           p_snapshot_version: 100,
-          p_verified_emails: ["ana@exemplo.com"],
+          p_verified_emails: [],
           p_first_name: null,
           p_last_name: null,
           p_activate: true,
@@ -783,7 +754,9 @@ describe("reconcileClerkUserAccess", () => {
 
     await expect(
       reconcileClerkUserAccess(reconciliationInput()),
-    ).rejects.toThrow("Erro ao concluir snapshot de acesso: profiles unavailable");
+    ).rejects.toThrow(
+      "Erro ao concluir snapshot de acesso: profiles unavailable",
+    );
     expectSnapshotAttemptWithoutMetadataPublication();
   });
 
@@ -946,7 +919,7 @@ describe("reconcileClerkUserAccess", () => {
     expect(linkRpcCalls.at(-1)).toMatchObject({
       fn: "complete_clerk_access_snapshot",
       args: {
-        p_verified_emails: ["ana@exemplo.com", "secundario@exemplo.com"],
+        p_verified_emails: [],
       },
     });
   });

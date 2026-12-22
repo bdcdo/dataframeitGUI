@@ -50,9 +50,6 @@ CREATE OR REPLACE FUNCTION public.auth_user_project_memberships()
  STABLE SECURITY DEFINER ROWS 16
  SET search_path TO ''
 AS $function$
-  WITH session_account AS (
-    SELECT public.clerk_uid() AS account_id
-  )
   SELECT
     pm.project_id,
     pm.user_id,
@@ -60,9 +57,8 @@ AS $function$
     pm.can_arbitrate,
     pm.can_resolve,
     pm.can_compare
-  FROM session_account
-  JOIN public.project_members pm
-    ON pm.user_id = session_account.account_id
+  FROM public.project_members AS pm
+  WHERE pm.user_id = (SELECT public.clerk_uid())
 $function$;
 
 -- A policy de profiles mostrava também a conta vinculada a um projeto acessível.
@@ -347,7 +343,11 @@ $function$;
 -- ---------- project_members: resta a imutabilidade da identidade ----------
 -- No INSERT a função só recusava a conta já vinculada; no UPDATE ela recusa
 -- trocar projeto ou pessoa de uma linha, e isso continua.
+-- A trava antes de cada escrita impedia que um vínculo e uma membership da mesma
+-- conta nascessem ao mesmo tempo. add_project_member_with_identity_proof, que lê
+-- a identidade antes de gravar, toma a mesma trava por conta própria.
 
+DROP TRIGGER lock_project_members_identity_changes_trigger ON public.project_members;
 DROP TRIGGER enforce_terminal_project_membership_insert_trigger ON public.project_members;
 ALTER TRIGGER enforce_terminal_project_membership_update_trigger ON public.project_members
   RENAME TO enforce_immutable_project_membership_trigger;
@@ -487,9 +487,7 @@ BEGIN
       RAISE EXCEPTION 'profile Supabase inexistente'
         USING ERRCODE = '23503';
     END IF;
-  END IF;
 
-  IF p_activate THEN
     UPDATE public.clerk_user_mapping
     SET access_sync_version = 1
     WHERE clerk_user_id = p_clerk_user_id
@@ -964,6 +962,7 @@ $function$;
 
 DROP TABLE public.member_email_links;
 DROP FUNCTION public.enforce_terminal_member_email_alias();
+DROP FUNCTION public.lock_project_identity_changes();
 
 -- Corpo plpgsql não registra dependência: uma função esquecida só falharia na
 -- primeira chamada.
@@ -979,7 +978,7 @@ BEGIN
       || '|normalized_verified_emails|unify_project_members'
       || '|preview_project_member_unification|complete_clerk_user_revocation'
       || '|write_member_email_link_with_identity_proof'
-      || '|enforce_terminal_');
+      || '|enforce_terminal_|lock_project_identity_changes');
   IF v_leftover IS NOT NULL THEN
     RAISE EXCEPTION 'Funções que ainda usam a conta-alias: %', v_leftover;
   END IF;

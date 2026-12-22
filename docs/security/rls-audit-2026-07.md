@@ -53,7 +53,7 @@ Após as duas migrations, as sete invariantes foram remedidas contra produção 
 
 ## Contrato de autoria para contas-alias (issue #474)
 
-> A conta-alias saiu do banco em 12/2026 (`20261223140000_drop_member_email_links.sql`). A seção fica como registro da auditoria; a suíte `rls_audit` conserva o par de invariantes de autoria para o membro comum.
+> A conta-alias saiu do banco em 12/2026 (`20261223140000_drop_member_email_links.sql`). A seção fica como registro da auditoria; a autoria do comentário pelo membro comum é coberta pela suíte `canonical_project_identity_rls`.
 
 A #474 relatava que uma conta-alias marcando um campo como ambíguo recebia erro enquanto o veredito ficava gravado. **Medi o caso e a premissa não se sustenta mais.** O `author_id` do comentário automático passou a ser a conta autenticada em 11/06/2026, e o #440 tornou `auth_user_project_memberships()` alias-aware — juntos, os dois resolveram o sintoma antes de a issue ser aberta, em 16/07.
 
