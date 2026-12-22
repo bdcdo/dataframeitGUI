@@ -30,10 +30,7 @@
  *
  * Estado que a regra ACUSA de propósito, porque também sai como 'consenso' no
  * export: projeto que passou a `auto_review_llm` com codificações já feitas e
- * sem "Regenerar backlog" (a troca de modo não enfileira nada). Até
- * 20261222170000 havia um segundo: o histórico dava o campo para sempre ao
- * primeiro self_reviewer, e o codificador que seguia divergindo depois que ele
- * saía nunca ganhava ciclo (#708).
+ * sem "Regenerar backlog" (a troca de modo não enfileira nada).
  */
 
 import {

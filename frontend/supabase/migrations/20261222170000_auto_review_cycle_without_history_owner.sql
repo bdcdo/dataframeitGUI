@@ -274,11 +274,8 @@ BEGIN
           AND other_review.field_name = fields.field_name
           AND other_review.self_reviewer_id <> v_human.respondent_id
       )
-      -- O histórico só dá preferência ao último dono (ou a conta ligada a ele
-      -- por alias): bloqueia os outros apenas quando ele está neste lote, neste
-      -- documento, divergindo no campo, e portanto abre o ciclo nesta mesma
-      -- chamada. Sem isso, o dono que editou a própria resposta e segue
-      -- divergindo perderia o campo para quem vem antes na ordem do lote.
+      -- Preferência do último dono do histórico (regra no cabeçalho): só
+      -- bloqueia quando ele está neste lote divergindo no campo.
       AND NOT EXISTS (
         WITH last_owner AS (
           SELECT history.self_reviewer_id AS user_id
@@ -290,11 +287,7 @@ BEGIN
         ), owner_identity AS (
           SELECT user_id FROM last_owner
           UNION
-          SELECT CASE
-                   WHEN alias.member_user_id = last_owner.user_id
-                   THEN alias.linked_user_id
-                   ELSE alias.member_user_id
-                 END
+          SELECT pg_catalog.unnest(ARRAY[alias.member_user_id, alias.linked_user_id])
           FROM public.member_email_links AS alias
           JOIN last_owner
             ON last_owner.user_id IN (alias.member_user_id, alias.linked_user_id)

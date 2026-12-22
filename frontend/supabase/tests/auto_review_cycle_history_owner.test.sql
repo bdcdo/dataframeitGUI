@@ -4,9 +4,8 @@
 -- se outro revisor já tivesse tido ciclo naquele campo, mesmo com o ciclo dele
 -- encerrado e só no histórico. O codificador que seguia divergindo ficava sem
 -- auto-revisão, e `final_answers` exportava a resposta do LLM como consenso.
--- A regra agora: o histórico só dá preferência ao último dono, e só bloqueia
--- os outros quando ele está no mesmo lote divergindo naquele campo (e abre o
--- ciclo na mesma chamada).
+-- A regra nova está no cabeçalho de
+-- 20261222170000_auto_review_cycle_without_history_owner.sql.
 --
 -- Cada chamada manda o lote como o worker: todo humano corrente do documento,
 -- com os campos em que diverge. A RPC percorre o lote em ordem de
