@@ -18,7 +18,7 @@ import { after } from "next/server";
 import { propagateValueEquivalenceChange } from "@/lib/value-equivalence-effects";
 import { caughtErrorCopy, serverErrorScope } from "@/lib/server-error";
 import { PostgrestWriteError } from "@/lib/supabase/rls-guard";
-import { fetchAllAfterId, fetchByDocumentChunks, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, fetchAllIn, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type {
   SelfVerdict,
   ArbitrationVerdict,
@@ -708,17 +708,13 @@ export async function retryPendingArbitrations(
     ];
     const codersByDoc = new Map<string, Set<string>>();
     if (allDocIds.length > 0) {
-      const { data: allCoders, error: codersError } = await fetchByDocumentChunks(
-        allDocIds,
-        (ids) =>
-          fetchAllAfterId(() =>
-            supabase
-              .from("responses")
-              .select("id, document_id, respondent_id")
-              .eq("project_id", projectId)
-              .in("document_id", ids)
-              .eq("respondent_type", "humano"),
-          ),
+      const { data: allCoders, error: codersError } = await fetchAllIn(allDocIds, (ids) =>
+        supabase
+          .from("responses")
+          .select("id, document_id, respondent_id")
+          .eq("project_id", projectId)
+          .in("document_id", ids)
+          .eq("respondent_type", "humano"),
       );
       // Sem o set, o codificador do documento entraria no pool como árbitro
       // "neutro": falha alto em vez de atribuir errado (P3).

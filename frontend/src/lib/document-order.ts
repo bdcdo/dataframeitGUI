@@ -12,12 +12,13 @@ interface OrderedDocument {
   title: string | null;
 }
 
-const collator = new Intl.Collator("pt-BR", { numeric: true });
+// Um só collator: com locale e opções, `localeCompare` monta um por chamada.
+export const documentCollator = new Intl.Collator("pt-BR", { numeric: true });
 
 export function byUploadOrder(a: OrderedDocument, b: OrderedDocument): number {
   return (
     Date.parse(a.created_at) - Date.parse(b.created_at) ||
-    collator.compare(a.external_id ?? a.title ?? "", b.external_id ?? b.title ?? "") ||
+    documentCollator.compare(a.external_id ?? a.title ?? "", b.external_id ?? b.title ?? "") ||
     (a.id < b.id ? -1 : 1)
   );
 }

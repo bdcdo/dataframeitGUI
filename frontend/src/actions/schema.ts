@@ -16,7 +16,7 @@ import {
   type SchemaPersistencePlan,
 } from "@/lib/schema-utils";
 import { updateOrThrow } from "@/lib/supabase/rls-guard";
-import { fetchAllAfterId, fetchAllPaged, type PagedRead } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, type PagedRead } from "@/lib/supabase/fetch-all-paged";
 import { resyncProjectCompareAssignments } from "@/lib/compare-assignment-sync";
 import { errorMessage } from "@/lib/utils";
 import { caughtErrorCopy, serverErrorCopy, type ServerError, type ServerErrorCopy } from "@/lib/server-error";
@@ -36,6 +36,7 @@ import {
   isProvider,
 } from "@/lib/model-registry";
 import {
+  byChangeOrder,
   classifyLogEntries,
   reconstructSnapshotsByVersion,
   matchResponsesToVersions,
@@ -601,23 +602,21 @@ function fetchAllResponses(
   );
 }
 
-// O log é reconstruído na ordem em que as mudanças aconteceram, e por isso não
-// usa o cursor por id. É pequeno (uma linha por mudança de campo) e tem índice
-// por projeto.
-function fetchAllLogEntries(
+// O log é reconstruído na ordem em que as mudanças aconteceram, e não na do
+// cursor.
+async function fetchAllLogEntries(
   supabase: SupabaseServerClient,
   projectId: string,
 ): Promise<LogEntryRow[]> {
-  return backfillRows(
-    fetchAllPaged<LogEntryRow>(
-      () =>
-        supabase
-          .from("schema_change_log")
-          .select("id, field_name, before_value, after_value, created_at, change_type")
-          .eq("project_id", projectId),
-      ["created_at", "id"],
+  const log = await backfillRows(
+    fetchAllAfterId<LogEntryRow>(() =>
+      supabase
+        .from("schema_change_log")
+        .select("id, field_name, before_value, after_value, created_at, change_type")
+        .eq("project_id", projectId),
     ),
   );
+  return log.toSorted(byChangeOrder);
 }
 
 // Só a ausência da linha é um estado real: a coluna é NOT NULL, então uma linha

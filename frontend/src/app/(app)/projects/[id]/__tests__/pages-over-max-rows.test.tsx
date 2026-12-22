@@ -77,7 +77,7 @@ const doc = (n: string, i: number) => ({
 const humanResponse = (n: string, i: number) => ({
   id: `r${n}`, project_id: PROJECT, document_id: `d${n}`, respondent_id: MEMBER,
   respondent_type: "humano", respondent_name: "Ana", is_latest: true, is_partial: false, round_id: ROUND,
-  answers: { q1: "a" }, justifications: { _notes: `nota ${n}` }, created_at: at(i), updated_at: at(i),
+  answers: { q1: "a" }, justifications: null, "justifications->>_notes": `nota ${n}`, created_at: at(i), updated_at: at(i),
 });
 const FIELD = { id: "00000000-0000-4000-8000-000000000001", name: "q1", type: "text", options: null, description: "Q1" };
 
@@ -101,7 +101,7 @@ describe("aba Comentários", () => {
     tableData.responses = [
       ...many(humanResponse),
       ...many((n, i) => ({
-        ...humanResponse(n, i), id: `l${n}`, respondent_type: "llm", respondent_id: null, answers: { llm_ambiguidades: "dúvida" },
+        ...humanResponse(n, i), id: `l${n}`, respondent_type: "llm", respondent_id: null, answers: null, "answers->>llm_ambiguidades": "dúvida",
       })),
     ];
     tableData.schema_suggestions = many((n, i) => ({
@@ -134,7 +134,7 @@ describe("aba Comentários", () => {
     tableData.responses = [
       ...many(humanResponse),
       ...many((n, i) => ({
-        ...humanResponse(n, i), id: `l${n}`, respondent_type: "llm", respondent_id: null, answers: { llm_ambiguidades: "dúvida" },
+        ...humanResponse(n, i), id: `l${n}`, respondent_type: "llm", respondent_id: null, answers: null, "answers->>llm_ambiguidades": "dúvida",
       })),
     ];
     tableData.note_resolutions = many((n) => ({ id: `n${n}`, project_id: PROJECT, response_id: `r${n}`, resolved_at: at(0) }));

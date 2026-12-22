@@ -22,7 +22,7 @@ import {
   type LotteryEmptyReason,
 } from "@/lib/lottery-utils";
 import { errorMessage } from "@/lib/utils";
-import { fetchAllAfterId, fetchByDocumentChunks } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, fetchAllIn } from "@/lib/supabase/fetch-all-paged";
 import {
   resolveInitialCodingStatus,
   type InitialCodingStatus,
@@ -125,10 +125,8 @@ async function loadInitialStatusInputs(
       .single(),
     // Um sorteio de projeto inteiro pode ter centenas de pares já codificados:
     // a lista vai na URL, então a leitura sai em lotes.
-    fetchByDocumentChunks(responseIds, (ids) =>
-      fetchAllAfterId(() =>
-        supabase.from("responses").select("id, answers, answer_field_hashes").in("id", ids),
-      ),
+    fetchAllIn(responseIds, (ids) =>
+      supabase.from("responses").select("id, answers, answer_field_hashes").in("id", ids),
     ),
   ]);
 

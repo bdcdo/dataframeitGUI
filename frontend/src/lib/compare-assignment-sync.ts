@@ -28,8 +28,8 @@ import { versionGate, type ProjectVersionRow } from "@/lib/compare-version";
 import { reviewIsValid, type ValidatableReview } from "@/lib/review-validity";
 import {
   fetchAllAfterId,
-  fetchByDocumentChunks,
-  type PagedRead,
+  fetchAllIn,
+  rowsOrThrow,
 } from "@/lib/supabase/fetch-all-paged";
 import { groupBy } from "@/lib/utils";
 
@@ -211,12 +211,6 @@ interface ReviewRow extends ValidatableReview {
 
 type ResponseRow = ComparisonCandidate & { document_id: string };
 
-// Uma leitura paginada do projeto, que falha em vez de devolver meia tabela.
-function rowsOrThrow<T>(table: string, { data, error }: { data: T[]; error: { message: string } | null }): T[] {
-  if (error) throw new Error(`${table}: ${error.message}`, { cause: error });
-  return data;
-}
-
 interface ProjectCompareState {
   project: CompareProjectRow;
   assignments: AssignmentRow[];
@@ -228,18 +222,6 @@ interface ProjectCompareState {
 interface PlannedChange {
   change: CompareAssignmentChange;
   row: AssignmentRow;
-}
-
-// Leitura do projeto inteiro ou, com `documentIds`, só desses documentos, em
-// lotes. Duas fábricas porque o builder do PostgREST não se deixa tipar como
-// genérico sem estourar a inferência.
-async function readProjectRows<T>(
-  documentIds: readonly string[] | null,
-  fetchAll: () => PagedRead<T>,
-  fetchChunk: (ids: string[]) => PagedRead<T>,
-): PagedRead<T> {
-  if (documentIds === null) return fetchAll();
-  return fetchByDocumentChunks(documentIds, fetchChunk);
 }
 
 // Quatro leituras paginadas do projeto em vez de quatro por assignment, para
@@ -273,20 +255,16 @@ async function loadProjectCompareState(
   const documentIds = onlyDocumentIds === null ? null : [...new Set(assignments.map((row) => row.document_id))];
   const reviewColumns = "id, document_id, reviewer_id, field_name, verdict, field_hash, chosen_response_id";
   const [responses, reviews, equivalences] = await Promise.all([
-    readProjectRows<ResponseRow>(
-      documentIds,
-      () => fetchAllAfterId<ResponseRow>(() => supabase
-        .from("responses").select(COMPARE_RESPONSE_SELECT).eq("project_id", projectId)),
-      (ids) => fetchAllAfterId<ResponseRow>(() => supabase
-        .from("responses").select(COMPARE_RESPONSE_SELECT).eq("project_id", projectId).in("document_id", ids)),
-    ),
-    readProjectRows<ReviewRow>(
-      documentIds,
-      () => fetchAllAfterId<ReviewRow>(() => supabase
-        .from("reviews").select(reviewColumns).eq("project_id", projectId)),
-      (ids) => fetchAllAfterId<ReviewRow>(() => supabase
-        .from("reviews").select(reviewColumns).eq("project_id", projectId).in("document_id", ids)),
-    ),
+    documentIds === null
+      ? fetchAllAfterId<ResponseRow>(() => supabase
+          .from("responses").select(COMPARE_RESPONSE_SELECT).eq("project_id", projectId))
+      : fetchAllIn<ResponseRow>(documentIds, (ids) => supabase
+          .from("responses").select(COMPARE_RESPONSE_SELECT).eq("project_id", projectId).in("document_id", ids)),
+    documentIds === null
+      ? fetchAllAfterId<ReviewRow>(() => supabase
+          .from("reviews").select(reviewColumns).eq("project_id", projectId))
+      : fetchAllIn<ReviewRow>(documentIds, (ids) => supabase
+          .from("reviews").select(reviewColumns).eq("project_id", projectId).in("document_id", ids)),
     fetchProjectValueEquivalences(supabase, projectId),
   ]);
   return {

@@ -99,6 +99,16 @@ export function computeHashesFromSnapshot(snap: Map<string, FieldSnapshot>): Rec
   return hashes;
 }
 
+// A ordem em que as mudanças aconteceram: (created_at, id). Quem lê o log pagina
+// por id. Comparação de texto, e não de Date: o Postgres guarda microssegundos.
+export function byChangeOrder(
+  a: { created_at: string; id: string },
+  b: { created_at: string; id: string },
+): number {
+  if (a.created_at !== b.created_at) return a.created_at < b.created_at ? -1 : 1;
+  return a.id < b.id ? -1 : 1;
+}
+
 // Classifica cada entry (major/minor/patch) e acumula a versão corrente:
 // `current` acumula sequencialmente porque a versão de uma entry depende de
 // todas as anteriores (semver é cumulativo).

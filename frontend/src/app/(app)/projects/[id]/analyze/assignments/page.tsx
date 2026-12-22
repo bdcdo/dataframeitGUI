@@ -3,7 +3,7 @@ import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { getProjectAccessContext } from "@/lib/auth";
 import { requirePageAuthUser } from "@/lib/page-auth";
 import { requireResolvedProjectAccess } from "@/lib/project-access";
-import { fetchAllAfterId, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, readAllOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import { byUploadOrder } from "@/lib/document-order";
 import { AssignmentTable } from "@/components/assignments/AssignmentTable";
 import { LotteryDialog } from "@/components/assignments/LotteryDialog";
@@ -38,14 +38,6 @@ async function listAssignableDocuments(projectId: string) {
   return rowsOrThrow("[assignments] documentos atribuíveis", read).toSorted(byUploadOrder);
 }
 
-function requireQueryRows<T>(result: {
-  data: T[] | null;
-  error: { message: string } | null;
-}): T[] {
-  if (result.error) throw new Error(result.error.message);
-  return result.data ?? [];
-}
-
 async function getMembers(
   supabase: Awaited<ReturnType<typeof createSupabaseServer>>,
   projectId: string,
@@ -64,8 +56,8 @@ async function getMembers(
       )
       .eq("project_id", projectId),
   ]);
-  const members = requireQueryRows(membersResult);
-  const links = requireQueryRows(linksResult);
+  const members = rowsOrThrow("[assignments] membros", membersResult);
+  const links = rowsOrThrow("[assignments] vínculos por e-mail", linksResult);
   const identityUserIds = new Set(members.map((member) => member.user_id));
   for (const link of links) {
     if (link.linked_user_id) identityUserIds.add(link.linked_user_id);
@@ -79,8 +71,35 @@ async function getMembers(
   return {
     members,
     links,
-    mappings: clerkMappingAccessStatesByUserId(requireQueryRows(mappingResult)),
+    mappings: clerkMappingAccessStatesByUserId(rowsOrThrow("[assignments] acesso dos membros", mappingResult)),
   };
+}
+
+async function getRoundAssignments(
+  supabase: Awaited<ReturnType<typeof createSupabaseServer>>,
+  projectId: string,
+  requestedRoundId: string | undefined,
+) {
+  const [{ data: project }, { data: rounds }] = await Promise.all([
+    supabase.from("projects").select("current_round_id").eq("id", projectId).single(),
+    supabase.from("rounds").select("id, label, created_at").eq("project_id", projectId).order("created_at", { ascending: false }),
+  ]);
+  const selectedRoundId = (rounds ?? []).some((round) => round.id === requestedRoundId)
+    ? requestedRoundId!
+    : project?.current_round_id;
+  const assignments = await readAllOrThrow(
+    "[assignments] atribuições da rodada",
+    fetchAllAfterId(() =>
+      supabase
+        .from("assignments")
+        .select(
+          "id, project_id, document_id, user_id, status, type, batch_id, completed_at, round_id, self_comparison_approved_by",
+        )
+        .eq("project_id", projectId)
+        .eq("round_id", selectedRoundId ?? "00000000-0000-0000-0000-000000000000"),
+    ),
+  );
+  return { project, rounds, selectedRoundId, assignments };
 }
 
 export default async function AssignmentsPage({
@@ -102,28 +121,13 @@ export default async function AssignmentsPage({
 
   const supabase = await createSupabaseServer();
 
-  const [documents, memberState, { data: project }, { data: rounds }] = await Promise.all([
+  // As atribuições só esperam a rodada: os documentos são lidos página a página.
+  const [documents, memberState, { project, rounds, selectedRoundId, assignments }] = await Promise.all([
     listAssignableDocuments(id),
     getMembers(supabase, id),
-    supabase.from("projects").select("current_round_id").eq("id", id).single(),
-    supabase.from("rounds").select("id, label, created_at").eq("project_id", id).order("created_at", { ascending: false }),
+    getRoundAssignments(supabase, id, query.round),
   ]);
-  const selectedRoundId = (rounds ?? []).some((round) => round.id === query.round)
-    ? query.round!
-    : project?.current_round_id;
   const isCurrentRound = selectedRoundId === project?.current_round_id;
-  const assignments = rowsOrThrow(
-    "[assignments] atribuições da rodada",
-    await fetchAllAfterId(() =>
-      supabase
-        .from("assignments")
-        .select(
-          "id, project_id, document_id, user_id, status, type, batch_id, completed_at, round_id, self_comparison_approved_by",
-        )
-        .eq("project_id", id)
-        .eq("round_id", selectedRoundId ?? "00000000-0000-0000-0000-000000000000"),
-    ),
-  );
 
   type TypedMember = ProjectMember & {
     profiles: {

@@ -58,17 +58,14 @@ async function loadCodingQueue(
         )
         .eq("project_id", projectId)
         .eq("respondent_id", userId)
+        // Resposta de LLM tem respondent_id NULL; o filtro explícito alinha com
+        // saveResponse.
         .eq("respondent_type", "humano")
         .eq("round_id", round),
     ),
   ]);
   const assignments = rowsOrThrow("[code] atribuições", assignmentsRead);
-  // A unificação de membros pode deixar duas respostas do mesmo documento na
-  // rodada. A página fica com a última, que tem de ser a mais recente, e
-  // não a de maior id.
-  const responses = rowsOrThrow("[code] respostas", responsesRead).toSorted(
-    (a, b) => ((a.updated_at ?? "") < (b.updated_at ?? "") ? -1 : 1),
-  );
+  const responses = rowsOrThrow("[code] respostas", responsesRead);
   return { assignments, responses };
 }
 
@@ -96,12 +93,13 @@ function splitPendingExclusions(
   return { pendingExclusionByDoc, pendingByOthers };
 }
 
+// Por documento, a resposta e quando ela foi salva (`updated_at`), que alimenta a
+// ordenação "codificados recentemente" (#108). A unificação de membros pode
+// deixar duas respostas do mesmo documento na rodada: vale a mais recente, e não
+// a de maior id.
 function indexResponses(
   responses: Awaited<ReturnType<typeof loadCodingQueue>>["responses"],
 ) {
-  // Responses incluem agora round_id e schema_version para classificacao por rodada.
-  // Filtra respondent_type=humano: respostas LLM usam respondent_id NULL, mas o
-  // filtro explícito alinha com saveResponse e protege contra colisões futuras.
   const responseByDoc = new Map<
     string,
     ResponseRoundFields & {
@@ -109,7 +107,11 @@ function indexResponses(
       justifications: Record<string, unknown> | null;
     }
   >();
-  responses.forEach((r) => {
+  const codedAtByDoc: Record<string, string> = {};
+  const oldestFirst = responses.toSorted((a, b) =>
+    (a.updated_at ?? "") < (b.updated_at ?? "") ? -1 : 1,
+  );
+  for (const r of oldestFirst) {
     responseByDoc.set(r.document_id, {
       answers: (r.answers as Record<string, unknown>) ?? {},
       justifications: (r.justifications as Record<string, unknown> | null) ?? null,
@@ -119,14 +121,8 @@ function indexResponses(
       schema_version_patch: r.schema_version_patch,
       is_partial: r.is_partial,
     });
-  });
-
-  // Quando o pesquisador codificou cada documento (responses.updated_at) —
-  // alimenta a ordenacao "codificados recentemente" da navegacao (issue #108).
-  const codedAtByDoc: Record<string, string> = {};
-  responses.forEach((r) => {
     if (r.updated_at) codedAtByDoc[r.document_id] = r.updated_at;
-  });
+  }
   return { responseByDoc, codedAtByDoc };
 }
 

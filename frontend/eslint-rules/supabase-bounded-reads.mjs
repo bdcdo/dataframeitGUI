@@ -9,7 +9,7 @@
 //
 // Uma leitura `.from(...)` passa quando a própria expressão mostra que ela não
 // cresce, ou quando é paginada. Não há lista de leituras isentas:
-// - dentro do argumento de fetchAllAfterId, fetchAllPaged ou
+// - na função passada a fetchAllAfterId, fetchAllIn ou
 //   fetchAllAfterDocumentField (lib/supabase/fetch-all-paged.ts);
 // - `.single()`, `.maybeSingle()`, `.limit()` ou `.range()` no encadeamento, ou
 //   `head: true` no select. `.limit(n)` ou `.range(a, b)` literal acima de 1000
@@ -29,13 +29,16 @@
 // aplicado depois não se vê daqui. Ela não enxerga embed para-muitos acima de
 // 1000 por linha, nem RPC de linhas sem o prefixo `read_`.
 
+// O helper devolve o que já leu junto com o `error`. Desestruturar só o `data`
+// é reprovado: a falha viraria lista curta.
+
 const RULE_NAME = "require-bounded-read";
 
 const MAX_ROWS = 1000;
 
 const PAGED_HELPERS = new Set([
   "fetchAllAfterId",
-  "fetchAllPaged",
+  "fetchAllIn",
   "fetchAllAfterDocumentField",
 ]);
 
@@ -58,7 +61,7 @@ const QUERY_BUILDER_NAME = /Query$/;
 const ROWS_RPC_NAME = /^read_/;
 
 // `Array.from(...)` e afins têm o mesmo nome de método.
-const NATIVE_FROM = /^(Array|Buffer|\w*Array|Observable)$/;
+const NATIVE_FROM = /^(Array|Buffer)$/;
 
 const literalOf = (node) => (node?.type === "Literal" ? node.value : undefined);
 
@@ -113,22 +116,21 @@ const isFunction = (node) =>
 function isInsidePagedHelper(node) {
   for (let current = node; current.parent; current = current.parent) {
     const { parent } = current;
-    if (
-      parent.type === "CallExpression" &&
-      PAGED_HELPERS.has(parent.callee.name) &&
-      parent.arguments[0] === current &&
-      isFunction(skipDown(current))
-    ) {
+    if (parent.type === "CallExpression" && PAGED_HELPERS.has(parent.callee.name) && isFunction(current)) {
       return true;
     }
   }
   return false;
 }
 
-function skipDown(node) {
-  let current = node;
-  while (TRANSPARENT.has(current.type)) current = current.expression;
-  return current;
+// `const { data } = await fetchAll...(...)`.
+function dropsError(call) {
+  const declarator = call.parent.type === "AwaitExpression" ? call.parent.parent : null;
+  return (
+    declarator?.type === "VariableDeclarator" &&
+    declarator.id.type === "ObjectPattern" &&
+    !declarator.id.properties.some((property) => property.key?.name === "error" || property.type === "RestElement")
+  );
 }
 
 // A query é o valor devolvido por uma função `xQuery`.
@@ -160,6 +162,8 @@ const requireBoundedRead = {
     },
     schema: [],
     messages: {
+      errorDropped:
+        "Falha na leitura vira lista curta: o helper devolve as linhas já lidas junto com o `error`. Use rowsOrThrow ou trate o `error`.",
       unbounded:
         "Leitura sem teto: o PostgREST corta em 1000 linhas, sem erro. Leia com fetchAllAfterId(() => supabase.from(...)...) de @/lib/supabase/fetch-all-paged (o select precisa de `id`), ou ponha o teto na própria expressão. Ver docs/DATABASE.md, \"Leitura acima de 1.000 linhas\".",
       ceilingAboveMaxRows:
@@ -195,6 +199,7 @@ const requireBoundedRead = {
       CallExpression(node) {
         const { callee } = node;
         if (callee.type === "Identifier") {
+          if (PAGED_HELPERS.has(callee.name) && dropsError(node)) context.report({ node, messageId: "errorDropped" });
           if (QUERY_BUILDER_NAME.test(callee.name) && /^(?!use|set)/.test(callee.name)) check(node);
           return;
         }

@@ -24,15 +24,15 @@ import { loadReviewerNames } from "@/lib/reviews/reviewer-names";
 import { fetchProfileNames, withProfileNames } from "@/lib/respondent-names";
 import {
   fetchAllAfterId,
-  fetchByDocumentChunks,
-  rowsOrThrow,
+  fetchAllIn,
+  readAllOrThrow,
   type PagedRead,
 } from "@/lib/supabase/fetch-all-paged";
 
 // Cada fonte é lida inteira, página a página, e a que falha derruba a aba: sem
 // uma delas, comentário some ou item já resolvido reaparece como aberto.
-async function commentRows<T>(source: string, read: PagedRead<T>): Promise<T[]> {
-  return rowsOrThrow(`Não foi possível carregar os comentários (${source})`, await read);
+function commentRows<T>(source: string, read: PagedRead<T>): Promise<T[]> {
+  return readAllOrThrow(`Não foi possível carregar os comentários (${source})`, read);
 }
 
 // Títulos de docs excluídos referenciados por exclusion_requests resolvidas.
@@ -48,10 +48,8 @@ async function loadExcludedDocTitles(
   if (excludedDocIds.length === 0) return titles;
   const excludedDocs = await commentRows(
     "documentos excluídos",
-    fetchByDocumentChunks([...new Set(excludedDocIds)], (ids) =>
-      fetchAllAfterId(() =>
-        supabase.from("documents").select("id, title, external_id").in("id", ids),
-      ),
+    fetchAllIn(excludedDocIds, (ids) =>
+      supabase.from("documents").select("id, title, external_id").in("id", ids),
     ),
   );
   for (const d of excludedDocs) {
@@ -61,12 +59,9 @@ async function loadExcludedDocTitles(
 }
 
 function countWithoutAmbiguities(
-  llmResponses: ReadonlyArray<{ answers: unknown }>,
+  llmResponses: ReadonlyArray<{ llm_ambiguidades: string | null }>,
 ): number {
-  return llmResponses.filter((r) => {
-    const amb = (r.answers as Record<string, unknown>)?.llm_ambiguidades;
-    return !amb || (typeof amb === "string" && !amb.trim());
-  }).length;
+  return llmResponses.filter((r) => !r.llm_ambiguidades?.trim()).length;
 }
 
 export default async function CommentsPage({
@@ -120,10 +115,10 @@ export default async function CommentsPage({
     commentRows("notas", fetchAllAfterId(() =>
       supabase
         .from("responses")
-        .select("id, document_id, respondent_id, respondent_type, respondent_name, justifications, created_at")
+        .select("id, document_id, respondent_id, respondent_type, respondent_name, created_at, notes:justifications->>_notes")
         .eq("project_id", id)
         .eq("respondent_type", "humano")
-        .not("justifications", "is", null),
+        .not("justifications->>_notes", "is", null),
     )),
     commentRows("sugestões", fetchAllAfterId(() =>
       supabase
@@ -134,7 +129,7 @@ export default async function CommentsPage({
     commentRows("respostas do LLM", fetchAllAfterId(() =>
       supabase
         .from("responses")
-        .select("id, document_id, answers, respondent_name, created_at")
+        .select("id, document_id, respondent_name, created_at, llm_ambiguidades:answers->>llm_ambiguidades")
         .eq("project_id", id)
         .eq("respondent_type", "llm")
         .eq("is_latest", true),

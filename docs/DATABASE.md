@@ -79,16 +79,15 @@ O PostgREST corta toda resposta em `max_rows` (1.000, em `frontend/supabase/conf
 | embed para-muitos (`pai(filhos(...))`), por linha do pai | 1.000 |
 | retorno de escrita (`update(...).select()`) | todas |
 
-**Definição de pronto.** A área está fechada enquanto os seis pontos valerem:
+**Definição de pronto.** A área está fechada enquanto os cinco pontos valerem:
 
 1. **Leitura que cresce com documentos, respostas ou pessoas×documentos é paginada** por `fetchAllAfterId` (`frontend/src/lib/supabase/fetch-all-paged.ts`): cursor na PK, que não repete nem pula linha com escrita no meio. O `select` precisa de `id`.
-2. **`fetchAllPaged` (OFFSET) só quando a ordem não é a da PK e a tabela é pequena**, com ordem total (a última coluna desempata). Hoje é só o `schema_change_log` do backfill.
-3. **Lista longa em `.in(...)` vai em lotes** (`fetchByDocumentChunks`), porque a lista viaja na URL, e cada lote também é paginado: cem documentos podem ter mais de mil respostas.
-4. **A ordem da tela é decidida no TS**, depois da leitura: o cursor devolve a ordem da PK, que é aleatória. Documentos usam `byUploadOrder` (`frontend/src/lib/document-order.ts`).
-5. **Página que falha não vira lista curta.** O helper devolve o que já leu junto com o erro; quem exibe ou decide usa `rowsOrThrow` ou trata o `error`.
-6. **A leitura que não cresce mostra isso na própria expressão**: `.single()`, `.maybeSingle()`, `.limit()`, `.range()`, `head: true`, `.eq("id", ...)` ou `.eq("document_id", ...)`.
+2. **Lista longa em `.in(...)` passa por `fetchAllIn`**, que divide a lista em lotes, porque ela viaja na URL, e pagina cada lote: cem documentos podem ter mais de mil respostas.
+3. **A ordem da tela é decidida no TS**, depois da leitura: o cursor devolve a ordem da PK, que é aleatória. Documentos usam `byUploadOrder` (`frontend/src/lib/document-order.ts`).
+4. **Página que falha não vira lista curta.** O helper devolve o que já leu junto com o erro; quem exibe ou decide usa `rowsOrThrow` ou trata o `error`.
+5. **A leitura que não cresce mostra isso na própria expressão**: `.single()`, `.maybeSingle()`, `.limit()`, `.range()`, `head: true`, `.eq("id", ...)` ou `.eq("document_id", ...)`.
 
-**A guarda** é a regra de ESLint `supabase-reads/require-bounded-read` (`frontend/eslint-rules/supabase-bounded-reads.mjs`), que roda no `npm run lint` e no CI sobre `src/` e `scripts/`. Ela reprova a leitura que não é paginada nem mostra o teto. Não há lista de leituras isentas; a única lista é a das tabelas em que a linha é uma pessoa, um projeto, uma rodada ou um sorteio, e tabela nova começa fora dela. Duas convenções de nome fecham o que a sintaxe não vê: função que monta a query e a devolve termina em `Query`, e o teto é cobrado de quem a chama; RPC que devolve linhas do projeto começa com `read_`.
+**A guarda** é a regra de ESLint `supabase-reads/require-bounded-read` (`frontend/eslint-rules/supabase-bounded-reads.mjs`), que roda no `npm run lint` e no CI sobre `src/` e `scripts/`. Ela reprova a leitura que não é paginada nem mostra o teto, e o helper de que só se lê o `data`. Não há lista de leituras isentas; a única lista é a das tabelas em que a linha é uma pessoa, um projeto, uma rodada ou um sorteio, e tabela nova começa fora dela. Duas convenções de nome fecham o que a sintaxe não vê: função que monta a query e a devolve termina em `Query`, e o teto é cobrado de quem a chama; RPC que devolve linhas do projeto começa com `read_`.
 
 **Limites conhecidos**
 

@@ -32,7 +32,8 @@ export interface NoteResponseRow {
   id: string;
   document_id: string;
   respondent_name: string | null;
-  justifications: Record<string, string> | null;
+  /** Só a chave `_notes` do JSONB, e não as justificativas inteiras. */
+  notes: string | null;
   created_at: string;
 }
 
@@ -50,7 +51,8 @@ export interface SuggestionRow {
 export interface LlmResponseRow {
   id: string;
   document_id: string;
-  answers: Record<string, unknown>;
+  /** Só essa chave do JSONB, e não as respostas inteiras. */
+  llm_ambiguidades: string | null;
   respondent_name: string | null;
   created_at: string;
 }
@@ -132,10 +134,7 @@ export function mapNoteComments(
   noteResolvedMap: Map<string, string | null>,
 ): ReviewComment[] {
   return responsesWithNotes
-    .filter((r) => {
-      const j = r.justifications;
-      return j && typeof j._notes === "string" && j._notes.trim().length > 0;
-    })
+    .filter((r) => r.notes?.trim())
     .map((r) => ({
       id: `nota-${r.id}`,
       documentId: r.document_id,
@@ -143,7 +142,7 @@ export function mapNoteComments(
       fieldName: "(geral)",
       fieldDescription: "Nota do pesquisador",
       verdict: "nota",
-      comment: r.justifications!._notes,
+      comment: r.notes!,
       reviewerName: r.respondent_name || "Anônimo",
       resolvedAt: noteResolvedMap.get(r.id) ?? null,
       createdAt: r.created_at,
@@ -212,13 +211,7 @@ export function mapDifficultyComments(
 
   const difficultyComments: ReviewComment[] = [];
   for (const r of llmResponses) {
-    const ambiguidades = r.answers?.llm_ambiguidades;
-    if (
-      !ambiguidades ||
-      (typeof ambiguidades === "string" && !ambiguidades.trim())
-    ) {
-      continue;
-    }
+    if (!r.llm_ambiguidades?.trim()) continue;
     difficultyComments.push({
       id: `dificuldade-${r.id}`,
       documentId: r.document_id,
@@ -227,7 +220,7 @@ export function mapDifficultyComments(
       ...resolveFieldMeta(fieldMap, "llm_ambiguidades"),
       fieldDescription: ambiguitiesField?.description || "Dificuldade do LLM",
       verdict: "dificuldade",
-      comment: String(ambiguidades),
+      comment: r.llm_ambiguidades,
       reviewerName: r.respondent_name || "LLM",
       resolvedAt: resolvedDiffMap.get(r.id) || null,
       createdAt: r.created_at,

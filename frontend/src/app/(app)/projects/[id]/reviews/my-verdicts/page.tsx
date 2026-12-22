@@ -7,7 +7,7 @@ import { MyVerdictsView } from "@/components/reviews/MyVerdictsView";
 import { resolveViewedRespondentId } from "@/lib/reviews/queries";
 import { buildMyVerdictItems, type MyVerdictReviewRow } from "@/lib/reviews/my-verdicts";
 import { fetchProfileNames, withProfileNames } from "@/lib/respondent-names";
-import { fetchAllAfterId, fetchByDocumentChunks, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, fetchAllIn, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type { PydanticField } from "@/lib/types";
 
 export type { VerdictItem } from "@/lib/reviews/my-verdicts";
@@ -105,24 +105,20 @@ export default async function MyVerdictsPage({
     respondentsRead,
     profileNames,
   ] = await Promise.all([
-    fetchByDocumentChunks(myDocIds, (ids) =>
-      fetchAllAfterId(() =>
-        supabase
-          .from("reviews")
-          .select("id, document_id, field_name, verdict, comment, response_snapshot, created_at, field_hash, chosen_response_id")
-          .eq("project_id", id)
-          .in("document_id", ids),
-      ),
+    fetchAllIn(myDocIds, (ids) =>
+      supabase
+        .from("reviews")
+        .select("id, document_id, field_name, verdict, comment, response_snapshot, created_at, field_hash, chosen_response_id")
+        .eq("project_id", id)
+        .in("document_id", ids),
     ),
-    fetchByDocumentChunks(myDocIds, (ids) =>
-      fetchAllAfterId(() =>
-        supabase
-          .from("documents")
-          .select("id, title, external_id")
-          .in("id", ids)
-          .is("excluded_at", null)
-          .is("exclusion_pending_at", null),
-      ),
+    fetchAllIn(myDocIds, (ids) =>
+      supabase
+        .from("documents")
+        .select("id, title, external_id")
+        .in("id", ids)
+        .is("excluded_at", null)
+        .is("exclusion_pending_at", null),
     ),
     fetchAllAfterId(() =>
       supabase

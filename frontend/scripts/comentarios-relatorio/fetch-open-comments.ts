@@ -25,7 +25,7 @@ import { createClient } from "@supabase/supabase-js";
 import type { PydanticField } from "../../src/lib/types";
 import { invalidReasonOf } from "../../src/lib/review-validity";
 import { acknowledgmentIsCurrent } from "../../src/lib/reviews/verdict-acknowledgment";
-import { fetchAllAfterId, rowsOrThrow, type PagedRead } from "../../src/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, fetchAllIn, readAllOrThrow, type PagedRead } from "../../src/lib/supabase/fetch-all-paged";
 import { loadEnv } from "./load-env";
 
 loadEnv();
@@ -47,23 +47,13 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
 
-// Lança em vez de deixar `data=null` virar `[]` silencioso — supabase-js não
-// rejeita a promise em erro de query.
-function must<T>(
-  label: string,
-  res: { data: T | null; error: { message: string } | null },
-): T {
-  if (res.error) throw new Error(`query ${label}: ${res.error.message}`);
-  return (res.data ?? []) as T;
-}
-
 // Fonte lida inteira, página a página: cortada no `max_rows` do PostgREST, item
 // já resolvido reapareceria como aberto.
-async function rows(
+function rows(
   label: string,
   read: PagedRead<unknown>,
 ): Promise<Record<string, unknown>[]> {
-  return rowsOrThrow(`query ${label}`, await read) as Record<string, unknown>[];
+  return readAllOrThrow(`query ${label}`, read) as Promise<Record<string, unknown>[]>;
 }
 
 // ----------------------- Tipos -----------------------
@@ -279,14 +269,13 @@ async function fetchOpenComments(projectId: string, fields: PydanticField[]) {
 
   const profileMap = new Map<string, string>();
   if (profileIds.size > 0) {
-    const profiles = must<Record<string, unknown>[]>(
-      "profiles",
-      await supabase
+    const profiles = await rows("profiles", fetchAllIn([...profileIds], (ids) =>
+      supabase
         .from("profiles")
         .select("id, email, first_name, last_name")
-        .in("id", Array.from(profileIds)),
-    );
-    (profiles ?? []).forEach((p) => {
+        .in("id", ids),
+    ));
+    profiles.forEach((p) => {
       const name =
         [p.first_name, p.last_name].filter(Boolean).join(" ") ||
         (p.email as string | null)?.split("@")[0] ||

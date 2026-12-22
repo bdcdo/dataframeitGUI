@@ -384,26 +384,12 @@ const invariants: Invariant[] = [
 
       // Fase 2 (campos pesados só dos candidatos): answers/hashes para o replay
       // da regra real de completude do produto — a mesma que gateia o submit.
-      // Em lote, não uma consulta por candidato. O bloco é pequeno porque o
-      // filtro `in` viaja na query string e cada id é um UUID de 36 caracteres:
-      // com 500 a URL passa de 18 mil chars e o fetch falha (medido em
-      // 2026-07-23, mutando o filtro de candidatos para exercitar este caminho).
-      // 100 ids ≈ 3,7 kB de URL, com folga confortável.
-      const CHUNK = 100;
-      const heavyOf = new Map<
-        string,
-        { answers: unknown; answer_field_hashes: unknown }
-      >();
-      for (let i = 0; i < candidates.length; i += CHUNK) {
-        const ids = candidates.slice(i, i + CHUNK).map((c) => c.id);
-        const { data, error } = await supabase
-          .from("responses")
-          .select("id, answers, answer_field_hashes")
-          .in("id", ids)
-          .limit(ids.length);
-        if (error) throw new Error(`responses(lote de ${ids.length}): ${error.message}`);
-        for (const row of data ?? []) heavyOf.set(row.id as string, row);
-      }
+      const heavy = await fetchByIds<{ id: string; answers: unknown; answer_field_hashes: unknown }>(
+        "responses",
+        "id, answers, answer_field_hashes",
+        candidates.map((c) => c.id),
+      );
+      const heavyOf = new Map(heavy.map((row) => [row.id, row]));
 
       const violations: Violation[] = [];
       for (const c of candidates) {
