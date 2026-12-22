@@ -23,7 +23,7 @@
 
 import { PAGED_HELPERS, isInsidePagedHelper, isQueryBuilderCall, isTableRead, readChain, skipTransparent } from "./supabase-bounded-reads.mjs";
 
-const RULE_NAME = "require-error-handling";
+const ERROR_HANDLING_RULE = "require-error-handling";
 
 // `writeIn` devolve o erro do lote que falhou junto com o que já gravou.
 const RESULT_HELPERS = new Set([...PAGED_HELPERS, "writeIn"]);
@@ -33,6 +33,15 @@ const isPromiseAll = (node) =>
   node.callee.type === "MemberExpression" &&
   node.callee.object.name === "Promise" &&
   node.callee.property.name === "all";
+
+// O valor sai inteiro dali: devolvido, guardado num objeto ou passado a uma função.
+const HANDED_ON = new Set(["ReturnStatement", "ArrowFunctionExpression", "Property"]);
+const isHandedOn = (value) =>
+  HANDED_ON.has(value.parent.type) || (value.parent.type === "CallExpression" && value.parent.arguments.includes(value));
+
+// O valor é um dos ramos de `a ? b : c` ou `a ?? b`, e a expressão passa a valer ele.
+const isBranch = (value) =>
+  (value.parent.type === "ConditionalExpression" || value.parent.type === "LogicalExpression") && value.parent.test !== value;
 
 /** @type {import("eslint").Rule.RuleModule} */
 const requireErrorHandling = {
@@ -89,24 +98,11 @@ const requireErrorHandling = {
     function resultReadsError(node) {
       const value = skipTransparent(node);
       const { parent } = value;
-      switch (parent.type) {
-        case "MemberExpression":
-          return parent.object === value && (parent.computed || parent.property.name === "error");
-        case "VariableDeclarator":
-          return patternReadsError(parent.id);
-        case "ConditionalExpression":
-        case "LogicalExpression":
-          return parent.test !== value && resultReadsError(parent);
-        case "CallExpression":
-          return parent.arguments.includes(value);
-        case "ReturnStatement":
-        case "ArrowFunctionExpression":
-        case "Property":
-        case "ArrayExpression":
-          return true;
-        default:
-          return false;
-      }
+      if (isHandedOn(value) || parent.type === "ArrayExpression") return true;
+      if (isBranch(value)) return resultReadsError(parent);
+      if (parent.type === "VariableDeclarator") return patternReadsError(parent.id);
+      return parent.type === "MemberExpression" && parent.object === value &&
+        (parent.computed || parent.property.name === "error");
     }
 
     // O elemento `index` do array que `Promise.all([...])` resolve.
@@ -126,12 +122,11 @@ const requireErrorHandling = {
     function promiseReadsError(node) {
       const value = skipTransparent(node);
       const { parent } = value;
+      if (isHandedOn(value)) return true;
+      if (isBranch(value)) return promiseReadsError(parent);
       switch (parent.type) {
         case "AwaitExpression":
           return resultReadsError(parent);
-        case "ConditionalExpression":
-        case "LogicalExpression":
-          return parent.test !== value && promiseReadsError(parent);
         case "ArrayExpression": {
           const combinator = skipTransparent(parent).parent;
           return isPromiseAll(combinator) && combinedReadsError(combinator, parent.elements.indexOf(value));
@@ -140,12 +135,6 @@ const requireErrorHandling = {
           return variableReadsError(parent.id);
         case "AssignmentExpression":
           return parent.right === value && variableReadsError(parent.left);
-        case "CallExpression":
-          return parent.arguments.includes(value);
-        case "ReturnStatement":
-        case "ArrowFunctionExpression":
-        case "Property":
-          return true;
         default:
           return false;
       }
@@ -180,4 +169,4 @@ const requireErrorHandling = {
   },
 };
 
-export { RULE_NAME, requireErrorHandling };
+export { ERROR_HANDLING_RULE, requireErrorHandling };

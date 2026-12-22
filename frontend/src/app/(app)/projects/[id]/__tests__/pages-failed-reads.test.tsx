@@ -41,9 +41,9 @@ vi.mock("@/lib/page-auth", () => ({ requirePageAuthUser: async () => ({ id: "u1"
 vi.mock("@/lib/auth", () => ({
   getAuthUser: async () => ({ id: "u1" }),
   getProjectAccessContext: async () => ({
-    status: "resolved", project: { id: "p1", name: "P" }, memberUserId: "u1", isCoordinator: true, isMaster: true,
+    status: "resolved", project: { id: "p1", name: "P" }, userId: "u1", isCoordinator: true, isMaster: true,
   }),
-  resolveProjectQueueIdentity: () => ({ ownMemberUserId: "u1", queueUserId: "u1", isImpersonating: false }),
+  resolveProjectQueueIdentity: () => ({ queueUserId: "u1", isImpersonating: false }),
 }));
 vi.mock("@/actions/llm", () => ({
   getLlmResponsesForProject: async () => [], getLlmRuns: async () => [], getRunningLlmCount: async () => 0,

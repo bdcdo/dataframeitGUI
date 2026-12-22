@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { RULE_NAME } from "../../../eslint-rules/supabase-query-errors.mjs";
+import { ERROR_HANDLING_RULE } from "../../../eslint-rules/supabase-query-errors.mjs";
 import { frontendEslint, ruleLinter } from "@/test-utils/eslint-rule";
 
 const { messageIdsFor, warmUp } = ruleLinter(
   frontendEslint("eslint.config.mjs"),
-  `supabase-reads/${RULE_NAME}`,
+  `supabase-reads/${ERROR_HANDLING_RULE}`,
   "src/lib/example.ts",
 );
 warmUp();

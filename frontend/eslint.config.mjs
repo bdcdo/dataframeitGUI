@@ -10,7 +10,7 @@ import {
   requireBoundedRead,
 } from "./eslint-rules/supabase-bounded-reads.mjs";
 import {
-  RULE_NAME as ERROR_HANDLING_RULE,
+  ERROR_HANDLING_RULE,
   requireErrorHandling,
 } from "./eslint-rules/supabase-query-errors.mjs";
 import {
