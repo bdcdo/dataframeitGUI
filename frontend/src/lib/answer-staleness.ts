@@ -1,6 +1,7 @@
 // Primitivas da relação entre uma resposta e o schema contra o qual ela foi
 // codificada — ou seja, tudo que se apoia em `responses.answer_field_hashes`.
 // Puro/client-safe: usado por server actions, componentes client e testes.
+import { versionGte, type SchemaVersion } from "@/lib/compare-version";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 
 /**
@@ -63,29 +64,29 @@ export function fieldExistedWhenCoded(provenance: AnswerProvenance, fieldName: s
 
 interface FieldStalenessInput {
   provenance: AnswerProvenance;
-  /** Hash do schema inteiro na response — só usado no fallback legacy. */
-  pydanticHash: string | null;
+  /** Versão gravada na response, só usada sem proveniência por campo. */
+  responseVersion: SchemaVersion | null;
   fieldName: string;
   /** `buildFieldHashMap` dos campos atuais do projeto. */
   currentFieldHashes: Record<string, string | null>;
-  /** Hash do schema inteiro no projeto — só usado no fallback legacy. */
-  projectPydanticHash: string | null;
+  /** Versão atual do schema do projeto, só usada sem proveniência por campo. */
+  projectVersion: SchemaVersion;
 }
 
 // True quando o campo mudou entre o schema da codificação e o atual. Um dos
 // lados faltando também conta como stale: não dá para provar que é o mesmo
-// campo. Sem o snapshot per-campo (response legacy) resta comparar o hash do
+// campo. Sem o snapshot per-campo (response legacy) resta comparar a versão do
 // schema INTEIRO, que marca stale todo campo de uma response antiga mesmo que
 // só um campo alheio tenha mudado — é grosseiro de propósito, é só o fallback.
 export function isFieldStale({
   provenance,
-  pydanticHash,
+  responseVersion,
   fieldName,
   currentFieldHashes,
-  projectPydanticHash,
+  projectVersion,
 }: FieldStalenessInput): boolean {
   if (provenance.kind === "legacy_unknown") {
-    return !!projectPydanticHash && pydanticHash !== projectPydanticHash;
+    return responseVersion === null || !versionGte(responseVersion, projectVersion);
   }
   const { hashes } = provenance;
   if (!Object.hasOwn(hashes, fieldName)) return true;

@@ -4,7 +4,7 @@ import { rowOrThrow } from "@/lib/supabase/fetch-all-paged";
 import { getAuthUser } from "@/lib/auth";
 import { SchemaEditorSession } from "@/components/schema/SchemaEditor";
 import type { PydanticField } from "@/lib/types";
-import { deriveProjectVersionContext, formatVersion } from "@/lib/compare-version";
+import { formatVersion, projectSchemaVersion } from "@/lib/compare-version";
 
 export default async function SchemaPage({
   params,
@@ -28,7 +28,7 @@ export default async function SchemaPage({
   // Editor vazio por falha seria lido como projeto sem perguntas.
   const project = rowOrThrow("[schema] projeto", projectRead);
 
-  const version = formatVersion(deriveProjectVersionContext(project ?? {}).version);
+  const version = formatVersion(projectSchemaVersion(project ?? {}));
 
   const fields = (project?.pydantic_fields || []) as PydanticField[];
 

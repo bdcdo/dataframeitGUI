@@ -27,7 +27,7 @@ export const DEFAULT_COMPARE_FILTERS: CompareFiltersValue = {
 // Default VIVO de versão da aba Comparar (compareDefaultsForMode o aplica). É
 // distinto de DEFAULT_COMPARE_FILTERS.version ("all"), a base para callers/testes
 // que NÃO derivam do automation_mode. Re-exportado de compare-version.ts (sua
-// fonte única, ao lado do `versionGate` que o consome) para que os importadores
+// fonte única, ao lado do `defaultMinVersion` que o consome) para que os importadores
 // existentes — compare-sync.ts, auto-comparison.ts, testes — não precisem mudar
 // o caminho de import (importado no topo). Ver o comentário em compare-version.ts
 // (#247, #217/#218).

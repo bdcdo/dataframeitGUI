@@ -24,7 +24,7 @@ import {
   resolveCompareStatus,
   type CompareAssignmentStatus,
 } from "@/lib/compare-assignment-status";
-import { versionGate, type ProjectVersionRow } from "@/lib/compare-version";
+import { defaultMinVersion, type ProjectVersionRow } from "@/lib/compare-version";
 import { reviewIsValid, type ValidatableReview } from "@/lib/review-validity";
 import {
   fetchAllAfterId,
@@ -43,9 +43,9 @@ const PG_UNIQUE_VIOLATION = "23505";
 const ACTIVE_COMPARACAO_INDEX = "assignments_one_active_comparacao_per_doc";
 
 export const COMPARE_PROJECT_SELECT =
-  "pydantic_fields, pydantic_hash, schema_version_major, schema_version_minor, schema_version_patch";
+  "pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch";
 export const COMPARE_RESPONSE_SELECT =
-  "id, document_id, respondent_type, respondent_id, is_latest, is_partial, pydantic_hash, schema_version_major, schema_version_minor, schema_version_patch, answers, answer_field_hashes";
+  "id, document_id, respondent_type, respondent_id, is_latest, is_partial, schema_version_major, schema_version_minor, schema_version_patch, answers, answer_field_hashes";
 
 export type CompareProjectRow = ProjectVersionRow & { pydantic_fields: PydanticField[] | null };
 
@@ -147,7 +147,7 @@ function sortByReopenPriority<T extends ReopenCandidate>(rows: T[]): T[] {
  * O fecho lê a divergência a resolver do conjunto de comparação
  * (comparison-set.ts), a mesma que a fila mostra no estado default: resolver
  * tudo o que a tela mostra fecha o parecer (#217/#218). O piso é o
- * `versionGate`, o mesmo do gatilho; lentes da URL não redefinem "concluído".
+ * `defaultMinVersion`, o mesmo do gatilho; lentes da URL não redefinem "concluído".
  */
 export function compareAssignmentStatusFor(input: {
   project: CompareProjectRow;
@@ -165,12 +165,10 @@ export function compareAssignmentStatusFor(input: {
     input.reviews.flatMap((r) => (reviewIsValid(r, fieldByName.get(r.field_name)) ? [r.field_name] : [])),
   );
 
-  const { minVersion, ctx: versionCtx } = versionGate(input.project);
   const set = comparisonSet({
     fields,
     responses: input.responses,
-    minVersion,
-    versionCtx,
+    minVersion: defaultMinVersion(input.project),
     equivalencesByField: input.equivalencesByField,
   });
 
