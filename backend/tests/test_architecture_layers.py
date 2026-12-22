@@ -61,10 +61,8 @@ def _resolve_relative(
         current_module.split(".") if is_package else current_module.split(".")[:-1]
     )
     up = level - 1
-    base = pkg_parts[: len(pkg_parts) - up] if up > 0 else pkg_parts
-    if module:
-        return ".".join([*base, module])
-    return ".".join(base)
+    base = pkg_parts[: max(0, len(pkg_parts) - up)] if up > 0 else pkg_parts
+    return ".".join([*base, module]) if module else ".".join(base)
 
 
 def _import_candidates(node: ast.AST, mod: str, is_pkg: bool) -> list[str]:
@@ -84,26 +82,17 @@ def _import_candidates(node: ast.AST, mod: str, is_pkg: bool) -> list[str]:
     return candidates
 
 
-def _resolve_known_module(
-    cand: str,
-    mod: str,
-    known: set[str],
-    top_names: set[str],
-) -> str | None:
+def _resolve_known_module(cand: str, mod: str, known: set[str]) -> str | None:
     if cand == mod:
         return None
     if cand in known:
         return cand
-    if cand.split(".")[0] in top_names:
-        parent = ".".join(cand.split(".")[:-1])
-        if parent in known and parent != mod:
-            return parent
-    return None
+    parent = cand.rsplit(".", 1)[0] if "." in cand else ""
+    return parent if parent in known and parent != mod else None
 
 
 def _extract_internal_edges(modules: dict[str, Path]) -> dict[str, set[str]]:
     known = set(modules)
-    top_names = {m.split(".")[0] for m in known}
     edges: dict[str, set[str]] = {m: set() for m in known}
 
     for mod, path in modules.items():
@@ -111,7 +100,7 @@ def _extract_internal_edges(modules: dict[str, Path]) -> dict[str, set[str]]:
         is_pkg = path.name == "__init__.py"
         for node in ast.walk(tree):
             for cand in _import_candidates(node, mod, is_pkg):
-                target = _resolve_known_module(cand, mod, known, top_names)
+                target = _resolve_known_module(cand, mod, known)
                 if target is not None:
                     edges[mod].add(target)
 

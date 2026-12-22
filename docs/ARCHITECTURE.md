@@ -48,5 +48,5 @@ Antes de criar módulos novos ou mover lógica entre pastas:
 
 As fases abaixo foram separadas da Fase 1 para evitar conflitos de rename/move com PRs e worktrees em andamento em `lib/` e `components/coding/`:
 
-- **Fase 2 — Fatiar `frontend/src/lib/`:** separar código de domínio puro (sem I/O, framework ou DOM) de infra (`lib/supabase`, `auth`), serviços/queries `server-only` (`lib/server`) e helpers de browser/DOM (`lib/browser`), travando no `fallow` que domínio puro não importa Supabase, Next nem DOM.
-- **Fase 3 — Isolar features em `frontend/src/components/`:** promover componentes compartilhados entre múltiplas telas (`DocumentReader`, `FieldRenderer`, e consolidar a fronteira dos diálogos de schema) para `components/shared/` e ativar isolamento entre features irmãs via `autoDiscover`.
+- **Fase 2 ([#1064](https://github.com/bdcdo/dataframeitGUI/issues/1064)) — Fatiar `frontend/src/lib/`:** separar código de domínio puro (sem I/O, framework ou DOM) de infra (`lib/supabase`, `auth`), serviços/queries `server-only` (`lib/server`) e helpers de browser/DOM (`lib/browser`), travando no `fallow` que domínio puro não importa Supabase, Next nem DOM.
+- **Fase 3 ([#1063](https://github.com/bdcdo/dataframeitGUI/issues/1063)) — Isolar features em `frontend/src/components/`:** promover componentes compartilhados entre múltiplas telas (`DocumentReader`, `FieldRenderer`, e consolidar a fronteira dos diálogos de schema) para `components/shared/` e ativar isolamento entre features irmãs via `autoDiscover`.

@@ -8,8 +8,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { isolatedGitEnvironment, runGit } from "@/test-utils/isolated-git";
 
-// Canário de severidade do fallow para a família client/server (#652), a classe
-// de bug que quebrou três deploys seguidos (#404/#412): o Next ignora a
+// Canário de severidade do fallow para a família client/server (#652) e para
+// fronteiras de camadas (`boundary-violation`, docs/ARCHITECTURE.md). A classe
+// client/server quebrou três deploys seguidos (#404/#412): o Next ignora a
 // diretiva em silêncio e nada falha até o deploy. A severidade dessas regras é
 // decidida pelo `rules` do .fallowrc.jsonc junto com a versão instalada do
 // fallow, e o gate afrouxa sem mudar nada no repo de três formas: a regra é
