@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 // parseEnv deixou de ser experimental exatamente em v24.10.0 ("This API is no
 // longer experimental", historico de node:util). O piso de engines (>=24.15.0)
-// hoje vem do jsdom 30, que exige ^24.15.0; ainda assim, nunca baixar o piso
+// hoje vem do jsdom 31, que exige ^24.15.0; ainda assim, nunca baixar o piso
 // para antes de 24.10.0, ou o gate de pre-push volta a usar uma API instavel.
 import { parseEnv } from "node:util";
 
