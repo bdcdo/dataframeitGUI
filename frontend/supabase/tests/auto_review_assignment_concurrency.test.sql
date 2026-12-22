@@ -157,19 +157,22 @@ SELECT pg_temp.concluir();
 SELECT pg_temp.exigir_fila_aberta('reconciliação e envio', 'q3');
 
 -- ========== dois lotes em ordem oposta ==========
--- A RPC ordena os grupos, então B espera no primeiro em vez de formar deadlock.
+-- A trava o doc a; B pede doc b e doc a; A pede o doc b. A RPC ordena os
+-- grupos, então B espera pelo doc a sem ter travado o doc b. Sem a ordem, cada
+-- uma seguraria o que a outra quer.
 SELECT extensions.dblink_exec('auto_review_a', 'BEGIN');
 SELECT * FROM extensions.dblink('auto_review_a', pg_temp.sql_reconciliar(
   pg_temp.grupo('7d000000-0000-0000-0000-000000000001',
-    '7d000000-0000-0000-0000-000000000002', '["q1","q2","q3"]'),
-  pg_temp.grupo('7d000000-0000-0000-0000-000000000003',
-    '7d000000-0000-0000-0000-000000000004', '["q1"]'))) AS result(value text);
+    '7d000000-0000-0000-0000-000000000002', '["q1","q2","q3"]'))) AS result(value text);
 SELECT extensions.dblink_send_query('auto_review_b', pg_temp.sql_reconciliar(
   pg_temp.grupo('7d000000-0000-0000-0000-000000000003',
     '7d000000-0000-0000-0000-000000000004', '["q1"]'),
   pg_temp.grupo('7d000000-0000-0000-0000-000000000001',
     '7d000000-0000-0000-0000-000000000002', '["q1","q2","q3"]')));
 SELECT pg_temp.exigir_espera('lotes opostos');
+SELECT * FROM extensions.dblink('auto_review_a', pg_temp.sql_reconciliar(
+  pg_temp.grupo('7d000000-0000-0000-0000-000000000003',
+    '7d000000-0000-0000-0000-000000000004', '["q1"]'))) AS result(value text);
 
 DO $$
 DECLARE
