@@ -11,7 +11,10 @@ import { buildReviewLookupMaps } from "./lookup-maps";
 import { fetchAllAfterId, rowsOrThrow, type PagedRead } from "@/lib/supabase/fetch-all-paged";
 import { fetchLatestResponses } from "@/lib/supabase/fetch-latest-responses";
 import { effectiveErrorResolution, errorResolutionComment, ERROR_DECISION_LABELS, isBlankAnswer, type ErrorResolutionRow, type EffectiveErrorResolution } from "@/lib/error-resolution";
-import { pickValidCellReviews } from "@/lib/review-validity";
+import { resolveValidCells, type ReviewerRole } from "@/lib/review-validity";
+import { verdictDivergence, type VerdictDivergence } from "@/lib/reviews/verdict-divergence";
+import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
+import type { ValueEquivalence } from "@/lib/equivalence";
 import { stableStringify } from "@/lib/schema-utils";
 import { isComparedField } from "@/lib/compare-divergence";
 import { fetchProfileNames, respondentDisplayName } from "@/lib/respondent-names";
@@ -39,9 +42,12 @@ export interface ReviewRow {
   chosen_response_id: string | null;
   comment: string | null;
   reviewer_id: string | null;
-  created_at: string;
+  reviewer_role: ReviewerRole | null;
+  decided_at: string;
   /** `reviews.field_hash`: o hash do campo quando a arbitragem foi feita. */
   field_hash: string | null;
+  /** Presente quando outro revisor deu veredito diferente do que vale. */
+  divergence?: VerdictDivergence;
   resolutionLabel?: string;
   resolution?: Extract<EffectiveErrorResolution, { status: "approved" | "discussion" | "upheld" }>;
 }
@@ -149,14 +155,20 @@ function getRespondentKey(r: {
 /**
  * A review vigente de cada (documento, campo) do Gabarito, pela regra única de
  * `review-validity.ts`: vale o veredito enquanto a pergunta não muda, de
- * qualquer rodada, e entre os válidos da célula o de `pickCellReview`. Célula
- * cujo veredito perdeu a validade sai do Gabarito até ser rearbitrada.
+ * qualquer rodada, e entre os válidos da célula o de `pickCellReview`, com a
+ * divergência dos demais. Célula cujo veredito perdeu a validade sai do
+ * Gabarito até ser rearbitrada.
  */
 export function gabaritoReviews(
   reviews: ReviewRow[] | null,
   fieldMap: ReadonlyMap<string, PydanticField>,
+  equivalences: readonly ValueEquivalence[],
+  reviewerNames: ReadonlyMap<string, string>,
 ): ReviewRow[] {
-  return [...pickValidCellReviews(reviews, fieldMap).values()];
+  return [...resolveValidCells(reviews, fieldMap, equivalences).values()].map((decision) => ({
+    ...decision.review,
+    divergence: verdictDivergence(decision, fieldMap.get(decision.review.field_name)!.type, reviewerNames),
+  }));
 }
 
 // Lança em vez de devolver a leitura parcial: metade das linhas renderizaria um
@@ -165,7 +177,7 @@ async function readAllOrThrow<T>(read: PagedRead<T>, what: string): Promise<T[]>
   return rowsOrThrow(`Não foi possível carregar ${what}`, await read);
 }
 
-// As três tabelas são lidas inteiras, página a página: o PostgREST corta cada
+// As tabelas são lidas inteiras, página a página: o PostgREST corta cada
 // resposta em `max_rows` sem erro, e um `.limit()` acima disso não muda o corte.
 export async function fetchReviewBaseData(
   supabase: SupabaseClient,
@@ -177,6 +189,7 @@ export async function fetchReviewBaseData(
     reviews,
     documents,
     errorResolutions,
+    equivalences,
     profileNames,
   ] = await Promise.all([
     supabase
@@ -197,7 +210,7 @@ export async function fetchReviewBaseData(
         supabase
           .from("reviews")
           .select(
-            "id, document_id, field_name, verdict, chosen_response_id, comment, reviewer_id, created_at, field_hash",
+            "id, document_id, field_name, verdict, chosen_response_id, comment, reviewer_id, reviewer_role, decided_at, field_hash",
           )
           .eq("project_id", projectId),
       ),
@@ -218,6 +231,7 @@ export async function fetchReviewBaseData(
       fetchAllAfterId<ErrorResolutionRow>(() => supabase.rpc("read_error_resolutions", { p_project_id: projectId })),
       "as decisões",
     ),
+    readAllOrThrow(fetchProjectValueEquivalences(supabase, projectId), "as equivalências"),
     fetchProfileNames(supabase, projectId),
   ]);
   const fields = (project?.pydantic_fields || []) as PydanticField[];
@@ -242,7 +256,7 @@ export async function fetchReviewBaseData(
     list.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || (a.id < b.id ? -1 : 1));
   }
 
-  const uniqueReviews = gabaritoReviews(reviews, fieldMap);
+  const uniqueReviews = gabaritoReviews(reviews, fieldMap, equivalences, profileNames);
 
   const comparableFields = fields.filter(isComparedField);
 
@@ -295,7 +309,7 @@ function resolvedReview(
     chosen_response_id: null, comment: errorResolutionComment(row), reviewer_id: row.resolved_by,
     // A linha é da decisão, não de uma review: sem hash de pergunta a conferir,
     // porque a decisão já foi validada contra a definição atual do campo.
-    created_at: row.resolved_at, field_hash: null,
+    reviewer_role: null, decided_at: row.resolved_at, field_hash: null,
     resolutionLabel, resolution,
   };
 }
@@ -396,6 +410,7 @@ export function computeReviewedDocuments(ctx: ReviewComputationContext): Reviewe
         // Em "Ambos corretos" o veredito da arbitragem segue valendo, então a
         // tela o lê como qualquer veredito, sem status de resolução.
         resolutionStatus: resolution?.status === "upheld" ? undefined : resolution?.status,
+        divergence: review.divergence,
         respondentAnswers,
       });
     }

@@ -4,10 +4,13 @@ import {
   pickCellReview,
   pickValidCellReviews,
   reviewIsValid,
+  resolveValidCells,
   reviewValidity,
   verdictInDomain,
+  type ReviewerRole,
   type ValidatableReview,
 } from "@/lib/review-validity";
+import type { ValueEquivalence } from "@/lib/equivalence";
 import type { PydanticField } from "@/lib/types";
 
 function field(overrides: Partial<PydanticField> = {}): PydanticField {
@@ -117,18 +120,21 @@ describe("verdictInDomain", () => {
 });
 
 describe("pickCellReview", () => {
-  it("mais recente por created_at", () => {
-    const older = { id: "b", created_at: "2026-01-01T00:00:00Z" };
-    const newer = { id: "a", created_at: "2026-02-01T00:00:00Z" };
-    expect(pickCellReview([older, newer])).toBe(newer);
-    expect(pickCellReview([newer, older])).toBe(newer);
-  });
+  const JAN = "2026-01-01T00:00:00Z";
+  const FEB = "2026-02-01T00:00:00Z";
+  const decided = (id: string, reviewer_role: ReviewerRole | null, decided_at: string) => ({ id, reviewer_role, decided_at });
 
-  it("empate de instante desempata pelo maior id, mesmo com serialização diferente", () => {
-    const a = { id: "a", created_at: "2026-01-01T00:00:00Z" };
-    const b = { id: "b", created_at: "2026-01-01T00:00:00.000+00:00" };
-    expect(pickCellReview([a, b])).toBe(b);
-    expect(pickCellReview([b, a])).toBe(b);
+  it.each([
+    ["coordenador vence pesquisador que decidiu depois", decided("a", "coordenador", JAN), decided("b", "pesquisador", FEB)],
+    ["coordenador vence papel desconhecido que decidiu depois", decided("a", "coordenador", JAN), decided("b", null, FEB)],
+    ["entre coordenadores, a decisão mais recente", decided("a", "coordenador", FEB), decided("b", "coordenador", JAN)],
+    ["entre pesquisadores, a decisão mais recente", decided("a", "pesquisador", FEB), decided("b", "pesquisador", JAN)],
+    ["papel desconhecido disputa com pesquisador pela data", decided("a", null, FEB), decided("b", "pesquisador", JAN)],
+    ["pesquisador disputa com papel desconhecido pela data", decided("a", "pesquisador", FEB), decided("b", null, JAN)],
+    ["mesmo instante, o maior id, mesmo com serialização diferente", decided("b", "pesquisador", "2026-01-01T00:00:00.000+00:00"), decided("a", "pesquisador", JAN)],
+  ])("%s, em qualquer ordem de leitura", (_label, winner, loser) => {
+    expect(pickCellReview([winner, loser])).toBe(winner);
+    expect(pickCellReview([loser, winner])).toBe(winner);
   });
 
   it("vazio devolve undefined", () => {
@@ -136,20 +142,77 @@ describe("pickCellReview", () => {
   });
 });
 
+const cellBase = { document_id: "d1", chosen_response_id: null, reviewer_role: "pesquisador" as ReviewerRole };
+
 describe("pickValidCellReviews", () => {
   const fields = new Map([[singleField.name, singleField]]);
-  const base = { document_id: "d1", field_name: "q", chosen_response_id: "r1" };
+  const base = { ...cellBase, field_name: "q", chosen_response_id: "r1" };
 
-  it("escolhe entre as válidas: a inválida mais recente não esconde a válida", () => {
-    const valid = { ...base, id: "1", created_at: "2026-01-01T00:00:00Z", verdict: "Sim", field_hash: "aaaaaaaaaaaa" };
-    const stale = { ...base, id: "2", created_at: "2026-03-01T00:00:00Z", verdict: "Sim", field_hash: "ffffffffffff" };
+  it("escolhe entre as válidas: a inválida mais recente, de coordenador, não esconde a válida", () => {
+    const valid = { ...base, id: "1", decided_at: "2026-01-01T00:00:00Z", verdict: "Sim", field_hash: "aaaaaaaaaaaa" };
+    const stale = { ...base, id: "2", reviewer_role: "coordenador" as const, decided_at: "2026-03-01T00:00:00Z", verdict: "Não", field_hash: "ffffffffffff" };
     expect(pickValidCellReviews([valid, stale], fields).get("d1:q")).toBe(valid);
+    expect(resolveValidCells([valid, stale], fields, []).get("d1:q")).toEqual({ review: valid, overruled: [] });
   });
 
   it("célula só com reviews inválidas fica de fora", () => {
-    const stale = { ...base, id: "2", created_at: "2026-03-01T00:00:00Z", verdict: "Sim", field_hash: "ffffffffffff" };
-    const removed = { ...base, field_name: "sumiu", id: "3", created_at: "2026-03-01T00:00:00Z", verdict: "x", field_hash: null };
+    const stale = { ...base, id: "2", decided_at: "2026-03-01T00:00:00Z", verdict: "Sim", field_hash: "ffffffffffff" };
+    const removed = { ...base, field_name: "sumiu", id: "3", decided_at: "2026-03-01T00:00:00Z", verdict: "x", field_hash: null };
     expect(pickValidCellReviews([stale, removed], fields).size).toBe(0);
+    expect(resolveValidCells([stale, removed], fields, []).size).toBe(0);
+  });
+});
+
+describe("resolveValidCells: o que conta como divergência", () => {
+  const multiFree = field({ name: "m", type: "multi", options: [], hash: "bbbbbbbbbbbb" });
+  const equal: ValueEquivalence = {
+    id: "e1", field_name: "t", field_hash: "cccccccccccc", value_a: "NI", value_b: "Não informado", reviewer_id: null,
+  };
+  const overruledBy = (f: PydanticField, applied: string, other: string, equivalences: ValueEquivalence[] = []) => {
+    const rows = [
+      { ...cellBase, field_name: f.name, field_hash: f.hash!, id: "outra", verdict: other, decided_at: "2026-03-01T00:00:00Z" },
+      { ...cellBase, field_name: f.name, field_hash: f.hash!, id: "vale", verdict: applied, decided_at: "2026-01-01T00:00:00Z", reviewer_role: "coordenador" as const },
+    ];
+    const decision = resolveValidCells(rows, new Map([[f.name, f]]), equivalences).get(`d1:${f.name}`)!;
+    expect(decision.review.id).toBe("vale");
+    return decision.overruled.map((r) => r.verdict);
+  };
+
+  it.each<[string, PydanticField, string, string, ValueEquivalence[]]>([
+    ["caixa, acento e espaço", textField, "Não informado", " nao  informado", []],
+    ["valores marcados como equivalentes na versão atual", textField, "NI", "não informado", [equal]],
+    ["grade com as mesmas marcadas", multiField, '{"A":true,"B":false}', '{"A":true}', []],
+    ["grade e voto em card com as mesmas opções", multiField, '{"B":true,"A":true}', "A, B", []],
+    ["grade vazia e em branco", multiField, '{"A":false}', "", []],
+  ])("%s: não diverge", (_label, f, applied, other, equivalences) => {
+    expect(overruledBy(f, applied, other, equivalences)).toEqual([]);
+  });
+
+  it.each<[string, PydanticField, string, string, ValueEquivalence[]]>([
+    ["respostas diferentes", singleField, "Sim", "Não", []],
+    ["ambíguo e uma resposta", singleField, "Sim", "ambiguo", []],
+    ["marcadas diferentes", multiField, '{"A":true}', '{"A":true,"B":true}', []],
+    ["multi sem opções compara o texto", multiFree, "A, B", "B, A", []],
+    ["equivalência de outra versão da pergunta", textField, "NI", "Não informado", [{ ...equal, field_hash: "000000000000" }]],
+    ["valor fora da equivalência", textField, "NI", "2020", [equal]],
+  ])("%s: diverge", (_label, f, applied, other, equivalences) => {
+    expect(overruledBy(f, applied, other, equivalences)).toEqual([other]);
+  });
+
+  it("os que divergem saem na ordem em que prevaleceriam, qualquer que seja a da leitura", () => {
+    const row = (id: string, verdict: string, role: ReviewerRole, decided_at: string) =>
+      ({ ...cellBase, field_name: "t", field_hash: "cccccccccccc", id, verdict, reviewer_role: role, decided_at });
+    const rows = [
+      row("p-velho", "C", "pesquisador", "2026-01-01T00:00:00Z"),
+      row("c-novo", "A", "coordenador", "2026-02-01T00:00:00Z"),
+      row("p-novo", "D", "pesquisador", "2026-04-01T00:00:00Z"),
+      row("c-velho", "B", "coordenador", "2026-01-01T00:00:00Z"),
+      row("concorda", "a", "pesquisador", "2026-03-01T00:00:00Z"),
+    ];
+    for (const read of [rows, rows.toReversed()]) {
+      const decision = resolveValidCells(read, new Map([["t", textField]]), []).get("d1:t")!;
+      expect([decision.review, ...decision.overruled].map((r) => r.id)).toEqual(["c-novo", "c-velho", "p-novo", "p-velho"]);
+    }
   });
 });
 

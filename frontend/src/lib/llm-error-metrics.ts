@@ -30,7 +30,7 @@ import {
 import { isCodingComplete } from "@/lib/coding-completeness";
 import { formatAnswer } from "@/lib/reviews/queries";
 import { formatCardAnswer } from "@/lib/verdict-display";
-import { pickValidCellReviews, reviewValidity, verdictSelection, type ReviewInvalidReason } from "@/lib/review-validity";
+import { pickValidCellReviews, reviewValidity, verdictSelection, type ReviewerRole, type ReviewInvalidReason } from "@/lib/review-validity";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import {
   blankAnswerFor, effectiveErrorResolution, hasResolutionValue, isBlankAnswer, isConditionalField,
@@ -140,7 +140,8 @@ export interface MetricsReview {
   verdict: string;
   chosen_response_id: string | null;
   comment: string | null;
-  created_at: string;
+  reviewer_role: ReviewerRole | null;
+  decided_at: string;
   /** `reviews.field_hash`: o hash do campo quando a arbitragem foi feita. */
   field_hash: string | null;
 }
@@ -683,13 +684,13 @@ function buildComparisonCandidate(
     documentTitle: ctx.titleOf(review.document_id),
     fieldName: review.field_name,
     schemaVersion: responseVersionLabel(llmResponse),
-    reviewedAt: review.created_at,
+    reviewedAt: review.decided_at,
   };
 
   return {
     documentId: review.document_id,
     fieldName: review.field_name,
-    decidedAt: review.created_at,
+    decidedAt: review.decided_at,
     isError,
     error: isError
       ? {

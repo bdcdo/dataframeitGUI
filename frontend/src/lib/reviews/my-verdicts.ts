@@ -1,7 +1,7 @@
 // Montagem pura da aba "Meus vereditos" (reviews/my-verdicts/page.tsx): os
 // vereditos que valem como gabarito sobre as respostas de um respondente.
 import { isAnswerCorrect } from "@/lib/reviews/queries";
-import { pickValidCellReviews } from "@/lib/review-validity";
+import { pickValidCellReviews, type ReviewerRole } from "@/lib/review-validity";
 import { acknowledgmentIsCurrent, type PinnedAcknowledgment } from "@/lib/reviews/verdict-acknowledgment";
 import type { PydanticField } from "@/lib/types";
 
@@ -46,7 +46,8 @@ export interface MyVerdictReviewRow {
   verdict: string;
   comment: string | null;
   response_snapshot: unknown;
-  created_at: string;
+  reviewer_role: ReviewerRole | null;
+  decided_at: string;
   /** `reviews.field_hash`: o hash do campo quando a arbitragem foi feita. */
   field_hash: string | null;
   chosen_response_id: string | null;

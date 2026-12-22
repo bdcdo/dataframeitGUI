@@ -67,7 +67,7 @@ function fetchMetricsSources(
         supabase
           .from("reviews")
           .select(
-            "id, document_id, field_name, verdict, chosen_response_id, comment, created_at, field_hash",
+            "id, document_id, field_name, verdict, chosen_response_id, comment, reviewer_role, decided_at, field_hash",
           )
           .eq("project_id", id),
     ),

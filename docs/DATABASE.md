@@ -112,7 +112,7 @@ O formato de cada item de `projects.pydantic_fields` é o schema Zod `PydanticFi
 
 | Tabela | Para que serve |
 |---|---|
-| `reviews` | veredito da Comparação por documento, campo e revisor, preso à versão da pergunta (`field_hash`) |
+| `reviews` | veredito da Comparação por documento, campo e revisor, preso à versão da pergunta (`field_hash`); `reviewer_role` e `decided_at` são o papel do revisor e a data da última decisão, carimbados por gatilho, e decidem qual veredito vale quando há mais de um |
 | `verdict_acknowledgments` | ciência ou contestação do respondente diante de um veredito |
 | `value_equivalences` | equivalência "=" entre valores de um campo, no projeto inteiro (ver `docs/UI.md`) |
 | `value_equivalence_history_entries` | equivalências de valor desfeitas ou superadas |

@@ -10,7 +10,7 @@ const field: PydanticField = {
 function review(overrides: Partial<MyVerdictReviewRow> = {}): MyVerdictReviewRow {
   return {
     id: "rv1", document_id: "d1", field_name: "q", verdict: "Sim", comment: null,
-    response_snapshot: null, created_at: "2026-01-01T00:00:00Z", field_hash: "aaaaaaaaaaaa", chosen_response_id: "rc", ...overrides,
+    response_snapshot: null, reviewer_role: null, decided_at: "2026-01-01T00:00:00Z", field_hash: "aaaaaaaaaaaa", chosen_response_id: "rc", ...overrides,
   };
 }
 
@@ -51,8 +51,8 @@ describe("buildMyVerdictItems (#758)", () => {
 
   it("uma célula, um veredito: o mesmo que o Gabarito mostra", () => {
     const items = build([
-      review({ id: "velho", verdict: "Não", created_at: "2026-01-01T00:00:00Z" }),
-      review({ id: "novo", verdict: "Sim", created_at: "2026-02-01T00:00:00Z" }),
+      review({ id: "velho", verdict: "Não", decided_at: "2026-01-01T00:00:00Z" }),
+      review({ id: "novo", verdict: "Sim", decided_at: "2026-02-01T00:00:00Z" }),
     ]);
     expect(items.map((i) => i.reviewId)).toEqual(["novo"]);
   });

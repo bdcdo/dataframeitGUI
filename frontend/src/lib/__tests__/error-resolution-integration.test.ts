@@ -14,7 +14,7 @@ const responses = [
   is_latest: true, is_partial: false, justifications: null, created_at: "2026-09-01T00:00:00Z", pydantic_hash: null,
   answer_field_hashes: {}, schema_version_major: null, schema_version_minor: null, schema_version_patch: null }));
 const review = { id: "review1", document_id: "doc1", field_name: "x", verdict: "Humano",
-  chosen_response_id: "rh", comment: "Revisão original", reviewer_id: "person", created_at: "2026-09-02T00:00:00Z",
+  chosen_response_id: "rh", comment: "Revisão original", reviewer_id: "person", reviewer_role: null, decided_at: "2026-09-02T00:00:00Z",
   field_hash: null as string | null };
 // Hash de outra versão da pergunta: o veredito carimbado com ele perdeu a validade.
 const OTHER_QUESTION = "ffffffffffff";
@@ -40,7 +40,7 @@ function results(resolutions: ErrorResolutionRow[], autoReview = false, llmValue
   const ctx: ReviewComputationContext = { fields: [field], comparableFields: [field],
     projectPydanticHash: null, currentFieldHashes: {}, fieldMap: new Map([["x", field]]),
     docMap: new Map([["doc1", "Documento"]]), responsesByDoc: new Map([["doc1", currentResponses]]),
-    uniqueReviews: gabaritoReviews(reviews, new Map([["x", field]])),
+    uniqueReviews: gabaritoReviews(reviews, new Map([["x", field]]), [], new Map()),
     errorResolutions: resolutions };
   return { metrics, exported, gabarito: computeReviewedDocuments(ctx) };
 }

@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from "vite
 import { warmUpJsdom } from "@/test-utils/jsdom-warm-up";
 import { render, screen, cleanup, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import Papa from "papaparse";
 import { ExportCard } from "@/components/documents/ExportCard";
 import type { ExportDataset } from "@/lib/export/assemble";
 import { toast } from "sonner";
@@ -35,6 +36,7 @@ function makeDataset(overrides: Partial<ExportDataset> = {}): ExportDataset {
       headers: ["document_id", "document_title", "source"],
       rows: [["EXT-1", "T", "documento"]],
     },
+    divergentCells: 0,
     ...overrides,
   };
 }
@@ -190,6 +192,50 @@ describe("ExportCard", () => {
         reader.readAsText(downloaded!);
       });
       expect(text).toContain("\n'=1+1,-12.5");
+    } finally {
+      click.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("avisa quantas células têm vereditos divergentes, e se cala quando não há", async () => {
+    hoisted.getExportDataset.mockResolvedValueOnce(makeDataset({ divergentCells: 2 })).mockResolvedValueOnce(makeDataset());
+    render(<ExportCard projectId="p1" />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Gerar prévia" }));
+    const note = await screen.findByRole("note");
+    expect(note.textContent).toContain("2 células do Gabarito têm vereditos divergentes.");
+    expect(note.textContent).toContain("vereditos_divergentes");
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Incluir rascunhos" }));
+    await userEvent.click(screen.getByRole("button", { name: "Gerar prévia" }));
+    await screen.findByText(/Prévia \(1 linha\)/);
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
+  it("a célula de divergência volta inteira do CSV baixado", async () => {
+    let downloaded: Blob | undefined;
+    vi.stubGlobal("URL", {
+      createObjectURL: (blob: Blob) => { downloaded = blob; return "blob:export"; },
+      revokeObjectURL: vi.fn(),
+    });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const cell = '[x] vale "Sim, em parte", de Ana (coordenador, 10/01/2026); diverge: "Não\nhá", de Bia (pesquisador, 10/02/2026)';
+    hoisted.getExportDataset.mockResolvedValue(makeDataset({
+      divergentCells: 1, csv: { headers: ["x", "vereditos_divergentes"], rows: [["Sim, em parte", cell]] },
+    }));
+    try {
+      render(<ExportCard projectId="p1" />);
+      await userEvent.click(screen.getByRole("button", { name: /Baixar CSV/ }));
+      await waitFor(() => expect(downloaded).toBeTruthy());
+      const text = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsText(downloaded!);
+      });
+      const { data } = Papa.parse<Record<string, string>>(text.replace(/^\uFEFF/, ""), { header: true });
+      expect(data).toEqual([{ x: "Sim, em parte", vereditos_divergentes: cell }]);
     } finally {
       click.mockRestore();
       vi.unstubAllGlobals();

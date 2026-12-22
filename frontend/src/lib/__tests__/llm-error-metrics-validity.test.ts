@@ -57,7 +57,7 @@ function review(overrides: Partial<MetricsReview> & { round_id?: string } = {}):
     verdict: "A",
     chosen_response_id: "rh",
     comment: null,
-    created_at: "2026-02-01T00:00:00Z",
+    reviewer_role: null, decided_at: "2026-02-01T00:00:00Z",
     field_hash: HASH,
     ...overrides,
   };
@@ -206,8 +206,8 @@ describe("métrica: validade do veredito no lugar da rodada", () => {
     const { errors, reviewedEntries } = run({
       responses: [llm("B"), response({ answers: { x: "A" } })],
       reviews: [
-        review({ id: "antiga", verdict: "A", created_at: "2026-01-01T00:00:00Z" }),
-        review({ id: "nova", verdict, chosen_response_id: null, created_at: "2026-03-01T00:00:00Z" }),
+        review({ id: "antiga", verdict: "A", decided_at: "2026-01-01T00:00:00Z" }),
+        review({ id: "nova", verdict, chosen_response_id: null, decided_at: "2026-03-01T00:00:00Z" }),
       ],
     });
     expect(errors).toEqual([]);
@@ -228,8 +228,8 @@ describe("fila: decisão ressuscitada só enquanto vale", () => {
   const base = {
     responses: [llm("A"), response({ answers: { x: "A" } })],
     reviews: [
-      review({ id: "valid", verdict: "A", created_at: "2026-03-01T00:00:00Z" }),
-      review({ id: "stale", verdict: "B", field_hash: OLD_HASH, reviewer_id: "u2", created_at: "2026-01-01T00:00:00Z" } as Partial<MetricsReview>),
+      review({ id: "valid", verdict: "A", decided_at: "2026-03-01T00:00:00Z" }),
+      review({ id: "stale", verdict: "B", field_hash: OLD_HASH, reviewer_id: "u2", decided_at: "2026-01-01T00:00:00Z" } as Partial<MetricsReview>),
     ],
   };
 
@@ -287,8 +287,8 @@ describe("fila: decisão ancorada em veredito válido que não é o escolhido da
   // foi dada sobre o mais antigo. A fonte continua válida: a regra é "a fonte
   // vale", e não "a fonte é o veredito que o Gabarito escolheu".
   const reviews = [
-    review({ id: "nova", verdict: "A", created_at: "2026-03-01T00:00:00Z" }),
-    review({ id: "antiga", verdict: "A", created_at: "2026-01-01T00:00:00Z" }),
+    review({ id: "nova", verdict: "A", decided_at: "2026-03-01T00:00:00Z" }),
+    review({ id: "antiga", verdict: "A", decided_at: "2026-01-01T00:00:00Z" }),
   ];
 
   it("Em discussão continua na fila e continua pendente", () => {
@@ -315,7 +315,7 @@ describe("fila: decisão ancorada em veredito válido que não é o escolhido da
 
 describe("fila: decisão com valor próprio sobre veredito que perdeu a validade", () => {
   const reviews = [
-    review({ id: "stale", verdict: "B", field_hash: OLD_HASH, created_at: "2026-01-01T00:00:00Z" }),
+    review({ id: "stale", verdict: "B", field_hash: OLD_HASH, decided_at: "2026-01-01T00:00:00Z" }),
   ];
 
   it.each<[ErrorDecision]>([["llm_correct"], ["researchers_correct"], ["all_wrong"]])(

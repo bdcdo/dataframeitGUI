@@ -9,6 +9,7 @@ import {
   type ExportSheet,
 } from "@/lib/export/assemble";
 import type { ValueEquivalence } from "@/lib/equivalence";
+import type { ReviewerRole } from "@/lib/review-validity";
 import type { PydanticField } from "@/lib/types";
 import type { ErrorDecision, ErrorResolutionContext, ErrorResolutionRow } from "@/lib/error-resolution";
 import { resolutionFixture } from "./error-resolution-fixture";
@@ -233,7 +234,7 @@ describe("assembleExport — prioridade do veredicto sobre a concordância", () 
         { id: "resp-13", document_id: "A", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, answers: { campo: "concordado" } },
       ],
       reviews: [
-        { document_id: "A", field_name: "campo", id: "rv1", created_at: "2026-01-01T00:00:00Z", field_hash: null, chosen_response_id: null, verdict: "pular", comment: "nota do revisor" },
+        { document_id: "A", field_name: "campo", id: "rv1", reviewer_role: null, decided_at: "2026-01-01T00:00:00Z", field_hash: null, chosen_response_id: null, verdict: "pular", comment: "nota do revisor" },
       ],
     });
     const row = d.verdicts.rows[0];
@@ -261,7 +262,7 @@ describe("assembleExport — autocomparação", () => {
     field_name: "campo",
     verdict: "humano",
     comment: null,
-    created_at: "2026-01-01T00:00:00Z",
+    reviewer_role: null, decided_at: "2026-01-01T00:00:00Z",
     field_hash: null,
     chosen_response_id: null,
     reviewer_id: reviewerId,
@@ -388,6 +389,7 @@ describe("assembleExport — documentos antigos sem linha original", () => {
       "reviewer_comments",
       "rascunho",
       "autocomparacao",
+      "vereditos_divergentes",
     ]);
   });
 
@@ -435,7 +437,7 @@ describe("assembleExport — filtra à base exportada", () => {
         { id: "resp-18", document_id: "ghost", respondent_name: "RX", respondent_type: "llm", is_partial: false, answers: { campo: "x" } },
       ],
       reviews: [
-        { document_id: "ghost", field_name: "campo", id: "rv1", created_at: "2026-01-01T00:00:00Z", field_hash: null, chosen_response_id: null, verdict: "ambiguo", comment: null },
+        { document_id: "ghost", field_name: "campo", id: "rv1", reviewer_role: null, decided_at: "2026-01-01T00:00:00Z", field_hash: null, chosen_response_id: null, verdict: "ambiguo", comment: null },
       ],
     });
     const allIds = new Set([
@@ -582,9 +584,9 @@ describe("assembleExport: validade do veredito (#758)", () => {
       { id: "resp-22", document_id: "A", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, answers: { campo: "sim" } },
     ],
   };
-  const review = (overrides: Partial<{ id: string; verdict: string; comment: string | null; created_at: string; field_hash: string | null; chosen_response_id: string | null }> = {}) => ({
+  const review = (overrides: Partial<{ id: string; verdict: string; comment: string | null; reviewer_role: ReviewerRole | null; decided_at: string; field_hash: string | null; chosen_response_id: string | null }> = {}) => ({
     id: "rv1", document_id: "A", field_name: "campo", verdict: "não", comment: null,
-    created_at: "2026-01-01T00:00:00Z", field_hash: HASH, chosen_response_id: null, ...overrides,
+    reviewer_role: null, decided_at: "2026-01-01T00:00:00Z", field_hash: HASH, chosen_response_id: null, ...overrides,
   });
 
   it("veredito de rodada anterior sobre a mesma pergunta prevalece sobre a concordância", () => {
@@ -619,12 +621,12 @@ describe("assembleExport: validade do veredito (#758)", () => {
     expect(copied.verdicts.rows[0][idx(copied.verdicts, "campo")]).toBe("sim");
   });
 
-  it("entre vereditos válidos da célula vence o mais recente por created_at", () => {
+  it("entre vereditos válidos da célula vence a decisão mais recente", () => {
     const d = run({
       ...base,
       reviews: [
-        review({ id: "z", verdict: "velho", created_at: "2026-01-01T00:00:00Z" }),
-        review({ id: "a", verdict: "novo", created_at: "2026-02-01T00:00:00Z" }),
+        review({ id: "z", verdict: "velho", decided_at: "2026-01-01T00:00:00Z" }),
+        review({ id: "a", verdict: "novo", decided_at: "2026-02-01T00:00:00Z" }),
       ],
     });
     expect(d.verdicts.rows[0][idx(d.verdicts, "campo")]).toBe("novo");
@@ -643,7 +645,7 @@ describe("assembleExport: validade do veredito (#758)", () => {
     };
     const source = (field_hash: string) => ({
       id: "review1", document_id: "doc1", field_name: "x", verdict: "Humano", comment: null,
-      created_at: "2026-01-01T00:00:00Z", field_hash, chosen_response_id: "rh",
+      reviewer_role: null, decided_at: "2026-01-01T00:00:00Z", field_hash, chosen_response_id: "rh",
     });
 
     it("Erro do LLM sobre veredito inválido continua no gabarito", () => {
@@ -680,7 +682,7 @@ describe("assembleExport: validade do veredito (#758)", () => {
     // A fonte vale mesmo sem ser a review escolhida da célula: outro revisor
     // arbitrou depois, e os dois vereditos valem.
     it("Em discussão ancorada no veredito válido mais antigo da célula bloqueia o gabarito", () => {
-      const newer = { ...source(HASH), id: "review2", created_at: "2026-02-01T00:00:00Z" };
+      const newer = { ...source(HASH), id: "review2", decided_at: "2026-02-01T00:00:00Z" };
       const d = run({ ...decisionBase, reviews: [newer, source(HASH)], errorResolutions: [resolutionFixture("discussion")] });
       expect(d.verdicts.rows[0][idx(d.verdicts, "x")]).toBe("");
       expect(d.verdicts.rows[0][idx(d.verdicts, "reviewer_comments")]).toContain("Em discussão");
@@ -853,7 +855,7 @@ describe("assembleExport: células sem veredito", () => {
     // independentemente das respostas.
     const paiVerdict = (verdict: string) => ({
       id: `rv-${verdict}`, document_id: "A", field_name: "pai", verdict, comment: null,
-      created_at: "2026-01-01T00:00:00Z", field_hash: null, chosen_response_id: null,
+      reviewer_role: null, decided_at: "2026-01-01T00:00:00Z", field_hash: null, chosen_response_id: null,
     });
     const withChain = (overrides: Partial<AssembleInput>) => exported({ fields: [pai, filho, neto], ...overrides });
     const cell = (d: ReturnType<typeof run>, name: string) =>
@@ -1214,7 +1216,7 @@ describe("assembleExport: células sem veredito", () => {
       it("veredito no filho: entra igual nos dois modos, sem contradição", () => {
         const verdictOnF = {
           id: "rv-f", document_id: "A", field_name: "f", verdict: "X", comment: null,
-          created_at: "2026-01-01T00:00:00Z", field_hash: null, chosen_response_id: null,
+          reviewer_role: null, decided_at: "2026-01-01T00:00:00Z", field_hash: null, chosen_response_id: null,
         };
         const [off, on] = bothModes({ responses: [human("h1"), llm({ interno: "não" })], reviews: [verdictOnF] });
         expect(fCell(off)).toEqual(["X", []]);
@@ -1274,7 +1276,7 @@ describe("assembleExport: células sem veredito", () => {
         it("veredito no filho: entra igual nos dois modos, sem contradição", () => {
           const verdictOnF = {
             id: "rv-f", document_id: "A", field_name: "f", verdict: "X", comment: null,
-            created_at: "2026-01-01T00:00:00Z", field_hash: null, chosen_response_id: null,
+            reviewer_role: null, decided_at: "2026-01-01T00:00:00Z", field_hash: null, chosen_response_id: null,
           };
           const responses = [codedBefore("h1", { f: "X" }), codedBefore("h2", { f: "Y" }), llm({ extra: "do LLM" })];
           const [off, on] = modes({ responses, reviews: [verdictOnF] });
@@ -1371,7 +1373,7 @@ describe("assembleExport: células sem veredito", () => {
           { id: "rh", document_id: "doc1", respondent_name: "R1", respondent_type: "humano", is_partial: false, answers: { x: "Humano" } },
         ],
         reviews: [{ id: "review1", document_id: "doc1", field_name: "x", verdict: "Humano", comment: null,
-          created_at: "2026-01-01T00:00:00Z", field_hash: "h", chosen_response_id: "rh" }],
+          reviewer_role: null, decided_at: "2026-01-01T00:00:00Z", field_hash: "h", chosen_response_id: "rh" }],
         errorResolutions: [resolutionFixture("discussion")],
       });
       expect(pendingOf(d)).toEqual([["doc1", "x", "em discussão no LLM Insights"]]);
@@ -1382,7 +1384,7 @@ describe("assembleExport: células sem veredito", () => {
         fields: [field("campo", { hash: "atual" })],
         responses: [resp("h1", "humano", "Sim"), resp("l", "llm", "Não")],
         reviews: [{ id: "rv", document_id: "A", field_name: "campo", verdict: "Sim", comment: null,
-          created_at: "2026-01-01T00:00:00Z", field_hash: "antigo", chosen_response_id: null }],
+          reviewer_role: null, decided_at: "2026-01-01T00:00:00Z", field_hash: "antigo", chosen_response_id: null }],
       });
       expect(pendingOf(d)).toEqual([["A", "campo", "pergunta alterada"]]);
     });
@@ -1515,7 +1517,7 @@ describe("assembleExport: células sem veredito", () => {
         const d = exported({ documents: [doc("A"), doc("B")], responses, includeDrafts });
         expect(d.responses.headers.at(-1)).toBe("rascunho");
         expect(d.responses.rows.map((r) => [r[2], r.at(-1)])).toEqual([["h1", "não"], ["h2", "sim"], ["l", "não"]]);
-        expect(d.csv.headers.slice(-3)).toEqual(["reviewer_comments", "rascunho", "autocomparacao"]);
+        expect(d.csv.headers.slice(-4)).toEqual(["reviewer_comments", "rascunho", "autocomparacao", "vereditos_divergentes"]);
         const bySource = d.csv.rows.map((r) => [
           r[idx(d.csv, "source")],
           r[idx(d.csv, "respondent")],
@@ -1553,7 +1555,7 @@ describe("assembleExport: branco legítimo e branco pendente", () => {
   });
   const verdictOn = (fieldName: string, verdict: string) => ({
     id: `rv-${fieldName}-${verdict}`, document_id: "A", field_name: fieldName, verdict, comment: null,
-    created_at: "2026-01-01T00:00:00Z", field_hash: null, chosen_response_id: null,
+    reviewer_role: null, decided_at: "2026-01-01T00:00:00Z", field_hash: null, chosen_response_id: null,
   });
   const exported = (overrides: Partial<AssembleInput>) =>
     run({ fields: [pai, filho, neto], documents: [doc("A")], ...overrides });

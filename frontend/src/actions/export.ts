@@ -85,7 +85,7 @@ export async function getExportDataset(
     fetchAllAfterId<ExportReview>(() =>
       supabase
         .from("reviews")
-        .select("id, document_id, field_name, verdict, comment, created_at, field_hash, chosen_response_id, reviewer_id")
+        .select("id, document_id, field_name, verdict, comment, reviewer_role, decided_at, field_hash, chosen_response_id, reviewer_id")
         .eq("project_id", projectId),
     ),
     fetchAllAfterId<ErrorResolutionRow>(() => supabase.rpc("read_error_resolutions", { p_project_id: projectId })),
@@ -149,6 +149,7 @@ export async function getExportDataset(
     // cada gravação (#622).
     responses: withProfileNames(responses, profileNames),
     reviews,
+    reviewerNames: profileNames,
     errorResolutions,
     equivalences,
     finalAnswers: finalAnswers.data,
