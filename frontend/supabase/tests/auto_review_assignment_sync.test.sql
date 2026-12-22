@@ -15,17 +15,9 @@
 
 BEGIN;
 
-SET LOCAL request.jwt.claims = '{"role":"service_role"}';
-
 INSERT INTO auth.users (id, email) VALUES
   ('a0000000-0000-0000-0000-000000000001', 'reviewer@example.test'),
   ('a0000000-0000-0000-0000-000000000002', 'other@example.test');
-
-INSERT INTO public.clerk_user_mapping
-  (clerk_user_id, supabase_user_id, access_sync_version)
-SELECT id::text, id, 1
-FROM auth.users
-WHERE id::text LIKE 'a0000000-0000-0000-0000-%';
 
 INSERT INTO public.projects (id, name, created_by, pydantic_hash, pydantic_fields) VALUES
   ('b0000000-0000-0000-0000-000000000001', 'auto review sync',
@@ -50,7 +42,7 @@ VALUES
   ('d0000000-0000-0000-0000-000000000001', 'b0000000-0000-0000-0000-000000000001',
    'c0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001',
    'humano', '{"q1":"x","q2":"y","q3":"z"}'),
-  ('d0000000-0000-0000-0000-000000000002', 'b0000000-0000-0000-0000-000000000001',
+  ('d0000000-0000-0000-0000-000000000007', 'b0000000-0000-0000-0000-000000000001',
    'c0000000-0000-0000-0000-000000000001', NULL, 'llm', '{"q1":"a","q2":"b","q3":"c"}'),
   ('d0000000-0000-0000-0000-000000000003', 'b0000000-0000-0000-0000-000000000001',
    'c0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000002',
@@ -113,7 +105,7 @@ $$;
 DO $$
 DECLARE
   v_human CONSTANT uuid := 'd0000000-0000-0000-0000-000000000001';
-  v_llm CONSTANT uuid := 'd0000000-0000-0000-0000-000000000002';
+  v_llm CONSTANT uuid := 'd0000000-0000-0000-0000-000000000007';
   v_reviewer CONSTANT uuid := 'a0000000-0000-0000-0000-000000000001';
   v_result jsonb;
 BEGIN
@@ -178,7 +170,8 @@ BEGIN
     SELECT * FROM (VALUES
       ('resposta humana inexistente', v_valido || '{"human_response_id":"d0000000-0000-0000-0000-0000000000ff"}'),
       ('resposta humana antiga', pg_temp.grupo('d0000000-0000-0000-0000-000000000005', v_llm, '["q1"]')),
-      ('resposta do LLM antiga', pg_temp.grupo(v_human, 'd0000000-0000-0000-0000-000000000006', '["q1"]'))
+      ('resposta do LLM antiga', pg_temp.grupo(v_human, 'd0000000-0000-0000-0000-000000000006', '["q1"]')),
+      ('resposta do LLM de outro documento', pg_temp.grupo(v_human, 'd0000000-0000-0000-0000-000000000007', '["q1"]'))
     ) AS casos(nome, grupo)
   LOOP
     BEGIN
@@ -194,19 +187,6 @@ BEGIN
         END IF;
     END;
   END LOOP;
-
-  BEGIN
-    PERFORM public.reconcile_auto_review_cycles(pg_catalog.jsonb_build_array(
-      pg_temp.grupo(v_human, 'd0000000-0000-0000-0000-000000000002', '["q1"]')));
-    RAISE EXCEPTION 'aceitou' USING ERRCODE = 'ZZ001';
-  EXCEPTION
-    WHEN SQLSTATE 'ZZ001' THEN
-      RAISE EXCEPTION 'FALHOU validação: humano e LLM de documentos diferentes passaram';
-    WHEN raise_exception THEN
-      IF SQLERRM NOT LIKE 'auto-review responses must be current%' THEN
-        RAISE;
-      END IF;
-  END;
 
   IF EXISTS (SELECT 1 FROM public.field_reviews
              WHERE document_id = 'c0000000-0000-0000-0000-000000000002')

@@ -26,7 +26,7 @@
 --       na view, no reconciliador e em llm_error_context;
 --   (g) decisao do LLM Insights cai com a edicao de QUALQUER resposta humana
 --       da celula, e nao cai com rascunho nem com resposta que nao toca o
---       campo; o backfill do hash da celula nao derruba decisao viva;
+--       campo;
 --   (h) campo que volta ao schema (renomeado e desfeito, removido e
 --       readicionado) leva ao reconciliador o documento cujo ciclo caiu na
 --       saida dele, e so esse; campo novo sem historico nao enfileira nada.

@@ -310,7 +310,6 @@ $$;
 -- documento em `t`; depois a pergunta `t` muda. O contexto e calculado DEPOIS
 -- da mudanca, entao `field_definition` confere com o schema atual e o unico
 -- motivo para a decisao cair e a fonte.
-DELETE FROM public.reviews WHERE field_name = 't';
 INSERT INTO public.reviews (id, project_id, document_id, field_name, reviewer_id, verdict, chosen_response_id)
 SELECT
   ('5e400000-0000-0000-0000-00000000002' || n)::UUID,

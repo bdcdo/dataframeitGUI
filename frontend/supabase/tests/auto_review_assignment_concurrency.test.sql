@@ -61,11 +61,12 @@ LANGUAGE sql AS $$
     'divergent_field_names', p_divergent,
     'expected_human_updated_at', human.updated_at,
     'expected_llm_updated_at', llm.updated_at,
-    'expected_project_pydantic_hash', 'schema-hash',
+    'expected_project_pydantic_hash', project.pydantic_hash,
     'expected_equivalence_ids', '[]'::jsonb
   )
   FROM public.responses AS human
   JOIN public.responses AS llm ON llm.id = p_llm
+  JOIN public.projects AS project ON project.id = human.project_id
   WHERE human.id = p_human
 $$;
 
@@ -88,20 +89,28 @@ LANGUAGE sql AS $$
 $$;
 
 -- `p_advisory`: B tem de estar parada no advisory lock do documento. Parar na
--- linha de `assignments` também a deixaria ocupada, mas depois de já ter lido os
--- campos pendentes.
+-- linha de `assignments` também é esperar, mas depois de já ter lido os campos
+-- pendentes. O filtro é o pid de B, para que outra sessão no container
+-- compartilhado não satisfaça a asserção.
 CREATE FUNCTION pg_temp.exigir_espera(p_caso text, p_advisory boolean) RETURNS void
 LANGUAGE plpgsql AS $$
+DECLARE
+  v_deadline CONSTANT timestamptz := pg_catalog.clock_timestamp() + interval '5 seconds';
 BEGIN
-  PERFORM pg_catalog.pg_sleep(0.3);
-  IF extensions.dblink_is_busy('auto_review_b') <> 1 THEN
-    RAISE EXCEPTION 'FALHOU %: a segunda conexão não esperou o lock', p_caso;
-  END IF;
-  IF p_advisory AND NOT EXISTS (
-    SELECT 1 FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND NOT granted
-  ) THEN
-    RAISE EXCEPTION 'FALHOU %: a segunda conexão não parou no advisory lock', p_caso;
-  END IF;
+  LOOP
+    EXIT WHEN EXISTS (
+      SELECT 1
+      FROM pg_catalog.pg_stat_activity AS activity
+      JOIN pg_temp.conexao_b ON conexao_b.pid = activity.pid
+      WHERE activity.wait_event_type = 'Lock'
+        AND (NOT p_advisory OR activity.wait_event = 'advisory')
+    );
+    IF pg_catalog.clock_timestamp() > v_deadline THEN
+      RAISE EXCEPTION 'FALHOU %: a segunda conexão não esperou o lock', p_caso;
+    END IF;
+    PERFORM pg_catalog.pg_sleep(0.01);
+    PERFORM pg_catalog.pg_stat_clear_snapshot();
+  END LOOP;
 END;
 $$;
 
@@ -138,6 +147,8 @@ $$;
 
 SELECT extensions.dblink_connect('auto_review_a', pg_temp.self_dblink_connstr());
 SELECT extensions.dblink_connect('auto_review_b', pg_temp.self_dblink_connstr());
+CREATE TEMP TABLE conexao_b AS
+SELECT pid FROM extensions.dblink('auto_review_b', 'SELECT pg_backend_pid()') AS result(pid integer);
 
 -- Estado de partida: só q1 diverge.
 SELECT public.reconcile_auto_review_cycles(pg_catalog.jsonb_build_array(pg_temp.grupo(

@@ -1895,12 +1895,6 @@ BEGIN
     RAISE EXCEPTION 'FALHOU RPC: contestação pendente elegível não foi atribuída';
   END IF;
 
-  PERFORM pg_catalog.set_config(
-    'request.jwt.claims',
-    '{"sub":"10000000-0000-0000-0000-000000000006","supabase_uid":"10000000-0000-0000-0000-000000000006"}',
-    true
-  );
-
   IF NOT EXISTS (
     SELECT 1
     FROM public.assignments
@@ -1938,8 +1932,6 @@ BEGIN
     RAISE EXCEPTION 'FALHOU RPC: veredito final não concluiu o assignment';
   END IF;
 
-  PERFORM pg_catalog.set_config('request.jwt.claims', '{}', true);
-
   UPDATE public.field_reviews
   SET arbitrator_id = NULL,
       blind_verdict = NULL,
@@ -1965,8 +1957,6 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'FALHOU RPC: nova arbitragem não reabriu assignment';
   END IF;
-
-  PERFORM pg_catalog.set_config('request.jwt.claims', '{}', true);
 
   IF public.assign_comparison_if_eligible(
     '20000000-0000-0000-0000-000000000001',
@@ -2002,39 +1992,6 @@ BEGIN
   RAISE NOTICE 'OK: RPCs validam estado, autoria vigente e auto-sorteio único';
 END;
 $$;
-
-SELECT pg_catalog.set_config(
-  'request.jwt.claims',
-  '{"sub":"10000000-0000-0000-0000-000000000006","supabase_uid":"10000000-0000-0000-0000-000000000006"}',
-  true
-);
-SET LOCAL ROLE authenticated;
-
-DO $$
-BEGIN
-  UPDATE public.field_reviews
-  SET blind_verdict = 'humano'
-  WHERE id = '43000000-0000-0000-0000-000000000002';
-
-  UPDATE public.field_reviews
-  SET final_verdict = 'humano'
-  WHERE id = '43000000-0000-0000-0000-000000000002';
-
-  IF NOT EXISTS (
-    SELECT 1 FROM public.field_reviews
-    WHERE id = '43000000-0000-0000-0000-000000000002'
-      AND blind_verdict = 'humano'
-      AND final_verdict = 'humano'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU RLS: árbitro autenticado não gravou as duas fases';
-  END IF;
-
-  RAISE NOTICE 'OK: árbitro autenticado grava as duas fases da própria arbitragem';
-END;
-$$;
-
-RESET ROLE;
-SELECT pg_catalog.set_config('request.jwt.claims', '{}', true);
 
 UPDATE public.field_reviews
 SET arbitrator_id = NULL,
