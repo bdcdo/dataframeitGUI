@@ -31,11 +31,9 @@ export function isComparedField(field: Pick<PydanticField, "target">): boolean {
 // visibilidade dela o mantém à mostra. Fora daí não há resposta para comparar —
 // a ausência é do schema ou da condicional, nunca do respondente.
 //
-// Exportado porque a métrica de erro do LLM precisa do MESMO predicado: a view
-// `final_answers` devolve 'consenso' para todo campo sem linha em
-// `field_reviews`, e é este filtro que decide quais campos chegam a produzir
-// linha. Um gate que só olhasse um dos lados leria "campo inaplicável ao LLM"
-// como concordância (ver `hasComparableHumanCoding` em llm-error-metrics.ts).
+// Exportado porque o cálculo da auto-revisão precisa do MESMO predicado nos
+// dois lados: olhar só um deles leria "campo inaplicável ao LLM" como
+// concordância (`auto-review-computed.ts`).
 export function isFieldApplicable(
   field: PydanticField,
   answers: Record<string, unknown> | null | undefined,

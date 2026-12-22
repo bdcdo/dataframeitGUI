@@ -2,12 +2,11 @@ import type { ValueEquivalence } from "@/lib/equivalence";
 import { describe, it, expect } from "vitest";
 import {
   computeLlmErrorMetrics,
-  type AutoReviewProvenance,
   type LlmErrorMetricsInput,
-  type MetricsFinalAnswer,
   type MetricsResponse,
   type MetricsReview,
 } from "@/lib/llm-error-metrics";
+import type { AutoReviewCell, AutoReviewDecision, AutoReviewProvenance } from "@/lib/auto-review-computed";
 import type { PydanticField } from "@/lib/types";
 import {
   errorDecisionSchema,
@@ -62,21 +61,37 @@ function review(overrides: Partial<MetricsReview> = {}): MetricsReview {
   };
 }
 
-function finalAnswer(
-  overrides: Partial<MetricsFinalAnswer> = {},
-): MetricsFinalAnswer {
+function decision(overrides: Partial<AutoReviewDecision> = {}): AutoReviewDecision {
   return {
+    id: "fr",
     document_id: "doc1",
     field_name: "x",
-    provenance: "consenso",
-    final_verdict: null,
-    self_reviewed_at: null,
-    final_decided_at: null,
-    human_response_id: null,
-    llm_response_id: null,
-    human_answer_snapshot: null,
-    llm_answer_snapshot: null,
+    field_hash: "h-x",
+    self_reviewer_id: "ana",
+    human_response_id: "rh",
+    llm_response_id: "rllm",
+    human_answer_snapshot: "N/A",
+    llm_answer_snapshot: "NI",
+    self_verdict: "contesta_llm",
+    self_reviewed_at: "2026-02-20T00:00:00Z",
+    final_verdict: "humano",
+    final_decided_at: "2026-03-01T00:00:00Z",
     arbitrator_comment: null,
+    ...overrides,
+  };
+}
+
+// O que cada célula é, `computeAutoReviewCells` decide e testa; aqui só importa
+// o que a métrica faz com ela.
+function cell(overrides: Partial<AutoReviewCell> = {}): AutoReviewCell {
+  return {
+    documentId: "doc1",
+    fieldName: "x",
+    provenance: "consenso",
+    answer: null,
+    llmResponseId: overrides.documentId === "doc2" ? "rllm2" : "rllm",
+    decision: null,
+    awaiting: [],
     ...overrides,
   };
 }
@@ -105,11 +120,10 @@ function equiv(
 function run(overrides: Partial<LlmErrorMetricsInput> = {}) {
   return computeLlmErrorMetrics({
     fields: [field()],
-    automationMode: "auto_review_llm",
     documentTitles: new Map([["doc1", "Documento 1"]]),
     responses: [],
     reviews: [],
-    finalAnswers: [],
+    autoReviewCells: [],
     equivalences: [],
     errorResolutions: new Map(),
     ...overrides,
@@ -373,7 +387,7 @@ describe("computeLlmErrorMetrics — fonte Auto-revisão", () => {
     const { errors, reviewedEntries } = run({
       documentTitles: titles,
       responses: [llmDoc2, humanDoc2],
-      finalAnswers: [finalAnswer({ document_id: "doc2", provenance: "consenso" })],
+      autoReviewCells: [cell({ documentId: "doc2" })],
     });
 
     expect(errors).toHaveLength(0);
@@ -381,89 +395,10 @@ describe("computeLlmErrorMetrics — fonte Auto-revisão", () => {
     expect(reviewedEntries[0].isError).toBe(false);
   });
 
-  // A armadilha da view: ela emite 'consenso' para todo documento com resposta
-  // do LLM, inclusive os que ninguém codificou.
-  it("consenso SEM codificação humana fica fora do denominador", () => {
-    const { errors, reviewedEntries } = run({
-      documentTitles: titles,
-      responses: [llmDoc2],
-      finalAnswers: [finalAnswer({ document_id: "doc2", provenance: "consenso" })],
-    });
-
-    expect(errors).toHaveLength(0);
-    expect(reviewedEntries).toHaveLength(0);
-  });
-
-  // O bug que o replay em produção pegou: num projeto de Comparação a view
-  // devolve 'consenso' para a grade inteira, porque `field_reviews` nunca é
-  // materializado ali. Sem este gate o denominador triplicava.
-  it("ignora a fonte inteira fora do modo auto_review_llm", () => {
-    const entrada = {
-      documentTitles: titles,
-      responses: [llmDoc2, humanDoc2],
-      finalAnswers: [finalAnswer({ document_id: "doc2", provenance: "consenso" })],
-    };
-
-    expect(run({ ...entrada, automationMode: "compare_llm" }).reviewedEntries).toHaveLength(0);
-    expect(run({ ...entrada, automationMode: "compare_humans" }).reviewedEntries).toHaveLength(0);
-    expect(run({ ...entrada, automationMode: "none" }).reviewedEntries).toHaveLength(0);
-    expect(run({ ...entrada, automationMode: null }).reviewedEntries).toHaveLength(0);
-    expect(run({ ...entrada, automationMode: "auto_review_llm" }).reviewedEntries).toHaveLength(1);
-  });
-
-  // Espelha `computeBacklogRows`, que só varre codificações completas: num
-  // documento pela metade a ausência de `field_reviews` não prova concordância.
-  it("exige codificação humana COMPLETA para tratar consenso como acerto", () => {
-    const fields = [
-      field({ name: "x", required: true }),
-      field({ name: "y", required: true }),
-    ];
-
-    const incompleta = run({
-      fields,
-      documentTitles: titles,
-      responses: [
-        llmDoc2,
-        response({ id: "rh2", document_id: "doc2", answers: { x: "NI", y: "" } }),
-      ],
-      finalAnswers: [finalAnswer({ document_id: "doc2", provenance: "consenso" })],
-    });
-    expect(incompleta.reviewedEntries).toHaveLength(0);
-
-    const completa = run({
-      fields,
-      documentTitles: titles,
-      responses: [
-        llmDoc2,
-        response({ id: "rh2", document_id: "doc2", answers: { x: "NI", y: "N/A" } }),
-      ],
-      finalAnswers: [finalAnswer({ document_id: "doc2", provenance: "consenso" })],
-    });
-    expect(completa.reviewedEntries).toHaveLength(1);
-  });
-
-  it("não conta campo que ainda não existia quando o humano codificou", () => {
-    const { reviewedEntries } = run({
-      documentTitles: titles,
-      responses: [
-        llmDoc2,
-        response({
-          id: "rh2",
-          document_id: "doc2",
-          answers: { outro: "v" },
-          answer_field_hashes: { outro: "h1" },
-        }),
-      ],
-      finalAnswers: [finalAnswer({ document_id: "doc2", provenance: "consenso" })],
-    });
-
-    expect(reviewedEntries).toHaveLength(0);
-  });
-
   it("classifica cada proveniência no balde certo", () => {
     const cases: Array<{
       provenance: AutoReviewProvenance;
-      final_verdict?: string | null;
+      final_verdict?: "humano" | "llm";
       esperado: "acerto" | "erro" | "fora";
     }> = [
       { provenance: "consenso", esperado: "acerto" },
@@ -474,7 +409,7 @@ describe("computeLlmErrorMetrics — fonte Auto-revisão", () => {
       { provenance: "ambiguo", esperado: "fora" },
       { provenance: "aguarda_auto_revisao", esperado: "fora" },
       { provenance: "aguarda_arbitragem", esperado: "fora" },
-      { provenance: "aguarda_reconciliacao", esperado: "fora" },
+      { provenance: "sem_comparacao", esperado: "fora" },
       { provenance: "pergunta_alterada", esperado: "fora" },
     ];
 
@@ -482,14 +417,16 @@ describe("computeLlmErrorMetrics — fonte Auto-revisão", () => {
       const { errors, reviewedEntries } = run({
         documentTitles: titles,
         responses: [llmDoc2, humanDoc2],
-        finalAnswers: [
-          finalAnswer({
-            document_id: "doc2",
-            provenance,
-            final_verdict: final_verdict ?? null,
-            human_answer_snapshot: "N/A",
-            llm_answer_snapshot: "NI",
-            final_decided_at: final_verdict ? "2026-03-01T00:00:00Z" : null,
+        autoReviewCells: [
+          cell({
+            documentId: "doc2", provenance,
+            decision: decision({
+              llm_response_id: "rllm2",
+              final_verdict: final_verdict ?? null,
+              human_answer_snapshot: "N/A",
+              llm_answer_snapshot: "NI",
+              final_decided_at: final_verdict ? "2026-03-01T00:00:00Z" : null,
+            }),
           }),
         ],
       });
@@ -510,16 +447,17 @@ describe("computeLlmErrorMetrics — fonte Auto-revisão", () => {
     const { errors } = run({
       documentTitles: titles,
       responses: [llmDoc2, humanDoc2],
-      finalAnswers: [
-        finalAnswer({
-          document_id: "doc2",
-          provenance: "arbitrado",
-          final_verdict: "humano",
-          final_decided_at: "2026-03-01T00:00:00Z",
-          human_response_id: "rh2",
-          llm_response_id: "rllm2",
-          human_answer_snapshot: "N/A",
-          llm_answer_snapshot: "NI",
+      autoReviewCells: [
+        cell({
+          documentId: "doc2", provenance: "arbitrado",
+          decision: decision({
+            final_verdict: "humano",
+            final_decided_at: "2026-03-01T00:00:00Z",
+            human_response_id: "rh2",
+            llm_response_id: "rllm2",
+            human_answer_snapshot: "N/A",
+            llm_answer_snapshot: "NI",
+          }),
         }),
       ],
     });
@@ -536,85 +474,13 @@ describe("computeLlmErrorMetrics — fonte Auto-revisão", () => {
     });
   });
 
-  // `human_only` o LLM sequer recebe: `llm_runner._visible_fields` descarta
-  // 'none' e 'human_only' antes da chamada, e `computeDivergentFieldNames` pula
-  // os mesmos. Sem resposta do LLM não há divergência, sem divergência não há
-  // linha em `field_reviews`, e sem linha a view devolve 'consenso' — um acerto
-  // fabricado por campo por documento codificado.
-  it("não conta campo human_only como acerto do LLM", () => {
-    const { reviewedEntries } = run({
-      fields: [field({ name: "x", target: "human_only" })],
-      documentTitles: titles,
-      responses: [llmDoc2, humanDoc2],
-      finalAnswers: [finalAnswer({ document_id: "doc2", provenance: "consenso" })],
-    });
-
-    expect(reviewedEntries).toHaveLength(0);
-  });
-
-  // Simétrico ao teste da response humana logo acima: o `applicable.length < 2`
-  // de `computeDivergentFieldNames` avalia os DOIS lados. Um campo acrescentado
-  // ao schema depois da rodada LLM não gera linha nenhuma — e um gate que só
-  // olhasse o humano daria um acerto de graça em cada documento já codificado.
-  it("não conta campo que ainda não existia quando o LLM respondeu", () => {
-    const { reviewedEntries } = run({
-      documentTitles: titles,
-      responses: [
-        response({
-          id: "rllm2",
-          document_id: "doc2",
-          respondent_type: "llm",
-          answers: { outro: "v" },
-          answer_field_hashes: { outro: "h1" },
-        }),
-        humanDoc2,
-      ],
-      finalAnswers: [finalAnswer({ document_id: "doc2", provenance: "consenso" })],
-    });
-
-    expect(reviewedEntries).toHaveLength(0);
-  });
-
-  // O outro eixo do mesmo gate: a condicional pode esconder o campo de um lado
-  // só, quando as duas respostas discordam no campo-gatilho.
-  it("não conta campo condicional invisível para o LLM", () => {
-    const fields = [
-      field({ name: "gatilho", type: "single", options: ["sim", "nao"] }),
-      field({ name: "x", condition: { field: "gatilho", equals: "sim" } }),
-    ];
-
-    const { reviewedEntries } = run({
-      fields,
-      documentTitles: titles,
-      responses: [
-        response({
-          id: "rllm2",
-          document_id: "doc2",
-          respondent_type: "llm",
-          answers: { gatilho: "nao" },
-        }),
-        response({
-          id: "rh2",
-          document_id: "doc2",
-          answers: { gatilho: "sim", x: "N/A" },
-        }),
-      ],
-      finalAnswers: [
-        finalAnswer({ document_id: "doc2", field_name: "x", provenance: "consenso" }),
-      ],
-    });
-
-    expect(reviewedEntries).toHaveLength(0);
-  });
-
-  // A view junta `responses` e `projects`, nunca `documents`: o soft delete de
-  // um documento não apaga as responses dele, então ele continua produzindo a
-  // grade inteira como 'consenso'.
+  // O soft delete de um documento não apaga as responses dele, então ele continua
+  // produzindo células.
   it("não mede documento excluído do projeto", () => {
     const { reviewedEntries } = run({
       documentTitles: new Map([["doc1", "Documento 1"]]),
       responses: [llmDoc2, humanDoc2],
-      finalAnswers: [finalAnswer({ document_id: "doc2", provenance: "consenso" })],
+      autoReviewCells: [cell({ documentId: "doc2" })],
     });
 
     expect(reviewedEntries).toHaveLength(0);
@@ -650,16 +516,17 @@ describe("computeLlmErrorMetrics — fonte Auto-revisão", () => {
     const { errors } = run({
       documentTitles: titles,
       responses: [rodada1, rodada2, humanDoc2],
-      finalAnswers: [
-        finalAnswer({
-          document_id: "doc2",
-          provenance: "arbitrado",
-          final_verdict: "humano",
-          final_decided_at: "2026-03-01T00:00:00Z",
-          human_response_id: "rh2",
-          llm_response_id: "rllm-r1",
-          human_answer_snapshot: "N/A",
-          llm_answer_snapshot: "NI",
+      autoReviewCells: [
+        cell({
+          documentId: "doc2", provenance: "arbitrado",
+          decision: decision({
+            final_verdict: "humano",
+            final_decided_at: "2026-03-01T00:00:00Z",
+            human_response_id: "rh2",
+            llm_response_id: "rllm-r1",
+            human_answer_snapshot: "N/A",
+            llm_answer_snapshot: "NI",
+          }),
         }),
       ],
     });
@@ -678,13 +545,15 @@ describe("computeLlmErrorMetrics — fonte Auto-revisão", () => {
     const { errors } = run({
       documentTitles: titles,
       responses: [llmDoc2, humanDoc2],
-      finalAnswers: [
-        finalAnswer({
-          document_id: "doc2",
-          provenance: "arbitrado",
-          final_verdict: "humano",
-          final_decided_at: "2026-03-01T00:00:00Z",
-          arbitrator_comment: "A nota técnica é explícita no ponto.",
+      autoReviewCells: [
+        cell({
+          documentId: "doc2", provenance: "arbitrado",
+          decision: decision({
+            llm_response_id: "rllm2",
+            final_verdict: "humano",
+            final_decided_at: "2026-03-01T00:00:00Z",
+            arbitrator_comment: "A nota técnica é explícita no ponto.",
+          }),
         }),
       ],
     });
@@ -700,13 +569,15 @@ describe("computeLlmErrorMetrics — deduplicação entre as fontes", () => {
       // Comparação decidiu em fevereiro que o LLM errou...
       reviews: [review({ verdict: "N/A", created_at: "2026-02-01T00:00:00Z" })],
       // ...e a arbitragem decidiu em março que o LLM estava certo.
-      finalAnswers: [
-        finalAnswer({
+      autoReviewCells: [
+        cell({
           provenance: "arbitrado",
-          final_verdict: "llm",
-          final_decided_at: "2026-03-01T00:00:00Z",
-          human_response_id: "rh",
-          llm_response_id: "rllm",
+          decision: decision({
+            final_verdict: "llm",
+            final_decided_at: "2026-03-01T00:00:00Z",
+            human_response_id: "rh",
+            llm_response_id: "rllm",
+          }),
         }),
       ],
     });
@@ -737,7 +608,7 @@ describe("computeLlmErrorMetrics — deduplicação entre as fontes", () => {
     const { errors, reviewedEntries } = run({
       responses: [llmResp, humanResp],
       reviews: [review({ verdict: "N/A" })],
-      finalAnswers: [finalAnswer({ provenance: "consenso" })],
+      autoReviewCells: [cell()],
     });
 
     expect(reviewedEntries).toHaveLength(1);
@@ -768,7 +639,7 @@ describe("computeLlmErrorMetrics — metadados para os filtros da UI", () => {
         response({ id: "rh2", document_id: "doc2", answers: { x: "NI" } }),
       ],
       reviews: [review({ verdict: "N/A" })],
-      finalAnswers: [finalAnswer({ document_id: "doc2", provenance: "consenso" })],
+      autoReviewCells: [cell({ documentId: "doc2" })],
     });
 
     expect(reviewedEntries).toHaveLength(2);
@@ -801,7 +672,6 @@ describe("rodada não entra na validade do veredito (#758)", () => {
 
   it("arbitragem de rodada anterior sobre a mesma pergunta continua na fila e no denominador", () => {
     const out = run({
-      automationMode: "compare_llm",
       fields: [field({ hash: "aaaaaaaaaaaa" })],
       responses: [llm, human],
       reviews: [review({ verdict: "Humano", field_hash: "aaaaaaaaaaaa" })],
@@ -813,7 +683,6 @@ describe("rodada não entra na validade do veredito (#758)", () => {
 
   it("arbitragem sobre outra versão da pergunta sai da fila e do denominador", () => {
     const out = run({
-      automationMode: "compare_llm",
       fields: [field({ hash: "aaaaaaaaaaaa" })],
       responses: [llm, human],
       reviews: [review({ verdict: "Humano", field_hash: "ffffffffffff" })],
@@ -824,7 +693,6 @@ describe("rodada não entra na validade do veredito (#758)", () => {
 
   it("a fila carrega a forma crua da resposta escolhida, para o seletor de Erro do LLM", () => {
     const out = run({
-      automationMode: "compare_llm",
       fields: [field({ type: "multi", options: ["A", "B", "C"] })],
       responses: [response({ id: "rllm", respondent_type: "llm", answers: { x: ["B"] } }), response({ id: "rh", answers: { x: ["A", "C"] } })],
       reviews: [review({ verdict: "A, C", chosen_response_id: "rh" })],
@@ -836,7 +704,7 @@ describe("rodada não entra na validade do veredito (#758)", () => {
     const row = resolutionFixture("researchers_correct");
     row.context!.source = { kind: "comparacao", id: "review1", verdict: "Veredito da arbitragem" };
     row.current_context = structuredClone(row.context);
-    const out = run({ automationMode: "compare_llm", responses: [llm, human], reviews: [], errorResolutions: new Map([["doc1:x", row]]) });
+    const out = run({ responses: [llm, human], reviews: [], errorResolutions: new Map([["doc1:x", row]]) });
     expect(out.errors[0].chosenVerdict).toBe("Veredito da arbitragem");
     expect(out.errors[0].chosenValue).toBeUndefined();
   });
@@ -844,7 +712,6 @@ describe("rodada não entra na validade do veredito (#758)", () => {
   it("decisão com valor próprio sobre veredito que perdeu a validade continua na fila", () => {
     const row = resolutionFixture("researchers_correct");
     const out = run({
-      automationMode: "compare_llm",
       fields: [field({ hash: "aaaaaaaaaaaa" })],
       responses: [llm, human],
       reviews: [review({ verdict: "Humano", field_hash: "ffffffffffff" })],
@@ -920,7 +787,6 @@ describe("ação do card com sucesso muda a classificação na carga seguinte (#
   // A carga antes de qualquer ação: um erro do LLM pela Comparação, aberto.
   function load(s: Scenario, overrides: Partial<LlmErrorMetricsInput> = {}) {
     return run({
-      automationMode: "compare_llm",
       fields: [s.field],
       responses: [
         response({ id: "rllm", respondent_type: "llm", answers: { x: s.llm } }),

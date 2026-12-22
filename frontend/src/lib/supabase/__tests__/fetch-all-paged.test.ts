@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fetchAllAfterId, fetchAllAfterDocumentField, fetchAllIn, rowOrThrow, rowsOrThrow, type CursorQueryBuilder } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, fetchAllIn, rowOrThrow, rowsOrThrow, type CursorQueryBuilder } from "@/lib/supabase/fetch-all-paged";
 import { makeFilterAwareSupabaseMock } from "@/test-utils/supabase-mock";
 
 function selectMock(mock: ReturnType<typeof makeFilterAwareSupabaseMock>, table: string, columns: string): never {
@@ -7,7 +7,7 @@ function selectMock(mock: ReturnType<typeof makeFilterAwareSupabaseMock>, table:
   return (builder.select as (columns: string) => unknown)(columns) as never;
 }
 
-describe("cursor nos contratos id e (document_id, field_name)", () => {
+describe("cursor por id", () => {
   it("a página que falha devolve o erro junto do que já foi lido, e o caller decide", async () => {
     const mock = makeFilterAwareSupabaseMock({
       tableData: { rows: Array.from({ length: 1001 }, (_, i) => ({ id: `r${String(i).padStart(4, "0")}` })) },
@@ -38,29 +38,6 @@ describe("cursor nos contratos id e (document_id, field_name)", () => {
     expect(result.data.at(-1)?.id).toBe("r1000");
     expect(new Set(result.data.map((row) => row.id)).size).toBe(1001);
     expect(result.data.some((row) => row.id === "r0000a")).toBe(false);
-    expect(reads).toBe(2);
-  });
-
-  it("a chave composta avança no mesmo documento e no seguinte após remoção", async () => {
-    const data = [
-      ...Array.from({ length: 1001 }, (_, i) => ({
-        document_id: "d1", field_name: `f${String(i).padStart(4, "0")}`,
-      })),
-      { document_id: "d2", field_name: "f0000" },
-    ];
-    let reads = 0;
-    const mock = makeFilterAwareSupabaseMock({
-      tableData: { final_answers: data }, writeCalls: [],
-      afterRead: (table) => {
-        if (table === "final_answers" && ++reads === 1) data.shift();
-      },
-    });
-    const result = await fetchAllAfterDocumentField<{ document_id: string; field_name: string }>(() => selectMock(mock, "final_answers", "document_id, field_name"));
-    expect(result.error).toBeNull();
-    expect(result.data).toHaveLength(1002);
-    expect(result.data.at(-2)).toEqual({ document_id: "d1", field_name: "f1000" });
-    expect(result.data.at(-1)).toEqual({ document_id: "d2", field_name: "f0000" });
-    expect(new Set(result.data.map((row) => `${row.document_id}:${row.field_name}`)).size).toBe(1002);
     expect(reads).toBe(2);
   });
 

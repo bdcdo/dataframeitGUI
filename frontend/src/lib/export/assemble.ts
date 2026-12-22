@@ -26,7 +26,7 @@ import {
 import { parseAnswerProvenance, withProvenance } from "@/lib/answer-staleness";
 import { isComparedField, isFieldApplicable } from "@/lib/compare-divergence";
 import { isFieldVisible } from "@/lib/conditional";
-import type { AutoReviewProvenance } from "@/lib/llm-error-metrics";
+import type { AutoReviewCell, AutoReviewProvenance } from "@/lib/auto-review-computed";
 import { formatExportValue, formatVerdict } from "./format";
 import { effectiveErrorResolution, errorResolutionComment, type EffectiveErrorResolution, type ErrorResolutionRow } from "@/lib/error-resolution";
 import { pickValidCellReviews, reviewIsValid } from "@/lib/review-validity";
@@ -71,13 +71,8 @@ export interface ExportResponse {
   is_partial: boolean;
 }
 
-/** Linha da view `final_answers`: o valor e a proveniência da auto-revisão. */
-export interface ExportFinalAnswer {
-  document_id: string;
-  field_name: string;
-  provenance: AutoReviewProvenance;
-  answer: unknown;
-}
+/** O valor e a proveniência da auto-revisão numa célula. */
+export type ExportAutoReviewCell = Pick<AutoReviewCell, "documentId" | "fieldName" | "provenance" | "answer">;
 
 export interface ExportReview {
   id: string;
@@ -104,7 +99,7 @@ export interface AssembleInput {
   /** Equivalências de valor do projeto (`value_equivalences`), COM `field_hash`. */
   equivalences?: ValueEquivalence[];
   /** Vazio quando o projeto não usa auto-revisão. */
-  finalAnswers?: ExportFinalAnswer[];
+  autoReviewCells?: readonly ExportAutoReviewCell[];
   /**
    * Preenche com a resposta do LLM a célula do Gabarito que nenhum
    * pesquisador respondeu, e põe os campos `llm_only` nas colunas. Desligado
@@ -339,18 +334,16 @@ const PENDING_REASON = {
   contradiction: (parent: string) => `julgamento contradiz o campo ${parent}`,
 } as const;
 
-// O que cada proveniência da view `final_answers` faz com a célula: "decidido"
-// quando o CASE da view devolve em `answer` o snapshot que a auto-revisão
-// escolheu; um motivo quando o ciclo está aberto ou não produz gabarito;
-// `null` em 'consenso', que é a ausência de ciclo e que a view emite para todo
-// campo, com ou sem codificação humana: ali quem decide é a concordância. O
-// `satisfies` quebra a compilação se a view ganhar um estado sem destino aqui.
+// O que cada proveniência da auto-revisão faz com a célula: "decidido" quando
+// ela escolheu um valor; um motivo quando está pendente ou não produz gabarito;
+// `null` quando não há o que ela decidir, e ali quem decide é a concordância
+// das respostas.
 const AUTO_REVIEW_CELL = {
   auto_corrigido: "decidido",
   equivalente: "decidido",
   arbitrado: "decidido",
+  sem_comparacao: null,
   consenso: null,
-  aguarda_reconciliacao: PENDING_REASON.autoReview,
   aguarda_auto_revisao: PENDING_REASON.autoReview,
   aguarda_arbitragem: PENDING_REASON.arbitration,
   ambiguo: PENDING_REASON.ambiguous,
@@ -407,8 +400,8 @@ function groupValue(fieldName: string, group: ExportResponse[], llm: ExportRespo
 }
 
 // As respostas que contam numa célula que a linha do Gabarito já deu como
-// aplicável, por `isFieldApplicable`, o mesmo predicado da Comparação e da view
-// `final_answers`: quem codificou antes de o campo existir, ou respondeu o
+// aplicável, por `isFieldApplicable`, o mesmo predicado da Comparação e da
+// auto-revisão: quem codificou antes de o campo existir, ou respondeu o
 // campo pai com outro valor e por isso não viu este, não tem resposta a
 // comparar, e o branco dele não conta como voto nem como divergência. Campo
 // `llm_only` (que só chega aqui com `fillFromLlm`) não aparece na codificação
@@ -450,7 +443,7 @@ function cellConsensus(
 
 interface CellContext {
   minResponses: number;
-  autoReview: ReadonlyMap<string, ExportFinalAnswer>;
+  autoReview: ReadonlyMap<string, ExportAutoReviewCell>;
   /** Células com alguma review, válida ou não. */
   reviewedCells: ReadonlySet<string>;
   /** Células que a decisão "Em discussão" do LLM Insights deixou em branco. */
@@ -625,10 +618,9 @@ function pendingSignals(
 
 function pendingReason(docId: string, fieldName: string, ctx: CellContext, signals: PendingSignals): string {
   const key = cellKey(docId, fieldName);
-  // Pesquisadores que divergem entre si vêm antes da auto-revisão: o ciclo de
-  // auto-revisão confronta o LLM com um pesquisador só (`field_reviews` tem uma
-  // linha por documento e campo), e a divergência com os demais é resolvida na
-  // Comparação, também nos projetos de auto-revisão.
+  // Pesquisadores que divergem entre si vêm antes da auto-revisão: ela confronta
+  // o LLM com um pesquisador só por campo, e a divergência com os demais é
+  // resolvida na Comparação, também nos projetos de auto-revisão.
   if (signals.researchersDiverge && signals.inComparison) return PENDING_REASON.researchers;
   const auto = ctx.autoReview.get(key);
   const autoReason = auto ? AUTO_REVIEW_CELL[auto.provenance] : null;
@@ -654,7 +646,7 @@ function buildCellContext(input: AssembleInput, baseReviews: ExportReview[], fil
   const discussed = (input.errorResolutions ?? []).filter((row) => exportedResolution(row)?.status === "discussion");
   return {
     minResponses: input.minResponses,
-    autoReview: new Map((input.finalAnswers ?? []).map((row) => [cellKey(row.document_id, row.field_name), row])),
+    autoReview: new Map((input.autoReviewCells ?? []).map((cell) => [cellKey(cell.documentId, cell.fieldName), cell])),
     reviewedCells: new Set(baseReviews.map((r) => cellKey(r.document_id, r.field_name))),
     discussed: new Set(discussed.map((row) => cellKey(row.document_id, row.field_name))),
     equivalencesByField: groupValueEquivalencesByField(input.equivalences),
