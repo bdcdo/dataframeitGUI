@@ -58,6 +58,8 @@ const ROWS_PER_PERSON_OR_ROUND = new Set([
 ]);
 
 const QUERY_BUILDER_NAME = /Query$/;
+// `useXQuery` e `setQuery` não montam query do Supabase.
+const HOOK_OR_SETTER = /^(use|set)/;
 const ROWS_RPC_NAME = /^read_/;
 
 // `Array.from(...)` e afins têm o mesmo nome de método.
@@ -195,24 +197,25 @@ const requireBoundedRead = {
       context.report({ node, messageId: "unbounded" });
     }
 
+    function checkFunctionCall(node, name) {
+      if (PAGED_HELPERS.has(name) && dropsError(node)) context.report({ node, messageId: "errorDropped" });
+      if (QUERY_BUILDER_NAME.test(name) && !HOOK_OR_SETTER.test(name)) check(node);
+    }
+
+    // `storage.from(bucket)` não lê tabela.
+    const readsTable = ({ object }) =>
+      !NATIVE_FROM.test(object.name ?? "") && object.property?.name !== "storage";
+
     return {
-      CallExpression(node) {
-        const { callee } = node;
-        if (callee.type === "Identifier") {
-          if (PAGED_HELPERS.has(callee.name) && dropsError(node)) context.report({ node, messageId: "errorDropped" });
-          if (QUERY_BUILDER_NAME.test(callee.name) && /^(?!use|set)/.test(callee.name)) check(node);
-          return;
-        }
-        if (callee.type !== "MemberExpression") return;
-        const target = literalOf(node.arguments[0]);
-        if (callee.property.name === "rpc") {
-          if (ROWS_RPC_NAME.test(target ?? "")) check(node);
-          return;
-        }
-        if (callee.property.name !== "from" || NATIVE_FROM.test(callee.object.name ?? "")) return;
-        // `storage.from(bucket)` não lê tabela.
-        if (callee.object.property?.name === "storage") return;
-        check(node, { alwaysSmall: ROWS_PER_PERSON_OR_ROUND.has(target) });
+      'CallExpression[callee.type="Identifier"]'(node) {
+        checkFunctionCall(node, node.callee.name);
+      },
+      'CallExpression[callee.property.name="rpc"]'(node) {
+        if (ROWS_RPC_NAME.test(literalOf(node.arguments[0]) ?? "")) check(node);
+      },
+      'CallExpression[callee.property.name="from"]'(node) {
+        if (!readsTable(node.callee)) return;
+        check(node, { alwaysSmall: ROWS_PER_PERSON_OR_ROUND.has(literalOf(node.arguments[0])) });
       },
     };
   },

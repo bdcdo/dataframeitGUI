@@ -168,8 +168,6 @@ const eslintConfig = defineConfig([
       "**/__tests__/**",
       "**/*.test.{ts,tsx}",
       "src/test-utils/**",
-      // Dados de teste, com poucas linhas por projeto.
-      "scripts/e2e-fixtures/**",
       // Cinco leituras por corrigir depois do #999, que mexe no mesmo arquivo.
       "src/lib/auto-comparison.ts",
     ],
