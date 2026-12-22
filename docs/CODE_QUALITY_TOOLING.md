@@ -147,6 +147,13 @@ O primeiro scan completo encontrou **113 erros em 5 arquivos**, com **103 (91%) 
 
 Sobre o gitleaks (secrets) que já existia, a #260 acrescentou duas camadas. O **Dependabot** (`.github/dependabot.yml`) cobre dependências vulneráveis e desatualizadas em npm (`/frontend`), uv (`/backend` e `/.github/ci-tools`, o pre-commit do CI), github-actions e pre-commit: roda no servidor do GitHub e abre PRs sozinho, com `cooldown` de 7 dias antes de propor uma versão recém-publicada — janela de defesa contra supply-chain. O **semgrep** (hook de pre-push via `uvx`, rulesets `p/typescript`, `p/react`, `p/python`) faz SAST de código inseguro em JS/TS e Python, complementando as poucas regras de Security do react-doctor. O `--baseline-commit` limita aos achados novos vs `origin/main` (grandfathering); o hook falha fechado em achado real (exit 1) e falha aberto em erro de infra/rede (exit > 1), para não travar um push offline. No CI o mesmo script (`frontend/scripts/semgrep-gate.sh`) roda com `GATE_FAIL_OPEN=0`: tenta mais duas vezes e reprova, porque no servidor um semgrep que não rodou não pode passar por verde.
 
+Três `overrides` do `frontend/package.json` existem só porque uma dependência pede versão vulnerável de outra, e saem quando ela subir a própria faixa:
+
+- **`postcss-selector-parser` do `@tailwindcss/typography`**: a 0.5.20 fixa a 6.0.10.
+- **`unzipper` e `uuid` do `exceljs`**: a 4.4.0, de 2023, é a última versão. O `unzipper` só é usado pela leitura em streaming no Node, que o app não chama. Ele nem entra no build: o alias do `exceljs` no `next.config.ts` aponta para o bundle de navegador, e sem o alias o `next build` falha.
+
+O `exceljs` ficou, apesar de parado e de trazer cerca de cem pacotes. Em 22/12/2026 a troca pelo `write-excel-file` 4.1.17 foi feita, medida e descartada, embora preservasse larguras, painel congelado, autofiltro e cabeçalho e tirasse cerca de 840 KB do pedaço de JS que só carrega ao baixar a planilha. Ele apaga do texto o caractere U+FFFD, comum em OCR e em CSV com codificação errada, sem avisar, e omite a célula de valor vazio, o que faz a resposta longa invadir a coluna vizinha no Excel. Antes de tentar de novo, confira esses dois pontos.
+
 ### CI (`ci.yml`) — os gates de pre-push no servidor
 
 Os hooks locais não rodam para quem usa `--no-verify`, `SKIP=`, edita pela web ou não rodou `pre-commit install`, e PR do Dependabot nunca passa por eles. O `.github/workflows/ci.yml` roda os mesmos hooks no servidor em todo PR e em todo push na `main`, sem segredo e sem deploy ([#649](https://github.com/bdcdo/dataframeitGUI/issues/649)).
