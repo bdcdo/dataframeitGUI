@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  canEditPendingMemberEmail,
   memberDisplayName,
   memberSecondaryEmail,
   projectMemberAccessState,
@@ -30,16 +29,9 @@ describe("project member activation", () => {
     ).toBe("unavailable");
   });
 
-  it("só permite editar placeholder pendente ainda sem mapping Clerk", () => {
-    const activeAt = "2026-07-15T12:00:00Z";
-    expect(canEditPendingMemberEmail(null, false)).toBe(true);
-    expect(canEditPendingMemberEmail(null, true)).toBe(false);
-    expect(canEditPendingMemberEmail(activeAt, false)).toBe(false);
-    expect(canEditPendingMemberEmail(undefined, false)).toBe(false);
-  });
-
   it("placeholder sem mapping está pendente; com mapping, sem acesso", () => {
     expect(projectMemberAccessState(null, undefined)).toBe("pending");
+    expect(projectMemberAccessState(undefined, undefined)).toBe("unavailable");
     expect(
       projectMemberAccessState(null, { access_sync_version: 1, clerk_deleted: false }),
     ).toBe("unavailable");
@@ -57,7 +49,6 @@ describe("identificação do membro na confirmação de remoção", () => {
       can_resolve: false,
       can_compare: false,
       accessState: "ready",
-      isClaimable: false,
       profiles: profile,
     };
   }

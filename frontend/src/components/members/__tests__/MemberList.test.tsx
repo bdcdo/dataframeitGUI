@@ -36,7 +36,6 @@ const targetMember: MemberRow = {
   can_resolve: false,
   can_compare: false,
   accessState: "ready",
-  isClaimable: false,
   profiles: {
     id: "user-target",
     email: "ana@example.com",

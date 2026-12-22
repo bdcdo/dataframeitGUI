@@ -61,7 +61,7 @@ const REASON_COPY: Record<
     description:
       "O e-mail desta conta já pertence a um cadastro ativo na plataforma. Por segurança, não é possível concluir o acesso automaticamente.",
     supportHint:
-      "Procure o coordenador responsável pelo seu projeto para corrigir o cadastro.",
+      "Se você já tem outra conta na plataforma, entre com ela. Se não tem, avise o coordenador responsável pelo seu projeto.",
   },
 };
 

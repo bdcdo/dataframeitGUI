@@ -10,7 +10,6 @@ import { PendingAutoReviewsBanner } from "@/components/members/PendingAutoReview
 import type { ProjectMember, Profile } from "@/lib/types";
 import { requireResolvedProjectAccess } from "@/lib/project-access";
 import {
-  canEditPendingMemberEmail,
   clerkMappingAccessStatesByUserId,
   projectMemberAccessState,
   type ClerkMappingAccessState,
@@ -47,10 +46,6 @@ function buildMemberRows(
     accessState: projectMemberAccessState(
       member.profiles.activated_at,
       mappings.get(member.user_id),
-    ),
-    isClaimable: canEditPendingMemberEmail(
-      member.profiles.activated_at,
-      mappings.has(member.user_id),
     ),
   }));
 }

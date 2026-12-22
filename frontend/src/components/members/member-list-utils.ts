@@ -8,7 +8,6 @@ import type { ProjectMember, Profile } from "@/lib/types";
 export type MemberRow = Omit<ProjectMember, "profiles"> & {
   profiles: Profile | null;
   accessState: MemberAccessState;
-  isClaimable: boolean;
 };
 
 export type MemberAccessState = "ready" | "pending" | "unavailable";
@@ -52,13 +51,6 @@ export function projectMemberAccessState(
   }
   if (profileActivatedAt === null && mapping === undefined) return "pending";
   return "unavailable";
-}
-
-export function canEditPendingMemberEmail(
-  profileActivatedAt: string | null | undefined,
-  hasClerkMapping: boolean,
-): boolean {
-  return profileActivatedAt === null && !hasClerkMapping;
 }
 
 // O trim impede que um `first_name` só de espaços conte como nome, como em

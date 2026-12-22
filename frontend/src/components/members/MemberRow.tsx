@@ -76,7 +76,7 @@ export function MemberRow({
         </p>
       </div>
       <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
-        {member.isClaimable && (
+        {isProjectPending && (
           <>
             <Button
               variant="ghost"

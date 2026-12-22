@@ -1,6 +1,6 @@
 "use client";
 
-import { useOptimistic, useTransition } from "react";
+import { useOptimistic, useState, useTransition } from "react";
 import {
   removeMember,
   changeRole,
@@ -11,7 +11,6 @@ import {
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { toast } from "sonner";
 import { withErrorCode } from "@/lib/server-error";
-import { useMemberListDialogs } from "@/hooks/useMemberListDialogs";
 import { MemberRow } from "./MemberRow";
 import {
   memberDisplayName,
@@ -46,12 +45,14 @@ export function MemberList({
   members,
   currentUserId,
 }: MemberListProps) {
-  const {
-    editingEmailMemberId,
-    setEditingEmailMemberId,
-    removingMember,
-    setRemovingMember,
-  } = useMemberListDialogs();
+  const [editingEmailMemberId, setEditingEmailMemberId] = useState<
+    string | null
+  >(null);
+  // Confirmação de remoção (#177): guarda o membro inteiro, não o id, porque a
+  // pergunta precisa nomeá-lo e a linha some da lista assim que a action volta.
+  const [removingMember, setRemovingMember] = useState<MemberRowData | null>(
+    null,
+  );
   const [, startTransition] = useTransition();
   const [isRemoving, startRemoving] = useTransition();
 

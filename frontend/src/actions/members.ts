@@ -315,7 +315,7 @@ export async function updatePendingMemberEmail(
 
   const admin = createSupabaseAdmin();
 
-  const [membershipResult, targetProfileResult, emailOwnerResult] = await Promise.all([
+  const [membershipResult, targetProfileResult, emailOwnerResult, mapping] = await Promise.all([
     admin
       .from("project_members")
       .select("id")
@@ -328,6 +328,7 @@ export async function updatePendingMemberEmail(
       .eq("id", memberUserId)
       .maybeSingle(),
     admin.from("profiles").select("id").eq("email", newEmail).maybeSingle(),
+    readHasClerkMapping(admin, memberUserId),
   ]);
   const lookupError =
     membershipResult.error ??
@@ -343,14 +344,13 @@ export async function updatePendingMemberEmail(
   }
   if (targetProfile.activated_at !== null) {
     return {
-      error: "Membro já ativou a conta: o e-mail só muda pela própria conta.",
+      error: "Membro já ativou a conta: o e-mail não pode mais ser corrigido aqui.",
     };
   }
   if (emailOwner && emailOwner.id !== memberUserId) {
     return { error: "Este e-mail já está em uso por outra conta." };
   }
 
-  const mapping = await readHasClerkMapping(admin, memberUserId);
   if (mapping.status === "error") return { error: mapping.error };
   if (mapping.mapped) {
     return {
