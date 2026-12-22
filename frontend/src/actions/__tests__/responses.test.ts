@@ -450,7 +450,27 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "b" });
 
-    expect(state.responseUpdatePayload?.answer_field_hashes).toBeNull();
+    expect(state.responseUpdatePayload).toBeDefined();
+    expect(state.responseUpdatePayload).not.toHaveProperty("answer_field_hashes");
+  });
+
+  it("legado gravado como {} nao vira NULL no save: o hash das decisoes de erro le o valor cru (#654)", async () => {
+    state.pydanticFields = [
+      { name: "q1", type: "single", required: true, options: ["a", "b"], hash: "h1" },
+      { name: "q2", type: "text", required: true, hash: "h2" },
+    ];
+    state.existingResponse = {
+      id: "resp-1",
+      is_partial: true,
+      answers: { q1: "a" },
+      answer_field_hashes: {},
+    };
+
+    const saveResponse = await loadSaveResponse();
+    await saveResponse("proj-1", "doc-1", { q1: "a" });
+
+    expect(state.responseUpdatePayload?.answers).toEqual({ q1: "a" });
+    expect(state.responseUpdatePayload).not.toHaveProperty("answer_field_hashes");
   });
 
   it("codificacao nova estampa o schema atual inteiro (INSERT)", async () => {
@@ -499,10 +519,10 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     expect(payload).not.toHaveProperty("schema_version_patch");
     expect(payload).not.toHaveProperty("version_inferred_from");
     // O resto do save segue normal. E o ramo legacy de reconcileProvenance
-    // NAO recarimba hash (a coluna segue NULL), mesmo com revisao real de
+    // NAO recarimba hash (a coluna sai do UPDATE), mesmo com revisao real de
     // valor — liga o mapa per-campo as colunas preservadas no mesmo caso.
     expect(payload.answers).toEqual({ q1: "b" });
-    expect(payload.answer_field_hashes).toBeNull();
+    expect(payload).not.toHaveProperty("answer_field_hashes");
   });
 
   it("response com proveniencia per-campo promove as colunas ao REVISAR um valor", async () => {

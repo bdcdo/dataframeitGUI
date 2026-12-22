@@ -228,7 +228,13 @@ function buildResponsePayload({
   const payload = {
     answers: answersToPersist,
     justifications,
-    answer_field_hashes: serializeAnswerProvenance(provenance),
+    // Resposta que segue legada fica com a coluna como está. Regravar um `{}`
+    // antigo como NULL não muda o que se sabe dela, mas muda o `responses_hash`
+    // de `llm_error_context`, que lê o valor cru: a decisão do LLM Insights
+    // cairia como "Fontes alteradas" sem nenhuma resposta ter mudado (#654).
+    ...(existing && provenance.kind === "legacy_unknown"
+      ? {}
+      : { answer_field_hashes: serializeAnswerProvenance(provenance) }),
     ...resolveSchemaProvenance({ project, stampsCurrentSchema, existing }),
     // O id vem da tela, não da releitura feita durante o save. O trigger do
     // banco compara este valor sob lock com projects.current_round_id.
