@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useIsDocDirty, type DirtyDocsStore } from "@/hooks/useDirtyDocs";
 import type { CodingDraftsApi } from "@/hooks/useCodingDrafts";
-import type { CodingSnapshot } from "@/lib/coding-draft";
+import type { CodingDraftRecovery, CodingSnapshot } from "@/lib/coding-draft";
 import type { CodingDocument } from "@/hooks/useDocumentForCoding";
 
 // Fiação entre o rascunho local (#608) e os dois modos de codificação. Vive
 // fora do `CodingPage` porque lá já é o container mais longo da tela, e porque a
 // regra de qual snapshot é o baseline se lê melhor isolada.
+
+const NO_RECOVERY: CodingDraftRecovery = { kind: "none" };
 
 interface UseCodingDraftWiringParams {
   mode: "assigned" | "browse";
@@ -16,6 +18,7 @@ interface UseCodingDraftWiringParams {
   drafts: CodingDraftsApi;
   dirtyDocs: DirtyDocsStore;
   markDirty: (docId: string) => void;
+  markClean: (docId: string) => void;
   /** Aplica o rascunho no reducer do modo Atribuídos. */
   restoreAssignedDraft: () => void;
   browseDocId: string | null;
@@ -30,6 +33,7 @@ export function useCodingDraftWiring({
   drafts,
   dirtyDocs,
   markDirty,
+  markClean,
   restoreAssignedDraft,
   browseDocId,
   browseDoc,
@@ -61,6 +65,10 @@ export function useCodingDraftWiring({
     if (mode === "browse" && activeDocId && !remoteSnapshot) return;
     openDocument(activeDocId, remoteSnapshot, mode === "assigned");
   }, [openDocument, activeDocId, mode, remoteSnapshot]);
+
+  // Enquanto o documento carrega em Explorar (ou se não carregar), a última oferta
+  // ainda é a do anterior: mostrá-la faria "Descartar" agir sobre o novo.
+  const recovery = remoteSnapshot ? drafts.recovery : NO_RECOVERY;
 
   // Indicador de "não enviado": vem da sujeira em memória, não do storage — ver
   // o comentário em `useDirtyDocs`.
@@ -103,8 +111,8 @@ export function useCodingDraftWiring({
 
   const discardDraft = drafts.discardDraft;
   const handleDiscardDraft = useCallback(() => {
-    if (activeDocId) discardDraft(activeDocId);
-  }, [activeDocId, discardDraft]);
+    if (activeDocId && !discardDraft(activeDocId)) markClean(activeDocId);
+  }, [activeDocId, discardDraft, markClean]);
 
   // O rascunho retomado entra no Explorar como o documento INICIAL, e não como
   // uma prop de seed do coder: `BrowseDocCoder` é construído sem estado derivado
@@ -120,6 +128,7 @@ export function useCodingDraftWiring({
   }, [browseDoc, browseRestored]);
 
   return {
+    recovery,
     activeDocUnsent,
     handleRestoreDraft,
     handleDiscardDraft,

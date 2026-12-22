@@ -118,7 +118,7 @@ describe("CodingDraftBanner — o que a região live anuncia", () => {
   it("diz de que perguntas é o rascunho, sem despejar a lista inteira", () => {
     const changedFields = ["q1", "_notes", "c", "d", "e"];
     expect(show({ ...resumable, changedFields }).textContent).toContain(
-      "Alterado: “Diagnóstico”, “Notas e sugestões”, “c” e mais 2.",
+      ": “Diagnóstico”, “Notas e sugestões”, “c” e mais 2.",
     );
   });
 

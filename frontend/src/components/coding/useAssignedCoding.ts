@@ -104,6 +104,8 @@ interface UseAssignedCodingParams {
   /** Chamado quando o servidor confirmou a ESCRITA, inclusive com obrigatória
    *  em aberto. Devolve se sobrou rascunho não enviado — ver `CodingDraftsApi`. */
   submitConfirmed: (docId: string, saved: CodingSnapshot) => boolean;
+  /** Reabre em Explorar um documento que saiu da fila. */
+  openInBrowse: (docId: string) => void;
   updateDocParam: (docId: string | null) => void;
   setParams: (
     updates: Record<string, string | null>,
@@ -141,6 +143,7 @@ export function useAssignedCoding({
   recordDraft,
   restoreDraft,
   submitConfirmed,
+  openInBrowse,
   updateDocParam,
   setParams,
 }: UseAssignedCodingParams) {
@@ -260,10 +263,12 @@ export function useAssignedCoding({
       // pergunta: o veredito trafega pelo retorno do handler, não por um estado
       // paralelo que precisaria ser mantido em sincronia (#608).
       if (result.missingRequiredFields.length) return result.missingRequiredFields;
-      // Concluído, o documento sai da fila, e a faixa que oferece o que sobrou do
-      // rascunho iria junto (#633).
+      // Concluído, o documento sai da fila no refresh que o próprio envio dispara, e
+      // a faixa que oferece o que sobrou do rascunho iria junto (#633). Explorar é
+      // onde documento fora da fila abre.
       if (draftRemains) {
         notifyDraftRemains();
+        openInBrowse(currentDoc.id);
         return;
       }
       if (docIndex < sortedDocuments.length - 1) {
@@ -296,6 +301,7 @@ export function useAssignedCoding({
     updateDocParam,
     markClean,
     submitConfirmed,
+    openInBrowse,
     setSubmitting,
   ]);
 

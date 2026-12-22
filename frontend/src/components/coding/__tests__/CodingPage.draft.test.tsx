@@ -18,16 +18,17 @@ import userEvent from "@testing-library/user-event";
 import type { ComponentProps, ReactNode } from "react";
 import type { PydanticField, AssignedDoc } from "@/lib/types";
 
-const { saveResponse, getDocumentsForBrowse, urlParams } = vi.hoisted(() => ({
+const { saveResponse, getDocumentsForBrowse, getDocumentForCoding, urlParams } = vi.hoisted(() => ({
   saveResponse: vi.fn(),
   getDocumentsForBrowse: vi.fn(),
+  getDocumentForCoding: vi.fn(),
   urlParams: { current: {} as Record<string, string | null> },
 }));
 
 vi.mock("@/actions/responses", () => ({ saveResponse }));
 vi.mock("@/actions/documents", () => ({
   getDocumentsForBrowse,
-  getDocumentForCoding: vi.fn(),
+  getDocumentForCoding,
   // O texto do doc aberto vem por aqui, não mais na fila de assignments.
   // Devolve o mesmo `texto-${id}` que os fixtures traziam, para as asserções
   // continuarem valendo — agora sobre o caminho de fetch sob demanda.
@@ -441,6 +442,15 @@ describe("troca do dono do formulário com a tela aberta", () => {
     expect(storedDraft()?.draft.answers).toEqual({ q1: "resposta de A" });
   });
 
+  it("rodada atual trocada pelo coordenador não herda as respostas da anterior", async () => {
+    const user = userEvent.setup();
+    const { refresh } = renderPage();
+    await typeAnswer(user, "da rodada 1");
+    refresh({ roundFilter: { ...ROUND_FILTER, currentRoundKey: "round-2" } });
+    expect(answerInput()).toHaveProperty("value", "");
+    expect(await screen.findByRole("button", { name: /retomar rascunho/i })).toBeTruthy();
+  });
+
   it("sair de `visualizar como` não deixa as respostas do outro no próprio formulário", () => {
     const { refresh } = renderPage();
     refresh({
@@ -473,22 +483,27 @@ describe("envio confirmado", () => {
     await waitFor(() => expect(storedDraft()).toBeNull());
   });
 
-  // Mutação vermelha: apagar o rascunho no `finally` em vez de no ramo de
-  // sucesso. É o caso para o qual a feature inteira existe.
-  // Concluído, o documento sai da fila e levaria a faixa junto. Mutação vermelha:
-  // avançar sem olhar o que `submitConfirmed` devolve.
-  it("enviar com a oferta pendente fica no documento, com a oferta, e avisa", async () => {
+  // Concluído, o documento sai da fila no refresh do próprio envio e levaria a
+  // faixa junto. Mutação vermelha: só deixar de avançar, sem abrir em Explorar.
+  it("enviar com a oferta pendente mantém o documento e a oferta quando ele sai da fila", async () => {
+    getDocumentForCoding.mockResolvedValue({
+      document: { ...assignedDoc(DOC), text: "texto", exclusionPending: null },
+      existingAnswers: { q1: "nova" },
+      existingJustifications: null,
+    });
     const user = userEvent.setup();
     plantDraft({ q1: "do servidor", removida: "trabalho" }, { q1: "do servidor" });
-    renderPage({ [DOC]: { q1: "do servidor" } }, [assignedDoc(DOC), assignedDoc("d2")]);
+    const { refresh } = renderPage({ [DOC]: { q1: "do servidor" } }, [assignedDoc(DOC), assignedDoc("d2")]);
     await typeAnswer(user, "nova");
     await user.click(screen.getByRole("button", { name: /enviar/i }));
 
     await waitFor(() =>
       expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining("não foi incluído")),
     );
-    expect(screen.getByRole("listitem").textContent).toBe("removida: trabalho");
-    expect(urlParams.current.doc ?? null).toBeNull();
+    refresh({ documents: [assignedDoc("d2")] });
+    expect((await screen.findByRole("listitem")).textContent).toBe("removida: trabalho");
+    expect(urlParams.current.doc).toBe(DOC);
+    expect(answerInput()).toHaveProperty("value", "nova");
   });
 
   it("com o envio em voo, a faixa não aceita retomar nem descartar", async () => {
@@ -501,10 +516,12 @@ describe("envio confirmado", () => {
     fireEvent.click(screen.getByRole("button", { name: /enviar/i }));
     await waitFor(() => expect(restore).toHaveProperty("disabled", true));
     expect(screen.getByRole("button", { name: "Descartar" })).toHaveProperty("disabled", true);
-    await act(async () => finish({ success: true, missingRequiredFields: [] }));
+    await act(async () => finish({ success: false, error: "falhou" }));
     expect(restore).toHaveProperty("disabled", false);
   });
 
+  // Mutação vermelha: apagar o rascunho no `finally` em vez de no ramo de
+  // sucesso. É o caso para o qual a feature inteira existe.
   it("falha no envio mantém o rascunho E a sujeira", async () => {
     saveResponse.mockResolvedValue({ success: false, error: "falhou" });
     const user = userEvent.setup();

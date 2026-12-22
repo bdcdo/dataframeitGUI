@@ -304,6 +304,20 @@ describe("classifyCodingDraft — o que a faixa oferece", () => {
     ).toEqual({ kind: "orphaned", unplaced: [{ name: "q1", value: "velha" }] });
   });
 
+  it("gatilho que não cabe volta ao do servidor, com a condicional que depende dele", () => {
+    const fields = [
+      field("q1", { type: "single", options: ["sim", "nao"] }),
+      field("filha", { condition: { field: "q1", equals: "sim" } }),
+    ];
+    const server = snapshot({ q1: "sim", filha: "do servidor" });
+    const draft = snapshot({ q1: "talvez", filha: null }, "nota");
+    expect(classifyCodingDraft(envelope({ base: server, draft }), server, fields)).toMatchObject({
+      kind: "resumable",
+      draft: { answers: { q1: "sim" }, notes: "nota" },
+      unplaced: [{ name: "q1", value: "talvez" }],
+    });
+  });
+
   it("schema vazio preserva o rascunho em vez de tomá-lo por repetido", () => {
     expect(classifyCodingDraft(envelope(), snapshot({}), [])).toEqual({
       kind: "orphaned",

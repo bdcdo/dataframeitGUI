@@ -47,33 +47,31 @@ function humanizeAge(updatedAt: number, now: number): string {
 
 type DraftOffer = Extract<CodingDraftRecovery, { kind: "resumable" | "diverged" }>;
 
-function DraftAge({ offer, reference }: { offer: DraftOffer; reference: number }) {
-  return (
-    <span>
-      Você tem alterações não enviadas neste documento, salvas neste navegador{" "}
-      {humanizeAge(offer.updatedAt, reference)}.
-    </span>
-  );
-}
-
 const MAX_LISTED_QUESTIONS = 3;
 
-// De que perguntas é o rascunho. O formulário abaixo mostra o que o servidor tem:
-// sem os nomes, quem responde de novo uma delas não sabe que está substituindo o
-// que tinha escrito.
-function DraftScope({ offer, fields }: { offer: DraftOffer; fields: PydanticField[] }) {
+// O formulário abaixo mostra o que o servidor tem: sem os nomes das perguntas,
+// quem responde de novo uma delas não sabe que está substituindo o que tinha
+// escrito.
+function OfferSummary({
+  offer,
+  fields,
+  reference,
+}: {
+  offer: DraftOffer;
+  fields: PydanticField[];
+  reference: number;
+}) {
   const names = offer.changedFields;
+  const listed = names
+    .slice(0, MAX_LISTED_QUESTIONS)
+    .map((name) => `“${fieldLabel(name, fields)}”`)
+    .join(", ");
   const extra = names.length - MAX_LISTED_QUESTIONS;
   return (
     <span>
-      {" "}
-      Alterado:{" "}
-      {names
-        .slice(0, MAX_LISTED_QUESTIONS)
-        .map((name) => `“${fieldLabel(name, fields)}”`)
-        .join(", ")}
-      {extra > 0 && ` e mais ${extra}`}. Responder de novo no formulário substitui o que está no
-      rascunho.
+      Você tem alterações não enviadas neste documento, salvas neste navegador{" "}
+      {humanizeAge(offer.updatedAt, reference)}: {listed}
+      {extra > 0 && ` e mais ${extra}`}. Responder de novo substitui o que está no rascunho.
     </span>
   );
 }
@@ -184,10 +182,7 @@ function DraftBand({
         <FileClock className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden />
         <div className="flex-1" aria-hidden>
           {offer ? (
-            <>
-              <DraftAge offer={offer} reference={reference} />
-              <DraftScope offer={offer} fields={fields} />
-            </>
+            <OfferSummary offer={offer} fields={fields} reference={reference} />
           ) : (
             summary
           )}
@@ -249,8 +244,7 @@ function DraftAnnouncement({
     <>
       {offer && (
         <>
-          <DraftAge offer={offer} reference={offeredAt} />
-          <DraftScope offer={offer} fields={fields} />
+          <OfferSummary offer={offer} fields={fields} reference={offeredAt} />
           <OverwriteWarning offer={offer} fields={fields} />
         </>
       )}

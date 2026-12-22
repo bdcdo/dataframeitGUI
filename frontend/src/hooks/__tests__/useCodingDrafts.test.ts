@@ -298,6 +298,29 @@ describe("recuperação — oferecer, nunca aplicar em silêncio", () => {
     expect(result.current.recovery).toEqual({ kind: "orphaned", unplaced });
   });
 
+  // Mutação vermelha: aplicar o rascunho saneado sem olhar o servidor. A pergunta
+  // ficaria em branco, e o envio apagaria do banco a resposta que estava lá.
+  it("onde a resposta do rascunho não cabe, retomar mantém a do servidor", () => {
+    const remote = snap({ q1: "atual" });
+    plant({ base: remote, draft: snap({ q1: "antiga", q2: "vale" }) });
+    const { result } = render({ fields: Q1_COM_OPCOES, remote });
+    expect(result.current.recovery).toMatchObject({ kind: "resumable", changedFields: ["q2"] });
+    let applied: CodingSnapshot | null = null;
+    act(() => { applied = result.current.restoreDraft(DOC); });
+    expect(applied).toEqual(snap({ q1: "atual", q2: "vale" }));
+    flushDebounce();
+    expect(stored()?.draft.answers).toEqual({ q1: "antiga", q2: "vale" });
+  });
+
+  it("schema que muda com a faixa na tela não deixa botão sem efeito", () => {
+    plant({ draft: snap({ q1: "antiga" }) });
+    const view = render();
+    expect(view.result.current.recovery.kind).toBe("resumable");
+    view.rerender({ projectId: PROJECT, userId: USER, enabled: true, fields: Q1_COM_OPCOES });
+    act(() => { expect(view.result.current.restoreDraft(DOC)).toBeNull(); });
+    expect(view.result.current.recovery.kind).toBe("orphaned");
+  });
+
   it("o que não coube sobrevive à edição e ao envio, até ser respondido ou descartado", () => {
     plant({ draft: snap({ q1: "antiga", removida: "trabalho" }) });
     const { result } = render({ fields: Q1_COM_OPCOES });
@@ -692,10 +715,13 @@ describe("indisponibilidade do storage", () => {
       throw new DOMException("cheio", "QuotaExceededError");
     });
     act(() => result.current.recordDraft(DOC, snap({ q1: "a" })));
-    act(() => result.current.openDocument(null, null, false));
-    act(() => result.current.openDocument(DOC, EMPTY, false));
-    expect(result.current.recovery).toMatchObject({ kind: "resumable", changedFields: ["q1"] });
-    expect(result.current.storageAvailable).toBe(false);
+    // Duas voltas: na segunda não houve edição nova, e o conteúdo segue só na memória.
+    for (const _visit of [1, 2]) {
+      act(() => result.current.openDocument(null, null, false));
+      act(() => result.current.openDocument(DOC, EMPTY, false));
+      expect(result.current.recovery).toMatchObject({ kind: "resumable", changedFields: ["q1"] });
+      expect(result.current.storageAvailable).toBe(false);
+    }
   });
 
   // Mutação vermelha: avançar `persistedToken` mesmo em falha. A aba passaria a

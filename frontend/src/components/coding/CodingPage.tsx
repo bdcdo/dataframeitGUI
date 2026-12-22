@@ -204,7 +204,8 @@ export function CodingPage(props: CodingPageProps) {
   // e gravaria no próprio slot as respostas não enviadas de quem saiu, e sair de
   // "visualizar como" deixaria as respostas do outro no formulário já editável.
   const { userId, viewedUserId = userId, projectId, roundFilter } = props;
-  const owner = [userId, viewedUserId, projectId, roundFilter?.selected].join(":");
+  const { selected, currentRoundKey } = roundFilter ?? {};
+  const owner = [userId, viewedUserId, projectId, selected, currentRoundKey].join(":");
   return (
     <Suspense fallback={null}>
       <CodingPageInner key={owner} {...props} />
@@ -274,6 +275,14 @@ function CodingPageInner({
     [setParams],
   );
 
+  const openInBrowse = useCallback(
+    (docId: string) => {
+      setMode("browse");
+      updateDocParam(docId);
+    },
+    [updateDocParam],
+  );
+
   // Rede local (#608). Instanciado ANTES dos hooks de modo porque eles precisam
   // do `recordDraft`; em troca, o documento aberto — que só é conhecido depois —
   // entra por `openDocument`, num effect mais abaixo.
@@ -309,6 +318,7 @@ function CodingPageInner({
     recordDraft: drafts.recordDraft,
     restoreDraft: drafts.restoreDraft,
     submitConfirmed: drafts.submitConfirmed,
+    openInBrowse,
     updateDocParam,
     setParams,
   });
@@ -390,6 +400,7 @@ function CodingPageInner({
     useUnsavedWorkGuard(unsentDocsCount > 0, describeUnsentWork);
 
   const {
+    recovery,
     activeDocUnsent,
     handleRestoreDraft,
     handleDiscardDraft,
@@ -401,6 +412,7 @@ function CodingPageInner({
     drafts,
     dirtyDocs,
     markDirty,
+    markClean,
     restoreAssignedDraft: assigned.handleRestoreDraft,
     browseDocId: browse.browseDocId,
     browseDoc: browse.browseDoc,
@@ -522,7 +534,7 @@ function CodingPageInner({
       <CodingDraftNotices
         drafts={drafts}
         unsent={activeDocUnsent}
-        recovery={drafts.recovery}
+        recovery={recovery}
         offeredAt={drafts.recoveryAt}
         fields={fields}
         disabled={submitting}

@@ -172,7 +172,7 @@ export function diffCodingSnapshots(
 //
 // Resposta em branco sai também: digitar e apagar deixa `""` (ou `[]`) onde não
 // havia chave, e contar isso como diferença ofereceria um rascunho vazio.
-export function sanitizeCodingSnapshot(
+function sanitizeCodingSnapshot(
   snapshot: CodingSnapshot,
   fields: PydanticField[],
 ): CodingSnapshot {
@@ -205,7 +205,7 @@ export interface UnplacedAnswer {
 //
 // Fica de fora a resposta em branco, que não tem conteúdo a perder — inclusive a
 // condicional que a própria tela escondeu, que o formulário já grava como `null`.
-export function unplacedAnswers(
+function unplacedAnswers(
   content: Pick<CodingDraftContent, "base" | "draft">,
   fields: PydanticField[],
 ): UnplacedAnswer[] {
@@ -259,6 +259,23 @@ export function withHeldDraft(
   return { base, draft };
 }
 
+// O que "Retomar" põe no formulário. Onde a resposta do rascunho não cabe, vale a
+// que já está na tela: deixar a pergunta em branco faria o próximo envio apagar do
+// servidor uma resposta que ninguém quis apagar.
+function restorableDraft(
+  draft: CodingSnapshot,
+  unplaced: UnplacedAnswer[],
+  onScreen: CodingSnapshot,
+  fields: PydanticField[],
+): CodingSnapshot {
+  const placed = sanitizeCodingSnapshot(draft, fields).answers;
+  const answers = { ...draft.answers };
+  for (const { name } of unplaced) {
+    if (isBlankAnswer(placed[name])) answers[name] = onScreen.answers[name];
+  }
+  return sanitizeCodingSnapshot({ ...draft, answers }, fields);
+}
+
 export type CodingDraftRecovery =
   // Sem envelope legível: nada a oferecer.
   | { kind: "none" }
@@ -303,8 +320,8 @@ export function classifyCodingDraft(
 
   const { updatedAt } = content;
   const onScreen = sanitizeCodingSnapshot(remote, fields);
-  const draft = sanitizeCodingSnapshot(content.draft, fields);
   const unplaced = unplacedAnswers(content, fields);
+  const draft = restorableDraft(content.draft, unplaced, onScreen, fields);
 
   // O que retomar mudaria em relação ao que está na tela.
   const changedFields = diffCodingSnapshots(draft, onScreen, fields);

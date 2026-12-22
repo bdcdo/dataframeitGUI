@@ -50,10 +50,10 @@ function draftsApi(over: Partial<CodingDraftsApi> = {}): CodingDraftsApi {
 
 // Roda a fiação em modo Explorar, com o doc de browse podendo trocar entre
 // renders — que é exatamente o que a seleção no picker faz.
-function renderWiring(initialDoc: CodingDocument) {
-  const drafts = draftsApi();
+function renderWiring(initialDoc: CodingDocument, over: Partial<CodingDraftsApi> = {}) {
+  const drafts = draftsApi(over);
   const view = renderHook(
-    ({ doc }: { doc: CodingDocument }) => {
+    ({ doc, loading = false }: { doc: CodingDocument; loading?: boolean }) => {
       const dirtyDocs = useDirtyDocs();
       return useCodingDraftWiring({
         mode: "browse",
@@ -61,14 +61,15 @@ function renderWiring(initialDoc: CodingDocument) {
         drafts,
         dirtyDocs,
         markDirty: dirtyDocs.markDirty,
+        markClean: dirtyDocs.markClean,
         restoreAssignedDraft: vi.fn(),
         browseDocId: doc.document.id,
-        browseDoc: doc,
+        browseDoc: loading ? undefined : doc,
         existingAnswers: {},
         existingJustifications: {},
       });
     },
-    { initialProps: { doc: initialDoc } },
+    { initialProps: { doc: initialDoc } as { doc: CodingDocument; loading?: boolean } },
   );
   return { ...view, drafts };
 }
@@ -137,5 +138,26 @@ describe("useCodingDraftWiring — o rascunho retomado pertence a um documento s
     expect(result.current.browseDocForCoder?.initialAnswers).toEqual({
       q1: "gravado-depois-de-retomar",
     });
+  });
+
+  // Mutação vermelha: devolver `drafts.recovery` direto. A faixa de A ficaria na
+  // tela durante a carga de B, com "Descartar" já agindo sobre B.
+  it("a oferta de um documento não aparece enquanto o seguinte carrega", () => {
+    const recovery = { kind: "orphaned" as const, unplaced: [{ name: "q9", value: "x" }] };
+    const { result, rerender } = renderWiring(browseDoc("A"), { recovery });
+    expect(result.current.recovery).toBe(recovery);
+    rerender({ doc: browseDoc("B"), loading: true });
+    expect(result.current.recovery).toEqual({ kind: "none" });
+  });
+
+  it.each([
+    ["sem edição na tela, descartar apaga também o indicador", false],
+    ["com edição na tela, descartar mantém o indicador", true],
+  ])("%s", (_name, stillEdited) => {
+    const { result } = renderWiring(browseDoc("A"), { discardDraft: vi.fn(() => stillEdited) });
+    act(() => result.current.handleRestoreDraft());
+    expect(result.current.activeDocUnsent).toBe(true);
+    act(() => result.current.handleDiscardDraft());
+    expect(result.current.activeDocUnsent).toBe(stillEdited);
   });
 });
