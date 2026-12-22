@@ -186,6 +186,7 @@ export type ReviewerRole = ProjectMember["role"];
 /** O que `pickCellReview` precisa para desempatar. */
 export interface OrderableReview {
   id: string;
+  verdict: string;
   /**
    * `null` é papel desconhecido: veredito anterior ao carimbo, de revisor que
    * já tinha saído do projeto. Não prevalece sobre ninguém, e disputa com o do
@@ -200,8 +201,9 @@ export interface OrderableReview {
 }
 
 /**
- * A review que vale por (documento, campo) quando há mais de uma: a do
- * coordenador prevalece; no mesmo papel, a decisão mais recente; e no mesmo
+ * A review que vale por (documento, campo) quando há mais de uma: "Pular" só
+ * vale se ninguém deu outro veredito, porque não diz qual é a resposta; entre
+ * as demais, a do coordenador prevalece; no mesmo papel, a decisão mais recente; e no mesmo
  * instante a de maior `id`. Recebe só reviews válidas de UMA célula; filtrar é
  * trabalho do chamador (ou de `resolveValidCells`).
  *
@@ -217,6 +219,8 @@ export function pickCellReview<R extends OrderableReview>(reviews: readonly R[])
 }
 
 function prevails(candidate: OrderableReview, incumbent: OrderableReview): boolean {
+  const skipped = candidate.verdict === "pular";
+  if (skipped !== (incumbent.verdict === "pular")) return !skipped;
   const byCoordinator = candidate.reviewer_role === "coordenador";
   if (byCoordinator !== (incumbent.reviewer_role === "coordenador")) return byCoordinator;
   // Por instante, não pelo texto: o PostgREST e as fixtures não serializam o

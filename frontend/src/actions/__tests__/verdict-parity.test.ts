@@ -87,6 +87,9 @@ describe("Gabarito e export dão o mesmo veredito sobre as mesmas linhas", () =>
     ["a rearbitragem mais recente, criada antes", [
       verdict("z", "ana", "pesquisador", JAN, "Velho"), verdict("a", "bia", "pesquisador", FEB, "Rearbitrado"),
     ], "Rearbitrado", '[x] vale "Rearbitrado", de Bia Reis (pesquisador, 10/02/2026); diverge: "Velho", de Ana Lima (pesquisador, 10/01/2026)'],
+    ["a resposta do pesquisador, e não o Pular do coordenador", [
+      verdict("z", "ana", "coordenador", FEB, "pular"), verdict("a", "bia", "pesquisador", JAN, "Pesquisa"),
+    ], "Pesquisa", '[x] vale "Pesquisa", de Bia Reis (pesquisador, 10/01/2026); diverge: "Pular", de Ana Lima (coordenador, 10/02/2026)'],
     ["coordenador contra revisor que saiu do projeto", [
       verdict("z", "saiu", null, FEB, "Ex"), verdict("a", "ana", "coordenador", JAN, "Coordenação"),
     ], "Coordenação", '[x] vale "Coordenação", de Ana Lima (coordenador, 10/01/2026); diverge: "Ex", de revisor sem nome (papel desconhecido, 10/02/2026)'],

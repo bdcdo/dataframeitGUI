@@ -120,7 +120,7 @@ describe("verdictInDomain", () => {
 describe("pickCellReview", () => {
   const JAN = "2026-01-01T00:00:00Z";
   const FEB = "2026-02-01T00:00:00Z";
-  const decided = (id: string, reviewer_role: ReviewerRole | null, decided_at: string) => ({ id, reviewer_role, decided_at });
+  const decided = (id: string, reviewer_role: ReviewerRole | null, decided_at: string, verdict = "Sim") => ({ id, reviewer_role, decided_at, verdict });
 
   it.each([
     ["coordenador vence pesquisador que decidiu depois", decided("a", "coordenador", JAN), decided("b", "pesquisador", FEB)],
@@ -130,6 +130,9 @@ describe("pickCellReview", () => {
     ["papel desconhecido disputa com pesquisador pela data", decided("a", null, FEB), decided("b", "pesquisador", JAN)],
     ["pesquisador disputa com papel desconhecido pela data", decided("a", "pesquisador", FEB), decided("b", null, JAN)],
     ["mesmo instante, o maior id, mesmo com serialização diferente", decided("b", "pesquisador", "2026-01-01T00:00:00.000+00:00"), decided("a", "pesquisador", JAN)],
+    ["a resposta do pesquisador vence o Pular posterior do coordenador", decided("a", "pesquisador", JAN), decided("b", "coordenador", FEB, "pular")],
+    ["ambíguo é decisão e vence o Pular", decided("a", null, JAN, "ambiguo"), decided("b", "coordenador", FEB, "pular")],
+    ["entre dois Pular, o do coordenador", decided("a", "coordenador", JAN, "pular"), decided("b", "pesquisador", FEB, "pular")],
   ])("%s, em qualquer ordem de leitura", (_label, winner, loser) => {
     expect(pickCellReview([winner, loser])).toBe(winner);
     expect(pickCellReview([loser, winner])).toBe(winner);
