@@ -1,3 +1,4 @@
+import { parseAnswerProvenance } from "@/lib/answer-staleness";
 import { isCodingComplete } from "@/lib/coding-completeness";
 import { classifyDocStatus, type ResponseRoundFields, type RoundContext } from "@/lib/rounds";
 import type { AnswerFieldHashes, PydanticField, Round } from "@/lib/types";
@@ -81,7 +82,7 @@ export function resolveInitialCodingStatus(
     return { status: "em_andamento", completed_at: null };
   }
 
-  if (isCodingComplete(fields, response.answers ?? {}, response.answer_field_hashes)) {
+  if (isCodingComplete(fields, response.answers ?? {}, parseAnswerProvenance(response.answer_field_hashes))) {
     return { status: "concluido", completed_at: response.updated_at };
   }
   return { status: "em_andamento", completed_at: null };

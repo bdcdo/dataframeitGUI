@@ -2,6 +2,7 @@ import { fetchAllAfterId } from "@/lib/supabase/fetch-all-paged";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import { VALUE_EQUIVALENCE_SELECT, type ValueEquivalence } from "@/lib/equivalence";
 import { PYTHON_IDENTIFIER } from "@/lib/pydantic-field";
+import type { AnswerFieldHashes } from "@/lib/types";
 
 type DataClient = Pick<SupabaseServerClient, "from">;
 
@@ -30,7 +31,7 @@ export function fetchProjectValueEquivalences<T extends ValueEquivalence = Value
 export interface FieldAnswerQueryRow {
   id: string;
   document_id: string;
-  answer_field_hashes: Record<string, string | null> | null;
+  answer_field_hashes: AnswerFieldHashes;
   /** O valor do campo (a resposta sem a chave não vem). */
   value: unknown;
   documents: { title: string | null; external_id: string | null } | null;

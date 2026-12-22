@@ -1,6 +1,7 @@
 import { beforeAll, describe, it, expect, vi, beforeEach } from "vitest";
 import { copyWithRef, loggedLine } from "@/test-utils/error-ref";
 import { revalidatePath } from "next/cache";
+import { parseAnswerProvenance } from "@/lib/answer-staleness";
 import { isCodingComplete } from "@/lib/coding-completeness";
 import { responseQualifiesForVersion } from "@/lib/compare-version";
 import type { VersionedResponse } from "@/lib/compare-version";
@@ -403,7 +404,7 @@ describe("saveResponse — gravação pelo envio explícito", () => {
       isCodingComplete(
         state.pydanticFields as PydanticField[],
         state.responseUpdatePayload?.answers as Record<string, unknown>,
-        gravado,
+        parseAnswerProvenance(gravado),
       ),
     ).toBe(true);
   });
@@ -449,7 +450,27 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "b" });
 
-    expect(state.responseUpdatePayload?.answer_field_hashes).toEqual({});
+    expect(state.responseUpdatePayload).toBeDefined();
+    expect(state.responseUpdatePayload).not.toHaveProperty("answer_field_hashes");
+  });
+
+  it("legado gravado como {} nao vira NULL no save: o hash das decisoes de erro le o valor cru (#654)", async () => {
+    state.pydanticFields = [
+      { name: "q1", type: "single", required: true, options: ["a", "b"], hash: "h1" },
+      { name: "q2", type: "text", required: true, hash: "h2" },
+    ];
+    state.existingResponse = {
+      id: "resp-1",
+      is_partial: true,
+      answers: { q1: "a" },
+      answer_field_hashes: {},
+    };
+
+    const saveResponse = await loadSaveResponse();
+    await saveResponse("proj-1", "doc-1", { q1: "a" });
+
+    expect(state.responseUpdatePayload?.answers).toEqual({ q1: "a" });
+    expect(state.responseUpdatePayload).not.toHaveProperty("answer_field_hashes");
   });
 
   it("codificacao nova estampa o schema atual inteiro (INSERT)", async () => {
@@ -468,7 +489,7 @@ describe("saveResponse — gravação pelo envio explícito", () => {
   });
 
   it("response legacy preserva a proveniencia de schema ja gravada (#520)", async () => {
-    // Conservar o sentinela `{}` joga a leitura de staleness no fallback do
+    // Conservar o legado (NULL) joga a leitura de staleness no fallback do
     // schema inteiro (`isFieldStale`), que compara `pydantic_hash`. Promover a
     // coluna no mesmo save tornaria esse fallback permissivo — a codificacao
     // antiga passaria a ser lida como feita contra o schema de hoje, e nenhum
@@ -497,11 +518,11 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     expect(payload).not.toHaveProperty("schema_version_minor");
     expect(payload).not.toHaveProperty("schema_version_patch");
     expect(payload).not.toHaveProperty("version_inferred_from");
-    // O resto do save segue normal. E o ramo legacy de buildReconciledFieldHashes
-    // NAO recarimba hash (conserva o sentinela `{}`), mesmo com revisao real de
+    // O resto do save segue normal. E o ramo legacy de reconcileProvenance
+    // NAO recarimba hash (a coluna sai do UPDATE), mesmo com revisao real de
     // valor — liga o mapa per-campo as colunas preservadas no mesmo caso.
     expect(payload.answers).toEqual({ q1: "b" });
-    expect(payload.answer_field_hashes).toEqual({});
+    expect(payload).not.toHaveProperty("answer_field_hashes");
   });
 
   it("response com proveniencia per-campo promove as colunas ao REVISAR um valor", async () => {
@@ -557,9 +578,9 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     expect(payload).not.toHaveProperty("version_inferred_from");
   });
 
-  it("codificacao nova com mapa vazio ainda promove as colunas de versao (INSERT)", async () => {
-    // O guard e so para response existente. Num projeto sem campos o mapa sai
-    // vazio sem que isso signifique "legacy": nao ha proveniencia anterior a
+  it("codificacao nova sem campos no projeto ainda promove as colunas de versao (INSERT)", async () => {
+    // O guard e so para response existente. Num projeto sem campos a
+    // coluna sai NULL porque nao ha campo a declarar: nao ha proveniencia anterior a
     // preservar, e omitir as colunas gravaria a linha nova sem vinculo algum
     // com o schema. Este e o unico cenario que distingue o `!!existing`.
     state.pydanticFields = [];
@@ -567,7 +588,7 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", {});
 
-    expect(state.responseInsertPayload?.answer_field_hashes).toEqual({});
+    expect(state.responseInsertPayload).not.toHaveProperty("answer_field_hashes");
     expect(state.responseInsertPayload?.pydantic_hash).toBe("hash-1");
     expect(state.responseInsertPayload?.schema_version_major).toBe(1);
     expect(state.responseInsertPayload?.version_inferred_from).toBe("live_save");
@@ -578,7 +599,7 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     // responseQualifiesForVersion: uma response legacy (sentinela) recodificada
     // por inteiro num submit explícito precisa (a) estampar a proveniência
     // corrente, (b) promover pydantic_hash + schema_version e (c) voltar a
-    // qualificar para o piso `latest_major`. Antes do #548 o mapa saía `{}`, as
+    // qualificar para o piso `latest_major`. Antes do #548 o mapa saía vazio, as
     // colunas eram omitidas e o gate curto-circuitava em `pydantic_hash === null`.
     state.pydanticFields = [
       { name: "q1", type: "single", required: true, options: ["a", "b"], hash: "h1" },

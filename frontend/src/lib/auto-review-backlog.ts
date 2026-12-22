@@ -3,6 +3,7 @@
 // async (regra do Next), então o que é puro e testável vive aqui e a action
 // importa.
 
+import { withProvenance } from "@/lib/answer-staleness";
 import { computeDivergentFieldNames } from "@/lib/compare-divergence";
 import { isCodingComplete } from "@/lib/coding-completeness";
 import type { ValueEquivalencesByField } from "@/lib/equivalence";
@@ -59,24 +60,14 @@ export function computeBacklogRows(
     // RETROATIVA (schema atual vs. codificações antigas). Sem isto, um campo
     // obrigatório adicionado depois (ex.: `medicamento`) tornaria toda
     // codificação anterior "incompleta", varrendo arbitragens legítimas.
-    if (!isCodingComplete(fields, human.answers ?? {}, human.answer_field_hashes)) {
+    const coded = withProvenance(human);
+    if (!isCodingComplete(fields, human.answers ?? {}, coded.provenance)) {
       continue;
     }
 
     const divergent = computeDivergentFieldNames(
       fields,
-      [
-        {
-          id: human.id,
-          answers: human.answers ?? {},
-          answerFieldHashes: human.answer_field_hashes,
-        },
-        {
-          id: llm.id,
-          answers: llm.answers ?? {},
-          answerFieldHashes: llm.answer_field_hashes,
-        },
-      ],
+      [coded, withProvenance(llm)],
       equivalencesByField,
     );
     if (divergent.length === 0) continue;

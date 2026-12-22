@@ -33,6 +33,7 @@ case "$1" in
   inspect)
     case "$*" in
       *State.Running*) echo true ;;
+      *NetworkSettings.Ports*) echo 54322 ;;
       *Networks*) echo 172.17.0.2 ;;
     esac ;;
   exec)
@@ -52,6 +53,7 @@ esac
 case "$*" in
   "supabase status -o env") printf 'API_URL="http://127.0.0.1:54321"\\nSERVICE_ROLE_KEY="chave"\\n' ;;
   "supabase test db "*)
+    echo "$*" >>"$FAKE_BIN/npx.log"
     suite="$4"
     same_suite() { [[ $suite -ef "$1" ]]; }
     ${failIfListed("same_suite")} ;;
@@ -80,6 +82,12 @@ function makeBin(): string {
 }
 
 let bin: string;
+
+// As linhas que um fake registrou em FAKE_BIN/<name>; nenhuma se não foi chamado.
+function fakeCalls(name: string, dir = bin): string[] {
+  const log = path.join(dir, name);
+  return fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : [];
+}
 
 beforeEach(() => {
   bin = makeBin();
@@ -111,16 +119,17 @@ function run(
 
 
 // A varredura inteira, sem falha, uma vez para os casos que a conferem.
-let sweep: { status: number | null; stdout: string; stderr: string; log: string };
+let sweep: { status: number | null; stdout: string; stderr: string; log: string; npx: string[] };
 
 beforeAll(() => {
   const dir = makeBin();
   try {
-    const { status, stdout, stderr, error } = run([], {}, [], { dir });
+    // Sem SUPABASE_DB_NAME/CONTAINER do ambiente, a pgTAP vai à pilha local.
+    const { status, stdout, stderr, error } = run([], { SUPABASE_DB_NAME: "", SUPABASE_DB_CONTAINER: "" }, [], { dir });
     if (error) throw error;
     const logPath = path.join(dir, "psql.log");
     const log = fs.existsSync(logPath) ? fs.readFileSync(logPath, "utf8") : "";
-    sweep = { status, stdout, stderr, log };
+    sweep = { status, stdout, stderr, log, npx: fakeCalls("npx.log", dir) };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -182,6 +191,23 @@ describe("run-db-tests.sh", () => {
     expect(unknown.stderr).toContain("suíte desconhecida: nao_existe");
     expect(run([], {}, [""]).status).toBe(2);
     expect(run([], {}, ["rls_*"]).status).toBe(2);
+  });
+
+  // A CLI 3.x mira a pilha local sem alvo e pede --yes a todo --remote, mesmo
+  // de loopback; --local e --db-url são da 2.x.
+  it("pgTAP vai à pilha local sem alvo e a outro banco por --remote com --yes", () => {
+    expect(sweep.npx).toEqual([
+      expect.stringMatching(/^supabase test db \S+\/responses_llm_actor_integrity\.test\.sql$/),
+      expect.stringMatching(/^supabase test db \S+\/response_references_document_scoped\.test\.sql$/),
+    ]);
+
+    const other = run([], { SUPABASE_DB_NAME: "outro" }, ["responses_llm_actor_integrity"]);
+    expect(other.status, other.stderr || other.stdout).toBe(0);
+    expect(fakeCalls("npx.log")).toEqual([
+      expect.stringMatching(
+        /^supabase test db \S+\/responses_llm_actor_integrity\.test\.sql --remote=postgresql:\/\/postgres@127\.0\.0\.1:54322\/outro --yes$/,
+      ),
+    ]);
   });
 
   it("reprova a suíte de gate que falha, com a cauda da saída", () => {
@@ -248,10 +274,7 @@ describe("run-db-tests.sh", () => {
       });
     }
 
-    const ghCalls = () => {
-      const log = path.join(bin, "gh.log");
-      return fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : [];
-    };
+    const ghCalls = () => fakeCalls("gh.log");
     const suitesRan = () => fs.existsSync(path.join(bin, "psql.log"));
 
     beforeEach(() => {

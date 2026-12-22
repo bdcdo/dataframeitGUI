@@ -6,7 +6,12 @@ import {
   currentValueEquivalences,
   type ValueEquivalence,
 } from "@/lib/equivalence";
-import { answersCurrentQuestion, buildFieldHashMap, isFieldStale } from "@/lib/answer-staleness";
+import {
+  answersCurrentQuestion,
+  buildFieldHashMap,
+  isFieldStale,
+  parseAnswerProvenance,
+} from "@/lib/answer-staleness";
 import type { PydanticField } from "@/lib/types";
 import type {
   CompareDocument,
@@ -62,8 +67,9 @@ export function useCompareFieldData({
   const fieldResponses: FieldResponse[] = useMemo(
     () =>
       docResponses.map((r) => {
+        const provenance = parseAnswerProvenance(r.answer_field_hashes);
         const stale = isFieldStale({
-          answerFieldHashes: r.answer_field_hashes,
+          provenance,
           pydanticHash: r.pydantic_hash,
           fieldName: currentFieldName,
           currentFieldHashes,
@@ -83,7 +89,7 @@ export function useCompareFieldData({
           justification: r.justifications?.[currentFieldName],
           is_latest: r.is_latest,
           isFieldStale: stale,
-          answersCurrentQuestion: answersCurrentQuestion(r.answer_field_hashes, currentField),
+          answersCurrentQuestion: answersCurrentQuestion(provenance, currentField),
           schemaVersion: comparisonResponseVersionLabel(r),
         };
       }),

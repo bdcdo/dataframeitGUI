@@ -19,6 +19,7 @@ import {
   COMPARE_DEFAULT_VERSION,
   compareDefaultsForMode,
 } from "@/lib/compare-filters";
+import { withProvenance } from "@/lib/answer-staleness";
 import { computeDivergentFieldNames } from "@/lib/compare-divergence";
 import { resolveCompareStatus } from "@/lib/compare-assignment-status";
 import type { PydanticField } from "@/lib/types";
@@ -403,11 +404,11 @@ describe("fecho espelha o filtro default da UI (#217/#218/#247)", () => {
 
   it("a divergência só existe nas rodadas antigas — invisível na fila default", () => {
     // Na major corrente os ativos concordam: nenhum campo diverge.
-    expect(computeDivergentFieldNames(fields, active)).toEqual([]);
+    expect(computeDivergentFieldNames(fields, active.map(withProvenance))).toEqual([]);
   });
 
   it("parecer fecha sem veredito pendente (acoplamento visão==fecho)", () => {
-    const divergent = computeDivergentFieldNames(fields, active);
+    const divergent = computeDivergentFieldNames(fields, active.map(withProvenance));
     expect(resolveCompareStatus(divergent, new Set())).toBe("concluido");
   });
 
@@ -417,7 +418,7 @@ describe("fecho espelha o filtro default da UI (#217/#218/#247)", () => {
     // sem resolver um campo que a fila latest_major nem mostra. É o cenário que o
     // default vivo latest_major evita.
     expect(activeLegado.map((r) => r.id)).toEqual(["pre", "v18", "v20a", "v20b"]);
-    const divergentLegado = computeDivergentFieldNames(fields, activeLegado);
+    const divergentLegado = computeDivergentFieldNames(fields, activeLegado.map(withProvenance));
     expect(divergentLegado).toContain("decisao");
     expect(resolveCompareStatus(divergentLegado, new Set())).not.toBe(
       "concluido",

@@ -5,12 +5,16 @@ import {
   type ValueEquivalence,
   type ValueEquivalencesByField,
 } from "@/lib/equivalence";
-import { fieldExistedWhenCoded } from "@/lib/answer-staleness";
+import {
+  fieldExistedWhenCoded,
+  type AnswerProvenance,
+  type ProvenancedAnswers,
+} from "@/lib/answer-staleness";
 import {
   multiSelectionSet,
   multiSelectionsAgree,
 } from "@/lib/compare-multi-options";
-import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
+import type { PydanticField } from "@/lib/types";
 import { resolveTarget } from "@/lib/pydantic-field";
 
 // O campo entra na Comparacao: o LLM responde e o humano revisa, ou seja,
@@ -20,18 +24,6 @@ import { resolveTarget } from "@/lib/pydantic-field";
 // uma comparacao local (regra (c2) do CLAUDE.md, issue #500).
 export function isComparedField(field: Pick<PydanticField, "target">): boolean {
   return resolveTarget(field.target) === "all";
-}
-
-interface ResponseLike {
-  id: string;
-  answers: Record<string, unknown> | null | undefined;
-  // Snapshot per-campo do schema contra o qual a response foi codificada
-  // (1 chave por campo existente na época). Quando presente, não-vazio e a
-  // chave do campo não está nele, aquele campo não existia quando a response
-  // foi codificada — comparar geraria um falso "(vazio)" divergente.
-  // Ausente/null/{} = legacy: não dá para inferir, mantém comportamento antigo
-  // de incluir a response.
-  answerFieldHashes?: AnswerFieldHashes;
 }
 
 // Um campo só é comparável numa response quando duas coisas valem: ele já
@@ -47,9 +39,9 @@ interface ResponseLike {
 export function isFieldApplicable(
   field: PydanticField,
   answers: Record<string, unknown> | null | undefined,
-  answerFieldHashes: AnswerFieldHashes | undefined,
+  provenance: AnswerProvenance,
 ): boolean {
-  if (!fieldExistedWhenCoded(answerFieldHashes, field.name)) return false;
+  if (!fieldExistedWhenCoded(provenance, field.name)) return false;
   return isFieldVisible(field, answers ?? {});
 }
 
@@ -60,7 +52,7 @@ export function isFieldApplicable(
 // answers; only the equivalences of the current question version count.
 export function computeDivergentFieldNames(
   fields: PydanticField[],
-  responses: ResponseLike[],
+  responses: ProvenancedAnswers[],
   equivalencesByField?: ValueEquivalencesByField,
 ): string[] {
   const divergent: string[] = [];
@@ -69,7 +61,7 @@ export function computeDivergentFieldNames(
     if (!isComparedField(field)) continue;
 
     const applicable = responses.filter((r) =>
-      isFieldApplicable(field, r.answers, r.answerFieldHashes),
+      isFieldApplicable(field, r.answers, r.provenance),
     );
     if (applicable.length < 2) continue;
 
@@ -88,7 +80,7 @@ export function computeDivergentFieldNames(
 // normalizado. Com mais respostas, um ID repetido pode ligar valores distintos.
 function scalarAnswersAgree(
   field: PydanticField,
-  applicable: ResponseLike[],
+  applicable: ProvenancedAnswers[],
   equivalences: readonly ValueEquivalence[] | undefined,
 ): boolean {
   const [first, second] = applicable;
@@ -101,16 +93,7 @@ function scalarAnswersAgree(
     );
   }
 
-  const groupKeys = answerGroupKeys(
-    applicable.map((response) => ({
-      id: response.id,
-      answers: response.answers,
-      answer_field_hashes: response.answerFieldHashes,
-    })),
-    equivalences,
-    field,
-    field.name,
-  );
+  const groupKeys = answerGroupKeys(applicable, equivalences, field, field.name);
   const firstKey = groupKeys.get(first.id);
   return applicable.every((response) => groupKeys.get(response.id) === firstKey);
 }

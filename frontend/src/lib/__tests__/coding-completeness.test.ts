@@ -5,6 +5,7 @@ import {
   missingRequiredHumanFields,
   requiredHumanFields,
 } from "@/lib/coding-completeness";
+import { parseAnswerProvenance } from "@/lib/answer-staleness";
 import type { PydanticField } from "@/lib/types";
 
 // Helper: monta um PydanticField com defaults mínimos.
@@ -105,7 +106,7 @@ describe("isCodingComplete", () => {
   });
 });
 
-// Staleness-awareness (#174 follow-up): quando answer_field_hashes é fornecido,
+// Staleness-awareness (#174 follow-up): quando a proveniência é fornecida,
 // um campo obrigatório ausente do snapshot não existia quando a resposta foi
 // codificada e não deve reprovar a completude. Sem isto, um campo adicionado ao
 // schema depois (ex.: `medicamento`) tornaria toda codificação antiga
@@ -118,38 +119,38 @@ describe("isCodingComplete — staleness-aware", () => {
       field({ name: "filha", condition: { field: "pai", equals: "a" } }),
       field({ name: "multi", type: "multi" }),
     ];
-    const hashes = { pai: "v1", filha: null, multi: "v1" };
+    const provenance = parseAnswerProvenance({ pai: "v1", filha: null, multi: "v1" });
     const cases = [
       { answers: { pai: "a", multi: [] }, missing: ["filha", "multi"] },
       { answers: { pai: "b", multi: ["a"] }, missing: [] },
       { answers: { pai: "a", filha: "b", multi: [] }, missing: ["multi"] },
     ];
     for (const { answers, missing } of cases) {
-      expect(missingRequiredHumanFields(fields, answers, hashes).map((item) => item.name)).toEqual(missing);
-      expect(isCodingComplete(fields, answers, hashes)).toBe(missing.length === 0);
+      expect(missingRequiredHumanFields(fields, answers, provenance).map((item) => item.name)).toEqual(missing);
+      expect(isCodingComplete(fields, answers, provenance)).toBe(missing.length === 0);
     }
   });
 
   it("campo obrigatório ausente do schema da época (não está nos hashes) → não exigido → true", () => {
     const fields = [field({ name: "q1" }), field({ name: "medicamento", type: "multi" })];
     // hashes da época só tinha q1 → medicamento não existia → não exigir
-    const hashes = { q1: "h1" };
-    expect(isCodingComplete(fields, { q1: "a" }, hashes)).toBe(true);
+    const provenance = parseAnswerProvenance({ q1: "h1" });
+    expect(isCodingComplete(fields, { q1: "a" }, provenance)).toBe(true);
   });
 
   it("campo obrigatório que existia (está nos hashes) mas não respondido → false", () => {
     const fields = [field({ name: "q1" }), field({ name: "q2" })];
-    const hashes = { q1: "h1", q2: "h2" };
-    expect(isCodingComplete(fields, { q1: "a" }, hashes)).toBe(false);
-    expect(isCodingComplete(fields, { q1: "a", q2: "b" }, hashes)).toBe(true);
+    const provenance = parseAnswerProvenance({ q1: "h1", q2: "h2" });
+    expect(isCodingComplete(fields, { q1: "a" }, provenance)).toBe(false);
+    expect(isCodingComplete(fields, { q1: "a", q2: "b" }, provenance)).toBe(true);
   });
 
   it("hashes vazios = legacy → exige todos (comportamento staleness-blind)", () => {
     const fields = [field({ name: "q1" }), field({ name: "medicamento", type: "multi" })];
-    expect(isCodingComplete(fields, { q1: "a" }, {})).toBe(false);
+    expect(isCodingComplete(fields, { q1: "a" }, parseAnswerProvenance({}))).toBe(false);
   });
 
-  it("sem hashes = legacy → exige todos (comportamento staleness-blind do save-time)", () => {
+  it("sem provenance → exige todos (comportamento staleness-blind do save-time)", () => {
     const fields = [field({ name: "q1" }), field({ name: "medicamento", type: "multi" })];
     expect(isCodingComplete(fields, { q1: "a" })).toBe(false);
   });
@@ -160,9 +161,9 @@ describe("isCodingComplete — staleness-aware", () => {
       field({ name: "q2" }),
       field({ name: "medicamento", type: "multi" }),
     ];
-    const hashes = { q1: "h1", q2: "h2" };
+    const provenance = parseAnswerProvenance({ q1: "h1", q2: "h2" });
     // q1/q2 respondidos, medicamento (novo) ausente → completo
-    expect(isCodingComplete(fields, { q1: "a", q2: "b" }, hashes)).toBe(true);
+    expect(isCodingComplete(fields, { q1: "a", q2: "b" }, provenance)).toBe(true);
   });
 });
 
@@ -212,11 +213,11 @@ describe("requiredHumanFields", () => {
     expect(requiredHumanFields(fields, { q1: "sim" }).map((f) => f.name)).toEqual(["q1", "q2"]);
   });
 
-  it("sem answerFieldHashes = staleness-blind (todos os campos existentes contam)", () => {
+  it("sem provenance = staleness-blind (todos os campos existentes contam)", () => {
     const fields = [field({ name: "q1" }), field({ name: "novo", type: "multi" })];
     expect(requiredHumanFields(fields, {}).map((f) => f.name)).toEqual(["q1", "novo"]);
     // Com hashes da época sem "novo", ele deixa de ser exigido.
-    expect(requiredHumanFields(fields, {}, { q1: "h1" }).map((f) => f.name)).toEqual(["q1"]);
+    expect(requiredHumanFields(fields, {}, parseAnswerProvenance({ q1: "h1" })).map((f) => f.name)).toEqual(["q1"]);
   });
 });
 

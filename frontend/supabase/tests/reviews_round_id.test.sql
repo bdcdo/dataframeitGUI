@@ -91,8 +91,6 @@ INSERT INTO public.projects (id, name, created_by) VALUES
   ('7d100000-0000-0000-0000-000000000001', 'arbitragem com rodada',
    '7d000000-0000-0000-0000-000000000001'),
   ('7d100000-0000-0000-0000-000000000002', 'projeto vizinho',
-   '7d000000-0000-0000-0000-000000000001'),
-  ('7d100000-0000-0000-0000-000000000003', 'projeto sem rodada',
    '7d000000-0000-0000-0000-000000000001');
 
 INSERT INTO public.documents (id, project_id, title, text) VALUES
@@ -293,15 +291,11 @@ BEGIN
 END;
 $$;
 
--- (e) A FK composta recusa rodada de outro projeto no INSERT; projeto sem
--- rodada corrente e irrepresentavel no INSERT; e o cascade de `projects`
--- sobrevive a FK NO ACTION.
+-- (e) A FK composta recusa rodada de outro projeto no INSERT, e o cascade de
+-- `projects` sobrevive a FK NO ACTION. Projeto sem rodada corrente nao aparece
+-- aqui porque e inconstruivel (projects_current_round.test.sql).
 -- (e2) No UPDATE, `round_id` e do servidor: o cliente nao move a review nem
 -- para outra rodada do proprio projeto (23514, como em `responses`).
-UPDATE public.projects
-SET current_round_id = NULL
-WHERE id = '7d100000-0000-0000-0000-000000000003';
-
 DO $$
 DECLARE
   v_foreign_round uuid;
@@ -326,15 +320,6 @@ BEGIN
     RAISE EXCEPTION 'TESTE FALHOU: cliente moveu a review de rodada dentro do projeto';
   EXCEPTION
     WHEN check_violation THEN
-      NULL;
-  END;
-
-  BEGIN
-    INSERT INTO public.reviews (project_id, field_name, verdict)
-    VALUES ('7d100000-0000-0000-0000-000000000003', 'q', 'ambiguo');
-    RAISE EXCEPTION 'TESTE FALHOU: review de projeto sem rodada foi aceita';
-  EXCEPTION
-    WHEN not_null_violation THEN
       NULL;
   END;
 

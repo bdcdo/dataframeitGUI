@@ -1,7 +1,16 @@
 import { describe, it, expect } from "vitest";
+import { withProvenance } from "@/lib/answer-staleness";
 import { computeDivergentFieldNames, isComparedField } from "@/lib/compare-divergence";
-import type { ValueEquivalence } from "@/lib/equivalence";
+import type { ValueEquivalence, ValueEquivalencesByField } from "@/lib/equivalence";
 import type { PydanticField } from "@/lib/types";
+
+// Os casos descrevem linhas do banco; a coluna crua vira proveniência aqui,
+// como nos chamadores reais.
+const divergentFromRows = (
+  fields: PydanticField[],
+  rows: Parameters<typeof withProvenance>[0][],
+  equivalencesByField?: ValueEquivalencesByField,
+) => computeDivergentFieldNames(fields, rows.map(withProvenance), equivalencesByField);
 
 let fieldIdSeq = 0;
 function nextFieldId(): string {
@@ -51,13 +60,13 @@ describe("computeDivergentFieldNames", () => {
       { id: "1", answers: { a: "x", b: "x", c: "x" } },
       { id: "2", answers: { a: "y", b: "y", c: "y" } },
     ];
-    expect(computeDivergentFieldNames(fields, responses)).toEqual([]);
+    expect(divergentFromRows(fields, responses)).toEqual([]);
   });
 
   it("does not flag a field with fewer than 2 applicable responses", () => {
     const fields = [field({ name: "a" })];
     const responses = [{ id: "1", answers: { a: "x" } }];
-    expect(computeDivergentFieldNames(fields, responses)).toEqual([]);
+    expect(divergentFromRows(fields, responses)).toEqual([]);
   });
 
   it("free-text: answers differing only by surrounding whitespace are not divergent", () => {
@@ -66,7 +75,7 @@ describe("computeDivergentFieldNames", () => {
       { id: "1", answers: { a: "foo" } },
       { id: "2", answers: { a: "  foo " } },
     ];
-    expect(computeDivergentFieldNames(fields, responses)).toEqual([]);
+    expect(divergentFromRows(fields, responses)).toEqual([]);
   });
 
   it("free-text: different answers are divergent without pairs", () => {
@@ -75,15 +84,15 @@ describe("computeDivergentFieldNames", () => {
       { id: "1", answers: { a: "alpha" } },
       { id: "2", answers: { a: "beta" } },
     ];
-    expect(computeDivergentFieldNames(fields, responses)).toEqual(["a"]);
+    expect(divergentFromRows(fields, responses)).toEqual(["a"]);
   });
 
   it("sem pares, preserva a normalização, os tipos dos valores e a identidade da resposta", () => {
     const fields = [field({ name: "a" }), field({ name: "b" }), field({ name: "c" })];
     const first = { id: "1", answers: { a: "Não se aplica", b: "1", c: null } };
     const second = { id: "2", answers: { a: " NAO  SE APLICA ", b: 1 } };
-    expect(computeDivergentFieldNames(fields, [first, second])).toEqual(["b", "c"]);
-    expect(computeDivergentFieldNames(fields, [first, { ...second, id: first.id }])).toEqual([]);
+    expect(divergentFromRows(fields, [first, second])).toEqual(["b", "c"]);
+    expect(divergentFromRows(fields, [first, { ...second, id: first.id }])).toEqual([]);
   });
 
   it("detecta divergência só na terceira resposta aplicável e respeita equivalências", () => {
@@ -93,9 +102,9 @@ describe("computeDivergentFieldNames", () => {
       { id: "2", answers: { a: "alpha" } },
       { id: "3", answers: { a: "beta" } },
     ];
-    expect(computeDivergentFieldNames(fields, responses)).toEqual(["a"]);
+    expect(divergentFromRows(fields, responses)).toEqual(["a"]);
     const pairs = new Map([["a", [eq("a", "alpha", "beta")]]]);
-    expect(computeDivergentFieldNames(fields, responses, pairs)).toEqual([]);
+    expect(divergentFromRows(fields, responses, pairs)).toEqual([]);
   });
 
   it("um ID repetido liga valores diferentes ao mesmo grupo", () => {
@@ -104,7 +113,7 @@ describe("computeDivergentFieldNames", () => {
       { id: "1", answers: { a: "beta" } },
       { id: "2", answers: { a: "BETA" } },
     ];
-    expect(computeDivergentFieldNames([field({ name: "a" })], responses)).toEqual([]);
+    expect(divergentFromRows([field({ name: "a" })], responses)).toEqual([]);
   });
 
   it("free-text: pair fusing the only two distinct answers removes divergence", () => {
@@ -118,7 +127,7 @@ describe("computeDivergentFieldNames", () => {
       ["a", pairs],
     ]);
     expect(
-      computeDivergentFieldNames(fields, responses, equivalencesByField),
+      divergentFromRows(fields, responses, equivalencesByField),
     ).toEqual([]);
   });
 
@@ -128,14 +137,14 @@ describe("computeDivergentFieldNames", () => {
   it("equivalência não funde resposta dada a outra versão da pergunta", () => {
     const fields = [field({ name: "a", type: "text", hash: "novo00000000" })];
     const responses = [
-      { id: "1", answers: { a: "alpha" }, answerFieldHashes: { a: "novo00000000" } },
-      { id: "2", answers: { a: "beta" }, answerFieldHashes: { a: "velho0000000" } },
+      { id: "1", answers: { a: "alpha" }, answer_field_hashes: { a: "novo00000000" } },
+      { id: "2", answers: { a: "beta" }, answer_field_hashes: { a: "velho0000000" } },
     ];
     const equivalencesByField = new Map<string, ValueEquivalence[]>([["a", [eq("a", "alpha", "beta", "novo00000000")]]]);
-    expect(computeDivergentFieldNames(fields, responses, equivalencesByField)).toEqual(["a"]);
+    expect(divergentFromRows(fields, responses, equivalencesByField)).toEqual(["a"]);
 
-    const current = responses.map((r) => ({ ...r, answerFieldHashes: { a: "novo00000000" } }));
-    expect(computeDivergentFieldNames(fields, current, equivalencesByField)).toEqual([]);
+    const current = responses.map((r) => ({ ...r, answer_field_hashes: { a: "novo00000000" } }));
+    expect(divergentFromRows(fields, current, equivalencesByField)).toEqual([]);
   });
 
   it("equivalência de outra versão da pergunta não funde", () => {
@@ -145,7 +154,7 @@ describe("computeDivergentFieldNames", () => {
       { id: "2", answers: { a: "beta" } },
     ];
     const equivalencesByField = new Map<string, ValueEquivalence[]>([["a", [eq("a", "alpha", "beta", "velho0000000")]]]);
-    expect(computeDivergentFieldNames(fields, responses, equivalencesByField)).toEqual(["a"]);
+    expect(divergentFromRows(fields, responses, equivalencesByField)).toEqual(["a"]);
   });
 
   // Vale por valor, não por resposta: a mesma equivalência funde as respostas
@@ -158,7 +167,7 @@ describe("computeDivergentFieldNames", () => {
       { id: "h9", answers: { a: "nao identificavel" } },
     ];
     const equivalencesByField = new Map<string, ValueEquivalence[]>([["a", [eq("a", "não informado", "Não identificável")]]]);
-    expect(computeDivergentFieldNames(fields, responses, equivalencesByField)).toEqual([]);
+    expect(divergentFromRows(fields, responses, equivalencesByField)).toEqual([]);
   });
 
   it("transitividade: A=B e B=C fundem A e C sem resposta B", () => {
@@ -168,7 +177,7 @@ describe("computeDivergentFieldNames", () => {
       { id: "2", answers: { a: "C" } },
     ];
     const equivalencesByField = new Map<string, ValueEquivalence[]>([["a", [eq("a", "A", "B"), eq("a", "B", "C")]]]);
-    expect(computeDivergentFieldNames(fields, responses, equivalencesByField)).toEqual([]);
+    expect(divergentFromRows(fields, responses, equivalencesByField)).toEqual([]);
   });
 
   it("free-text: pair fusing only some divergent answers leaves divergence", () => {
@@ -183,7 +192,7 @@ describe("computeDivergentFieldNames", () => {
       ["a", pairs],
     ]);
     expect(
-      computeDivergentFieldNames(fields, responses, equivalencesByField),
+      divergentFromRows(fields, responses, equivalencesByField),
     ).toEqual(["a"]);
   });
 
@@ -195,7 +204,7 @@ describe("computeDivergentFieldNames", () => {
       { id: "1", answers: { s: "NI" } },
       { id: "2", answers: { s: "N/A" } },
     ];
-    expect(computeDivergentFieldNames(fields, responses)).toEqual(["s"]);
+    expect(divergentFromRows(fields, responses)).toEqual(["s"]);
   });
 
   it("single-com-opções: par fundindo NI ≡ N/A remove a divergência (#247, ponto 5)", () => {
@@ -210,7 +219,7 @@ describe("computeDivergentFieldNames", () => {
       ["s", [eq("s", "NI", "N/A")]],
     ]);
     expect(
-      computeDivergentFieldNames(fields, responses, equivalencesByField),
+      divergentFromRows(fields, responses, equivalencesByField),
     ).toEqual([]);
   });
 
@@ -227,7 +236,7 @@ describe("computeDivergentFieldNames", () => {
       ["s", [eq("s", "NI", "N/A")]],
     ]);
     expect(
-      computeDivergentFieldNames(fields, responses, equivalencesByField),
+      divergentFromRows(fields, responses, equivalencesByField),
     ).toEqual(["s"]);
   });
 
@@ -239,7 +248,7 @@ describe("computeDivergentFieldNames", () => {
       { id: "1", answers: { tags: ["x", "y"] } },
       { id: "2", answers: { tags: ["x"] } },
     ];
-    expect(computeDivergentFieldNames(fields, responses)).toEqual(["tags"]);
+    expect(divergentFromRows(fields, responses)).toEqual(["tags"]);
   });
 
   it("multi: identical selections are not divergent", () => {
@@ -250,7 +259,7 @@ describe("computeDivergentFieldNames", () => {
       { id: "1", answers: { tags: ["x", "y"] } },
       { id: "2", answers: { tags: ["y", "x"] } },
     ];
-    expect(computeDivergentFieldNames(fields, responses)).toEqual([]);
+    expect(divergentFromRows(fields, responses)).toEqual([]);
   });
 
   // A comparação de multi considera a UNIÃO das opções do schema com as
@@ -264,7 +273,7 @@ describe("computeDivergentFieldNames", () => {
       { id: "1", answers: { tags: ["x", "z"] } },
       { id: "2", answers: { tags: ["x"] } },
     ];
-    expect(computeDivergentFieldNames(fields, responses)).toEqual(["tags"]);
+    expect(divergentFromRows(fields, responses)).toEqual(["tags"]);
   });
 
   it("multi: opção fora das opções atuais marcada por todos não diverge", () => {
@@ -273,59 +282,59 @@ describe("computeDivergentFieldNames", () => {
       { id: "1", answers: { tags: ["x", "z"] } },
       { id: "2", answers: { tags: ["z", "x"] } },
     ];
-    expect(computeDivergentFieldNames(fields, responses)).toEqual([]);
+    expect(divergentFromRows(fields, responses)).toEqual([]);
   });
 
-  it("staleness: a field absent from a response's answerFieldHashes is excluded from comparison", () => {
+  it("staleness: a field absent from a response's answer_field_hashes is excluded from comparison", () => {
     // `b` foi adicionado ao schema depois que a response 1 foi codificada:
-    // o answerFieldHashes dela não tem a chave `b`. Sem a resposta 1, sobra
+    // o answer_field_hashes dela não tem a chave `b`. Sem a resposta 1, sobra
     // só 1 response aplicável para `b` → não pode divergir (não vira "(vazio)").
     const fields = [field({ name: "a" }), field({ name: "b" })];
     const responses = [
       {
         id: "1",
         answers: { a: "same" },
-        answerFieldHashes: { a: "ha" } as Record<string, string>,
+        answer_field_hashes: { a: "ha" } as Record<string, string>,
       },
       {
         id: "2",
         answers: { a: "same", b: "novo" },
-        answerFieldHashes: { a: "ha", b: "hb" } as Record<string, string>,
+        answer_field_hashes: { a: "ha", b: "hb" } as Record<string, string>,
       },
     ];
-    expect(computeDivergentFieldNames(fields, responses)).toEqual([]);
+    expect(divergentFromRows(fields, responses)).toEqual([]);
   });
 
   it("staleness: field present in both responses' hashes still diverges normally", () => {
     const fields = [field({ name: "a" })];
     const responses = [
-      { id: "1", answers: { a: "alpha" }, answerFieldHashes: { a: "ha" } },
-      { id: "2", answers: { a: "beta" }, answerFieldHashes: { a: "ha" } },
+      { id: "1", answers: { a: "alpha" }, answer_field_hashes: { a: "ha" } },
+      { id: "2", answers: { a: "beta" }, answer_field_hashes: { a: "ha" } },
     ];
-    expect(computeDivergentFieldNames(fields, responses)).toEqual(["a"]);
+    expect(divergentFromRows(fields, responses)).toEqual(["a"]);
   });
 
-  it("staleness: null/absent answerFieldHashes (legacy) preserves old behavior", () => {
+  it("staleness: null/absent answer_field_hashes (legacy) preserves old behavior", () => {
     // Sem o snapshot de hashes não dá para inferir staleness — mantém o
     // comportamento antigo de comparar tudo (undefined vs valor = divergente).
     const fields = [field({ name: "a" })];
     const responses = [
-      { id: "1", answers: {}, answerFieldHashes: null },
+      { id: "1", answers: {}, answer_field_hashes: null },
       { id: "2", answers: { a: "valor" } },
     ];
-    expect(computeDivergentFieldNames(fields, responses)).toEqual(["a"]);
+    expect(divergentFromRows(fields, responses)).toEqual(["a"]);
   });
 
-  it("staleness: empty answerFieldHashes {} is treated as legacy, not 'no fields'", () => {
+  it("staleness: empty answer_field_hashes {} is treated as legacy, not 'no fields'", () => {
     // Um objeto vazio (ex: PydanticFields sem `.hash` populado) não pode
     // excluir todos os campos silenciosamente — deve cair no comportamento
     // legacy de comparar tudo.
     const fields = [field({ name: "a" })];
     const responses = [
-      { id: "1", answers: { a: "alpha" }, answerFieldHashes: {} },
-      { id: "2", answers: { a: "beta" }, answerFieldHashes: {} },
+      { id: "1", answers: { a: "alpha" }, answer_field_hashes: {} },
+      { id: "2", answers: { a: "beta" }, answer_field_hashes: {} },
     ];
-    expect(computeDivergentFieldNames(fields, responses)).toEqual(["a"]);
+    expect(divergentFromRows(fields, responses)).toEqual(["a"]);
   });
 
   it("staleness: asymmetric legacy human + modern LLM without the field — does not diverge", () => {
@@ -336,13 +345,13 @@ describe("computeDivergentFieldNames", () => {
     // re-rodar). Só 1 response aplicável → não diverge.
     const fields = [field({ name: "removido" })];
     const responses = [
-      { id: "1", answers: { removido: "humano" }, answerFieldHashes: null },
+      { id: "1", answers: { removido: "humano" }, answer_field_hashes: null },
       {
         id: "2",
         answers: { removido: "llm" },
-        answerFieldHashes: { outro: "h" } as Record<string, string>,
+        answer_field_hashes: { outro: "h" } as Record<string, string>,
       },
     ];
-    expect(computeDivergentFieldNames(fields, responses)).toEqual([]);
+    expect(divergentFromRows(fields, responses)).toEqual([]);
   });
 });
