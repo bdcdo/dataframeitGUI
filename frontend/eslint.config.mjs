@@ -6,6 +6,10 @@ import {
   serverActionExportsPlugin,
 } from "./eslint-rules/server-action-exports.mjs";
 import {
+  RULE_NAME as BOUNDED_READS_RULE,
+  supabaseBoundedReadsPlugin,
+} from "./eslint-rules/supabase-bounded-reads.mjs";
+import {
   RULE_NAME as COLD_IMPORTS_RULE,
   testColdImportsPlugin,
 } from "./eslint-rules/test-cold-imports.mjs";
@@ -156,6 +160,22 @@ const eslintConfig = defineConfig([
           message: NEXT_CACHE_TAG_MESSAGE,
         },
       ],
+    },
+  },
+  {
+    files: ["src/**/*.{js,mjs,mts,ts,tsx}", "scripts/**/*.{js,mjs,mts,ts}"],
+    ignores: [
+      "**/__tests__/**",
+      "**/*.test.{ts,tsx}",
+      "src/test-utils/**",
+      // Dados de teste, com poucas linhas por projeto.
+      "scripts/e2e-fixtures/**",
+      // Cinco leituras por corrigir depois do #999, que mexe no mesmo arquivo.
+      "src/lib/auto-comparison.ts",
+    ],
+    plugins: { "supabase-reads": supabaseBoundedReadsPlugin },
+    rules: {
+      [`supabase-reads/${BOUNDED_READS_RULE}`]: "error",
     },
   },
   {

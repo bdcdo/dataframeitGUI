@@ -35,6 +35,7 @@ import { resolve } from "node:path";
 import { planSchemaPersistence } from "../../src/lib/schema-utils";
 import { parseSaveablePydanticFields } from "../../src/lib/pydantic-field";
 import type { PydanticField } from "../../src/lib/types";
+import { fetchAllAfterId } from "../../src/lib/supabase/fetch-all-paged";
 import { loadEnv } from "./load-env";
 
 loadEnv();
@@ -241,10 +242,10 @@ async function buildOwnershipMaps(supabase: SupabaseClient, resolutions: Resolut
 
   const [responsesRes, reviewsRes] = await Promise.all([
     responseIds.length > 0
-      ? supabase.from("responses").select("id, project_id").in("id", responseIds)
+      ? fetchAllAfterId(() => supabase.from("responses").select("id, project_id").in("id", responseIds))
       : Promise.resolve({ data: [], error: null }),
     reviewIds.length > 0
-      ? supabase.from("reviews").select("id, project_id").in("id", reviewIds)
+      ? fetchAllAfterId(() => supabase.from("reviews").select("id, project_id").in("id", reviewIds))
       : Promise.resolve({ data: [], error: null }),
   ]);
   if (responsesRes.error) {
@@ -281,7 +282,7 @@ async function batchResolveUpdate(
   if (ids.length === 0) return results;
   const { data, error } = write
     ? await supabase.from(table).update(payload).in("id", ids).eq("project_id", projectId).select("id")
-    : await supabase.from(table).select("id").in("id", ids).eq("project_id", projectId);
+    : await fetchAllAfterId(() => supabase.from(table).select("id").in("id", ids).eq("project_id", projectId));
   if (error) {
     for (const id of ids) results.set(id, { success: false, error: error.message });
     return results;
@@ -380,18 +381,22 @@ async function resolveComments(
   // silenciosamente descartada por já existir a linha.
   const [existingNotaRes, existingDifRes] = await Promise.all([
     notaRows.length > 0
-      ? supabase
-          .from("note_resolutions")
-          .select("response_id")
-          .eq("project_id", projectId)
-          .in("response_id", notaRows.map((r) => r.response_id as string))
+      ? fetchAllAfterId(() =>
+          supabase
+            .from("note_resolutions")
+            .select("id, response_id")
+            .eq("project_id", projectId)
+            .in("response_id", notaRows.map((r) => r.response_id as string)),
+        )
       : Promise.resolve({ data: [], error: null }),
     difRows.length > 0
-      ? supabase
-          .from("difficulty_resolutions")
-          .select("response_id")
-          .eq("project_id", projectId)
-          .in("response_id", difRows.map((r) => r.response_id as string))
+      ? fetchAllAfterId(() =>
+          supabase
+            .from("difficulty_resolutions")
+            .select("id, response_id")
+            .eq("project_id", projectId)
+            .in("response_id", difRows.map((r) => r.response_id as string)),
+        )
       : Promise.resolve({ data: [], error: null }),
   ]);
   if (existingNotaRes.error) {
@@ -550,10 +555,12 @@ async function resolveComments(
           .update(resolvedPayload)
           .or(orFilter)
           .select("review_id, respondent_id")
-      : await supabase
-          .from("verdict_acknowledgments")
-          .select("review_id, respondent_id")
-          .or(orFilter);
+      : await fetchAllAfterId(() =>
+          supabase
+            .from("verdict_acknowledgments")
+            .select("id, review_id, respondent_id")
+            .or(orFilter),
+        );
     if (error) {
       for (const r of eligibleDuvidas) {
         resultFor.set(r, { success: false, error: error.message });

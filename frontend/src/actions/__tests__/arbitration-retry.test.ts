@@ -367,6 +367,28 @@ describe("retryPendingArbitrations — batch de responses agrupado por doc", () 
     // sorteando qualquer um — quebrando a isolação por documento.
     expect(arbitrators).toEqual(["userB", "userC"]);
   });
+
+  it("acima de 1000 linhas, atribui todos os campos e ainda tira o codificador do pool", async () => {
+    const pad = (i: number) => String(i).padStart(4, "0");
+    // Mil campos contestados do doc1 e, depois do corte, o do doc2.
+    tableData.field_reviews = Array.from({ length: 1001 }, (_, i) =>
+      pendingReview(`fr${pad(i)}`, i === 1000 ? "doc2" : "doc1", "userA"),
+    );
+    tableData.project_members = [arbiter("userB"), arbiter("userC")];
+    // A resposta de userB no doc1 é a de número 1001. userC tem carga maior, e
+    // sem ver a codificação de userB o doc1 iria para userB.
+    tableData.responses = Array.from({ length: 1001 }, (_, i) =>
+      humanResponse(i === 1000 ? "doc1" : "doc2", i === 1000 ? "userB" : "userA", { id: `r${pad(i)}` }),
+    );
+    tableData.assignments = [openArbitration("userC")];
+    const retry = await loadRetry();
+
+    await retry("p1");
+
+    const calls = arbitrationCalls().map((call) => call.args as { p_document_id: string; p_user_id: string });
+    expect(calls.map((args) => args.p_document_id)).toEqual(["doc1", "doc2"]);
+    expect(calls[0].p_user_id).toBe("userC");
+  });
 });
 
 // Cada caso abaixo põe na tabela uma linha que a query da action precisa

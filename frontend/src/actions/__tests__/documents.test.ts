@@ -174,6 +174,38 @@ describe("getDocumentsForBrowse — identidade canônica", () => {
     expect(result[0]?.userAlreadyResponded).toBe(true);
     expect(hoisted.resolveMemberUserId).toHaveBeenCalledWith("project-1");
   });
+
+  it("lista e conta tudo acima do corte de 1000 linhas do PostgREST, na ordem do envio", async () => {
+    const pad = (i: number) => String(i).padStart(4, "0");
+    const indexes = Array.from({ length: 1001 }, (_, i) => i);
+    // Mesmo envio, mesmo `created_at`: a ordem é a do identificador, não a da PK.
+    tableData = {
+      documents: indexes.map((i) => ({
+        id: `d${pad(1000 - i)}`, project_id: "project-1", excluded_at: null, external_id: `${i}`, title: null,
+        created_at: "2026-07-15T00:00:00Z", exclusion_pending_at: "2026-07-16T00:00:00Z",
+      })),
+      responses: indexes.map((i) => ({
+        id: `r${pad(i)}`, project_id: "project-1", respondent_type: "humano", document_id: `d${pad(i)}`, respondent_id: "canonical-member",
+      })),
+      project_comments: indexes.map((i) => ({
+        id: `c${pad(i)}`, project_id: "project-1", document_id: `d${pad(i)}`, author_id: "userCoord", kind: "exclusion_request",
+        resolved_at: null, rejected_at: null,
+      })),
+    };
+    const browse = await loadBrowse();
+
+    const result = await browse("project-1");
+
+    expect(result.map((d) => d.external_id)).toEqual(indexes.map(String));
+    expect(result.filter((d) => d.responseCount !== 1 || !d.userAlreadyResponded || !d.exclusionPendingMine)).toEqual([]);
+  });
+
+  it("falha na leitura das respostas é erro, e não lista sem respostas", async () => {
+    tableData = { documents: [] };
+    queryErrors["responses:select"] = { message: "timeout" };
+    const browse = await loadBrowse();
+    await expect(browse("project-1")).rejects.toThrow(/timeout/);
+  });
 });
 
 function insertedRows(): { metadata: unknown; external_id: string | null }[] {
@@ -566,6 +598,27 @@ describe("checkDuplicates: duplicatas respondidas com texto novo", () => {
     expect(r.duplicates).toHaveLength(4);
     expect(r.duplicatesWithResponses).toBe(3);
     expect(r.respondedDuplicatesWithNewText).toBe(1);
+  });
+
+  it("vê a resposta que passa da linha 1000", async () => {
+    const response = (i: number, document_id: string) => ({
+      id: `r${String(i).padStart(4, "0")}`, project_id: "proj-1", document_id,
+    });
+    tableData = {
+      documents: [
+        { id: "d1", project_id: "proj-1", excluded_at: null, external_id: "A", text_hash: "hA" },
+        { id: "d2", project_id: "proj-1", excluded_at: null, external_id: "B", text_hash: "h-velho" },
+      ],
+      responses: [...Array.from({ length: 1000 }, (_, i) => response(i, "d1")), response(1000, "d2")],
+    };
+    const checkDuplicates = await loadCheck();
+
+    const r = await checkDuplicates("proj-1", [
+      { external_id: "A", text_hash: "hA", csvIndex: 0 },
+      { external_id: "B", text_hash: "hB", csvIndex: 1 },
+    ]);
+
+    expect(r).toMatchObject({ duplicatesWithResponses: 2, respondedDuplicatesWithNewText: 1 });
   });
 });
 

@@ -12,6 +12,8 @@ import { createHash } from "crypto";
 import { sanitizeStoredAnswers } from "@/lib/response-snapshot";
 import type { DocumentMetadata, PydanticField } from "@/lib/types";
 import { serverErrorScope, type ServerError } from "@/lib/server-error";
+import { fetchAllAfterId, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { byUploadOrder } from "@/lib/document-order";
 
 // Erro do Postgres ou PostgREST: o texto vai para o log, e o toast recebe a
 // copy pt-BR do fluxo (#502). A guarda de `replace_and_add_documents` sobre o
@@ -79,15 +81,17 @@ export async function checkDuplicates(
   // 1. Match by external_id (excluidos sao ignorados — re-upload de doc
   //    excluido por engano cria um novo registro normal)
   if (externalIds.length > 0) {
-    const { data: byExtId, error: byExtIdErr } = await supabase
-      .from("documents")
-      .select("id, external_id, text_hash")
-      .eq("project_id", projectId)
-      .is("excluded_at", null)
-      .in(
-        "external_id",
-        externalIds.map((e) => e.id!)
-      );
+    const { data: byExtId, error: byExtIdErr } = await fetchAllAfterId(() =>
+      supabase
+        .from("documents")
+        .select("id, external_id, text_hash")
+        .eq("project_id", projectId)
+        .is("excluded_at", null)
+        .in(
+          "external_id",
+          externalIds.map((e) => e.id!)
+        ),
+    );
     if (byExtIdErr)
       throw new Error(
         `Falha ao verificar duplicatas por ID externo: ${byExtIdErr.message}`,
@@ -119,12 +123,14 @@ export async function checkDuplicates(
 
   if (unmatchedHashes.length > 0) {
     const uniqueHashes = [...new Set(unmatchedHashes.map((h) => h.hash))];
-    const { data: byHash, error: byHashErr } = await supabase
-      .from("documents")
-      .select("id, text_hash")
-      .eq("project_id", projectId)
-      .is("excluded_at", null)
-      .in("text_hash", uniqueHashes);
+    const { data: byHash, error: byHashErr } = await fetchAllAfterId(() =>
+      supabase
+        .from("documents")
+        .select("id, text_hash")
+        .eq("project_id", projectId)
+        .is("excluded_at", null)
+        .in("text_hash", uniqueHashes),
+    );
     if (byHashErr)
       throw new Error(
         `Falha ao verificar duplicatas por hash de conteúdo: ${byHashErr.message}`,
@@ -152,11 +158,13 @@ export async function checkDuplicates(
   let respondedDuplicatesWithNewText = 0;
   if (duplicates.length > 0) {
     const docIds = duplicates.map((d) => d.existingDocId);
-    const { data: responses, error: responsesErr } = await supabase
-      .from("responses")
-      .select("document_id")
-      .eq("project_id", projectId)
-      .in("document_id", docIds);
+    const { data: responses, error: responsesErr } = await fetchAllAfterId(() =>
+      supabase
+        .from("responses")
+        .select("id, document_id")
+        .eq("project_id", projectId)
+        .in("document_id", docIds),
+    );
     if (responsesErr)
       throw new Error(
         `Falha ao verificar respostas das duplicatas: ${responsesErr.message}`,
@@ -205,13 +213,15 @@ async function filterActiveExternalIdConflicts<
 
   const existing = new Set<string>();
   if (ids.length > 0) {
-    const { data } = await supabase
-      .from("documents")
-      .select("external_id")
-      .eq("project_id", projectId)
-      .is("excluded_at", null)
-      .in("external_id", ids);
-    for (const d of data ?? []) {
+    const { data } = await fetchAllAfterId(() =>
+      supabase
+        .from("documents")
+        .select("id, external_id")
+        .eq("project_id", projectId)
+        .is("excluded_at", null)
+        .in("external_id", ids),
+    );
+    for (const d of data) {
       if (d.external_id) existing.add(d.external_id);
     }
   }
@@ -430,36 +440,45 @@ export async function getDocumentsForBrowse(projectId: string): Promise<BrowseDo
   if (!actor.ok) throw new Error(actor.error);
   const { user, memberUserId } = actor;
 
-  const [{ data: docs }, { data: responses }, { data: myPending }] =
-    await Promise.all([
+  const [docsRead, responsesRead, myPendingRead] = await Promise.all([
+    fetchAllAfterId(() =>
       supabase
         .from("documents")
         .select("id, external_id, title, created_at, exclusion_pending_at")
         .eq("project_id", projectId)
-        .is("excluded_at", null)
-        .order("created_at", { ascending: true }),
-      // Get human response counts
+        .is("excluded_at", null),
+    ),
+    // Get human response counts
+    fetchAllAfterId(() =>
       supabase
         .from("responses")
-        .select("document_id, respondent_id")
+        .select("id, document_id, respondent_id")
         .eq("project_id", projectId)
         .eq("respondent_type", "humano"),
+    ),
+    fetchAllAfterId(() =>
       supabase
         .from("project_comments")
-        .select("document_id")
+        .select("id, document_id")
         .eq("project_id", projectId)
         .eq("author_id", user.id)
         .eq("kind", "exclusion_request")
         .is("resolved_at", null)
         .is("rejected_at", null),
-    ]);
+    ),
+  ]);
+  // Falha alto: `useBrowseDocuments` mostra o erro com "tentar de novo", e meia
+  // lista passaria por lista inteira.
+  const docs = rowsOrThrow("documentos do Explorar", docsRead).toSorted(byUploadOrder);
+  const responses = rowsOrThrow("respostas do Explorar", responsesRead);
+  const myPending = rowsOrThrow("pedidos de exclusão do Explorar", myPendingRead);
 
-  if (!docs || docs.length === 0) return [];
+  if (docs.length === 0) return [];
 
   const countMap = new Map<string, Set<string>>();
   const userRespondedSet = new Set<string>();
 
-  responses?.forEach((r) => {
+  responses.forEach((r) => {
     let respondents = countMap.get(r.document_id);
     if (!respondents) {
       respondents = new Set();
@@ -470,7 +489,7 @@ export async function getDocumentsForBrowse(projectId: string): Promise<BrowseDo
   });
 
   const minePendingSet = new Set(
-    (myPending ?? []).map((p) => p.document_id as string),
+    myPending.map((p) => p.document_id as string),
   );
 
   return docs

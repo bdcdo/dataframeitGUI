@@ -1,0 +1,215 @@
+// O PostgREST corta toda resposta em `max_rows` (1000, em supabase/config.toml)
+// sem erro: a leitura que cresce passa a decidir ou exibir com dado cortado. A
+// regra e a definição de pronto estão em docs/DATABASE.md, "Leitura acima de
+// 1.000 linhas".
+//
+// Conferido no PostgREST 16.7 do Supabase local, com 1500 linhas: o corte vale
+// para SELECT (também com `.limit(5000)`), para RPC que devolve linhas e para o
+// embed para-muitos, e não vale para o retorno de INSERT/UPDATE/DELETE.
+//
+// Uma leitura `.from(...)` passa quando a própria expressão mostra que ela não
+// cresce, ou quando é paginada. Não há lista de leituras isentas:
+// - dentro do argumento de fetchAllAfterId, fetchAllPaged ou
+//   fetchAllAfterDocumentField (lib/supabase/fetch-all-paged.ts);
+// - `.single()`, `.maybeSingle()`, `.limit()` ou `.range()` no encadeamento, ou
+//   `head: true` no select. `.limit(n)` literal acima de 1000 é reprovado: o
+//   servidor corta antes dele;
+// - escrita (insert, update, upsert, delete), com ou sem `.select()`;
+// - um registro ou um documento só: `.eq("id", ...)` ou `.eq("document_id", ...)`;
+// - tabela de ROWS_PER_PERSON_OR_ROUND, em que a linha é uma pessoa, um projeto,
+//   uma rodada ou um sorteio, e não um documento.
+//
+// Função que monta a query e a devolve para quem chama leva nome terminado em
+// `Query`: a leitura de dentro passa, e a chamada `xQuery(...)` é que precisa
+// cumprir a regra. RPC que devolve linhas do projeto leva o prefixo `read_` e
+// só passa paginada ou com teto.
+//
+// A análise é sintática e fecha na dúvida: encadeamento guardado em variável
+// (`const q = supabase.from(...)`) é reprovado fora do helper, porque o teto
+// aplicado depois não se vê daqui. Ela não enxerga embed para-muitos acima de
+// 1000 por linha, nem RPC de linhas sem o prefixo `read_`.
+
+const RULE_NAME = "require-bounded-read";
+
+const MAX_ROWS = 1000;
+
+const PAGED_HELPERS = new Set([
+  "fetchAllAfterId",
+  "fetchAllPaged",
+  "fetchAllAfterDocumentField",
+]);
+
+const WRITES = new Set(["insert", "update", "upsert", "delete"]);
+
+const SINGLE_ENTITY_COLUMNS = new Set(["id", "document_id"]);
+
+const ROWS_PER_PERSON_OR_ROUND = new Set([
+  "assignment_batches",
+  "clerk_user_mapping",
+  "lottery_round_work_counts",
+  "member_email_links",
+  "profiles",
+  "project_members",
+  "projects",
+  "rounds",
+]);
+
+const QUERY_BUILDER_NAME = /Query$/;
+const ROWS_RPC_NAME = /^read_/;
+
+// `Array.from(...)` e afins têm o mesmo nome de método.
+const NATIVE_FROM = /^(Array|Buffer|\w*Array|Observable)$/;
+
+const literalOf = (node) => (node?.type === "Literal" ? node.value : undefined);
+
+// `as X`, `!` e parênteses não mudam a expressão.
+const TRANSPARENT = new Set(["TSAsExpression", "TSNonNullExpression", "TSSatisfiesExpression"]);
+
+function skipTransparent(node) {
+  let current = node;
+  while (TRANSPARENT.has(current.parent?.type)) current = current.parent;
+  return current;
+}
+
+// As chamadas encadeadas a partir de `root`, na ordem, e o nó do topo.
+function readChain(root) {
+  const calls = [];
+  let top = skipTransparent(root);
+  while (
+    top.parent?.type === "MemberExpression" &&
+    top.parent.object === top &&
+    top.parent.parent?.type === "CallExpression" &&
+    top.parent.parent.callee === top.parent
+  ) {
+    const call = top.parent.parent;
+    calls.push({ method: top.parent.property.name, args: call.arguments });
+    top = skipTransparent(call);
+  }
+  return { calls, top };
+}
+
+function hasHeadOption(options) {
+  return (
+    options?.type === "ObjectExpression" &&
+    options.properties.some(
+      (property) => property.key?.name === "head" && literalOf(property.value) === true,
+    )
+  );
+}
+
+const isFunction = (node) =>
+  node.type === "ArrowFunctionExpression" ||
+  node.type === "FunctionExpression" ||
+  node.type === "FunctionDeclaration";
+
+function isInsidePagedHelper(node) {
+  for (let current = node; current.parent; current = current.parent) {
+    const { parent } = current;
+    if (
+      parent.type === "CallExpression" &&
+      PAGED_HELPERS.has(parent.callee.name) &&
+      parent.arguments[0] === current &&
+      isFunction(skipDown(current))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function skipDown(node) {
+  let current = node;
+  while (TRANSPARENT.has(current.type)) current = current.expression;
+  return current;
+}
+
+// A query é o valor devolvido por uma função `xQuery`.
+function isReturnedByQueryBuilder(top) {
+  const { parent } = top;
+  const fn =
+    parent.type === "ArrowFunctionExpression" && parent.body === top
+      ? parent
+      : parent.type === "ReturnStatement"
+        ? enclosingFunction(parent)
+        : null;
+  if (!fn) return false;
+  const name = fn.id?.name ?? (fn.parent.type === "VariableDeclarator" ? fn.parent.id.name : undefined);
+  return QUERY_BUILDER_NAME.test(name ?? "");
+}
+
+function enclosingFunction(node) {
+  let current = node;
+  while (current && !isFunction(current)) current = current.parent;
+  return current;
+}
+
+/** @type {import("eslint").Rule.RuleModule} */
+const requireBoundedRead = {
+  meta: {
+    type: "problem",
+    docs: {
+      description: "Exige paginação ou teto visível em toda leitura do Supabase que pode passar de 1000 linhas.",
+    },
+    schema: [],
+    messages: {
+      unbounded:
+        "Leitura sem teto: o PostgREST corta em 1000 linhas, sem erro. Leia com fetchAllAfterId(() => supabase.from(...)...) de @/lib/supabase/fetch-all-paged (o select precisa de `id`), ou ponha o teto na própria expressão. Ver docs/DATABASE.md, \"Leitura acima de 1.000 linhas\".",
+      limitAboveMaxRows:
+        "`.limit()` acima de 1000 não adianta: o PostgREST corta em 1000 linhas, sem erro. Use fetchAllAfterId de @/lib/supabase/fetch-all-paged.",
+    },
+  },
+  create(context) {
+    function check(node, { alwaysSmall = false } = {}) {
+      const { calls, top } = readChain(node);
+      if (calls.some(({ method }) => WRITES.has(method))) return;
+      if (isInsidePagedHelper(node)) return;
+
+      const limit = calls.find(({ method }) => method === "limit");
+      if (typeof literalOf(limit?.args[0]) === "number" && literalOf(limit.args[0]) > MAX_ROWS) {
+        context.report({ node, messageId: "limitAboveMaxRows" });
+        return;
+      }
+      const bounded =
+        alwaysSmall ||
+        limit !== undefined ||
+        calls.some(
+          ({ method, args }) =>
+            method === "single" ||
+            method === "maybeSingle" ||
+            method === "range" ||
+            (method === "select" && hasHeadOption(args[1])) ||
+            (method === "eq" && SINGLE_ENTITY_COLUMNS.has(literalOf(args[0]))),
+        );
+      if (bounded || isReturnedByQueryBuilder(top)) return;
+      context.report({ node, messageId: "unbounded" });
+    }
+
+    return {
+      CallExpression(node) {
+        const { callee } = node;
+        if (callee.type === "Identifier") {
+          if (QUERY_BUILDER_NAME.test(callee.name) && /^(?!use|set)/.test(callee.name)) check(node);
+          return;
+        }
+        if (callee.type !== "MemberExpression") return;
+        const target = literalOf(node.arguments[0]);
+        if (callee.property.name === "rpc") {
+          if (ROWS_RPC_NAME.test(target ?? "")) check(node);
+          return;
+        }
+        if (callee.property.name !== "from" || NATIVE_FROM.test(callee.object.name ?? "")) return;
+        // `storage.from(bucket)` não lê tabela.
+        if (callee.object.property?.name === "storage") return;
+        check(node, { alwaysSmall: ROWS_PER_PERSON_OR_ROUND.has(target) });
+      },
+    };
+  },
+};
+
+export const supabaseBoundedReadsPlugin = {
+  rules: {
+    [RULE_NAME]: requireBoundedRead,
+  },
+};
+
+export { RULE_NAME };

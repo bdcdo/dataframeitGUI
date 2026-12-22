@@ -22,6 +22,7 @@ import {
   type LotteryEmptyReason,
 } from "@/lib/lottery-utils";
 import { errorMessage } from "@/lib/utils";
+import { fetchAllAfterId, fetchByDocumentChunks } from "@/lib/supabase/fetch-all-paged";
 import {
   resolveInitialCodingStatus,
   type InitialCodingStatus,
@@ -64,20 +65,6 @@ interface HumanCoderRow extends ResponseRoundFields {
 }
 
 const pairKey = (documentId: string, userId: string) => `${documentId}:${userId}`;
-
-/**
- * Teto de ids por `.in()`: PostgREST recebe a lista na URL, e um sorteio de
- * projeto inteiro pode ter centenas de pares já codificados — uma única query
- * estouraria o limite de URI e derrubaria o sorteio todo. Fatiar mantém a
- * leitura barata sem depender do tamanho do lote.
- */
-const RESPONSE_ID_CHUNK = 100;
-
-function chunk<T>(items: T[], size: number): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
-  return out;
-}
 
 /**
  * Fase 2 do status inicial: dadas as responses leves dos pares que serão
@@ -130,14 +117,18 @@ async function loadInitialStatusInputs(
   projectId: string,
   responseIds: string[],
 ): Promise<InitialStatusInputs> {
-  const [projectResult, ...answerResults] = await Promise.all([
+  const [projectResult, answersResult] = await Promise.all([
     supabase
       .from("projects")
       .select("pydantic_fields, current_round_id")
       .eq("id", projectId)
       .single(),
-    ...chunk(responseIds, RESPONSE_ID_CHUNK).map((ids) =>
-      supabase.from("responses").select("id, answers, answer_field_hashes").in("id", ids),
+    // Um sorteio de projeto inteiro pode ter centenas de pares já codificados:
+    // a lista vai na URL, então a leitura sai em lotes.
+    fetchByDocumentChunks(responseIds, (ids) =>
+      fetchAllAfterId(() =>
+        supabase.from("responses").select("id, answers, answer_field_hashes").in("id", ids),
+      ),
     ),
   ]);
 
@@ -145,9 +136,7 @@ async function loadInitialStatusInputs(
     projectResult,
     "Erro ao ler o schema do projeto para o status inicial",
   );
-  const answerRows = answerResults.flatMap((result) =>
-    requireData(result, "Erro ao ler as codificações existentes"),
-  );
+  const answerRows = requireData(answersResult, "Erro ao ler as codificações existentes");
 
   return {
     ctx: buildRoundContext(project, await loadRounds(supabase, projectId)),
@@ -786,12 +775,16 @@ async function fetchLotteryDocStats(projectId: string): Promise<LotteryDocStatsR
   }
 
   const [docsResult, batchesResult, roundResult, workCountsResult] = await Promise.all([
-    supabase
-      .from("lottery_doc_stats")
-      .select(
-        "id, external_id, title, human_coding_count, has_llm_response, active_codificacao, active_comparacao, has_assignment_in_current_round, batch_ids"
-      )
-      .eq("project_id", projectId),
+    // O cursor também fixa a ordem dos documentos, de que o sorteio com semente
+    // depende para repetir a prévia.
+    fetchAllAfterId(() =>
+      supabase
+        .from("lottery_doc_stats")
+        .select(
+          "id, external_id, title, human_coding_count, has_llm_response, active_codificacao, active_comparacao, has_assignment_in_current_round, batch_ids"
+        )
+        .eq("project_id", projectId),
+    ),
     supabase
       .from("assignment_batches")
       .select("id, label, created_at")
@@ -854,33 +847,37 @@ async function fetchLotteryDocStats(projectId: string): Promise<LotteryDocStatsR
  * Stats agregadas (via fetchLotteryDocStats) + linhas brutas de assignments,
  * necessárias em computeLottery para o conjunto preservado e a matriz de
  * coocorrência entre participantes — aritmética por par documento×usuário
- * que a view não resolve. Esse fetch bruto segue sem teto (issue de
- * acompanhamento da #182).
+ * que a view não resolve. São lidas inteiras, página a página: cortadas no
+ * `max_rows` do PostgREST, o sorteio repetiria pares já atribuídos.
  */
 async function fetchLotteryData(projectId: string): Promise<LotteryData> {
   const supabase = await createSupabaseServer();
 
   const [stats, assignmentsResult, humanCodersResult] = await Promise.all([
     fetchLotteryDocStats(projectId),
-    supabase
-      .from("assignments")
-      .select("document_id, user_id, status, type, round_id")
-      .eq("project_id", projectId),
+    fetchAllAfterId(() =>
+      supabase
+        .from("assignments")
+        .select("id, document_id, user_id, status, type, round_id")
+        .eq("project_id", projectId),
+    ),
     // Mesmo predicado do trigger enforce_comparison_assignment_actor
     // (20260716160100): resposta humana is_latest define quem codificou.
     // Colunas de rodada e `updated_at` entram para o status inicial (#521); o
     // jsonb `answers` continua FORA daqui — é o fetch bruto do projeto inteiro
     // que a issue #182 tirou deste caminho, e só os pares efetivamente
     // sorteados precisam dele (fase 2, em resolveInitialCodingStatuses).
-    supabase
-      .from("responses")
-      .select(
-        "id, document_id, respondent_id, updated_at, round_id, is_partial, schema_version_major, schema_version_minor, schema_version_patch",
-      )
-      .eq("project_id", projectId)
-      .eq("respondent_type", "humano")
-      .eq("is_latest", true)
-      .not("respondent_id", "is", null),
+    fetchAllAfterId(() =>
+      supabase
+        .from("responses")
+        .select(
+          "id, document_id, respondent_id, updated_at, round_id, is_partial, schema_version_major, schema_version_minor, schema_version_patch",
+        )
+        .eq("project_id", projectId)
+        .eq("respondent_type", "humano")
+        .eq("is_latest", true)
+        .not("respondent_id", "is", null),
+    ),
   ]);
   const assignments = requireData(
     assignmentsResult,

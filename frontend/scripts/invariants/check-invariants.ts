@@ -154,7 +154,8 @@ async function fetchByIds<T>(
     const { data, error } = await supabase
       .from(table)
       .select(columns)
-      .in("id", batch);
+      .in("id", batch)
+      .limit(batch.length);
     if (error) {
       throw new Error(`${table} por id (lote de ${batch.length}): ${error.message}`);
     }
@@ -398,7 +399,8 @@ const invariants: Invariant[] = [
         const { data, error } = await supabase
           .from("responses")
           .select("id, answers, answer_field_hashes")
-          .in("id", ids);
+          .in("id", ids)
+          .limit(ids.length);
         if (error) throw new Error(`responses(lote de ${ids.length}): ${error.message}`);
         for (const row of data ?? []) heavyOf.set(row.id as string, row);
       }
@@ -721,7 +723,8 @@ const invariants: Invariant[] = [
         const { data, error } = await supabase
           .from("responses")
           .select("id, project_id, document_id, respondent_id, answers, answer_field_hashes")
-          .in("id", ids);
+          .in("id", ids)
+          .limit(ids.length);
         if (error) throw new Error(`responses(lote de ${ids.length}): ${error.message}`);
         for (const row of data ?? []) {
           const provenance = parseAnswerProvenance(row.answer_field_hashes as AnswerFieldHashes);

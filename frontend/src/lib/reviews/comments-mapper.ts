@@ -387,7 +387,11 @@ function mergeAmbiguityRepeats(
   };
 }
 
-// Pending suggestions e exclusoes primeiro, demais por data.
+const newestFirst = (a: ReviewComment, b: ReviewComment) =>
+  new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+
+// Pending suggestions e exclusoes primeiro, demais por data. A ordem é toda
+// daqui: as fontes chegam na ordem da PK, que é a do cursor de leitura.
 export function buildOrderedComments(input: {
   reviewComments: ReviewComment[];
   noteComments: ReviewComment[];
@@ -409,12 +413,12 @@ export function buildOrderedComments(input: {
     input.annotationComments,
   );
 
-  const pendingSuggestions = suggestionComments.filter(
-    (s) => s.suggestionStatus === "pending",
-  );
-  const pendingExclusions = exclusionComments.filter(
-    (e) => e.exclusionStatus === "pending",
-  );
+  const pendingSuggestions = suggestionComments
+    .filter((s) => s.suggestionStatus === "pending")
+    .sort(newestFirst);
+  const pendingExclusions = exclusionComments
+    .filter((e) => e.exclusionStatus === "pending")
+    .sort(newestFirst);
   const restComments = [
     ...reviewComments,
     ...noteComments,
@@ -423,8 +427,6 @@ export function buildOrderedComments(input: {
     ...annotationComments,
     ...suggestionComments.filter((s) => s.suggestionStatus !== "pending"),
     ...exclusionComments.filter((e) => e.exclusionStatus !== "pending"),
-  ].sort(
-    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-  );
+  ].sort(newestFirst);
   return [...pendingExclusions, ...pendingSuggestions, ...restComments];
 }

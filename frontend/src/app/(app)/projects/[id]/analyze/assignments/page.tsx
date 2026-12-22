@@ -3,6 +3,8 @@ import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { getProjectAccessContext } from "@/lib/auth";
 import { requirePageAuthUser } from "@/lib/page-auth";
 import { requireResolvedProjectAccess } from "@/lib/project-access";
+import { fetchAllAfterId, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { byUploadOrder } from "@/lib/document-order";
 import { AssignmentTable } from "@/components/assignments/AssignmentTable";
 import { LotteryDialog } from "@/components/assignments/LotteryDialog";
 import { ClearPendingButton } from "@/components/assignments/ClearPendingButton";
@@ -21,23 +23,19 @@ import {
 // invalidá-lo por tag numa Server Action só alcança a instância que a atendeu. Com
 // duas Machines (#664), a outra continuaria servindo a lista antiga por até
 // 5 min — um documento excluído seguiria aparecendo como atribuível. A query
-// lê três colunas com filtro indexado por project_id; não cachear custa menos
+// lê poucas colunas com filtro indexado por project_id; não cachear custa menos
 // que servir dado errado.
 async function listAssignableDocuments(projectId: string) {
   const supabase = createSupabaseAdmin();
-  const { data, error } = await supabase
-    .from("documents")
-    .select("id, external_id, title")
-    .eq("project_id", projectId)
-    .is("excluded_at", null)
-    .is("exclusion_pending_at", null)
-    .order("created_at", { ascending: true });
-  if (error) {
-    console.error(
-      `[assignments] listAssignableDocuments falhou (projeto ${projectId}): ${error.message}`,
-    );
-  }
-  return data || [];
+  const read = await fetchAllAfterId(() =>
+    supabase
+      .from("documents")
+      .select("id, external_id, title, created_at")
+      .eq("project_id", projectId)
+      .is("excluded_at", null)
+      .is("exclusion_pending_at", null),
+  );
+  return rowsOrThrow("[assignments] documentos atribuíveis", read).toSorted(byUploadOrder);
 }
 
 function requireQueryRows<T>(result: {
@@ -114,14 +112,17 @@ export default async function AssignmentsPage({
     ? query.round!
     : project?.current_round_id;
   const isCurrentRound = selectedRoundId === project?.current_round_id;
-  const { data: assignments } = await (
-    supabase
-      .from("assignments")
-      .select(
-        "id, project_id, document_id, user_id, status, type, batch_id, completed_at, round_id, self_comparison_approved_by",
-      )
-      .eq("project_id", id)
-      .eq("round_id", selectedRoundId ?? "00000000-0000-0000-0000-000000000000")
+  const assignments = rowsOrThrow(
+    "[assignments] atribuições da rodada",
+    await fetchAllAfterId(() =>
+      supabase
+        .from("assignments")
+        .select(
+          "id, project_id, document_id, user_id, status, type, batch_id, completed_at, round_id, self_comparison_approved_by",
+        )
+        .eq("project_id", id)
+        .eq("round_id", selectedRoundId ?? "00000000-0000-0000-0000-000000000000"),
+    ),
   );
 
   type TypedMember = ProjectMember & {
@@ -169,18 +170,18 @@ export default async function AssignmentsPage({
     cap: m.assignment_cap ?? null,
   }));
 
-  const assignedDocIds = new Set((assignments || []).map((a) => a.document_id));
-  const sortedDocuments = (documents || []).toSorted((a, b) => {
+  const assignedDocIds = new Set(assignments.map((a) => a.document_id));
+  const sortedDocuments = documents.toSorted((a, b) => {
     const aHas = assignedDocIds.has(a.id) ? 0 : 1;
     const bHas = assignedDocIds.has(b.id) ? 0 : 1;
     return aHas - bHas;
   });
 
   const pendingByType = {
-    codificacao: (assignments || []).filter(
+    codificacao: assignments.filter(
       (a) => a.status === "pendente" && a.type === "codificacao",
     ).length,
-    comparacao: (assignments || []).filter(
+    comparacao: assignments.filter(
       (a) => a.status === "pendente" && a.type === "comparacao",
     ).length,
   };
@@ -220,7 +221,7 @@ export default async function AssignmentsPage({
         projectId={id}
         documents={sortedDocuments}
         researchers={allResearchersForTable}
-        assignments={assignments || []}
+        assignments={assignments}
         readOnly={!access.isCoordinator || !isCurrentRound}
       />
     </div>

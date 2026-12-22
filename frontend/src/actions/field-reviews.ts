@@ -18,6 +18,7 @@ import { after } from "next/server";
 import { propagateValueEquivalenceChange } from "@/lib/value-equivalence-effects";
 import { caughtErrorCopy, serverErrorScope } from "@/lib/server-error";
 import { PostgrestWriteError } from "@/lib/supabase/rls-guard";
+import { fetchAllAfterId, fetchByDocumentChunks } from "@/lib/supabase/fetch-all-paged";
 import type {
   SelfVerdict,
   ArbitrationVerdict,
@@ -282,14 +283,16 @@ async function assignArbitrator(
   if (members.length === 0) return { count: 0, noPool: true };
 
   // Conta arbitragens abertas por candidato (balanceamento)
-  const { data: openCounts } = await admin
-    .from("assignments")
-    .select("user_id")
-    .eq("project_id", projectId)
-    .eq("type", "arbitragem")
-    .neq("status", "concluido");
+  const { data: openCounts } = await fetchAllAfterId(() =>
+    admin
+      .from("assignments")
+      .select("id, user_id")
+      .eq("project_id", projectId)
+      .eq("type", "arbitragem")
+      .neq("status", "concluido"),
+  );
 
-  const loadByUser = buildLoadMap(openCounts ?? []);
+  const loadByUser = buildLoadMap(openCounts);
 
   // Carga minima entre candidatos
   let minLoad = Infinity;
@@ -384,14 +387,16 @@ export async function submitBlindVerdicts(
 
     if (failedIndices.length > 0) {
       const failedIds = failedIndices.map((i) => choices[i].fieldReviewId);
-      const { data: existing } = await supabase
-        .from("field_reviews")
-        .select("id, blind_verdict")
-        .in("id", failedIds)
-        .eq("arbitrator_id", effectiveId)
-        .is("superseded_at", null);
+      const { data: existing } = await fetchAllAfterId(() =>
+        supabase
+          .from("field_reviews")
+          .select("id, blind_verdict")
+          .in("id", failedIds)
+          .eq("arbitrator_id", effectiveId)
+          .is("superseded_at", null),
+      );
       const existingById = new Map(
-        (existing ?? []).map((r) => [
+        existing.map((r) => [
           r.id as string,
           r.blind_verdict as ArbitrationVerdict | null,
         ]),
@@ -664,16 +669,18 @@ export async function retryPendingArbitrations(
       return { success: false, error: gate.error, assigned: 0, stillNoPool: 0 };
 
     const supabase = createSupabaseAdmin();
-    const { data: pending, error } = await supabase
-      .from("field_reviews")
-      .select("id, document_id, self_reviewer_id")
-      .eq("project_id", projectId)
-      .eq("self_verdict", "contesta_llm")
-      .is("superseded_at", null)
-      .is("arbitrator_id", null);
+    const { data: pending, error } = await fetchAllAfterId(() =>
+      supabase
+        .from("field_reviews")
+        .select("id, document_id, self_reviewer_id")
+        .eq("project_id", projectId)
+        .eq("self_verdict", "contesta_llm")
+        .is("superseded_at", null)
+        .is("arbitrator_id", null),
+    );
     if (error)
       return { success: false, error: reviewServerError("leitura das arbitragens pendentes", error, RETRY_ARBITRATIONS_FAILED), assigned: 0, stillNoPool: 0 };
-    if (!pending || pending.length === 0)
+    if (pending.length === 0)
       return { success: true, assigned: 0, stillNoPool: 0 };
 
     const groups = new Map<
@@ -693,26 +700,31 @@ export async function retryPendingArbitrations(
       groups.set(key, g);
     }
 
-    // Pré-busca em batch: codificadores humanos de todos os docs pendentes
-    // de uma vez, num único SELECT em responses (O(1) queries independente do
-    // tamanho do backlog). assignArbitrator depende deste set: é ele que tira
+    // Pré-busca em batch: codificadores humanos de todos os docs pendentes, em
+    // lotes de documentos, e não uma query por documento. assignArbitrator depende deste set: é ele que tira
     // os codificadores do documento do pool de árbitros.
     const allDocIds = [
       ...new Set([...groups.values()].map((g) => g.documentId)),
     ];
     const codersByDoc = new Map<string, Set<string>>();
     if (allDocIds.length > 0) {
-      const { data: allCoders, error: codersError } = await supabase
-        .from("responses")
-        .select("document_id, respondent_id")
-        .eq("project_id", projectId)
-        .in("document_id", allDocIds)
-        .eq("respondent_type", "humano");
+      const { data: allCoders, error: codersError } = await fetchByDocumentChunks(
+        allDocIds,
+        (ids) =>
+          fetchAllAfterId(() =>
+            supabase
+              .from("responses")
+              .select("id, document_id, respondent_id")
+              .eq("project_id", projectId)
+              .in("document_id", ids)
+              .eq("respondent_type", "humano"),
+          ),
+      );
       // Sem o set, o codificador do documento entraria no pool como árbitro
       // "neutro": falha alto em vez de atribuir errado (P3).
       if (codersError)
         return { success: false, error: reviewServerError("leitura dos codificadores", codersError, RETRY_ARBITRATIONS_FAILED), assigned: 0, stillNoPool: 0 };
-      for (const c of allCoders ?? []) {
+      for (const c of allCoders) {
         const docId = c.document_id as string;
         const respId = c.respondent_id as string | null;
         if (!respId) continue;

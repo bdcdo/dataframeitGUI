@@ -22,6 +22,18 @@ import {
 import { buildReviewLookupMaps } from "@/lib/reviews/lookup-maps";
 import { loadReviewerNames } from "@/lib/reviews/reviewer-names";
 import { fetchProfileNames, withProfileNames } from "@/lib/respondent-names";
+import {
+  fetchAllAfterId,
+  fetchByDocumentChunks,
+  rowsOrThrow,
+  type PagedRead,
+} from "@/lib/supabase/fetch-all-paged";
+
+// Cada fonte é lida inteira, página a página, e a que falha derruba a aba: sem
+// uma delas, comentário some ou item já resolvido reaparece como aberto.
+async function commentRows<T>(source: string, read: PagedRead<T>): Promise<T[]> {
+  return rowsOrThrow(`Não foi possível carregar os comentários (${source})`, await read);
+}
 
 // Títulos de docs excluídos referenciados por exclusion_requests resolvidas.
 async function loadExcludedDocTitles(
@@ -34,11 +46,15 @@ async function loadExcludedDocTitles(
   );
   const titles = new Map<string, string>();
   if (excludedDocIds.length === 0) return titles;
-  const { data: excludedDocs } = await supabase
-    .from("documents")
-    .select("id, title, external_id")
-    .in("id", excludedDocIds);
-  for (const d of excludedDocs || []) {
+  const excludedDocs = await commentRows(
+    "documentos excluídos",
+    fetchByDocumentChunks([...new Set(excludedDocIds)], (ids) =>
+      fetchAllAfterId(() =>
+        supabase.from("documents").select("id, title, external_id").in("id", ids),
+      ),
+    ),
+  );
+  for (const d of excludedDocs) {
     titles.set(d.id, d.title || d.external_id || d.id);
   }
   return titles;
@@ -66,15 +82,15 @@ export default async function CommentsPage({
 
   const [
     { data: project },
-    { data: reviews },
-    { data: documents },
-    { data: responsesWithNotes },
-    { data: suggestions },
-    { data: llmResponses },
-    { data: difficultyResolutions },
-    { data: projectComments },
-    { data: verdictQuestions },
-    { data: noteResolutions },
+    reviews,
+    documents,
+    responsesWithNotes,
+    suggestions,
+    llmResponses,
+    difficultyResolutions,
+    projectComments,
+    verdictQuestions,
+    noteResolutions,
     accessResult,
     profileNames,
   ] = await Promise.all([
@@ -85,65 +101,79 @@ export default async function CommentsPage({
       )
       .eq("id", id)
       .single(),
-    supabase
-      .from("reviews")
-      .select(
-        "id, document_id, field_name, verdict, comment, chosen_response_id, resolved_at, reviewer_id, created_at, response_snapshot, field_hash",
-      )
-      .eq("project_id", id)
-      .not("comment", "is", null)
-      .order("created_at", { ascending: false }),
-    supabase
-      .from("documents")
-      .select("id, title, external_id")
-      .eq("project_id", id)
-      .is("excluded_at", null),
-    supabase
-      .from("responses")
-      .select("id, document_id, respondent_id, respondent_type, respondent_name, justifications, created_at")
-      .eq("project_id", id)
-      .eq("respondent_type", "humano")
-      .not("justifications", "is", null),
-    supabase
-      .from("schema_suggestions")
-      .select("id, field_name, suggested_changes, reason, status, resolved_at, created_at, profiles!suggested_by(email, first_name, last_name)")
-      .eq("project_id", id)
-      .order("created_at", { ascending: false }),
-    supabase
-      .from("responses")
-      .select("id, document_id, answers, respondent_name, created_at")
-      .eq("project_id", id)
-      .eq("respondent_type", "llm")
-      .eq("is_latest", true),
-    supabase
-      .from("difficulty_resolutions")
-      .select("response_id, resolved_at")
-      .eq("project_id", id),
-    supabase
-      .from("project_comments")
-      .select("id, document_id, field_name, author_id, body, parent_id, resolved_at, resolved_by, created_at, kind, rejected_at, rejected_reason, profiles!author_id(email, first_name, last_name)")
-      .eq("project_id", id)
-      .is("parent_id", null)
-      .order("created_at", { ascending: false }),
-    supabase
-      .from("verdict_acknowledgments")
-      .select(
-        "review_id, respondent_id, comment, resolved_at, created_at, acknowledged_verdict, reviews!inner(id, project_id, document_id, field_name, verdict)",
-      )
-      .eq("status", "questioned")
-      .not("comment", "is", null)
-      .eq("reviews.project_id", id)
-      .order("created_at", { ascending: false }),
-    supabase
-      .from("note_resolutions")
-      .select("response_id, resolved_at")
-      .eq("project_id", id),
+    commentRows("vereditos", fetchAllAfterId(() =>
+      supabase
+        .from("reviews")
+        .select(
+          "id, document_id, field_name, verdict, comment, chosen_response_id, resolved_at, reviewer_id, created_at, response_snapshot, field_hash",
+        )
+        .eq("project_id", id)
+        .not("comment", "is", null),
+    )),
+    commentRows("documentos", fetchAllAfterId(() =>
+      supabase
+        .from("documents")
+        .select("id, title, external_id")
+        .eq("project_id", id)
+        .is("excluded_at", null),
+    )),
+    commentRows("notas", fetchAllAfterId(() =>
+      supabase
+        .from("responses")
+        .select("id, document_id, respondent_id, respondent_type, respondent_name, justifications, created_at")
+        .eq("project_id", id)
+        .eq("respondent_type", "humano")
+        .not("justifications", "is", null),
+    )),
+    commentRows("sugestões", fetchAllAfterId(() =>
+      supabase
+        .from("schema_suggestions")
+        .select("id, field_name, suggested_changes, reason, status, resolved_at, created_at, profiles!suggested_by(email, first_name, last_name)")
+        .eq("project_id", id),
+    )),
+    commentRows("respostas do LLM", fetchAllAfterId(() =>
+      supabase
+        .from("responses")
+        .select("id, document_id, answers, respondent_name, created_at")
+        .eq("project_id", id)
+        .eq("respondent_type", "llm")
+        .eq("is_latest", true),
+    )),
+    commentRows("dificuldades resolvidas", fetchAllAfterId(() =>
+      supabase
+        .from("difficulty_resolutions")
+        .select("id, response_id, resolved_at")
+        .eq("project_id", id),
+    )),
+    commentRows("anotações", fetchAllAfterId(() =>
+      supabase
+        .from("project_comments")
+        .select("id, document_id, field_name, author_id, body, parent_id, resolved_at, resolved_by, created_at, kind, rejected_at, rejected_reason, profiles!author_id(email, first_name, last_name)")
+        .eq("project_id", id)
+        .is("parent_id", null),
+    )),
+    commentRows("dúvidas", fetchAllAfterId(() =>
+      supabase
+        .from("verdict_acknowledgments")
+        .select(
+          "id, review_id, respondent_id, comment, resolved_at, created_at, acknowledged_verdict, reviews!inner(id, project_id, document_id, field_name, verdict)",
+        )
+        .eq("status", "questioned")
+        .not("comment", "is", null)
+        .eq("reviews.project_id", id),
+    )),
+    commentRows("notas resolvidas", fetchAllAfterId(() =>
+      supabase
+        .from("note_resolutions")
+        .select("id, response_id, resolved_at")
+        .eq("project_id", id),
+    )),
     getProjectAccessContext(id, user),
     fetchProfileNames(supabase, id),
   ]);
 
   const noteResolvedMap = new Map(
-    (noteResolutions || []).map((n) => [n.response_id, n.resolved_at]),
+    noteResolutions.map((n) => [n.response_id, n.resolved_at]),
   );
 
   const fields = (project?.pydantic_fields || []) as PydanticField[];
@@ -153,12 +183,10 @@ export default async function CommentsPage({
   // Fetch reviewer and respondent (dúvida author) names
   const reviewerIds = [
     ...new Set([
-      ...((reviews || []).flatMap((r) =>
-        r.reviewer_id ? [r.reviewer_id] : [],
-      )),
-      ...((verdictQuestions || []).flatMap((q) =>
+      ...reviews.flatMap((r) => (r.reviewer_id ? [r.reviewer_id] : [])),
+      ...verdictQuestions.flatMap((q) =>
         q.respondent_id ? [q.respondent_id] : [],
-      )),
+      ),
     ]),
   ];
   const schemaBaseline = {
@@ -178,7 +206,7 @@ export default async function CommentsPage({
 
   const reviewerMap = await loadReviewerNames(supabase, reviewerIds);
 
-  const reviewComments = mapReviewComments(reviews || [], docMap, fieldMap, reviewerMap);
+  const reviewComments = mapReviewComments(reviews, docMap, fieldMap, reviewerMap);
 
   const noteComments = mapNoteComments(
     withProfileNames(responsesWithNotes, profileNames),
@@ -187,29 +215,28 @@ export default async function CommentsPage({
   );
 
   const suggestionComments = mapSuggestionComments(
-    (suggestions || []) as unknown as SuggestionRow[],
+    suggestions as unknown as SuggestionRow[],
     fieldMap,
   );
 
   const resolvedDiffMap = new Map(
-    difficultyResolutions?.map((d) => [d.response_id, d.resolved_at]) || [],
+    difficultyResolutions.map((d) => [d.response_id, d.resolved_at]),
   );
   const difficultyComments = mapDifficultyComments(
-    llmResponses || [],
+    llmResponses,
     docMap,
     fieldMap,
     resolvedDiffMap,
   );
 
   const duvidaComments = mapDuvidaComments(
-    (verdictQuestions || []) as unknown as VerdictQuestionRow[],
+    verdictQuestions as unknown as VerdictQuestionRow[],
     docMap,
     fieldMap,
     reviewerMap,
   );
 
-  const typedProjectComments = (projectComments ||
-    []) as unknown as ProjectCommentRow[];
+  const typedProjectComments = projectComments as unknown as ProjectCommentRow[];
 
   const exclusionRows = typedProjectComments.filter(
     (c) => c.kind === "exclusion_request",
@@ -241,8 +268,6 @@ export default async function CommentsPage({
     exclusionComments,
   });
 
-  const llmDocs = llmResponses ?? [];
-
   return (
     <div className="mx-auto max-w-4xl p-6">
       <ReviewCommentsView
@@ -251,8 +276,8 @@ export default async function CommentsPage({
         fields={fields}
         schemaBaseline={schemaBaseline}
         isCoordinator={isCoordinator}
-        totalLlmDocs={llmDocs.length}
-        llmDocsWithoutAmbiguities={countWithoutAmbiguities(llmDocs)}
+        totalLlmDocs={llmResponses.length}
+        llmDocsWithoutAmbiguities={countWithoutAmbiguities(llmResponses)}
       />
     </div>
   );
