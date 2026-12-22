@@ -59,7 +59,7 @@ export function useCodingDraftWiring({
     // o rascunho contra um documento vazio e anunciaria como sobrescrita tudo o
     // que o servidor já tinha.
     if (mode === "browse" && activeDocId && !remoteSnapshot) return;
-    openDocument(activeDocId, remoteSnapshot);
+    openDocument(activeDocId, remoteSnapshot, mode === "assigned");
   }, [openDocument, activeDocId, mode, remoteSnapshot]);
 
   // Indicador de "não enviado": vem da sujeira em memória, não do storage — ver
@@ -70,16 +70,22 @@ export function useCodingDraftWiring({
   // setState: `BrowseDocCoder` é construído sem estado derivado e sem setState em
   // effect, e empurrar valor para dentro dele quebraria essa propriedade.
   const [browseRestoreNonce, setBrowseRestoreNonce] = useState(0);
-  // O snapshot retomado carrega o documento de onde veio. Não é metadado
-  // decorativo: sem ele o conteúdo fica solto e é aplicado a qualquer doc que a
-  // seleção seguinte trouxer — `BrowseDocCoder` é keyed por `docId:nonce`, então
-  // remonta semeado pelo que esta fiação entregar. O resultado era a tela do
-  // documento B exibindo as respostas de A, sem sujeira e sem sinal, e o próximo
-  // "Enviar" gravando as respostas de A no documento B.
+  // O snapshot retomado carrega o documento carregado de onde veio. Não é
+  // metadado decorativo: sem ele o conteúdo fica solto e é aplicado a qualquer
+  // doc que a seleção seguinte trouxer — `BrowseDocCoder` é keyed por
+  // `docId:nonce`, então remonta semeado pelo que esta fiação entregar. O
+  // resultado era a tela do documento B exibindo as respostas de A, sem sujeira e
+  // sem sinal, e o próximo "Enviar" gravando as respostas de A no documento B.
   const [browseRestored, setBrowseRestored] = useState<{
-    docId: string;
+    source: CodingDocument;
     snapshot: CodingSnapshot;
   } | null>(null);
+  // A semente vale só enquanto aquele carregamento está na tela. Trocar de
+  // documento ou enviar (que rebusca o documento) remonta o formulário, e semeá-lo
+  // de novo traria de volta o rascunho SEM o que foi digitado depois de retomar —
+  // por cima, no segundo caso, do que o servidor acabou de gravar. O que ficou
+  // pendente segue no slot, e a faixa o oferece na volta.
+  if (browseRestored && browseRestored.source !== browseDoc) setBrowseRestored(null);
 
   const restoreDraft = drafts.restoreDraft;
   const handleRestoreDraft = useCallback(() => {
@@ -87,13 +93,13 @@ export function useCodingDraftWiring({
       restoreAssignedDraft();
       return;
     }
-    if (!browseDocId) return;
+    if (!browseDocId || !browseDoc) return;
     const restored = restoreDraft(browseDocId);
     if (!restored) return;
-    setBrowseRestored({ docId: browseDocId, snapshot: restored });
+    setBrowseRestored({ source: browseDoc, snapshot: restored });
     setBrowseRestoreNonce((n) => n + 1);
     markDirty(browseDocId);
-  }, [mode, restoreAssignedDraft, browseDocId, restoreDraft, markDirty]);
+  }, [mode, restoreAssignedDraft, browseDocId, browseDoc, restoreDraft, markDirty]);
 
   const discardDraft = drafts.discardDraft;
   const handleDiscardDraft = useCallback(() => {
@@ -105,13 +111,7 @@ export function useCodingDraftWiring({
   // e sem setState em effect, e o remount por `key` já é o mecanismo de aplicação.
   // Resolver aqui mantém aquele componente sem nenhuma decisão nova.
   const browseDocForCoder = useMemo(() => {
-    // A checagem de identidade é o que impede a aplicação cruzada: o rascunho só
-    // semeia o documento de onde foi retomado. Trocar de doc volta a semear do
-    // servidor sem precisar limpar nada — e voltar ao doc de origem reexibe o
-    // rascunho, porque a posse continua registrada.
-    if (!browseDoc || browseRestored?.docId !== browseDoc.document.id) {
-      return browseDoc;
-    }
+    if (!browseDoc || browseRestored?.source !== browseDoc) return browseDoc;
     return {
       ...browseDoc,
       initialAnswers: browseRestored.snapshot.answers,

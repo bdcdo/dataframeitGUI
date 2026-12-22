@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { sortByRecent } from "@/lib/coding-sort";
 import { saveCodingResponse } from "@/hooks/coding-save";
 import { clearHiddenConditionalAnswers } from "@/lib/conditional";
-import { notifySaved } from "@/lib/coding-save-feedback";
+import { notifyDraftRemains, notifySaved } from "@/lib/coding-save-feedback";
 import type { CodingSnapshot } from "@/lib/coding-draft";
 import { toast } from "sonner";
 import type { CodingSortMode } from "./CodingPage";
@@ -102,8 +102,8 @@ interface UseAssignedCodingParams {
   /** Devolve o rascunho oferecido para aplicação explícita. */
   restoreDraft: (docId: string) => CodingSnapshot | null;
   /** Chamado quando o servidor confirmou a ESCRITA, inclusive com obrigatória
-   *  em aberto — ver `submitConfirmed`. */
-  submitConfirmed: (docId: string, saved: CodingSnapshot) => void;
+   *  em aberto. Devolve se sobrou rascunho não enviado — ver `CodingDraftsApi`. */
+  submitConfirmed: (docId: string, saved: CodingSnapshot) => boolean;
   updateDocParam: (docId: string | null) => void;
   setParams: (
     updates: Record<string, string | null>,
@@ -174,7 +174,7 @@ export function useAssignedCoding({
   // valor novo no call site duplicaria `clearHiddenConditionalAnswers` — a
   // limpeza de condicionais órfãs (#252) que o reducer faz. O guard de sujeira é
   // o que impede que abrir um documento limpo registre o conteúdo do servidor
-  // como se fosse edição (o que apagaria um rascunho ainda não retomado).
+  // como se fosse edição.
   const docId = currentDoc?.id;
   useEffect(() => {
     // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent
@@ -244,7 +244,10 @@ export function useAssignedCoding({
       // A escrita aconteceu: o rascunho local virou redundante e o baseline
       // passa a ser o que foi gravado. Vem ANTES do early-return abaixo de
       // propósito — um envio que deixou obrigatória em aberto também gravou.
-      submitConfirmed(currentDoc.id, { answers: docAnswers, notes: docNotes });
+      const draftRemains = submitConfirmed(currentDoc.id, {
+        answers: docAnswers,
+        notes: docNotes,
+      });
       notifySaved(result.missingRequiredFields, fields);
       // Save com obrigatórias em aberto mantém o pesquisador NO documento:
       // avançar tiraria a tela de baixo do aviso que acabou de pedir para
@@ -257,6 +260,12 @@ export function useAssignedCoding({
       // pergunta: o veredito trafega pelo retorno do handler, não por um estado
       // paralelo que precisaria ser mantido em sincronia (#608).
       if (result.missingRequiredFields.length) return result.missingRequiredFields;
+      // Concluído, o documento sai da fila, e a faixa que oferece o que sobrou do
+      // rascunho iria junto (#633).
+      if (draftRemains) {
+        notifyDraftRemains();
+        return;
+      }
       if (docIndex < sortedDocuments.length - 1) {
         const nextIndex = docIndex + 1;
         dispatch({ type: "index", index: nextIndex });

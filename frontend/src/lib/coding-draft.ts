@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { isBlankAnswer } from "@/lib/error-resolution";
+import { sanitizeStoredAnswers } from "@/lib/response-snapshot";
 import { stableStringify } from "@/lib/schema-utils";
 import type { PydanticField } from "@/lib/types";
 
@@ -10,7 +12,7 @@ import type { PydanticField } from "@/lib/types";
 // versionamento no banco, e `updated_at` não diria QUAIS campos mudaram.
 //
 // Esta camada não toca em `window`: só conhece string -> resultado tipado. Todo
-// o I/O vive em `useCodingDrafts`.
+// o I/O vive em `coding-draft-storage.ts`.
 export const CODING_DRAFT_FORMAT_VERSION = 1;
 
 const CODING_DRAFT_KEY_PREFIX = "dataframeit:coding-draft:";
@@ -53,7 +55,7 @@ const codingSnapshotSchema = z.strictObject({
   // mudado entre a escrita e a leitura deste envelope; um Zod que conhecesse os
   // tipos rejeitaria o rascunho INTEIRO por causa de um campo que virou grupo
   // (o caso real medido no #606). A validação contra o schema acontece na hora
-  // de APLICAR, via `sanitizeStoredAnswers`. Aqui só se exige a forma estrutural.
+  // de APLICAR, via `sanitizeCodingSnapshot`. Aqui só se exige a forma estrutural.
   answers: z.record(z.string(), z.unknown()),
   notes: z.string(),
 });
@@ -139,13 +141,15 @@ export function envelopeMatchesScope(
   );
 }
 
+const sameValue = (a: unknown, b: unknown): boolean => stableStringify(a) === stableStringify(b);
+
 // Nomes dos campos em que dois snapshots discordam, restrito aos campos que o
 // schema atual conhece — mais `_notes` quando as notas diferem.
 //
 // A restrição a `fields` não é um detalhe de performance: uma resposta a campo
-// que saiu do schema nunca seria reescrita (`sanitizeStoredAnswers` a descarta
-// ao aplicar), então contá-la como diferença faria a faixa oferecer um rascunho
-// cuja retomada não mudaria nada de visível.
+// que saiu do schema não tem onde aparecer, então contá-la aqui faria a faixa
+// oferecer um rascunho cuja retomada não mudaria nada de visível. Quem responde
+// por ela é `unplacedAnswers`.
 //
 // A comparação é por `stableStringify` para que reordenar as chaves de um valor
 // composto — um grupo de subcampos, tipicamente — não passe por edição.
@@ -156,36 +160,103 @@ export function diffCodingSnapshots(
 ): string[] {
   const changed: string[] = [];
   for (const field of fields) {
-    if (stableStringify(a.answers[field.name]) !== stableStringify(b.answers[field.name])) {
-      changed.push(field.name);
-    }
+    if (!sameValue(a.answers[field.name], b.answers[field.name])) changed.push(field.name);
   }
   if (a.notes !== b.notes) changed.push(CODING_DRAFT_NOTES_KEY);
   return changed;
 }
 
-export function sameCodingSnapshot(
-  a: CodingSnapshot,
-  b: CodingSnapshot,
+// O conteúdo do envelope que a tela consegue mostrar: descarta opção, pergunta e
+// condicional que o schema atual não aceita. Sem schema não há formulário, e
+// portanto nada a mostrar (`sanitizeStoredAnswers` devolveria o JSON cru).
+//
+// Resposta em branco sai também: digitar e apagar deixa `""` (ou `[]`) onde não
+// havia chave, e contar isso como diferença ofereceria um rascunho vazio.
+export function sanitizeCodingSnapshot(
+  snapshot: CodingSnapshot,
   fields: PydanticField[],
-): boolean {
-  return diffCodingSnapshots(a, b, fields).length === 0;
+): CodingSnapshot {
+  const answers = fields.length > 0 ? sanitizeStoredAnswers(fields, snapshot.answers) : {};
+  return {
+    answers: Object.fromEntries(
+      Object.entries(answers).filter(([, value]) => !isBlankAnswer(value)),
+    ),
+    notes: snapshot.notes,
+  };
 }
 
-export function orphanedDraftFields(
-  envelope: CodingDraftEnvelope,
+// O que a pesquisadora mudou (`draft`) e a partir de quê (`base`), sem a
+// identidade nem a posse do slot.
+export type CodingDraftContent = Pick<CodingDraftEnvelope, "base" | "draft" | "updatedAt">;
+
+function editedAnswerNames({ base, draft }: Pick<CodingDraftContent, "base" | "draft">): string[] {
+  const names = new Set([...Object.keys(base.answers), ...Object.keys(draft.answers)]);
+  return [...names].filter((name) => !sameValue(base.answers[name], draft.answers[name]));
+}
+
+export interface UnplacedAnswer {
+  name: string;
+  value: unknown;
+}
+
+// Respostas digitadas que o formulário atual não aceita mais, porque a pergunta, a
+// opção ou a condição mudou. Retomar não as traz de volta e o servidor nunca as
+// recebeu: sem este registro elas sumiriam caladas no saneamento.
+//
+// Fica de fora a resposta em branco, que não tem conteúdo a perder — inclusive a
+// condicional que a própria tela escondeu, que o formulário já grava como `null`.
+export function unplacedAnswers(
+  content: Pick<CodingDraftContent, "base" | "draft">,
   fields: PydanticField[],
-): string[] {
-  const currentNames = new Set(fields.map((field) => field.name));
-  return [...new Set([
-    ...Object.keys(envelope.base.answers),
-    ...Object.keys(envelope.draft.answers),
-  ])].filter(
-    (name) =>
-      !currentNames.has(name) &&
-      stableStringify(envelope.draft.answers[name]) !==
-        stableStringify(envelope.base.answers[name]),
-  );
+): UnplacedAnswer[] {
+  const typed = content.draft.answers;
+  const placed = sanitizeCodingSnapshot(content.draft, fields).answers;
+  return editedAnswerNames(content)
+    .filter((name) => !isBlankAnswer(typed[name]) && !sameValue(typed[name], placed[name]))
+    .map((name) => ({ name, value: typed[name] }));
+}
+
+// O que o envelope guarda e a tela NÃO mostra: a oferta que ainda não foi
+// decidida e, depois de retomar, as respostas que não couberam no formulário.
+// `shown` é o que a tela exibia quando isso foi apurado — é contra ele que se
+// sabe se a pesquisadora mexeu numa resposta.
+export interface HeldDraft extends CodingDraftContent {
+  shown: CodingSnapshot;
+}
+
+// Junta ao que está na tela o que continua só no envelope. Sem isto, a primeira
+// tecla com a oferta pendente (ou o envio) regravava o slot só com o formulário,
+// e o trabalho oferecido sumia com a faixa ainda na tela.
+//
+// O que a pesquisadora digitou por cima vence; o que ela não tocou fica. Marcar
+// e desmarcar uma pergunta que estava em branco conta como não ter tocado.
+export function withHeldDraft(
+  live: Pick<CodingDraftContent, "base" | "draft">,
+  held: HeldDraft | null,
+): Pick<CodingDraftContent, "base" | "draft"> {
+  if (!held) return live;
+  const base = { ...live.base, answers: { ...live.base.answers } };
+  const draft = { ...live.draft, answers: { ...live.draft.answers } };
+  for (const name of editedAnswerNames(held)) {
+    const onScreen = live.draft.answers[name];
+    const shown = held.shown.answers[name];
+    const untouched =
+      sameValue(onScreen, shown) || (isBlankAnswer(onScreen) && isBlankAnswer(shown));
+    if (!untouched) continue;
+    if (sameValue(onScreen, held.draft.answers[name])) continue;
+    base.answers[name] = held.base.answers[name];
+    draft.answers[name] = held.draft.answers[name];
+  }
+  const notesOnScreen = live.draft.notes;
+  if (
+    held.base.notes !== held.draft.notes &&
+    notesOnScreen === held.shown.notes &&
+    notesOnScreen !== held.draft.notes
+  ) {
+    base.notes = held.base.notes;
+    draft.notes = held.draft.notes;
+  }
+  return { base, draft };
 }
 
 export type CodingDraftRecovery =
@@ -195,15 +266,16 @@ export type CodingDraftRecovery =
   // oferecer seria ruído que ensina a pesquisadora a ignorar a faixa — a
   // primeira coisa que a tornaria inútil no dia em que ela importa.
   | { kind: "redundant" }
-  // Há trabalho apenas em perguntas que saíram do schema. Não há aplicação
-  // segura neste formulário, mas apagar o slot perderia esse trabalho.
-  | { kind: "orphaned"; removedFields: string[] }
+  // Só restam respostas que não cabem no formulário atual. Não há o que
+  // retomar, mas apagar o slot perderia esse trabalho sem aviso.
+  | { kind: "orphaned"; unplaced: UnplacedAnswer[] }
   // O servidor não andou desde que o rascunho nasceu: retomar só acrescenta.
   | {
       kind: "resumable";
       draft: CodingSnapshot;
       updatedAt: number;
       changedFields: string[];
+      unplaced: UnplacedAnswer[];
     }
   // O servidor andou. Retomar ainda é legítimo — é trabalho da própria
   // pesquisadora —, mas ela precisa saber o que perde.
@@ -213,33 +285,41 @@ export type CodingDraftRecovery =
       updatedAt: number;
       changedFields: string[];
       overwrittenFields: string[];
+      unplaced: UnplacedAnswer[];
     };
 
-// Decide o que oferecer ao reabrir um documento. Puro: recebe o envelope lido,
-// o que o servidor entregou no render (`remote`) e o schema atual.
+// Decide o que oferecer ao reabrir um documento. Puro: recebe o conteúdo do
+// envelope, o que o servidor entregou no render (`remote`) e o schema atual.
+//
+// Tudo é saneado antes de comparar: com o valor cru, uma opção que saiu do schema
+// seria anunciada como retomável (e retomar não a traria) ou como mudança feita no
+// servidor, e uma múltipla escolha desmarcada (`[]`) diferiria de uma ausente.
 export function classifyCodingDraft(
-  envelope: CodingDraftEnvelope | null,
+  content: CodingDraftContent | null,
   remote: CodingSnapshot,
   fields: PydanticField[],
 ): CodingDraftRecovery {
-  if (!envelope) return { kind: "none" };
+  if (!content) return { kind: "none" };
+
+  const { updatedAt } = content;
+  const onScreen = sanitizeCodingSnapshot(remote, fields);
+  const draft = sanitizeCodingSnapshot(content.draft, fields);
+  const unplaced = unplacedAnswers(content, fields);
 
   // O que retomar mudaria em relação ao que está na tela.
-  const changedFields = diffCodingSnapshots(envelope.draft, remote, fields);
+  const changedFields = diffCodingSnapshots(draft, onScreen, fields);
   if (changedFields.length === 0) {
-    const removedFields = orphanedDraftFields(envelope, fields);
-    return removedFields.length > 0 ? { kind: "orphaned", removedFields } : { kind: "redundant" };
+    return unplaced.length > 0 ? { kind: "orphaned", unplaced } : { kind: "redundant" };
   }
 
   // O que o servidor mudou desde que este rascunho nasceu.
-  const remoteMoved = diffCodingSnapshots(envelope.base, remote, fields);
+  const remoteMoved = diffCodingSnapshots(
+    sanitizeCodingSnapshot(content.base, fields),
+    onScreen,
+    fields,
+  );
   if (remoteMoved.length === 0) {
-    return {
-      kind: "resumable",
-      draft: envelope.draft,
-      updatedAt: envelope.updatedAt,
-      changedFields,
-    };
+    return { kind: "resumable", draft, updatedAt, changedFields, unplaced };
   }
 
   // A INTERSEÇÃO, não `remoteMoved` inteiro: um campo que o servidor mudou e
@@ -248,9 +328,10 @@ export function classifyCodingDraft(
   const changedSet = new Set(changedFields);
   return {
     kind: "diverged",
-    draft: envelope.draft,
-    updatedAt: envelope.updatedAt,
+    draft,
+    updatedAt,
     changedFields,
     overwrittenFields: remoteMoved.filter((name) => changedSet.has(name)),
+    unplaced,
   };
 }

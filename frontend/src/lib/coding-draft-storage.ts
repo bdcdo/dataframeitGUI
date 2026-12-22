@@ -4,16 +4,18 @@ import {
   codingDraftStorageKey,
   codingDraftUserPrefix,
   envelopeMatchesScope,
-  orphanedDraftFields,
   readCodingDraft,
-  sameCodingSnapshot,
+  sanitizeCodingSnapshot,
+  unplacedAnswers,
+  withHeldDraft,
+  type CodingDraftContent,
   type CodingDraftEnvelope,
   type CodingDraftRecovery,
   type CodingDraftScope,
   type CodingSnapshot,
+  type HeldDraft,
 } from "@/lib/coding-draft";
 import { makeId } from "@/lib/utils";
-import { sanitizeStoredAnswers } from "@/lib/response-snapshot";
 import type { PydanticField } from "@/lib/types";
 
 // Acesso ao localStorage para o rascunho local de respostas (#608): leitura,
@@ -34,7 +36,8 @@ const DRAFT_DEBOUNCE_MS = 300;
 //
 // Três limitações conhecidas e aceitas, registradas aqui para não se perderem
 // (ver #608). Primeiro, retenção: o envelope guarda RESPOSTAS de codificação em
-// claro no `localStorage` por até 30 dias, e nada o limpa no logout. A chave
+// claro no `localStorage` por até 30 dias, e nada o limpa no logout — decisão
+// de produto de 22/12/2026 (#633), para que sair não custe trabalho. A chave
 // isola usuários entre si, mas não protege contra quem tenha acesso ao mesmo
 // perfil de navegador — em máquina compartilhada, o isolamento real é o perfil,
 // não esta chave. Segundo, o teto é por USUÁRIO e não por projeto: uma sessão
@@ -46,7 +49,8 @@ const DRAFT_DEBOUNCE_MS = 300;
 // pode limpá-lo é justamente a aba que sabe lê-lo. As três são aceitáveis
 // enquanto o rascunho for uma rede de segurança de curta duração; deixam de ser
 // se ele virar armazenamento primário.
-const DRAFT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const DRAFT_TTL_DAYS = 30;
+const DRAFT_TTL_MS = DRAFT_TTL_DAYS * 24 * 60 * 60 * 1000;
 // Exportado para a suíte: um teste que repetisse o `100` passaria a mentir no
 // dia em que a política mudar, e é justamente o comportamento no teto que ele
 // existe para fixar.
@@ -57,19 +61,18 @@ interface DocDraftState {
   base: CodingSnapshot;
   // Conteúdo pendente de escrita, ou `null` quando o documento está limpo.
   draft: CodingSnapshot | null;
+  // O que está no slot e a tela não mostra — ver `HeldDraft`. Toda escrita o
+  // leva junto; só sai por "Descartar" ou quando deixa de ter conteúdo próprio.
+  held: HeldDraft | null;
+  // A última oferta feita para este documento, para refazê-la na volta a ele.
+  recovery: CodingDraftRecovery;
   // Token do envelope que queremos gravar (rotaciona a cada edição).
   writeToken: string | null;
   // "O que esta aba gravou por último e ainda acredita ser dela". É SEMPRE por
-  // ele que se apaga — nunca pelo token submetido. Ver a armadilha em
-  // `useSchemaDraft.ts:369-376`: o debounce rotaciona o token durante o save, e
+  // ele que se apaga — nunca pelo token submetido: o debounce rotaciona o token durante o save, e
   // apagar pelo token errado deixa o envelope órfão E zera `persistedToken`,
   // envenenando toda escrita seguinte da sessão.
   persistedToken: string | null;
-  // Slot tomado por uma aba que sabe mais (formato maior) ou por outro token.
-  // Para a pesquisadora a consequência é idêntica à do storage indisponível — a
-  // cópia local não está sendo mantida por ESTA aba —, então os dois casos
-  // alimentam o mesmo aviso; ver `persist`.
-  blocked: boolean;
 }
 
 export interface CodingDraftsApi {
@@ -88,8 +91,10 @@ export interface CodingDraftsApi {
   restoreDraft(docId: string): CodingSnapshot | null;
   discardDraft(docId: string): void;
   // Chamado quando o servidor confirmou a ESCRITA (`success: true`), inclusive
-  // quando o documento segue pendente por obrigatória em aberto.
-  submitConfirmed(docId: string, saved: CodingSnapshot): void;
+  // quando o documento segue pendente por obrigatória em aberto. Devolve `true`
+  // quando sobrou no slot algo que não foi enviado: quem chama não deve sair do
+  // documento, que pode não voltar à fila, sem a pesquisadora decidir sobre ele.
+  submitConfirmed(docId: string, saved: CodingSnapshot): boolean;
   // Abre um documento: estabelece o baseline a partir do que o servidor
   // entregou e classifica o slot. Chamado de um effect pelo consumidor — e não
   // recebido como parâmetro — porque o documento ativo só é conhecido DEPOIS dos
@@ -98,7 +103,16 @@ export interface CodingDraftsApi {
   // Como a leitura do storage acontece só aqui, e effects não rodam no SSR, o
   // primeiro render do cliente é idêntico ao do servidor por construção: nenhuma
   // flag de hidratação é necessária.
-  openDocument(docId: string | null, remote: CodingSnapshot | null): void;
+  //
+  // `formKeepsEdits` diz se o formulário reabre com as edições desta sessão
+  // (Atribuídos, que as guarda num reducer) ou com o que veio do servidor
+  // (Explorar, cujo formulário é remontado). É o que decide se há algo a
+  // oferecer de volta.
+  openDocument(
+    docId: string | null,
+    remote: CodingSnapshot | null,
+    formKeepsEdits: boolean,
+  ): void;
   // Grava agora tudo o que o debounce ainda devia. Existe para a saída por
   // navegação SPA, que não dispara `beforeunload`/`pagehide`/`visibilitychange`
   // — os três gatilhos em que o flush já acontecia.
@@ -120,8 +134,9 @@ export interface CodingDraftsApi {
   // slot pertence a outra aba. Um sinal só: a conclusão para a pesquisadora é a
   // mesma nos dois casos, e é ela que a faixa comunica.
   storageAvailable: boolean;
+  // Rascunhos que a limpeza apagou e a pesquisadora ainda não viu avisados.
   removedDraftCount: number;
-  unreadableDraftCount: number;
+  dismissRemovedDrafts(): void;
 }
 
 export interface UseCodingDraftsParams {
@@ -189,19 +204,15 @@ function writeSlotIfTokenMatches(
     // Envelope que este build não sabe ler pertence a uma aba mais nova;
     // sobrescrevê-lo apagaria trabalho irrecuperável.
     if (stored.kind === "newer-format") return "blocked";
-    // Formato antigo, ou identidade embutida que discorda da chave: é lixo NOSSO,
-    // não trabalho de outra aba. Tratá-lo como slot tomado o deixava barrar, por
-    // CAS, toda escrita seguinte daquele documento — o envelope inútil ficava e o
-    // trabalho novo é que não entrava. Sobrescrever é o que o GC já faria, só sem
-    // esperar a próxima sessão.
-    const usable =
-      stored.kind !== "draft" || envelopeMatchesScope(stored.draft, scope);
-    if (!usable) {
-      window.localStorage.setItem(key, JSON.stringify(envelope));
-      return "written";
-    }
-    const storedToken = stored.kind === "draft" ? stored.draft.writeToken : null;
-    if (storedToken !== expectedToken) return "blocked";
+    // Só um rascunho legível DESTE documento é trabalho de outra aba. O resto não
+    // tem quem o defenda: formato antigo ou identidade que discorda da chave é
+    // lixo nosso, e slot vazio é de quem chegar — inclusive o que outra aba
+    // esvaziou ao enviar, que de outro modo barraria esta até o fim da sessão.
+    const takenByOther =
+      stored.kind === "draft" &&
+      envelopeMatchesScope(stored.draft, scope) &&
+      stored.draft.writeToken !== expectedToken;
+    if (takenByOther) return "blocked";
     window.localStorage.setItem(key, JSON.stringify(envelope));
     return "written";
   } catch {
@@ -369,18 +380,20 @@ export interface CodingDraftSessionCallbacks {
   onRecovery(recovery: CodingDraftRecovery): void;
   onStorageAvailable(available: boolean): void;
   onDraftsRemoved(count: number): void;
-  onUnreadableDraft(): void;
 }
 
-export interface CodingDraftSession {
+export interface CodingDraftSession
+  extends Pick<
+    CodingDraftsApi,
+    | "recordDraft"
+    | "restoreDraft"
+    | "discardDraft"
+    | "submitConfirmed"
+    | "openDocument"
+    | "flushAll"
+    | "hasStoredDraft"
+  > {
   configure(keyParts: { projectId: string; userId: string; enabled: boolean }, fields: PydanticField[]): void;
-  recordDraft(docId: string, draft: CodingSnapshot): void;
-  restoreDraft(docId: string): CodingSnapshot | null;
-  discardDraft(docId: string): void;
-  submitConfirmed(docId: string, saved: CodingSnapshot): void;
-  openDocument(docId: string | null, remote: CodingSnapshot | null): void;
-  flushAll(): void;
-  hasStoredDraft(docId: string): boolean;
 }
 
 // Estado mutável de uma sessão. Passado explicitamente às funções abaixo, que
@@ -399,17 +412,23 @@ interface SessionState {
   // Distingue "nunca abriu" de "abriu o documento null": sem isto, a primeira
   // chamada com `null` cairia no guard de idempotência e o GC nunca rodaria.
   openedOnce: boolean;
-  unreadableKeys: Set<string>;
 }
 
-function pickExistingAnswers(
-  answers: Record<string, unknown>,
-  names: string[],
-): Record<string, unknown> {
-  return Object.fromEntries(
-    names.filter((name) => Object.hasOwn(answers, name))
-      .map((name) => [name, answers[name]]),
-  );
+// O que a tela mostra, ou mostrou, já está no slot? Falso enquanto o debounce
+// corre e depois de uma escrita que falhou.
+function isStored({ draft, writeToken, persistedToken }: DocDraftState): boolean {
+  return !draft || writeToken === persistedToken;
+}
+
+// O que o slot deste documento deve conter agora: o que está na tela mais o que
+// só o envelope guarda. Sem edição na tela, a idade continua a do que sobrou —
+// reenviar o formulário não rejuvenesce um rascunho que ninguém tocou.
+function contentOf(state: DocDraftState): CodingDraftContent {
+  const { base, draft, held } = state;
+  return {
+    ...withHeldDraft({ base, draft: draft ?? base }, held),
+    updatedAt: draft || !held ? Date.now() : held.updatedAt,
+  };
 }
 
 function persist(
@@ -423,7 +442,7 @@ function persist(
   const state = st.states.get(docId);
   // Timer atrasado não grava conteúdo velho: o token precisa ainda ser o
   // corrente. É por isso que o debounce é indexado pelo token, não por contador.
-  if (!state?.draft || state.writeToken !== token) return;
+  if (!state || state.writeToken !== token) return;
 
   const scope = scopeFor({ projectId, userId }, docId);
   const envelope: CodingDraftEnvelope = {
@@ -432,9 +451,7 @@ function persist(
     userId,
     projectId,
     documentId: docId,
-    updatedAt: Date.now(),
-    base: state.base,
-    draft: state.draft,
+    ...contentOf(state),
   };
 
   let outcome = writeSlotIfTokenMatches(scope, envelope, state.persistedToken);
@@ -442,20 +459,20 @@ function persist(
     // Evicção de emergência: quota estourada é recuperável se houver rascunho
     // velho nosso ocupando espaço. Só depois de tentar é que se desiste.
     const freed = collectCodingDraftGarbage(userId, Date.now(), codingDraftStorageKey(scope));
-    if (freed.removed > 0) cb.onDraftsRemoved(freed.removed);
     if (freed.removed > 0) {
+      cb.onDraftsRemoved(freed.removed);
       outcome = writeSlotIfTokenMatches(scope, envelope, state.persistedToken);
     }
   }
 
   if (outcome === "written") {
-    st.states.set(docId, { ...state, persistedToken: token, blocked: false });
+    st.states.set(docId, { ...state, persistedToken: token });
     cb.onStorageAvailable(true);
     return;
   }
   // Falha NÃO avança `persistedToken`: a próxima edição tenta de novo. Avançá-lo
   // faria a aba colidir com o próprio lixo e nunca mais gravar na sessão.
-  st.states.set(docId, { ...state, blocked: outcome === "blocked" });
+  //
   // `blocked` avisa junto com `unavailable`, e não em silêncio: o slot pertence
   // a outra aba (ou a um formato que este build não sabe ler), então ESTA aba
   // não está mantendo cópia local nenhuma. Reportar só a quota deixaria a
@@ -468,37 +485,48 @@ function scheduleWrite(
   st: SessionState,
   cb: CodingDraftSessionCallbacks,
   docId: string,
-  token: string,
 ): void {
-  const existing = st.timers.get(docId);
-  if (existing) window.clearTimeout(existing);
+  cancelWrite(st, docId);
   st.timers.set(
     docId,
-    window.setTimeout(() => {
-      st.timers.delete(docId);
-      persist(st, cb, docId, token);
-    }, DRAFT_DEBOUNCE_MS),
+    window.setTimeout(() => flushDoc(st, cb, docId), DRAFT_DEBOUNCE_MS),
   );
+}
+
+function cancelWrite(st: SessionState, docId: string): boolean {
+  window.clearTimeout(st.timers.get(docId));
+  return st.timers.delete(docId);
+}
+
+// Grava já o que o debounce ainda devia a este documento.
+function flushDoc(st: SessionState, cb: CodingDraftSessionCallbacks, docId: string): void {
+  if (!cancelWrite(st, docId)) return;
+  const token = st.states.get(docId)?.writeToken;
+  if (token) persist(st, cb, docId, token);
+}
+
+// Registra a oferta do documento e a leva à faixa. Só a do documento ABERTO
+// chega à tela: um envio que termina depois de a pesquisadora navegar trocaria a
+// oferta do documento novo pela do antigo.
+function announce(
+  st: SessionState,
+  cb: CodingDraftSessionCallbacks,
+  docId: string,
+  recovery: CodingDraftRecovery,
+): void {
+  const state = st.states.get(docId);
+  if (state) st.states.set(docId, { ...state, recovery });
+  if (docId === st.openDocId) cb.onRecovery(recovery);
 }
 
 function dropSlot(st: SessionState, docId: string, nextBase?: CodingSnapshot): void {
   const { projectId, userId } = st.keyParts;
   const state = st.states.get(docId);
-  const timer = st.timers.get(docId);
-  if (timer) {
-    window.clearTimeout(timer);
-    st.timers.delete(docId);
-  }
+  cancelWrite(st, docId);
   const scope = scopeFor({ projectId, userId }, docId);
-  // Normalmente apaga-se pelo `persistedToken` — "o que esta aba gravou e ainda
-  // acredita ser dela". Mas um envelope apenas OFERECIDO (escrito numa sessão
-  // anterior, ainda não retomado) não tem estado em memória, e sem o fallback
-  // abaixo o botão "Descartar" não apagava nada: a faixa voltaria na abertura
-  // seguinte. Ler o token do slot é seguro porque `deleteSlotIfTokenMatches` só
-  // remove um envelope legível cujo token bate — um `newer-format`, de aba mais
-  // nova, continua intocado.
-  const token = state?.persistedToken ?? readSlot(scope).envelope?.writeToken ?? null;
-  deleteSlotIfTokenMatches(scope, token);
+  // Só pelo `persistedToken` — "o que esta aba gravou ou observou ao abrir". Ler
+  // o token do slot aqui apagaria o rascunho que outra aba gravou depois.
+  deleteSlotIfTokenMatches(scope, state?.persistedToken ?? null);
   st.states.set(docId, emptyDocState(nextBase ?? state?.base ?? EMPTY_SNAPSHOT));
 }
 
@@ -512,38 +540,20 @@ function recordDraftIn(
   const previous = st.states.get(docId);
   // Sem baseline registrado não há como decidir o que é edição. Isso só ocorre
   // para um documento que nunca foi aberto — não há caminho de UI que edite um
-  // documento fechado —, e inventar um baseline vazio gravaria o formulário
+  // documento fechado, e trocar de rodada remonta a tela —, e inventar um baseline vazio gravaria o formulário
   // inteiro como se fosse rascunho.
   if (!previous) return;
 
-  const { projectId, userId } = st.keyParts;
-  const slot = readSlot(scopeFor({ projectId, userId }, docId));
-  const envelope = slot.envelope;
-  const removedFields = envelope ? orphanedDraftFields(envelope, st.fields) : [];
-  const removedBase = envelope ? pickExistingAnswers(envelope.base.answers, removedFields) : {};
-  const removedDraft = envelope ? pickExistingAnswers(envelope.draft.answers, removedFields) : {};
-  const nextDraft = removedFields.length > 0
-    ? {
-        ...draft,
-        answers: { ...draft.answers, ...removedDraft },
-      }
-    : draft;
-
+  const next = { ...previous, draft, writeToken: makeId("cdraft") };
   // Voltar ao baseline não é "rascunho vazio", é ausência de rascunho: manter o
   // envelope faria a faixa oferecer, na próxima abertura, um rascunho idêntico
   // ao que o servidor já tem.
-  if (sameCodingSnapshot(nextDraft, previous.base, st.fields) && removedFields.length === 0) {
+  if (classifyCodingDraft(contentOf(next), previous.base, st.fields).kind === "redundant") {
     dropSlot(st, docId, previous.base);
     return;
   }
-  const token = makeId("cdraft");
-  st.states.set(docId, {
-    ...previous,
-    base: { ...previous.base, answers: { ...previous.base.answers, ...removedBase } },
-    draft: nextDraft,
-    writeToken: token,
-  });
-  scheduleWrite(st, cb, docId, token);
+  st.states.set(docId, next);
+  scheduleWrite(st, cb, docId);
 }
 
 // GC da primeira abertura. Roda aqui, e não num efeito de mount, porque é neste
@@ -558,49 +568,96 @@ function runFirstOpenGc(st: SessionState, cb: CodingDraftSessionCallbacks, docId
   if (result.removed > 0) cb.onDraftsRemoved(result.removed);
 }
 
-// Abrir estabelece o baseline do documento — a sessão é dona única dele a partir
-// daqui. Preserva o estado de uma edição anterior nesta mesma sessão: ir e
-// voltar entre documentos não pode fazer a aba perder a posse do próprio slot,
-// nem trocar o baseline de um rascunho vivo.
 function emptyDocState(base: CodingSnapshot): DocDraftState {
-  return { base, draft: null, writeToken: null, persistedToken: null, blocked: false };
+  return {
+    base,
+    draft: null,
+    held: null,
+    recovery: { kind: "none" },
+    writeToken: null,
+    persistedToken: null,
+  };
 }
 
-function seedBaseline(
+// Slot do documento aberto que este build não sabe usar: sai como o GC já faz
+// com os dos outros documentos, e conta no mesmo aviso.
+function removeUnreadableSlot(cb: CodingDraftSessionCallbacks, scope: CodingDraftScope): void {
+  try {
+    window.localStorage.removeItem(codingDraftStorageKey(scope));
+    cb.onDraftsRemoved(1);
+  } catch {
+    // Storage indisponível: `readSlot` já respondeu por isso.
+  }
+}
+
+// De onde sai a oferta de um documento que abre com o que veio do servidor. O que a
+// última escrita não conseguiu gravar só existe na memória, e o formulário que o
+// mostrava já foi desmontado: nesse caso sai dela, e não do slot.
+function draftSource(
+  cb: CodingDraftSessionCallbacks,
+  scope: CodingDraftScope,
+  previous: DocDraftState | undefined,
+): { content: CodingDraftContent | null; token: string | null } {
+  const slot = readSlot(scope);
+  if (slot.unreadable) removeUnreadableSlot(cb, scope);
+  const unsaved = previous && !isStored(previous) ? contentOf(previous) : null;
+  cb.onStorageAvailable(slot.available && !unsaved);
+  return unsaved
+    ? { content: unsaved, token: previous?.persistedToken ?? null }
+    : { content: slot.envelope, token: slot.envelope?.writeToken ?? null };
+}
+
+// Estabelece o baseline do documento e oferece o que há guardado dele.
+function offerDraft(
   st: SessionState,
-  docId: string,
+  cb: CodingDraftSessionCallbacks,
+  scope: CodingDraftScope,
   baseline: CodingSnapshot,
-  observedToken: string | null,
 ): void {
-  // Um único default (`?? emptyDocState`) em vez de um por propriedade: o
-  // espalhamento preserva a posse do slot e o rascunho vivo sem repetir a
-  // decisão cinco vezes. Só o baseline é condicional — trocá-lo debaixo de um
-  // rascunho em andamento faria a faixa acusar sobrescrita que não existe.
-  const previous = st.states.get(docId) ?? emptyDocState(baseline);
-  st.states.set(docId, {
-    ...previous,
-    base: previous.draft ? previous.base : baseline,
-    // Assume a posse do envelope que ACABAMOS de observar. Sem isto, a abertura
-    // ofertava um rascunho e seguia com `persistedToken: null`, então a primeira
-    // tecla falhava o compare-and-swap contra o próprio envelope ofertado. Como a
-    // faixa OFERECE sem bloquear o formulário, continuar digitando sem decidir
-    // nada sobre a oferta — fluxo corriqueiro — deixava a pessoa sem cópia local
-    // pelo resto da sessão. Sem o salvamento automático (#624), é trabalho
-    // perdido.
+  const docId = scope.documentId;
+  const { content, token } = draftSource(cb, scope, st.states.get(docId));
+  const opened: DocDraftState = {
+    ...emptyDocState(baseline),
+    held: content && {
+      base: content.base,
+      draft: content.draft,
+      updatedAt: content.updatedAt,
+      shown: baseline,
+    },
+    // Assume a posse do envelope que ACABAMOS de observar: a faixa OFERECE sem
+    // bloquear o formulário, e sem a posse a primeira tecla de quem segue
+    // digitando falharia o compare-and-swap contra o próprio envelope ofertado.
     //
     // Isto NÃO afrouxa a proteção entre abas: o token adotado é o valor lido, não
     // um curinga. Se outra aba escrever depois desta leitura, o token deixa de
     // bater e a escrita volta a ser barrada — o contrato do CAS continua de pé.
-    // Com rascunho vivo na sessão, a posse já é nossa e é ela que vale.
-    persistedToken: previous.draft ? previous.persistedToken : observedToken,
-  });
+    persistedToken: token,
+  };
+  // Classifica o que "Retomar" aplicaria, e não o envelope cru: ele só repõe o que
+  // a pesquisadora mudou, então o que o servidor gravou depois em outra pergunta
+  // não é sobrescrito nem conta como diferença.
+  const recovery = classifyCodingDraft(content && contentOf(opened), baseline, st.fields);
+  if (!content || recovery.kind === "redundant") {
+    // Repete o servidor: some do caminho em vez de virar ruído recorrente. A
+    // sessão não guarda o token do slot apagado: ele não é mais nosso.
+    deleteSlotIfTokenMatches(scope, token);
+    st.states.set(docId, emptyDocState(baseline));
+    cb.onRecovery({ kind: "none" });
+    return;
+  }
+
+  st.states.set(docId, opened);
+  announce(st, cb, docId, recovery);
 }
 
+// Abrir estabelece o baseline do documento — a sessão é dona única dele a partir
+// daqui — e decide o que a faixa oferece.
 function openDocumentIn(
   st: SessionState,
   cb: CodingDraftSessionCallbacks,
   docId: string | null,
   remote: CodingSnapshot | null,
+  formKeepsEdits: boolean,
 ): void {
   const { projectId, userId, enabled } = st.keyParts;
   // Idempotente por documento: reabrir o mesmo id não reclassifica, senão cada
@@ -617,38 +674,91 @@ function openDocumentIn(
     return;
   }
 
-  const scope = scopeFor({ projectId, userId }, docId);
-  const slot = readSlot(scope);
-  cb.onStorageAvailable(slot.available);
-  const key = codingDraftStorageKey(scope);
-  if (slot.unreadable && !st.unreadableKeys.has(key)) {
-    st.unreadableKeys.add(key);
-    cb.onUnreadableDraft();
-  }
-
-  const baseline = remote ?? EMPTY_SNAPSHOT;
-  seedBaseline(st, docId, baseline, slot.envelope?.writeToken ?? null);
-
-  offerOrClean(cb, scope, slot.envelope, baseline, st.fields);
-}
-
-// Decide o que a faixa mostra para o slot lido. Posse do slot é assumida só ao
-// retomar; até aqui, apenas oferecemos.
-function offerOrClean(
-  cb: CodingDraftSessionCallbacks,
-  scope: CodingDraftScope,
-  envelope: CodingDraftEnvelope | null,
-  baseline: CodingSnapshot,
-  fields: PydanticField[],
-): void {
-  const classified = classifyCodingDraft(envelope, baseline, fields);
-  if (classified.kind === "redundant" && envelope) {
-    // Repete o servidor: some do caminho em vez de virar ruído recorrente.
-    deleteSlotIfTokenMatches(scope, envelope.writeToken);
-    cb.onRecovery({ kind: "none" });
+  flushDoc(st, cb, docId);
+  const previous = st.states.get(docId);
+  if (formKeepsEdits && previous?.draft) {
+    // As edições desta sessão continuam no formulário: nem o baseline nem a
+    // posse do slot mudam, e oferecer de volta o que está na tela seria ruído.
+    cb.onStorageAvailable(isStored(previous));
+    cb.onRecovery(previous.recovery);
     return;
   }
-  cb.onRecovery(classified);
+
+  offerDraft(st, cb, scopeFor({ projectId, userId }, docId), remote ?? EMPTY_SNAPSHOT);
+}
+
+// O servidor confirmou a escrita do que estava na tela. O que foi enviado deixa
+// de ser rascunho, mesmo que o documento siga pendente por obrigatória em
+// aberto: manter deixaria o indicador de "não enviado" aceso sobre trabalho que
+// FOI enviado. O que a tela não mostrava não foi enviado, e continua no slot.
+//
+// O baseline é rebaseado para o que foi gravado — sem isso, a próxima tecla
+// criaria um rascunho cujo `base` é o seed stale do RSC, e reabrir o documento
+// depois acusaria "o documento foi salvo depois" contra uma escrita nossa.
+function submitConfirmedIn(
+  st: SessionState,
+  cb: CodingDraftSessionCallbacks,
+  docId: string,
+  saved: CodingSnapshot,
+): boolean {
+  const previous = st.states.get(docId);
+  if (previous?.held) {
+    const sent = { ...previous, base: saved, draft: null };
+    const rest = contentOf(sent);
+    const recovery = classifyCodingDraft(rest, saved, st.fields);
+    if (recovery.kind !== "redundant") {
+      cancelWrite(st, docId);
+      const token = makeId("cdraft");
+      st.states.set(docId, { ...sent, held: { ...rest, shown: saved }, writeToken: token });
+      persist(st, cb, docId, token);
+      announce(st, cb, docId, recovery);
+      return true;
+    }
+  }
+  dropSlot(st, docId, saved);
+  announce(st, cb, docId, { kind: "none" });
+  return false;
+}
+
+function restoreDraftIn(
+  st: SessionState,
+  cb: CodingDraftSessionCallbacks,
+  docId: string,
+): CodingSnapshot | null {
+  // Sai do que foi OFERECIDO, e não de uma nova leitura do slot: outra aba pode
+  // tê-lo trocado ou apagado, e a escrita do que foi digitado com a oferta de pé
+  // pode ter falhado. Nos dois casos reler perderia trabalho.
+  const state = st.states.get(docId);
+  if (!state?.held) return null;
+  const content = contentOf(state);
+  const shown = sanitizeCodingSnapshot(content.draft, st.fields);
+  const unplaced = unplacedAnswers(content, st.fields);
+  // Retomar não é enviar: o conteúdo segue no slot, e a posse dele não muda. Nem
+  // o baseline, que é o que o servidor tem: com o de quando o rascunho nasceu,
+  // voltar àquele valor passaria por "nada a enviar" e apagaria a cópia.
+  st.states.set(docId, {
+    ...emptyDocState(state.base),
+    draft: shown,
+    held: { ...content, shown },
+    writeToken: makeId("cdraft"),
+    persistedToken: state.persistedToken,
+  });
+  scheduleWrite(st, cb, docId);
+  announce(st, cb, docId, unplaced.length > 0 ? { kind: "orphaned", unplaced } : { kind: "none" });
+  return shown;
+}
+
+// Descarta o que a faixa mostra — a oferta ou as respostas que não couberam —, e
+// só isso: o que foi digitado depois continua com cópia local.
+function discardDraftIn(st: SessionState, cb: CodingDraftSessionCallbacks, docId: string): void {
+  const state = st.states.get(docId);
+  if (state?.draft) {
+    st.states.set(docId, { ...state, held: null });
+    recordDraftIn(st, cb, docId, state.draft);
+  } else {
+    dropSlot(st, docId);
+  }
+  announce(st, cb, docId, { kind: "none" });
 }
 
 export function createCodingDraftSession(
@@ -661,7 +771,6 @@ export function createCodingDraftSession(
     fields: [],
     openDocId: null,
     openedOnce: false,
-    unreadableKeys: new Set(),
   };
 
   return {
@@ -670,85 +779,13 @@ export function createCodingDraftSession(
       st.fields = fields;
     },
     recordDraft: (docId, draft) => recordDraftIn(st, cb, docId, draft),
-    openDocument: (docId, remote) => openDocumentIn(st, cb, docId, remote),
-    discardDraft(docId) {
-      dropSlot(st, docId);
-      cb.onRecovery({ kind: "none" });
-    },
-    submitConfirmed(docId, saved) {
-      // A escrita aconteceu: o rascunho virou redundante por definição, mesmo
-      // que o documento siga pendente por obrigatória em aberto. Manter deixaria
-      // o indicador de "não enviado" aceso sobre trabalho que FOI enviado.
-      //
-      // O baseline é rebaseado para o que foi gravado — sem isso, a próxima
-      // tecla criaria um rascunho cujo `base` é o seed stale do RSC, e reabrir o
-      // documento depois acusaria "o documento foi salvo depois" contra uma
-      // escrita nossa.
-      const { projectId, userId } = st.keyParts;
-      const scope = scopeFor({ projectId, userId }, docId);
-      const slot = readSlot(scope);
-      const envelope = slot.envelope;
-      const removedFields = envelope ? orphanedDraftFields(envelope, st.fields) : [];
-      if (envelope && removedFields.length > 0) {
-        const timer = st.timers.get(docId);
-        if (timer) window.clearTimeout(timer);
-        st.timers.delete(docId);
-        const token = makeId("cdraft");
-        const keptBase = pickExistingAnswers(envelope.base.answers, removedFields);
-        const keptDraft = pickExistingAnswers(envelope.draft.answers, removedFields);
-        const nextBase = { ...saved, answers: { ...saved.answers, ...keptBase } };
-        const next: CodingDraftEnvelope = {
-          ...envelope,
-          writeToken: token,
-          updatedAt: Date.now(),
-          base: nextBase,
-          draft: { ...saved, answers: { ...saved.answers, ...keptDraft } },
-        };
-        const expectedToken = st.states.get(docId)?.persistedToken ?? null;
-        const outcome = writeSlotIfTokenMatches(scope, next, expectedToken);
-        st.states.set(docId, {
-          ...emptyDocState(nextBase),
-          persistedToken: outcome === "written" ? token : expectedToken,
-        });
-        if (outcome !== "written") cb.onStorageAvailable(false);
-        cb.onRecovery({ kind: "orphaned", removedFields });
-        return;
-      }
-      dropSlot(st, docId, saved);
-      cb.onRecovery({ kind: "none" });
-    },
-    restoreDraft(docId) {
-      const { projectId, userId } = st.keyParts;
-      const slot = readSlot(scopeFor({ projectId, userId }, docId));
-      if (!slot.envelope) {
-        cb.onRecovery({ kind: "none" });
-        return null;
-      }
-      // O envelope permanece no slot: retomar não é enviar. Assumimos a posse
-      // dele para que o compare-and-swap das próximas escritas case.
-      const cleanDraft = {
-        ...slot.envelope.draft,
-        answers: st.fields.length > 0
-          ? sanitizeStoredAnswers(st.fields, slot.envelope.draft.answers)
-          : {},
-      };
-      st.states.set(docId, {
-        base: slot.envelope.base,
-        draft: cleanDraft,
-        writeToken: slot.envelope.writeToken,
-        persistedToken: slot.envelope.writeToken,
-        blocked: false,
-      });
-      cb.onRecovery({ kind: "none" });
-      return cleanDraft;
-    },
+    openDocument: (docId, remote, formKeepsEdits) =>
+      openDocumentIn(st, cb, docId, remote, formKeepsEdits),
+    restoreDraft: (docId) => restoreDraftIn(st, cb, docId),
+    discardDraft: (docId) => discardDraftIn(st, cb, docId),
+    submitConfirmed: (docId, saved) => submitConfirmedIn(st, cb, docId, saved),
     flushAll() {
-      for (const [docId, timer] of st.timers) {
-        window.clearTimeout(timer);
-        const token = st.states.get(docId)?.writeToken;
-        if (token) persist(st, cb, docId, token);
-      }
-      st.timers.clear();
+      for (const docId of [...st.timers.keys()]) flushDoc(st, cb, docId);
     },
     hasStoredDraft(docId) {
       const { projectId, userId } = st.keyParts;
@@ -757,6 +794,10 @@ export function createCodingDraftSession(
       // slot de uma chave que ninguém escreve, então a resposta é `false` por
       // construção — mas ser explícito evita depender desse acidente.
       if (!projectId || !userId) return false;
+      // Há edição que a última escrita não levou: o slot pode até existir, com a
+      // oferta antiga ou o trabalho de outra aba, mas não com ela.
+      const state = st.states.get(docId);
+      if (state && !isStored(state)) return false;
       return readSlot(scopeFor({ projectId, userId }, docId)).envelope !== null;
     },
   };

@@ -15,7 +15,7 @@ import { warmUpJsdom } from "@/test-utils/jsdom-warm-up";
 import { pasteInto } from "@/test-utils/paste-into";
 import { render, screen, waitFor, cleanup, act, within, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import type { PydanticField, AssignedDoc } from "@/lib/types";
 
 const { saveResponse, getDocumentsForBrowse, urlParams } = vi.hoisted(() => ({
@@ -138,7 +138,7 @@ function renderPage(
   existingAnswers: Record<string, Record<string, unknown>> = {},
   documents: AssignedDoc[] = [assignedDoc(DOC)],
 ) {
-  return render(
+  const page = (over: Partial<ComponentProps<typeof CodingPage>> = {}) => (
     <CodingPage
       roundFilter={ROUND_FILTER}
       userId={USER}
@@ -147,8 +147,15 @@ function renderPage(
       fields={FIELDS}
       existingAnswers={existingAnswers}
       hasAssignments
-    />,
+      {...over}
+    />
   );
+  const view = render(page());
+  // Só as props mudam, como num refresh do RSC: a tela continua montada.
+  return {
+    ...view,
+    refresh: (over: Partial<ComponentProps<typeof CodingPage>>) => view.rerender(page(over)),
+  };
 }
 
 function plantDraft(draftAnswers: Record<string, unknown>, base = {}) {
@@ -334,14 +341,15 @@ describe("recuperação — oferecer, nunca aplicar em silêncio", () => {
     ).toBeNull();
   });
 
-  it("avisa e preserva um rascunho só de pergunta removida", async () => {
+  it("mostra e preserva a resposta de uma pergunta removida, até descartar", async () => {
     plantDraft({ q1: "igual", removida: "trabalho" }, { q1: "igual" });
     renderPage({ [DOC]: { q1: "igual" } });
-    expect(await screen.findByRole("alert")).toHaveProperty(
-      "textContent",
-      expect.stringContaining("perguntas removidas"),
-    );
+    expect((await screen.findByRole("listitem")).textContent).toBe("removida: trabalho");
     expect(storedDraft()?.draft.answers.removida).toBe("trabalho");
+
+    fireEvent.click(screen.getByRole("button", { name: "Descartar" }));
+    expect(storedDraft()).toBeNull();
+    expect(screen.queryByRole("listitem")).toBeNull();
   });
 
   it("avisa na tela quando remove um rascunho expirado", async () => {
@@ -359,8 +367,10 @@ describe("recuperação — oferecer, nunca aplicar em silêncio", () => {
     renderPage();
     expect(await screen.findByRole("alert")).toHaveProperty(
       "textContent",
-      expect.stringContaining("rascunho local foi removido"),
+      expect.stringContaining("1 rascunho de codificação foi apagado"),
     );
+    fireEvent.click(screen.getByRole("button", { name: "Entendi" }));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("avisa na tela sobre um envelope ilegível no documento aberto", async () => {
@@ -368,7 +378,7 @@ describe("recuperação — oferecer, nunca aplicar em silêncio", () => {
     renderPage();
     expect(await screen.findByRole("alert")).toHaveProperty(
       "textContent",
-      expect.stringContaining("rascunho local não pôde ser lido"),
+      expect.stringContaining("formato que esta versão não lê"),
     );
   });
 
@@ -399,6 +409,8 @@ describe("região live da oferta atravessa o fullscreen", () => {
     );
     const live = offerRegion();
 
+    const announced = live?.firstElementChild;
+
     await user.keyboard("{Control>}{Shift>}F{/Shift}{/Control}");
     expect(screen.getByRole("button", { name: /retomar rascunho/i })).toBeTruthy();
     expect(offerRegion()).toBe(live);
@@ -407,35 +419,38 @@ describe("região live da oferta atravessa o fullscreen", () => {
     await user.keyboard("{Escape}");
     expect(screen.getByRole("button", { name: /retomar rascunho/i })).toBeTruthy();
     expect(offerRegion()).toBe(live);
-    expect(live?.textContent).toMatch(/alterações não enviadas/i);
+    // A oferta não saiu da tela: alternar não a anuncia de novo.
+    expect(live?.firstElementChild).toBe(announced);
   });
 });
 
-// A idade segue atualizada ao sair do fullscreen.
-describe("idade do rascunho depois do fullscreen", () => {
-  afterEach(() => {
-    vi.useRealTimers();
+// O refresh troca as props com a tela montada. Mutação vermelha: tirar a `key` de
+// `CodingPageInner`, ou deixar de fora dela um dos donos do formulário.
+describe("troca do dono do formulário com a tela aberta", () => {
+  it("conta trocada em outra aba: quem entra não vê nem herda o que o outro digitou", async () => {
+    const user = userEvent.setup();
+    const { refresh } = renderPage();
+    await typeAnswer(user, "resposta de A");
+
+    refresh({ userId: "outro-usuario" });
+
+    expect(answerInput()).toHaveProperty("value", "");
+    expect(screen.queryByText(/alterações não enviadas/i)).toBeNull();
+    // O pendente foi gravado no slot de A na desmontagem, e em nenhum outro.
+    expect(Object.keys(window.localStorage)).toEqual([KEY]);
+    expect(storedDraft()?.draft.answers).toEqual({ q1: "resposta de A" });
   });
 
-  it("conta o tempo passado em fullscreen, na faixa e na região live", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-11-16T09:00:00Z"));
-    const user = userEvent.setup();
-    plantDraft({ q1: "do rascunho" });
-    renderPage({ [DOC]: { q1: "do servidor" } });
-
-    await waitFor(() => expect(offerRegion()?.textContent).toMatch(/há 5 minutos/));
-
-    await user.keyboard("{Control>}{Shift>}F{/Shift}{/Control}");
-    vi.setSystemTime(new Date("2026-11-16T12:00:00Z"));
-    await user.keyboard("{Escape}");
-
-    await waitFor(() => expect(offerRegion()?.textContent).toMatch(/há 3 horas/));
-    // A cópia visível (`aria-hidden`) diz o mesmo que a região live.
-    const visible = screen
-      .getAllByText(/salvas neste navegador há 3 horas/)
-      .filter((el) => !offerRegion()?.contains(el));
-    expect(visible).toHaveLength(1);
+  it("sair de `visualizar como` não deixa as respostas do outro no próprio formulário", () => {
+    const { refresh } = renderPage();
+    refresh({
+      viewedUserId: "observado",
+      readOnly: true,
+      existingAnswers: { [DOC]: { q1: "do observado" } },
+    });
+    expect(answerInput()).toHaveProperty("value", "do observado");
+    refresh({ existingAnswers: { [DOC]: { q1: "minha" } } });
+    expect(answerInput()).toHaveProperty("value", "minha");
   });
 });
 
@@ -460,6 +475,36 @@ describe("envio confirmado", () => {
 
   // Mutação vermelha: apagar o rascunho no `finally` em vez de no ramo de
   // sucesso. É o caso para o qual a feature inteira existe.
+  // Concluído, o documento sai da fila e levaria a faixa junto. Mutação vermelha:
+  // avançar sem olhar o que `submitConfirmed` devolve.
+  it("enviar com a oferta pendente fica no documento, com a oferta, e avisa", async () => {
+    const user = userEvent.setup();
+    plantDraft({ q1: "do servidor", removida: "trabalho" }, { q1: "do servidor" });
+    renderPage({ [DOC]: { q1: "do servidor" } }, [assignedDoc(DOC), assignedDoc("d2")]);
+    await typeAnswer(user, "nova");
+    await user.click(screen.getByRole("button", { name: /enviar/i }));
+
+    await waitFor(() =>
+      expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining("não foi incluído")),
+    );
+    expect(screen.getByRole("listitem").textContent).toBe("removida: trabalho");
+    expect(urlParams.current.doc ?? null).toBeNull();
+  });
+
+  it("com o envio em voo, a faixa não aceita retomar nem descartar", async () => {
+    let finish: (value: unknown) => void = () => {};
+    saveResponse.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    plantDraft({ q1: "do rascunho" });
+    renderPage({ [DOC]: { q1: "do servidor" } });
+    const restore = await screen.findByRole("button", { name: /retomar rascunho/i });
+
+    fireEvent.click(screen.getByRole("button", { name: /enviar/i }));
+    await waitFor(() => expect(restore).toHaveProperty("disabled", true));
+    expect(screen.getByRole("button", { name: "Descartar" })).toHaveProperty("disabled", true);
+    await act(async () => finish({ success: true, missingRequiredFields: [] }));
+    expect(restore).toHaveProperty("disabled", false);
+  });
+
   it("falha no envio mantém o rascunho E a sujeira", async () => {
     saveResponse.mockResolvedValue({ success: false, error: "falhou" });
     const user = userEvent.setup();

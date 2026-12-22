@@ -31,7 +31,6 @@ export function useCodingDrafts(params: UseCodingDraftsParams): CodingDraftsApi 
   });
   const [storageAvailable, setStorageAvailable] = useState(true);
   const [removedDraftCount, setRemovedDraftCount] = useState(0);
-  const [unreadableDraftCount, setUnreadableDraftCount] = useState(0);
 
   // Sessão criada uma única vez, por inicializador lazy de `useState`: um
   // `ref.current ??= ...` no corpo do componente seria acesso a ref durante o
@@ -43,7 +42,6 @@ export function useCodingDrafts(params: UseCodingDraftsParams): CodingDraftsApi 
       onRecovery: (recovery) => setOffer({ recovery, at: Date.now() }),
       onStorageAvailable: setStorageAvailable,
       onDraftsRemoved: (count) => setRemovedDraftCount((previous) => previous + count),
-      onUnreadableDraft: () => setUnreadableDraftCount((previous) => previous + 1),
     }),
   );
 
@@ -72,10 +70,11 @@ export function useCodingDrafts(params: UseCodingDraftsParams): CodingDraftsApi 
     [session],
   );
   const openDocument = useCallback(
-    (docId: string | null, remote: CodingSnapshot | null) =>
-      session.openDocument(docId, remote),
+    (docId: string | null, remote: CodingSnapshot | null, formKeepsEdits: boolean) =>
+      session.openDocument(docId, remote, formKeepsEdits),
     [session],
   );
+  const dismissRemovedDrafts = useCallback(() => setRemovedDraftCount(0), []);
   const flushAll = useCallback(() => session.flushAll(), [session]);
   const hasStoredDraft = useCallback(
     (docId: string) => session.hasStoredDraft(docId),
@@ -116,6 +115,6 @@ export function useCodingDrafts(params: UseCodingDraftsParams): CodingDraftsApi 
     recoveryAt: offer.at,
     storageAvailable,
     removedDraftCount,
-    unreadableDraftCount,
+    dismissRemovedDrafts,
   };
 }

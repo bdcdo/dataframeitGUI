@@ -13,13 +13,7 @@ import { useUnsavedWorkGuard } from "@/hooks/useUnsavedWorkGuard";
 import { UnsavedWorkDialog } from "./UnsavedWorkDialog";
 import { useCodingDrafts } from "@/hooks/useCodingDrafts";
 import { useCodingDraftWiring } from "./useCodingDraftWiring";
-import {
-  CodingDraftBanner,
-  CodingDraftCleanupBanner,
-  CodingDraftUnreadableBanner,
-  CodingDraftUnavailableBanner,
-  UnsentChangesBadge,
-} from "./CodingDraftBanner";
+import { CodingDraftNotices } from "./CodingDraftBanner";
 import { CodingHeader, type DocSection } from "./CodingHeader";
 import { CodingEmptyStates } from "./CodingEmptyStates";
 import { AssignedCodingView } from "./AssignedCodingView";
@@ -190,6 +184,9 @@ interface CodingPageProps {
   hasAssignments?: boolean;
   readOnly?: boolean;
   roundFilter?: RoundFilterData;
+  /** De quem é a fila exibida (`queueUserId`). Difere de `userId` sob "visualizar
+   *  como"; omitido, é o próprio. */
+  viewedUserId?: string;
   /** projects.out_of_scope_enabled — mostra a pergunta "fora do escopo?". */
   outOfScopeEnabled?: boolean;
   /** Sinalizações pendentes DO PRÓPRIO usuário (docId → justificativa) nos
@@ -200,9 +197,17 @@ interface CodingPageProps {
 export function CodingPage(props: CodingPageProps) {
   // useSearchParams precisa de boundary de Suspense (react-doctor
   // nextjs-no-use-search-params-without-suspense).
+  //
+  // Formulário e rascunhos em memória pertencem a um usuário, vendo uma fila, num
+  // projeto e numa rodada (#633). Trocar qualquer um deles só troca as props, sem
+  // desmontar a tela: outra conta que entra em outra aba (o refresh do Clerk) veria
+  // e gravaria no próprio slot as respostas não enviadas de quem saiu, e sair de
+  // "visualizar como" deixaria as respostas do outro no formulário já editável.
+  const { userId, viewedUserId = userId, projectId, roundFilter } = props;
+  const owner = [userId, viewedUserId, projectId, roundFilter?.selected].join(":");
   return (
     <Suspense fallback={null}>
-      <CodingPageInner {...props} />
+      <CodingPageInner key={owner} {...props} />
     </Suspense>
   );
 }
@@ -247,7 +252,7 @@ function CodingPageInner({
   const [mode, setMode] = useState<"assigned" | "browse">(initial.mode);
   const [submitting, setSubmitting] = useState(false);
 
-  const { isFullscreen, exitedAt: exitedFullscreenAt, toggleFullscreen } = useFullscreen();
+  const { isFullscreen, toggleFullscreen } = useFullscreen();
 
   // Ordem custom de perguntas do pesquisador (debounce/flush/guard no hook).
   const { fieldOrder, handleReorder } = useFieldOrder(projectId);
@@ -514,27 +519,16 @@ function CodingPageInner({
         onStay={cancelLeave}
       />
 
-      {/* Faixas do rascunho local (#608), acima das duas views em ambos os modos
-          de exibição, inclusive fullscreen. */}
-      {/* Um único indicador para os dois modos, junto das faixas do rascunho:
-          permanente enquanto houver pendência, some quando o envio é
-          confirmado. Fica aqui — e não dentro do painel de perguntas — porque o
-          sinal é da PÁGINA (o documento aberto), e porque duplicá-lo por modo
-          obrigava cada view a repassá-lo. */}
-      <UnsentChangesBadge visible={activeDocUnsent} />
-      {/* A região live permanece montada ao alternar fullscreen (#635). */}
-      <CodingDraftBanner
+      <CodingDraftNotices
+        drafts={drafts}
+        unsent={activeDocUnsent}
         recovery={drafts.recovery}
-        offeredAt={Math.max(drafts.recoveryAt, exitedFullscreenAt)}
+        offeredAt={drafts.recoveryAt}
         fields={fields}
+        disabled={submitting}
         onRestore={handleRestoreDraft}
         onDiscard={handleDiscardDraft}
       />
-      <CodingDraftUnavailableBanner
-        visible={!drafts.storageAvailable && activeDocUnsent}
-      />
-      <CodingDraftCleanupBanner count={drafts.removedDraftCount} />
-      <CodingDraftUnreadableBanner count={drafts.unreadableDraftCount} />
 
       {mode === "assigned" && (
         <AssignedCodingView

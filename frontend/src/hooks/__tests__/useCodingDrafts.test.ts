@@ -27,6 +27,11 @@ const PROJECT = "project-1";
 const DOC = "doc-1";
 const KEY = codingDraftStorageKey({ userId: USER, projectId: PROJECT, documentId: DOC });
 
+const Q1_COM_OPCOES: PydanticField[] = [
+  { ...FIELDS[0], type: "single", options: ["atual"] },
+  FIELDS[1],
+];
+
 const EMPTY: CodingSnapshot = { answers: {}, notes: "" };
 const snap = (answers: Record<string, unknown>, notes = ""): CodingSnapshot => ({
   answers,
@@ -64,7 +69,7 @@ function render(
     initialProps: params,
   });
   act(() => {
-    view.result.current.openDocument(openDocId, remote);
+    view.result.current.openDocument(openDocId, remote, false);
   });
   return view;
 }
@@ -252,7 +257,7 @@ describe("recuperação — oferecer, nunca aplicar em silêncio", () => {
     vi.setSystemTime(mountedAt + 3 * 60 * 60_000);
     plant({ updatedAt: mountedAt + 2 * 60 * 60_000 });
     act(() => {
-      view.result.current.openDocument(DOC, EMPTY);
+      view.result.current.openDocument(DOC, EMPTY, false);
     });
 
     expect(view.result.current.recovery.kind).toBe("resumable");
@@ -275,42 +280,76 @@ describe("recuperação — oferecer, nunca aplicar em silêncio", () => {
     expect(result.current.recovery.kind).toBe("none");
   });
 
-  it("filtra opções antigas e chaves removidas ao retomar", () => {
-    const fields: PydanticField[] = [{ ...FIELDS[0], type: "single", options: ["atual"] }];
-    plant({ draft: snap({ q1: "antiga", removida: "dado" }) });
-    const { result } = render({ fields });
+  // Mutação vermelha: devolver o envelope cru. A opção que saiu do schema entraria
+  // no formulário e o próximo "Enviar" a gravaria.
+  it("retomar não traz opção nem pergunta que saiu do schema, e diz o que ficou de fora", () => {
+    plant({ draft: snap({ q1: "antiga", q2: "vale", removida: "dado" }) });
+    const { result } = render({ fields: Q1_COM_OPCOES });
+    const unplaced = [
+      { name: "q1", value: "antiga" },
+      { name: "removida", value: "dado" },
+    ];
+    // Avisa já na oferta, antes de a pesquisadora decidir.
+    expect(result.current.recovery).toMatchObject({ kind: "resumable", unplaced });
+
     let applied: CodingSnapshot | null = null;
     act(() => { applied = result.current.restoreDraft(DOC); });
-    expect(applied).toEqual(snap({}));
+    expect(applied).toEqual(snap({ q2: "vale" }));
+    expect(result.current.recovery).toEqual({ kind: "orphaned", unplaced });
   });
 
-  it("preserva e avisa quando só uma pergunta removida tem edição", () => {
-    plant({ base: snap({ q1: "igual" }), draft: snap({ q1: "igual", removida: "trabalho" }) });
-    const { result } = render({ remote: snap({ q1: "igual" }) });
-    expect(result.current.recovery).toMatchObject({ kind: "orphaned", removedFields: ["removida"] });
-    expect(stored()).not.toBeNull();
-    act(() => result.current.recordDraft(DOC, snap({ q1: "nova" })));
-    flushDebounce();
-    expect(stored()?.draft.answers).toMatchObject({ q1: "nova", removida: "trabalho" });
-    act(() => result.current.submitConfirmed(DOC, snap({ q1: "nova" })));
-    expect(stored()?.draft.answers.removida).toBe("trabalho");
+  it("o que não coube sobrevive à edição e ao envio, até ser respondido ou descartado", () => {
+    plant({ draft: snap({ q1: "antiga", removida: "trabalho" }) });
+    const { result } = render({ fields: Q1_COM_OPCOES });
     expect(result.current.recovery.kind).toBe("orphaned");
+
+    act(() => result.current.recordDraft(DOC, snap({ q2: "nova" })));
+    flushDebounce();
+    expect(stored()?.draft.answers).toEqual({ q1: "antiga", q2: "nova", removida: "trabalho" });
+
+    // Responder q1 com uma opção atual resolve a pendência dela; a outra fica.
+    const saved = snap({ q1: "atual", q2: "nova" });
+    act(() => result.current.recordDraft(DOC, saved));
+    act(() => { result.current.submitConfirmed(DOC, saved); });
+    expect(result.current.recovery).toEqual({
+      kind: "orphaned",
+      unplaced: [{ name: "removida", value: "trabalho" }],
+    });
+    expect(stored()?.draft.answers.removida).toBe("trabalho");
+
+    act(() => result.current.discardDraft(DOC));
+    expect(stored()).toBeNull();
+    expect(result.current.recovery.kind).toBe("none");
   });
 
-  it("avisa quando o slot do documento aberto é ilegível", () => {
+  it("múltipla escolha com uma opção que saiu mantém as demais e avisa", () => {
+    const fields: PydanticField[] = [{ ...FIELDS[0], type: "multi", options: ["a", "b"] }];
+    plant({ draft: snap({ q1: ["a", "velha"] }) });
+    const { result } = render({ fields });
+    act(() => { result.current.restoreDraft(DOC); });
+    act(() => result.current.recordDraft(DOC, snap({ q1: ["a"] }, "nota")));
+    flushDebounce();
+    expect(result.current.recovery).toMatchObject({ kind: "orphaned" });
+    expect(stored()?.draft).toEqual(snap({ q1: ["a", "velha"] }, "nota"));
+  });
+
+  // O slot ilegível do documento aberto sai como o GC já faz com os dos outros.
+  it("avisa uma vez, e pode ser dispensado, quando o slot do documento aberto é ilegível", () => {
     window.localStorage.setItem(KEY, "{json inválido");
     const { result } = render();
-    expect(result.current.unreadableDraftCount).toBe(1);
-    act(() => result.current.openDocument("outro-doc", EMPTY));
-    act(() => result.current.openDocument(DOC, EMPTY));
-    expect(result.current.unreadableDraftCount).toBe(1);
+    expect(result.current.removedDraftCount).toBe(1);
+    act(() => result.current.openDocument("outro-doc", EMPTY, false));
+    act(() => result.current.openDocument(DOC, EMPTY, false));
+    expect(result.current.removedDraftCount).toBe(1);
+    act(() => result.current.dismissRemovedDrafts());
+    expect(result.current.removedDraftCount).toBe(0);
   });
 
   it("não toma o órfão nem a edição de outra aba ao confirmar envio", () => {
     plant({ writeToken: "tok-aba-a", draft: snap({ removida: "órfão" }) });
     const view = render();
     plant({ writeToken: "tok-aba-b", draft: snap({ q1: "UNSENT OTHER TAB", removida: "órfão" }) });
-    act(() => view.result.current.submitConfirmed(DOC, snap({ q1: "enviado por A" })));
+    act(() => { view.result.current.submitConfirmed(DOC, snap({ q1: "enviado por A" })); });
     expect(stored()?.writeToken).toBe("tok-aba-b");
     expect(stored()?.draft.answers).toEqual({ q1: "UNSENT OTHER TAB", removida: "órfão" });
     view.unmount();
@@ -318,17 +357,13 @@ describe("recuperação — oferecer, nunca aplicar em silêncio", () => {
     expect(reopened.result.current.recovery.kind).toBe("diverged");
   });
 
-  it("preserva também a remoção pendente de uma pergunta retirada do schema", () => {
+  // Não há conteúdo a perder: a pergunta não existe mais, e o que o rascunho
+  // guarda é só o pedido de apagar a resposta dela.
+  it("resposta apagada de uma pergunta que saiu do schema não vira aviso", () => {
     plant({ base: snap({ removida: "valor anterior" }), draft: snap({}) });
     const { result } = render();
-    expect(result.current.recovery).toMatchObject({ kind: "orphaned", removedFields: ["removida"] });
-    act(() => result.current.recordDraft(DOC, snap({ q1: "nova" })));
-    flushDebounce();
-    expect(stored()?.base.answers.removida).toBe("valor anterior");
-    expect(stored()?.draft.answers).not.toHaveProperty("removida");
-    act(() => result.current.submitConfirmed(DOC, snap({ q1: "nova" })));
-    expect(stored()?.base.answers.removida).toBe("valor anterior");
-    expect(stored()?.draft.answers).not.toHaveProperty("removida");
+    expect(result.current.recovery.kind).toBe("none");
+    expect(stored()).toBeNull();
   });
 
   it("`discardDraft` apaga o slot e a oferta não volta", () => {
@@ -345,6 +380,12 @@ describe("recuperação — oferecer, nunca aplicar em silêncio", () => {
     const { result } = render({ remote: snap({ q1: "igual" }) });
     expect(result.current.recovery.kind).toBe("none");
     expect(stored()).toBeNull();
+    // E a limpeza não pode desligar a rede local: guardar o token do slot apagado
+    // fazia toda escrita seguinte falhar o compare-and-swap contra um slot vazio.
+    act(() => result.current.recordDraft(DOC, snap({ q1: "igual, e mais" })));
+    flushDebounce();
+    expect(stored()?.draft.answers).toEqual({ q1: "igual, e mais" });
+    expect(result.current.storageAvailable).toBe(true);
   });
 
   it("servidor que andou desde o rascunho é oferecido como `diverged`", () => {
@@ -354,6 +395,34 @@ describe("recuperação — oferecer, nunca aplicar em silêncio", () => {
       kind: "diverged",
       overwrittenFields: ["q1"],
     });
+  });
+
+  // Retomar repõe só o que a pesquisadora mudou. Mutação vermelha: classificar o
+  // envelope cru — a faixa diria que retomar substitui q2, e retomar não a toca.
+  it("o que o servidor gravou em outra pergunta não é anunciado como sobrescrito", () => {
+    plant({ draft: snap({ q1: "X" }) });
+    const { result } = render({ remote: snap({ q2: "do servidor" }) });
+    expect(result.current.recovery).toMatchObject({ kind: "resumable", changedFields: ["q1"] });
+    let applied: CodingSnapshot | null = null;
+    act(() => { applied = result.current.restoreDraft(DOC); });
+    expect(applied).toEqual(snap({ q1: "X", q2: "do servidor" }));
+  });
+
+  it("rascunho já enviado de outro computador não é oferecido", () => {
+    plant({ draft: snap({ q1: "X" }) });
+    const { result } = render({ remote: snap({ q1: "X", q2: "do servidor" }) });
+    expect(result.current.recovery.kind).toBe("none");
+    expect(stored()).toBeNull();
+  });
+
+  // Mutação vermelha: retomar com o baseline de quando o rascunho nasceu.
+  it("depois de retomar, voltar ao valor antigo ainda é edição sobre o que o servidor tem", () => {
+    plant({ base: snap({ q1: "antigo" }), draft: snap({ q1: "rascunho" }) });
+    const { result } = render({ remote: snap({ q1: "servidor-novo" }) });
+    act(() => { result.current.restoreDraft(DOC); });
+    act(() => result.current.recordDraft(DOC, snap({ q1: "antigo" })));
+    flushDebounce();
+    expect(stored()?.draft.answers).toEqual({ q1: "antigo" });
   });
 
   // Mutação vermelha: remover a checagem de escopo em `readSlot`. Aplicar as
@@ -382,7 +451,7 @@ describe("envio confirmado", () => {
     flushDebounce();
     expect(stored()).not.toBeNull();
 
-    act(() => result.current.submitConfirmed(DOC, snap({ q1: "a" })));
+    act(() => { result.current.submitConfirmed(DOC, snap({ q1: "a" })); });
     expect(stored()).toBeNull();
   });
 
@@ -394,7 +463,7 @@ describe("envio confirmado", () => {
     const { result } = render();
     act(() => result.current.recordDraft(DOC, snap({ q1: "a" })));
     flushDebounce();
-    act(() => result.current.submitConfirmed(DOC, snap({ q1: "a" })));
+    act(() => { result.current.submitConfirmed(DOC, snap({ q1: "a" })); });
 
     // Continuar digitando depois do envio: o novo rascunho parte do que foi
     // gravado, então voltar ao valor enviado limpa o slot em vez de virar diff.
@@ -461,6 +530,26 @@ describe("compare-and-swap entre abas", () => {
     act(() => flushDebounce());
 
     expect(result.current.storageAvailable).toBe(false);
+  });
+
+  // Mutação vermelha: exigir que o slot vazio tenha o token esperado. A outra aba
+  // já enviou ou descartou; não há trabalho dela a proteger, só o nosso a guardar.
+  it("slot esvaziado por outra aba volta a aceitar o que se digita nesta", () => {
+    plant({ draft: snap({ q1: "ofertado nas duas" }) });
+    const { result } = render();
+    window.localStorage.removeItem(KEY);
+    act(() => result.current.recordDraft(DOC, snap({ q2: "desta aba" })));
+    flushDebounce();
+    expect(stored()?.draft.answers).toMatchObject({ q2: "desta aba" });
+    expect(result.current.storageAvailable).toBe(true);
+  });
+
+  // Mutação vermelha: na falta de token próprio, apagar pelo token lido do slot.
+  it("enviar não apaga o rascunho que outra aba gravou no mesmo documento", () => {
+    const { result } = render();
+    plant({ writeToken: "de-outra-aba", draft: snap({ q2: "da outra aba" }) });
+    act(() => { result.current.submitConfirmed(DOC, snap({ q1: "enviado" })); });
+    expect(stored()?.draft.answers).toEqual({ q2: "da outra aba" });
   });
 });
 
@@ -595,6 +684,20 @@ describe("indisponibilidade do storage", () => {
     expect(result.current.storageAvailable).toBe(false);
   });
 
+  // Em Explorar o formulário é desmontado ao sair do documento: o que o navegador
+  // recusou só existe na memória da sessão. Mutação vermelha: reabrir pelo slot.
+  it("o que não pôde ser gravado é oferecido de volta ao reabrir o documento", () => {
+    const { result } = render();
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("cheio", "QuotaExceededError");
+    });
+    act(() => result.current.recordDraft(DOC, snap({ q1: "a" })));
+    act(() => result.current.openDocument(null, null, false));
+    act(() => result.current.openDocument(DOC, EMPTY, false));
+    expect(result.current.recovery).toMatchObject({ kind: "resumable", changedFields: ["q1"] });
+    expect(result.current.storageAvailable).toBe(false);
+  });
+
   // Mutação vermelha: avançar `persistedToken` mesmo em falha. A aba passaria a
   // colidir com o próprio lixo e nunca mais gravaria na sessão.
   it("depois de uma falha transitória, a próxima edição volta a gravar", () => {
@@ -631,6 +734,101 @@ describe("oferta pendente — ignorar a faixa não pode desligar a rede local", 
 
     expect(stored()?.draft.answers).toEqual({ q1: "digitado agora" });
     expect(result.current.storageAvailable).toBe(true);
+  });
+
+  // Mutação vermelha: gravar só o que está na tela. O rascunho oferecido sumia do
+  // slot 300 ms depois da primeira tecla, com a faixa ainda o oferecendo.
+  it("editar outra pergunta não apaga o rascunho oferecido, e retomar junta os dois", () => {
+    plant({ draft: snap({ q1: "de ontem" }, "nota de ontem") });
+    const { result } = render();
+
+    act(() => result.current.recordDraft(DOC, snap({ q2: "de agora" })));
+    flushDebounce();
+    const both = snap({ q1: "de ontem", q2: "de agora" }, "nota de ontem");
+    expect(stored()?.draft).toEqual(both);
+
+    let applied: CodingSnapshot | null = null;
+    act(() => { applied = result.current.restoreDraft(DOC); });
+    expect(applied).toEqual(both);
+  });
+
+  it("retomar dentro da janela do debounce não perde a última tecla", () => {
+    plant({ draft: snap({ q1: "de ontem" }) });
+    const { result } = render();
+    act(() => result.current.recordDraft(DOC, snap({ q2: "de agora" })));
+    let applied: CodingSnapshot | null = null;
+    act(() => { applied = result.current.restoreDraft(DOC); });
+    expect(applied).toEqual(snap({ q1: "de ontem", q2: "de agora" }));
+  });
+
+  it("marcar e desmarcar uma pergunta em branco não substitui a resposta oferecida", () => {
+    plant({ draft: snap({ q1: "de ontem" }) });
+    const { result } = render();
+    act(() => result.current.recordDraft(DOC, snap({ q1: "x" })));
+    act(() => result.current.recordDraft(DOC, snap({ q1: "" })));
+    flushDebounce();
+    expect(stored()?.draft.answers.q1).toBe("de ontem");
+  });
+
+  it("enviar sem decidir mantém a oferta, com a idade que ela tinha", () => {
+    const updatedAt = Date.now() - 60 * 60_000;
+    plant({ updatedAt, draft: snap({ q1: "de ontem" }) });
+    const { result } = render();
+    act(() => result.current.recordDraft(DOC, snap({ q2: "de agora" })));
+    let draftRemains = false;
+    act(() => { draftRemains = result.current.submitConfirmed(DOC, snap({ q2: "de agora" })); });
+    expect(draftRemains).toBe(true);
+    expect(result.current.recovery).toMatchObject({
+      kind: "resumable",
+      changedFields: ["q1"],
+      updatedAt,
+    });
+    expect(stored()).toMatchObject({ updatedAt, draft: snap({ q1: "de ontem", q2: "de agora" }) });
+  });
+
+  it("depois de retomar, enviar encerra o rascunho", () => {
+    plant({ draft: snap({ q1: "de ontem" }, "nota") });
+    const { result } = render();
+    act(() => { result.current.restoreDraft(DOC); });
+    let draftRemains = true;
+    act(() => {
+      draftRemains = result.current.submitConfirmed(DOC, snap({ q1: "de ontem" }, "nota"));
+    });
+    expect(draftRemains).toBe(false);
+    expect(stored()).toBeNull();
+    expect(result.current.recovery.kind).toBe("none");
+  });
+
+  it("descartar a oferta conserva o que foi digitado depois dela", () => {
+    plant({ draft: snap({ q1: "de ontem" }) });
+    const { result } = render();
+    act(() => result.current.recordDraft(DOC, snap({ q2: "de agora" })));
+    act(() => result.current.discardDraft(DOC));
+    flushDebounce();
+    expect(result.current.recovery.kind).toBe("none");
+    expect(stored()?.draft.answers).toEqual({ q2: "de agora" });
+  });
+
+  it("envio que termina depois de navegar não troca a oferta do documento aberto", () => {
+    plant({ documentId: "doc-2", draft: snap({ q1: "do doc 2" }) });
+    const { result } = render();
+    act(() => result.current.openDocument("doc-2", EMPTY, true));
+    act(() => { result.current.submitConfirmed(DOC, snap({ q1: "enviado" })); });
+    expect(result.current.recovery).toMatchObject({ kind: "resumable", changedFields: ["q1"] });
+  });
+
+  // Em Atribuídos o reducer guarda as edições; em Explorar o formulário volta com
+  // o que veio do servidor, e o que foi digitado só está no slot.
+  it.each([
+    { modo: "Atribuídos", formKeepsEdits: true, kind: "none" },
+    { modo: "Explorar", formKeepsEdits: false, kind: "resumable" },
+  ])("ir a outro documento e voltar em $modo oferece `$kind`", ({ formKeepsEdits, kind }) => {
+    const { result } = render();
+    act(() => result.current.recordDraft(DOC, snap({ q1: "digitado" })));
+    act(() => result.current.openDocument("doc-2", EMPTY, formKeepsEdits));
+    act(() => result.current.openDocument(DOC, EMPTY, formKeepsEdits));
+    expect(result.current.recovery.kind).toBe(kind);
+    expect(stored()?.draft.answers).toEqual({ q1: "digitado" });
   });
 
   it("a posse assumida é a do envelope observado, não licença para sobrescrever", () => {
@@ -697,15 +895,22 @@ describe("hasStoredDraft — o que sustenta a frase do aviso de saída", () => {
   });
 
   it("é falso depois de a faixa descartar o rascunho", () => {
+    plant();
     const { result } = render();
-    act(() => result.current.recordDraft(DOC, snap({ q1: "a" })));
-    flushDebounce();
     expect(result.current.hasStoredDraft(DOC)).toBe(true);
-
     act(() => result.current.discardDraft(DOC));
+    expect(result.current.hasStoredDraft(DOC)).toBe(false);
+  });
 
-    // O caso que o aviso errava: o slot morreu, a edição segue na tela, e
-    // prometer cópia local aqui perde o trabalho de quem confiou na frase.
+  // O slot existe, mas com a oferta antiga: a edição de agora não está nele.
+  it("é falso quando o slot só tem a oferta e a edição nova não pôde ser gravada", () => {
+    plant();
+    const { result } = render();
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("cheio", "QuotaExceededError");
+    });
+    act(() => result.current.recordDraft(DOC, snap({ q2: "nova" })));
+    act(() => result.current.flushAll());
     expect(result.current.hasStoredDraft(DOC)).toBe(false);
   });
 
@@ -731,7 +936,7 @@ describe("hasStoredDraft — o que sustenta a frase do aviso de saída", () => {
     act(() => result.current.recordDraft(DOC, snap({ q1: "a" })));
     flushDebounce();
 
-    act(() => result.current.submitConfirmed(DOC, snap({ q1: "a" })));
+    act(() => { result.current.submitConfirmed(DOC, snap({ q1: "a" })); });
 
     // Enviado não é pendente: o aviso nem deve chegar a perguntar por este doc.
     expect(result.current.hasStoredDraft(DOC)).toBe(false);
