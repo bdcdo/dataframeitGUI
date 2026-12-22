@@ -88,7 +88,6 @@ Mapa do que existe e para que serve, conferido contra as migrations por `fronten
 | `projects` | configuração do projeto: schema (`pydantic_code` é a fonte de verdade, `pydantic_fields` o JSON derivado para a UI), prompt, LLM, regras de comparação e automação, versão do schema |
 | `schema_change_log` | histórico versionado das mudanças de schema (ver `CLAUDE.md`, regras do schema) |
 | `schema_suggestions` | sugestões de mudança numa pergunta, feitas por membros e decididas pela coordenação |
-| `question_meta` | prioridade por pergunta, da migration `001`; o app não lê mais |
 | `researcher_field_orders` | ordem das perguntas escolhida por cada pesquisador |
 | `rounds` | rodadas de codificação de um projeto; `projects.current_round_id` aponta a atual |
 
@@ -108,7 +107,6 @@ O formato de cada item de `projects.pydantic_fields` é o schema Zod `PydanticFi
 |---|---|
 | `responses` | respostas de humanos e do LLM por documento; `is_latest` marca a vigente, e `answer_field_hashes` a versão de cada pergunta respondida |
 | `llm_runs` | execuções do CLI de LLM (status, progresso, erro) |
-| `llm_rate_limit_buckets` | contador da RPC `consume_llm_rate_limit`, criado para a API que disparava o LLM; desde o CLI local, nada chama a RPC; sem policy |
 
 **Comparação**
 

@@ -26,7 +26,7 @@
 --       na view, no reconciliador e em llm_error_context;
 --   (g) decisao do LLM Insights cai com a edicao de QUALQUER resposta humana
 --       da celula, e nao cai com rascunho nem com resposta que nao toca o
---       campo; o backfill do hash da celula nao derruba decisao viva;
+--       campo;
 --   (h) campo que volta ao schema (renomeado e desfeito, removido e
 --       readicionado) leva ao reconciliador o documento cujo ciclo caiu na
 --       saida dele, e so esse; campo novo sem historico nao enfileira nada.
@@ -767,54 +767,6 @@ BEGIN
     RAISE EXCEPTION 'FALHOU: rascunho ou resposta que nao toca o campo derrubou a decisao do LLM Insights';
   END IF;
   RAISE NOTICE 'OK: rascunho e resposta de outro campo nao derrubam a decisao';
-END;
-$$;
-RESET ROLE;
-
--- Backfill: as decisoes do documento 6 voltam ao formato anterior a
--- migration (sem `cell_answers_hash`) e passam pelo backfill que a migration
--- roda, `backfill_error_resolution_cell_answers_hash`. Sem a chave a decisao
--- viva cai; depois dele volta a valer.
-UPDATE public.error_resolutions
-SET context = context #- '{source,cell_answers_hash}'
-WHERE document_id = '7a200000-0000-0000-0000-000000000006';
-
-SET LOCAL ROLE authenticated;
-DO $$
-BEGIN
-  IF EXISTS (
-    SELECT 1 FROM public.read_error_resolutions('7a100000-0000-0000-0000-000000000001') AS resolution
-    WHERE resolution.document_id = '7a200000-0000-0000-0000-000000000006' AND resolution.field_name = 'a'
-      AND resolution.current_context = resolution.context
-  ) THEN
-    RAISE EXCEPTION 'FALHOU: fixture do backfill: sem a chave a decisao deveria estar caida';
-  END IF;
-END;
-$$;
-RESET ROLE;
-
-DO $$
-BEGIN
-  IF public.backfill_error_resolution_cell_answers_hash() <> 3 THEN
-    RAISE EXCEPTION 'FALHOU: o backfill deveria gravar o hash da celula nas 3 decisoes sem ele';
-  END IF;
-  IF public.backfill_error_resolution_cell_answers_hash() <> 0 THEN
-    RAISE EXCEPTION 'FALHOU: o backfill deveria ser idempotente';
-  END IF;
-END;
-$$;
-
-SET LOCAL ROLE authenticated;
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM public.read_error_resolutions('7a100000-0000-0000-0000-000000000001') AS resolution
-    WHERE resolution.document_id = '7a200000-0000-0000-0000-000000000006' AND resolution.field_name = 'a'
-      AND resolution.current_context = resolution.context
-  ) THEN
-    RAISE EXCEPTION 'FALHOU: o backfill do hash da celula nao revalidou a decisao viva';
-  END IF;
-  RAISE NOTICE 'OK: backfill do hash da celula preserva decisao viva';
 END;
 $$;
 RESET ROLE;

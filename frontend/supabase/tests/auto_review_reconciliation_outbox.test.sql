@@ -914,7 +914,6 @@ BEGIN
   FOREACH v_fn IN ARRAY ARRAY[
     'public.reconcile_auto_review_cycles(jsonb)',
     'public.publish_latest_llm_response(jsonb)',
-    'public.auto_review_reconciliation_capability()',
     'public.record_auto_review_reconciliation_failure(uuid,uuid,text)',
     'public.enqueue_auto_review_reconciliation_for_project(uuid)',
     'public.assign_arbitration_cycles_if_eligible(uuid,uuid,uuid,uuid[])',

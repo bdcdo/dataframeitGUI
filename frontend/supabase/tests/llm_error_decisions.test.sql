@@ -432,35 +432,6 @@ BEGIN
 END $$;
 RESET ROLE;
 
--- Regra de reabertura da migration, testada como funcao pura: so afirma
--- divergencia quando pode prova-la.
-DO $$
-DECLARE
-  base CONSTANT JSONB := '{"source":{"kind":"comparacao"},"field_definition":{"type":"single"},"human_value":{"present":true}}';
-  ctx JSONB;
-BEGIN
-  ctx := base #- '{source}' || '{"source":{"kind":"comparacao","verdict":"Sim"},"human_value":{"present":true,"value":"Não"}}';
-  IF public.error_resolution_diverges_from_verdict(ctx) IS NOT TRUE THEN RAISE EXCEPTION 'FALHOU: single divergente não foi detectado'; END IF;
-  ctx := base || '{"source":{"kind":"comparacao","verdict":"B"},"human_value":{"present":true,"value":"B "}}';
-  IF public.error_resolution_diverges_from_verdict(ctx) IS NOT FALSE THEN RAISE EXCEPTION 'FALHOU: espaço final contou como divergência'; END IF;
-  ctx := base || '{"source":{"kind":"comparacao","verdict":"Não informada"},"field_definition":{"type":"date"},"human_value":{"present":true,"value":"Não informada"}}';
-  IF public.error_resolution_diverges_from_verdict(ctx) IS NOT FALSE THEN RAISE EXCEPTION 'FALHOU: data igual contou como divergência'; END IF;
-  ctx := base || '{"source":{"kind":"comparacao","verdict":"{\"A\":true,\"C\":true,\"B\":false}"},"field_definition":{"type":"multi"},"human_value":{"present":true,"value":["C","A"]}}';
-  IF public.error_resolution_diverges_from_verdict(ctx) IS NOT FALSE THEN RAISE EXCEPTION 'FALHOU: multi com o mesmo conjunto contou como divergência'; END IF;
-  ctx := base || '{"source":{"kind":"comparacao","verdict":"{\"A\":true}"},"field_definition":{"type":"multi"},"human_value":{"present":true,"value":["A","B"]}}';
-  IF public.error_resolution_diverges_from_verdict(ctx) IS NOT TRUE THEN RAISE EXCEPTION 'FALHOU: multi divergente não foi detectado'; END IF;
-  ctx := base || '{"source":{"kind":"comparacao","verdict":"A, B"},"field_definition":{"type":"multi"},"human_value":{"present":true,"value":["A"]}}';
-  IF public.error_resolution_diverges_from_verdict(ctx) IS NOT FALSE THEN RAISE EXCEPTION 'FALHOU: veredito de multi ilegível virou divergência'; END IF;
-  ctx := base || '{"source":{"kind":"comparacao","verdict":"anos: 2"},"field_definition":{"type":"text","subfields":[{"key":"anos"}]},"human_value":{"present":true,"value":{"anos":"3"}}}';
-  IF public.error_resolution_diverges_from_verdict(ctx) IS NOT FALSE THEN RAISE EXCEPTION 'FALHOU: grupo de subcampos foi comparado com texto renderizado'; END IF;
-  ctx := base || '{"source":{"kind":"auto_revisao","final_verdict":"humano"},"human_value":{"present":true,"value":"Sim"}}';
-  IF public.error_resolution_diverges_from_verdict(ctx) IS NOT FALSE THEN RAISE EXCEPTION 'FALHOU: auto-revisão foi tratada como divergente'; END IF;
-  IF has_function_privilege('authenticated', 'public.error_resolution_diverges_from_verdict(jsonb)', 'EXECUTE') THEN
-    RAISE EXCEPTION 'FALHOU: função interna da migration exposta ao cliente';
-  END IF;
-  RAISE NOTICE 'OK: a regra de reabertura só afirma divergência quando pode prová-la';
-END $$;
-
 -- CHECK: approved_value obrigatorio quando a decisao escolhe valor (Erro do
 -- LLM e Todos errados) e proibido nas decisoes sem valor.
 DO $$
