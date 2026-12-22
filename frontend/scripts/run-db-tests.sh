@@ -10,8 +10,8 @@
 # integrity` é pgTAP e roda por `supabase test db`; as demais sinalizam falha
 # com `RAISE EXCEPTION 'FALHOU ...'` e rodam por psql com ON_ERROR_STOP=1.
 #
-# Quatro guardas fecham os modos de drift que originaram ou disfarçariam a #557
-# (a quarta veio da #650):
+# Cinco guardas fecham os modos de drift que originaram ou disfarçariam a #557
+# (a quarta veio da #650; a quinta, da #735):
 #   1. Drift disco↔runner: a causa raiz da #557 foi uma suíte .test.sql fora de
 #      toda cadeia. Aqui, qualquer .test.sql no disco não classificado em um dos
 #      três conjuntos — ou qualquer suíte listada sem arquivo no disco — derruba
@@ -25,6 +25,9 @@
 #      suíte silenciada por issue fechada ou inexistente derruba o gate antes de
 #      rodar. Fora do CI, sem `gh`, sem rede ou sem login, a consulta é pulada
 #      com aviso (fail-open); no CI ela reprova.
+#   5. Privilégio perdido: as suítes concorrentes commitam na pilha local, que o
+#      app também usa. Privilégio de tabela que um papel da API tinha
+#      antes da varredura e não tem depois derruba o gate.
 #
 # Uso: `npm run test:db` roda tudo; `npm run test:db -- <suíte> [<suíte>...]`
 # roda só as nomeadas (o nome do arquivo sem `.test.sql`, ou
@@ -261,6 +264,22 @@ if [[ ${#fossil[@]} -gt 0 ]]; then
   exit 1
 fi
 
+# Guarda 5 (ver o cabeçalho): "tabela papel PRIVILÉGIO", uma linha por concessão,
+# na ordem de bytes que o `comm` espera.
+api_grants() {
+  docker exec "${CONTAINER}" psql -U postgres -d "${SUPABASE_DB_NAME:-postgres}" -X -qAt -c "
+    SELECT concat_ws(' ', c.relname, papel, privilegio) COLLATE \"C\"
+    FROM pg_class c,
+      unnest(ARRAY['anon', 'authenticated', 'service_role']) papel,
+      unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) privilegio
+    WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm')
+      AND has_table_privilege(papel, c.oid, privilegio)
+    ORDER BY 1" && return
+  echo "não deu para ler os privilégios das tabelas em ${CONTAINER}" >&2
+  return 1
+}
+grants_before="$(api_grants)" || exit 2
+
 if [[ ${#SELECTED[@]} -eq 0 ]]; then
   echo "▸ suítes de contrato do banco (varredura completa)"
 else
@@ -297,6 +316,13 @@ if [[ ${#promote[@]} -gt 0 ]]; then
 fi
 if [[ ${#fail_gate[@]} -gt 0 ]]; then
   echo "FALHOU: ${fail_gate[*]}"
+  status=1
+fi
+grants_after="$(api_grants)" || exit 2
+lost="$(LC_ALL=C comm -23 <(echo "$grants_before") <(echo "$grants_after"))"
+if [[ -n "$lost" ]]; then
+  echo "PRIVILÉGIO PERDIDO: alguma suíte commitou um REVOKE; o app passa a receber 403 nesta pilha:" >&2
+  sed 's/^/   - /' <<<"$lost" >&2
   status=1
 fi
 if [[ ${status} -eq 0 && ${#SELECTED[@]} -gt 0 ]]; then
