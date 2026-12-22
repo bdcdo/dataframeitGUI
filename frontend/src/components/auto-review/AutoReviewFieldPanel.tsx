@@ -22,8 +22,6 @@ export interface AutoReviewField {
   llmJustification: string | null;
   alreadyAnswered: boolean;
   selfJustification: string | null;
-  /** A decisão gravada que já não vale, substituída pela nova. */
-  replaces: string | null;
 }
 
 interface AutoReviewFieldPanelProps {

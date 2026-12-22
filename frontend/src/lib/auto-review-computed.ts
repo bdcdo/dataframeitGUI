@@ -39,8 +39,8 @@ export interface AutoReviewResponse {
 
 /**
  * As colunas de `field_reviews` que fazem dela uma decisão. A linha sem
- * `self_verdict`, que o modelo atual grava como pendência, não é uma: quem
- * carrega as decisões a deixa de fora.
+ * `self_verdict`, que o reconciliador ainda grava, não é uma: quem carrega as
+ * decisões a deixa de fora.
  */
 export interface AutoReviewDecision {
   id: string;

@@ -5,7 +5,7 @@
 --   2. cada veredito grava a decisão e o seu efeito, sobre a linha pendente do
 --      modelo anterior ou sem linha nenhuma;
 --   3. reenviar o mesmo lote não muda nada, e outro veredito é recusado;
---   4. decisão que já não valia é substituída só por quem a viu (`replaces`);
+--   4. decisão que já não vale (`replaces`) é substituída e vai ao histórico;
 --   5. contestação que sai leva junto a tarefa do árbitro;
 --   6. desfazer o "=" devolve o campo decidido como "equivalente".
 --
@@ -33,13 +33,13 @@ INSERT INTO public.documents (id, project_id, title, text, text_hash) VALUES
 INSERT INTO public.project_members (project_id, user_id, role, can_arbitrate) VALUES
   ('b5000000-0000-0000-0000-000000000001', 'a5000000-0000-0000-0000-000000000001', 'coordenador', false),
   ('b5000000-0000-0000-0000-000000000001', 'a5000000-0000-0000-0000-000000000002', 'pesquisador', true);
--- q4 ausente na resposta da pessoa: na tela, ausente e `null` são o mesmo.
+-- q4 nulo na resposta da pessoa: na tela, ausente e `null` são o mesmo.
 INSERT INTO public.responses
   (id, project_id, document_id, respondent_id, respondent_type, is_partial, answers)
 VALUES
   ('d5000000-0000-0000-0000-000000000001', 'b5000000-0000-0000-0000-000000000001',
    'c5000000-0000-0000-0000-000000000001', 'a5000000-0000-0000-0000-000000000001',
-   'humano', false, '{"q1":"x","q2":"y","q3":"z"}'),
+   'humano', false, '{"q1":"x","q2":"y","q3":"z","q4":null}'),
   ('d5000000-0000-0000-0000-000000000002', 'b5000000-0000-0000-0000-000000000001',
    'c5000000-0000-0000-0000-000000000001', NULL, 'llm', false, '{"q1":"a","q2":"b","q3":"c","q4":"d"}');
 -- q1 com a linha pendente que o modelo anterior gravava.
@@ -177,6 +177,18 @@ BEGIN
       AND document_id = 'c5000000-0000-0000-0000-000000000001'
   ) THEN
     RAISE EXCEPTION 'FALHOU: a tarefa do árbitro ficou sem contestação';
+  END IF;
+
+  -- `null` explícito é ausência: a decisão vale, mas não vira "=" no projeto.
+  PERFORM pg_temp.submit(jsonb_build_array(jsonb_build_object(
+    'field_name', 'q4', 'field_hash', 'h4', 'human_answer', NULL, 'llm_answer', 'd', 'verdict', 'equivalente',
+    'replaces', (SELECT id FROM public.field_reviews
+      WHERE field_name = 'q4' AND document_id = 'c5000000-0000-0000-0000-000000000001'))));
+  IF EXISTS (
+    SELECT 1 FROM public.value_equivalences
+    WHERE project_id = 'b5000000-0000-0000-0000-000000000001' AND field_name = 'q4'
+  ) THEN
+    RAISE EXCEPTION 'FALHOU: valor null virou equivalência';
   END IF;
   RAISE NOTICE 'OK 4 e 5: substituição e tarefa do árbitro';
 END;

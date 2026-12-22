@@ -2,7 +2,7 @@ import "server-only";
 
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { loadAutoReviewQueue } from "@/lib/auto-review-queue";
-import { fetchAllIn, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllIn, rowsOrThrow, writeIn } from "@/lib/supabase/fetch-all-paged";
 import { fetchFieldAnswers, fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
 import { fetchFieldDefinition } from "@/lib/reviews/field-definition";
 import { resyncProjectCompareAssignments } from "@/lib/compare-assignment-sync";
@@ -98,14 +98,10 @@ async function withdrawSettledContests(
   const { cells } = await loadAutoReviewQueue(admin, projectId);
   const lapsed = new Set(cells.map((cell) => cell.lapsedDecisionId));
   const settled = contests.map((contest) => contest.id).filter((id) => lapsed.has(id));
-  if (settled.length === 0) return;
   // O voto do árbitro pode ter chegado depois da leitura: a decidida fica.
-  const { error } = await admin
-    .from("field_reviews")
-    .delete()
-    .eq("project_id", projectId)
-    .in("id", settled)
-    .is("final_verdict", null);
+  const { error } = await writeIn(settled, (ids) =>
+    admin.from("field_reviews").delete().eq("project_id", projectId).in("id", ids).is("final_verdict", null).select("id"),
+  );
   if (error) throw new PostgrestWriteError(error);
 }
 

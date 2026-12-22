@@ -30,14 +30,22 @@ vi.mock("../AutoReviewFieldPanel", () => ({
     submitting,
     canSubmit,
     onSubmit,
+    field,
+    onFieldNavigate,
   }: {
     submitting: boolean;
     canSubmit: boolean;
     onSubmit: () => void;
+    field: { fieldName: string };
+    onFieldNavigate: (index: number) => void;
   }) => (
-    <button type="button" disabled={!canSubmit} onClick={onSubmit}>
-      {submitting ? "Enviando" : "Enviar"}
-    </button>
+    <>
+      <p>campo {field.fieldName}</p>
+      <button type="button" onClick={() => onFieldNavigate(1)}>Ir ao segundo</button>
+      <button type="button" disabled={!canSubmit} onClick={onSubmit}>
+        {submitting ? "Enviando" : "Enviar"}
+      </button>
+    </>
   ),
 }));
 
@@ -67,8 +75,6 @@ const doc: AutoReviewDoc = {
   title: "Doc",
   externalId: null,
   text: "texto",
-  humanResponseId: "rh",
-  llmResponseId: "rllm",
   fields: [
     {
       fieldName: "q1",
@@ -80,7 +86,6 @@ const doc: AutoReviewDoc = {
       llmJustification: null,
       alreadyAnswered: false,
       selfJustification: null,
-      replaces: "fr-antiga",
     },
   ],
 };
@@ -102,29 +107,23 @@ function renderContent() {
 }
 
 describe("AutoReviewPageContent — envio", () => {
-  it("envia os campos prontos, confirma e recarrega", async () => {
+  it("envia os campos prontos, confirma e limpa as escolhas enviadas", async () => {
     mocks.submitAutoReview.mockResolvedValue({ success: true });
-    renderContent();
+    const { setChoices } = renderContent();
 
     await userEvent.setup().click(screen.getByRole("button", { name: "Enviar" }));
 
-    await waitFor(() => expect(mocks.refresh).toHaveBeenCalled());
-    expect(mocks.submitAutoReview).toHaveBeenCalledWith("project-1", {
-      documentId: "doc-1",
-      humanResponseId: "rh",
-      llmResponseId: "rllm",
-      verdicts: [
-        {
-          fieldName: "q1",
-          fieldHash: "h1",
-          humanAnswer: "A",
-          llmAnswer: "B",
-          replaces: "fr-antiga",
-          verdict: "admite_erro",
-          justification: undefined,
-        },
-      ],
-    });
+    await waitFor(() => expect(setChoices).toHaveBeenCalled());
+    expect(mocks.submitAutoReview).toHaveBeenCalledWith("project-1", "doc-1", [
+      {
+        fieldName: "q1",
+        fieldHash: "h1",
+        humanAnswer: "A",
+        llmAnswer: "B",
+        verdict: "admite_erro",
+        justification: undefined,
+      },
+    ]);
     expect(mocks.toastSuccess).toHaveBeenCalled();
   });
 
@@ -138,6 +137,20 @@ describe("AutoReviewPageContent — envio", () => {
     await waitFor(() => expect(mocks.refresh).toHaveBeenCalled());
     expect(mocks.toastError).toHaveBeenCalledWith("Mudou.");
     expect(setChoices).not.toHaveBeenCalled();
+  });
+
+  it("documento que encolhe no refresh mostra o último campo que restou", async () => {
+    const props = {
+      projectId: "project-1", readOnly: false, choices: {}, justifications: {}, setChoices: vi.fn(), setJustifications: vi.fn(),
+    };
+    const two = { ...doc, fields: [doc.fields[0], { ...doc.fields[0], fieldName: "q2" }] };
+    const { rerender } = render(<AutoReviewPageContent {...props} doc={two} />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Ir ao segundo" }));
+    expect(screen.getByText("campo q2")).toBeDefined();
+
+    rerender(<AutoReviewPageContent {...props} doc={doc} />);
+
+    expect(screen.getByText("campo q1")).toBeDefined();
   });
 
   it("libera o botão e informa erro quando a action rejeita", async () => {

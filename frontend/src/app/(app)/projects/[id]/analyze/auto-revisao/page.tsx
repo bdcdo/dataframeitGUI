@@ -99,10 +99,9 @@ async function loadOwnDocuments(
         llmJustification: typeof justification === "string" ? justification : null,
         alreadyAnswered: own !== null,
         selfJustification: own?.self_justification ?? null,
-        replaces: cell.lapsedDecisionId,
       }];
     });
-    return { ...document, humanResponseId: human!.id, llmResponseId, fields };
+    return { ...document, fields };
   });
 }
 

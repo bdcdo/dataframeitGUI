@@ -25,9 +25,6 @@ export interface AutoReviewDoc {
   title: string | null;
   externalId: string | null;
   text: string;
-  /** As respostas que o dono da fila compara. */
-  humanResponseId: string;
-  llmResponseId: string;
   fields: AutoReviewField[];
 }
 

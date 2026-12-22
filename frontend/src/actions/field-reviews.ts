@@ -9,6 +9,8 @@ import {
 } from "@/lib/auth";
 import { verdictOfSide, type ArbitrationSide } from "@/lib/arbitration-order";
 import { verdictRequiresJustification } from "@/lib/auto-review-decided";
+import type { AutoReviewCell } from "@/lib/auto-review-computed";
+import { loadAutoReviewQueue, type AutoReviewQueue } from "@/lib/auto-review-queue";
 import { formatAnswerTechnical } from "@/lib/format-answer";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
@@ -44,15 +46,6 @@ export interface SelfVerdictInput {
   fieldHash: string | null;
   humanAnswer: unknown;
   llmAnswer: unknown;
-  /** A decisão gravada que já não valia quando a tela abriu. */
-  replaces: string | null;
-}
-
-export interface AutoReviewSubmission {
-  documentId: string;
-  humanResponseId: string;
-  llmResponseId: string;
-  verdicts: SelfVerdictInput[];
 }
 
 function validateSelfVerdictJustifications(
@@ -79,13 +72,27 @@ function buildAmbiguityComment(verdict: SelfVerdictInput): string {
   ].join("\n\n");
 }
 
-function autoReviewRpcRow(verdict: SelfVerdictInput) {
+// O campo que a pessoa pode enviar: o que está na fila dela, ou o que ela já
+// decidiu (reenvio do mesmo lote, que a RPC reconhece). Um "=" ou um veredito da
+// Comparação posterior à tela tira o campo da fila, e contestá-lo daria ao
+// árbitro um caso sem objeto.
+function submittableCell(
+  { cells, pending }: AutoReviewQueue,
+  userId: string,
+  fieldName: string,
+): AutoReviewCell | undefined {
+  const cell = cells.find((candidate) => candidate.fieldName === fieldName);
+  if (cell?.decision?.self_reviewer_id === userId) return cell;
+  return pending.some((item) => item.fieldName === fieldName && item.human?.respondent_id === userId) ? cell : undefined;
+}
+
+function autoReviewRpcRow(verdict: SelfVerdictInput, cell: AutoReviewCell) {
   return {
     field_name: verdict.fieldName,
     field_hash: verdict.fieldHash,
     human_answer: verdict.humanAnswer ?? null,
     llm_answer: verdict.llmAnswer ?? null,
-    replaces: verdict.replaces,
+    replaces: cell.lapsedDecisionId,
     verdict: verdict.verdict,
     justification: verdict.justification?.trim() || null,
     comment_body: verdict.verdict === "ambiguo" ? buildAmbiguityComment(verdict) : null,
@@ -124,12 +131,13 @@ function revalidateAutoReviewSubmission(projectId: string): void {
 //   - contesta_llm → vai para um árbitro, sorteado na mesma transação
 //   - ambiguo      → abre uma nota de discussão
 //
-// A pendência é calculada, então o envio leva o que a pessoa viu, e a RPC
-// confere que as respostas, a pergunta e a geração do LLM ainda são aquelas.
-// Reenviar o mesmo lote não muda nada.
+// A pendência é calculada: o servidor refaz a conta do documento, e a RPC
+// confere, com as respostas travadas, que a pergunta e os dois valores ainda são
+// os que a pessoa viu. Reenviar o mesmo lote não muda nada.
 export async function submitAutoReview(
   projectId: string,
-  { documentId, humanResponseId, llmResponseId, verdicts }: AutoReviewSubmission,
+  documentId: string,
+  verdicts: SelfVerdictInput[],
 ): Promise<{
   success: boolean;
   error?: string;
@@ -152,13 +160,19 @@ export async function submitAutoReview(
       return { success: false, error: "Projeto não encontrado ou inacessível." };
     }
 
+    const queue = await loadAutoReviewQueue(await createSupabaseServer(), projectId, documentId);
+    const userId = actor.user.id;
+    const cells = verdicts.map((verdict) => submittableCell(queue, userId, verdict.fieldName));
+    const human = [...queue.responseById.values()].find((response) => response.respondent_id === userId);
+    if (!human || !cells.every((cell) => cell !== undefined)) return { success: false, error: AUTO_REVIEW_STALE };
+
     const { data, error } = await createSupabaseAdmin().rpc("submit_auto_review", {
       p_project_id: projectId,
       p_document_id: documentId,
-      p_reviewer_id: actor.user.id,
-      p_human_response_id: humanResponseId,
-      p_llm_response_id: llmResponseId,
-      p_rows: verdicts.map(autoReviewRpcRow),
+      p_reviewer_id: userId,
+      p_human_response_id: human.id,
+      p_llm_response_id: cells[0]?.llmResponseId,
+      p_rows: verdicts.map((verdict, index) => autoReviewRpcRow(verdict, cells[index])),
     });
     if (error) {
       const copy = error.code === "40001" ? AUTO_REVIEW_STALE : AUTO_REVIEW_FAILED;

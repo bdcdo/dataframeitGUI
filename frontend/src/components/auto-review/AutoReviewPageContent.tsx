@@ -42,7 +42,10 @@ export function AutoReviewPageContent({
   setJustifications,
 }: AutoReviewPageContentProps) {
   const { refresh } = useRouter();
-  const [fieldIndex, setFieldIndex] = useState(0);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  // A fila do documento pode encolher num refresh: campo que passou a concordar,
+  // ganhou "=" ou foi julgado na Comparação sai dela.
+  const fieldIndex = Math.min(selectedIndex, doc.fields.length - 1);
   const [submitting, setSubmitting] = useState(false);
 
   // Classifica cada campo do doc na sessao atual:
@@ -95,19 +98,13 @@ export function AutoReviewPageContent({
         fieldHash: field.fieldHash,
         humanAnswer: field.humanAnswer,
         llmAnswer: field.llmAnswer,
-        replaces: field.replaces,
         verdict: choices[key],
         justification: justifications[key],
       };
     });
     let result: Awaited<ReturnType<typeof submitAutoReview>>;
     try {
-      result = await withActionTimeout(submitAutoReview(projectId, {
-        documentId: doc.docId,
-        humanResponseId: doc.humanResponseId,
-        llmResponseId: doc.llmResponseId,
-        verdicts,
-      }));
+      result = await withActionTimeout(submitAutoReview(projectId, doc.docId, verdicts));
     } catch (error) {
       console.error("[AutoReviewPageContent] erro ao enviar revisão", error);
       toast.error(withErrorCode(error, "Não foi possível enviar a revisão. Tente novamente."));
@@ -142,9 +139,7 @@ export function AutoReviewPageContent({
       for (const field of readyFields) delete next[choiceKey(doc.docId, field)];
       return next;
     });
-    // Recarrega o estado do servidor: os campos enviados voltam como
-    // alreadyAnswered e o doc sai da fila se todos foram resolvidos.
-    refresh();
+    // A action revalida esta rota, e a resposta dela já traz a fila nova.
   }
 
   return (
@@ -170,7 +165,7 @@ export function AutoReviewPageContent({
       onJustificationChange={(value) =>
         setJustifications((j) => ({ ...j, [currentKey]: value }))
       }
-      onFieldNavigate={setFieldIndex}
+      onFieldNavigate={setSelectedIndex}
     />
   );
 }

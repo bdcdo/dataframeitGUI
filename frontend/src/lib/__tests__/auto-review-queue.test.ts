@@ -54,11 +54,11 @@ beforeEach(() => {
   };
 });
 
-function load(queryErrors: Record<string, { message: string }> = {}) {
+function load(queryErrors: Record<string, { message: string }> = {}, documentId?: string) {
   const { field_reviews = [], ...visible } = tables;
   const client = (tableData: Record<string, Row[]>) => makeFilterAwareSupabaseMock({ tableData, writeCalls: [], queryErrors });
   createSupabaseAdmin.mockReturnValue(client({ field_reviews }));
-  return loadAutoReviewQueue(client(visible) as unknown as SupabaseServerClient, "p1");
+  return loadAutoReviewQueue(client(visible) as unknown as SupabaseServerClient, "p1", documentId);
 }
 const pendingDocuments = async () => (await load()).pending.map((item) => item.documentId);
 
@@ -83,6 +83,14 @@ describe("loadAutoReviewQueue", () => {
     tables.responses.push(response("d1", "bia", "talvez"));
     tables.field_reviews = [decision()];
     expect(await pendingDocuments()).toEqual([]);
+  });
+
+  it("com um documento, só ele entra na conta", async () => {
+    tables.documents.push(document("d2"));
+    tables.responses.push(response("d2", "ana", "sim"), response("d2", null, "não"));
+    tables.field_reviews = [decision({ document_id: "d2" })];
+    expect((await load({}, "d1")).cells.map((cell) => cell.documentId)).toEqual(["d1"]);
+    expect((await load({}, "d2")).pending).toEqual([]);
   });
 
   it("documento excluído ou com exclusão pendente fica de fora", async () => {

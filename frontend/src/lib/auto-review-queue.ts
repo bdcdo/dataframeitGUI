@@ -37,7 +37,8 @@ type ComparisonReview = ValidatableReview & OrderableReview & { document_id: str
 const QUEUE = "Não foi possível carregar a fila de auto-revisão";
 
 /**
- * A fila de auto-revisão do projeto inteiro, calculada das respostas correntes.
+ * A fila de auto-revisão do projeto, ou só de um documento, calculada das
+ * respostas correntes.
  * Lança quando uma leitura falha: a fila sem uma parte dos dados mostraria
  * pendência já decidida, ou nenhuma.
  *
@@ -49,6 +50,7 @@ const QUEUE = "Não foi possível carregar a fila de auto-revisão";
 export async function loadAutoReviewQueue(
   client: SupabaseServerClient,
   projectId: string,
+  documentId?: string,
 ): Promise<AutoReviewQueue> {
   const [projectRead, documents, responses, reviews, equivalences, decisions, membersRead] = await Promise.all([
     client.from("projects").select("pydantic_fields, automation_mode").eq("id", projectId).maybeSingle(),
@@ -56,7 +58,7 @@ export async function loadAutoReviewQueue(
       client
         .from("documents")
         .select("id")
-        .eq("project_id", projectId)
+        .match({ project_id: projectId, id: documentId })
         .is("excluded_at", null)
         .is("exclusion_pending_at", null),
     )),
@@ -64,15 +66,16 @@ export async function loadAutoReviewQueue(
       client,
       projectId,
       "is_partial, answers, answer_field_hashes",
+      documentId,
     )),
     readAllOrThrow(QUEUE, fetchAllAfterId<ComparisonReview>(() =>
       client
         .from("reviews")
         .select("id, document_id, field_name, verdict, chosen_response_id, field_hash, created_at")
-        .eq("project_id", projectId),
+        .match({ project_id: projectId, document_id: documentId }),
     )),
     readAllOrThrow(QUEUE, fetchProjectValueEquivalences(client, projectId)),
-    readAllOrThrow(QUEUE, fetchAutoReviewDecisions(createSupabaseAdmin(), projectId)),
+    readAllOrThrow(QUEUE, fetchAutoReviewDecisions(createSupabaseAdmin(), projectId, documentId)),
     client.from("project_members").select("user_id").eq("project_id", projectId),
   ]);
   const project = rowOrThrow(QUEUE, projectRead);

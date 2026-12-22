@@ -23,7 +23,6 @@ const field: AutoReviewField = {
   llmJustification: null,
   alreadyAnswered: false,
   selfJustification: null,
-  replaces: null,
 };
 
 function renderPanel(props: Partial<Parameters<typeof AutoReviewFieldPanel>[0]> = {}) {

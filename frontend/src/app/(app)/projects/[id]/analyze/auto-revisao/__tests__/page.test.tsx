@@ -224,8 +224,6 @@ describe("AutoReviewRoute — o que chega à tela", () => {
         title: "Documento",
         externalId: "EXT-1",
         text: "Texto de doc-1",
-        humanResponseId: "h1",
-        llmResponseId: "l1",
         fields: [
           {
             fieldName: "outcome",
@@ -237,7 +235,6 @@ describe("AutoReviewRoute — o que chega à tela", () => {
             llmJustification: "Justificativa",
             alreadyAnswered: false,
             selfJustification: null,
-            replaces: null,
           },
           expect.objectContaining({
             fieldName: "dose",
@@ -251,11 +248,11 @@ describe("AutoReviewRoute — o que chega à tela", () => {
     ]);
   });
 
-  it("decisão que já não vale volta à fila e diz qual linha a nova substitui", async () => {
+  it("decisão que já não vale volta à fila", async () => {
     seedQueue("member-1");
     Object.assign(tableData.field_reviews[0] as object, { llm_answer_snapshot: "outro valor" });
     const { docs } = await renderRoute();
-    expect(docs[0].fields[1]).toMatchObject({ fieldName: "dose", alreadyAnswered: false, replaces: "decisao" });
+    expect(docs[0].fields[1]).toMatchObject({ fieldName: "dose", alreadyAnswered: false });
   });
 
   it("o texto só é lido dos documentos da fila exibida", async () => {

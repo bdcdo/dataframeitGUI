@@ -84,6 +84,7 @@ GATE_SUITES=(
   responses_one_latest_human
   responses_one_latest_llm_cross_round
   auto_review_assignment_concurrency
+  auto_review_submit_concurrency
   responses_latest_human_concurrency
   response_round_serialization
   auto_review_reconciliation_outbox

@@ -150,8 +150,9 @@ export function RulesForm(props: RulesFormProps) {
             <p className="text-xs text-muted-foreground">{modeMeta.description}</p>
           )}
           <p className="text-xs text-muted-foreground">
-            Mudar o modo só afeta novas codificações; o backlog existente é
-            preenchido conforme as pessoas codificam (ou via sorteio manual).
+            Na auto-revisão, a mudança vale na hora, também para o que já foi
+            codificado. Na comparação, só para novas codificações (o que já
+            existe entra conforme as pessoas codificam ou por sorteio manual).
             Determina também quais abas de revisão aparecem no projeto.
           </p>
         </div>

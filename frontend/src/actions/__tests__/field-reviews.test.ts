@@ -7,6 +7,7 @@ import {
   type RpcResult,
   type WriteCall,
 } from "@/test-utils/supabase-mock";
+import type { AutoReviewCell } from "@/lib/auto-review-computed";
 import type { SelfVerdictInput } from "@/actions/field-reviews";
 
 // Mock filter-aware: aplica os filtros da query às linhas de `tableData`, então
@@ -36,23 +37,38 @@ const answered = (overrides: Partial<SelfVerdictInput> = {}): SelfVerdictInput =
   fieldHash: "h1",
   humanAnswer: "NI",
   llmAnswer: "Não informado",
-  replaces: null,
   ...overrides,
 });
 
 async function submit(...verdicts: SelfVerdictInput[]) {
   const { submitAutoReview } = await import("@/actions/field-reviews");
-  return submitAutoReview("p1", { documentId: "doc1", humanResponseId: "hr1", llmResponseId: "lr1", verdicts });
+  return submitAutoReview("p1", "doc1", verdicts);
+}
+
+// A fila do documento, como o servidor a recalcula no envio: q1 a q3 estão com
+// quem envia.
+function queueOf(userId: string, overrides: Partial<AutoReviewCell> = {}, inQueue = true) {
+  const cells = ["q1", "q2", "q3"].map((fieldName) => ({
+    documentId: "doc1", fieldName, llmResponseId: "lr1", lapsedDecisionId: null, decision: null, ...overrides,
+  }));
+  const human: { id: string; respondent_id: string | null } = { id: "hr1", respondent_id: userId };
+  return {
+    cells,
+    pending: inQueue ? cells.map((cell) => ({ ...cell, human })) : [],
+    responseById: new Map([{ id: "lr1", respondent_id: null }, human].map((response) => [response.id, response])),
+  };
 }
 
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 // `after()` só existe dentro de uma request do Next: aqui ele guarda a tarefa
 // para o teste conferir o que foi agendado e roda-la quando quiser.
-const { afterTasks, propagateValueEquivalenceChange } = vi.hoisted(() => ({
+const { afterTasks, loadAutoReviewQueue, propagateValueEquivalenceChange } = vi.hoisted(() => ({
+  loadAutoReviewQueue: vi.fn(),
   afterTasks: [] as Array<() => unknown>,
   propagateValueEquivalenceChange: vi.fn(async () => {}),
 }));
 vi.mock("next/server", () => ({ after: (task: () => unknown) => { afterTasks.push(task); } }));
+vi.mock("@/lib/auto-review-queue", () => ({ loadAutoReviewQueue }));
 vi.mock("@/lib/value-equivalence-effects", () => ({ propagateValueEquivalenceChange }));
 vi.mock("@/lib/auth", () => ({
   resolveActor: async () => ({
@@ -84,6 +100,7 @@ beforeEach(() => {
   projectAccessible = true;
   actorUserId = "user1";
   adminFactoryCalls = 0;
+  loadAutoReviewQueue.mockReset().mockResolvedValue(queueOf("user1"));
   tableData = {
     field_reviews: [],
   };
@@ -110,7 +127,10 @@ describe("submitAutoReview", () => {
 
   it("envia o que a pessoa viu, na identidade da conta logada", async () => {
     actorUserId = "reviewer-1";
-    expect((await submit(answered({ humanAnswer: undefined, replaces: "fr-antiga" }))).success).toBe(true);
+    loadAutoReviewQueue.mockResolvedValue(queueOf("reviewer-1", { lapsedDecisionId: "fr-antiga" }));
+    expect((await submit(answered({ humanAnswer: undefined }))).success).toBe(true);
+    // Só o documento enviado é recalculado, e não o projeto.
+    expect(loadAutoReviewQueue).toHaveBeenCalledExactlyOnceWith(expect.anything(), "p1", "doc1");
     expect(autoSubmitCall()?.args).toEqual({
       p_project_id: "p1",
       p_document_id: "doc1",
@@ -130,6 +150,25 @@ describe("submitAutoReview", () => {
     });
     // Tudo é gravado pela RPC, numa transação só.
     expect(writeCalls).toHaveLength(0);
+  });
+
+  // A tela pode estar velha, e a requisição pode ser forjada: quem diz o que está
+  // na fila, e qual decisão já não vale, é o servidor.
+  it.each([
+    ["saiu da fila", () => queueOf("user1", {}, false)],
+    ["está na fila de outra pessoa", () => queueOf("user2")],
+    ["foi decidido por outra pessoa", () => queueOf("user1", { decision: { self_reviewer_id: "user2" } as never }, false)],
+  ])("campo que %s → recusa sem gravar", async (_caso, queue) => {
+    loadAutoReviewQueue.mockResolvedValue(queue());
+    const result = await submit(answered());
+    expect(result).toEqual({ success: false, error: expect.stringContaining("mudaram depois que a página abriu") });
+    expect(rpcCalls).toHaveLength(0);
+  });
+
+  it("reenvio do que a própria pessoa já decidiu chega à RPC, sem substituir a decisão", async () => {
+    loadAutoReviewQueue.mockResolvedValue(queueOf("user1", { decision: { self_reviewer_id: "user1" } as never }, false));
+    expect((await submit(answered())).success).toBe(true);
+    expect(autoSubmitCall()?.args).toMatchObject({ p_rows: [{ replaces: null }] });
   });
 
   it.each([

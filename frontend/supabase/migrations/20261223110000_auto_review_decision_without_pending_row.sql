@@ -86,7 +86,8 @@ GRANT EXECUTE ON FUNCTION public.assign_arbitrator(UUID, UUID, UUID, UUID[]) TO 
 -- Cada linha de `p_rows`:
 --   field_name, verdict, justification, comment_body (nota do "ambíguo");
 --   field_hash, human_answer, llm_answer: o que a pessoa viu ao decidir;
---   replaces: a decisão gravada que já não valia quando a tela abriu, ou NULL.
+--   replaces: a decisão gravada que já não vale, ou NULL. Quem diz que ela não
+--   vale é o servidor do app, que recalcula o documento a cada envio.
 --
 -- O que mudou desde a tela sai como 40001, e nada é gravado: a decisão sobre
 -- outro valor, outra pergunta ou outra geração do LLM não pode valer para a
@@ -118,16 +119,10 @@ BEGIN
     RAISE EXCEPTION 'p_rows must be a non-empty JSON array' USING ERRCODE = '22023';
   END IF;
 
-  -- A linha do documento é a trava da publicação de respostas
-  -- (`publish_latest_llm_response`); a chave seguinte, a do fecho da arbitragem
-  -- (`submit_final_review_verdicts`).
-  PERFORM 1 FROM public.documents
-  WHERE id = p_document_id AND project_id = p_project_id
-  FOR UPDATE;
-  PERFORM pg_catalog.pg_advisory_xact_lock(
-    pg_catalog.hashtextextended(p_project_id::TEXT || ':' || p_document_id::TEXT, 0)
-  );
-
+  -- A ordem das travas é a de quem já escreve: o save do schema e o início de
+  -- rodada vão do projeto ao documento; o save da codificação, da resposta da
+  -- pessoa ao documento; a publicação do LLM, do documento à geração dele. A
+  -- chave do documento, a do fecho da arbitragem, vem por último.
   SELECT pydantic_fields INTO v_fields
   FROM public.projects
   WHERE id = p_project_id AND automation_mode = 'auto_review_llm'
@@ -143,6 +138,10 @@ BEGIN
     AND is_latest AND NOT is_partial
   FOR SHARE;
 
+  PERFORM 1 FROM public.documents
+  WHERE id = p_document_id AND project_id = p_project_id
+  FOR UPDATE;
+
   SELECT COALESCE(answers, '{}'::JSONB) INTO v_llm
   FROM public.responses
   WHERE id = p_llm_response_id
@@ -155,6 +154,10 @@ BEGIN
   IF v_fields IS NULL OR v_human IS NULL OR v_llm IS NULL THEN
     RAISE EXCEPTION 'auto-review responses or project mode changed' USING ERRCODE = '40001';
   END IF;
+
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended(p_project_id::TEXT || ':' || p_document_id::TEXT, 0)
+  );
 
   FOR v_row IN
     SELECT * FROM pg_catalog.jsonb_to_recordset(p_rows) AS item(
@@ -212,8 +215,8 @@ BEGIN
         p_project_id, p_document_id, v_row.field_name, v_id, p_reviewer_id, v_row.comment_body
       );
     ELSIF v_row.verdict = 'equivalente' THEN
-      -- Equivalência de VALOR, que vale no projeto inteiro. Valor ausente não é
-      -- valor julgado, e valores idênticos não têm o que fundir.
+      -- Equivalência de VALOR, que vale no projeto inteiro. Valor ausente (ou
+      -- `null`) não é valor julgado, e valores idênticos não têm o que fundir.
       INSERT INTO public.value_equivalences (
         project_id, field_name, field_hash, value_a, value_b,
         reviewer_id, source, origin_document_id
@@ -222,7 +225,7 @@ BEGIN
         LEAST(pair.human, pair.llm), GREATEST(pair.human, pair.llm),
         p_reviewer_id, 'auto_revisao', p_document_id
       FROM (SELECT v_human -> v_row.field_name AS human, v_llm -> v_row.field_name AS llm) AS pair
-      WHERE pair.human <> pair.llm
+      WHERE NULLIF(pair.human, 'null') <> NULLIF(pair.llm, 'null')
       ON CONFLICT (
         project_id, field_name, field_hash,
         (pg_catalog.md5(value_a::TEXT)), (pg_catalog.md5(value_b::TEXT))
@@ -274,7 +277,7 @@ END;
 $$;
 
 REVOKE ALL ON FUNCTION public.release_arbitration_without_contest()
-  FROM PUBLIC, anon, authenticated;
+  FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE TRIGGER release_arbitration_without_contest
   AFTER DELETE ON public.field_reviews
