@@ -1,8 +1,8 @@
 """
 LLM runner service — coordinates dataframeit execution.
 
-Security: o schema Pydantic do projeto é reconstruído a partir do AST validado
-(`build_model_from_code`), sem exec — ver services/pydantic_compiler.
+O modelo que vai ao LLM é montado de `projects.pydantic_fields`, que é dado, e
+não código — ver services/schema_model.
 """
 
 import hashlib
@@ -37,11 +37,11 @@ from services.condition_evaluator import (
     hidden_conditionals,
 )
 from services.pydantic_compiler import (
-    build_model_from_code,
     extract_json_schema_extra,
     field_target,
     unwrap_optional,
 )
+from services.schema_model import build_model_from_fields
 from services.supabase_client import get_supabase
 
 logger = logging.getLogger(__name__)
@@ -437,7 +437,8 @@ class _RunMetadata:
     round_id: str
     llm_provider: str
     llm_model: str
-    pydantic_hash: str
+    # O do projeto, como está no banco; None em projeto sem código gravado.
+    pydantic_hash: str | None
     # None quando o projeto não tem `pydantic_fields`: legado, sem proveniência
     # por campo. Nunca `{}`, que diria a mesma coisa com outro valor.
     answer_field_hashes: dict[str, str | None] | None
@@ -482,23 +483,6 @@ DATAFRAMEIT_PARAMS = {
     "reprocess_columns",
     "status_column",
 }
-
-
-def _pydantic_code_hash(pydantic_code: str) -> str:
-    """O `pydantic_hash` do código: sha256 do texto UTF-8, 16 primeiros hex.
-
-    É a mesma regra que `commit_project_schema` aplica no banco ao salvar o
-    schema. As duas precisam bater: o runner regrava `projects.pydantic_hash` ao
-    fim da run, e a reconciliação da auto-revisão usa o hash como trava. O
-    contrato está em tests/integration/test_pydantic_hash_contract.py.
-    """
-    return hashlib.sha256(pydantic_code.encode()).hexdigest()[:16]
-
-
-def _persist_project_pydantic_hash(sb, project_id: str, pydantic_hash: str) -> None:
-    sb.table("projects").update({"pydantic_hash": pydantic_hash}).eq(
-        "id", project_id
-    ).execute()
 
 
 def _build_llm_response_row(
@@ -652,7 +636,7 @@ def _strip_internal_schema_extra(model_class):
 
     Tem de ser a última etapa de `_prepare_llm_model`: a leitura das condições
     e de `justification_prompt` depende das chaves que saem aqui. O
-    `pydantic_code` e o `pydantic_fields` não são tocados — o filtro vale só
+    `pydantic_fields` não é tocado — o filtro vale só
     para a classe montada para a chamada. Como em `_filter_model_for_llm`, a
     classe é refeita sobre `BaseModel`: só campos e anotações sobrevivem.
     """
@@ -786,9 +770,7 @@ def _filter_model_for_llm(model_class):
     """Return a model class excluding fields that should not be sent to the LLM.
 
     A field is excluded when its ``target`` is either ``"none"`` (hidden from
-    everyone) or ``"human_only"``. The target is read from the compiled code
-    (``json_schema_extra``), not from ``projects.pydantic_fields``: the code is
-    the source of truth and the JSON can lag behind it (#747). Returns the
+    everyone) or ``"human_only"``. Returns the
     original ``model_class`` unchanged when no fields need to be excluded.
 
     Note: the filtered model is created with ``__base__=BaseModel``, so any
@@ -818,15 +800,6 @@ def _filter_model_for_llm(model_class):
         __base__=BaseModel,
         **kept,
     )
-
-
-def _compile_model(pydantic_code: str):
-    """Compile Pydantic code and return the model class.
-
-    Constrói a classe a partir do AST validado (allowlist), sem exec — mesma
-    via de compile_pydantic. Ver services/pydantic_compiler.build_model_from_code.
-    """
-    return build_model_from_code(pydantic_code)
 
 
 def _build_prompt(
@@ -1082,12 +1055,12 @@ def _normalize_llm_kwargs(llm_kwargs: dict) -> _DataframeitRunConfig:
 
 
 def _prepare_llm_model(
-    pydantic_code: str,
+    fields: list[dict],
     include_justifications: bool,
 ) -> _PreparedLlmModel:
-    model_class = _compile_model(pydantic_code)
-    if not model_class:
-        raise RuntimeError("Nenhuma classe BaseModel encontrada no código Pydantic.")
+    if not fields:
+        raise RuntimeError("O projeto não tem perguntas no schema.")
+    model_class = build_model_from_fields(fields)
     model_class = _filter_model_for_llm(model_class)
     field_conditions = extract_field_conditions(model_class)
     model_class, nested_field_map = _flatten_nested_basemodels(model_class)
@@ -2374,7 +2347,7 @@ def run_llm(
         project = (
             sb.table("projects")
             .select(
-                "pydantic_code, prompt_template, llm_provider, llm_model, llm_kwargs, description, pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, current_round_id"
+                "pydantic_code, pydantic_hash, prompt_template, llm_provider, llm_model, llm_kwargs, description, pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, current_round_id"
             )
             .eq("id", project_id)
             .single()
@@ -2382,7 +2355,6 @@ def run_llm(
             .data
         )
         llm_provider, llm_model = _require_llm_target(project)
-        pydantic_code = project["pydantic_code"]
         # Versão semver corrente do projeto, gravada em cada resposta para que a
         # aba Comparar consiga separar rodadas por versão (ver B1 do PR de
         # mistura de versões). Fallbacks espelham o caminho humano em
@@ -2401,18 +2373,12 @@ def run_llm(
             project["prompt_template"],
         )
         llm_kwargs = project["llm_kwargs"] or {}
-        pydantic_hash = _pydantic_code_hash(pydantic_code)
 
-        # Build per-field hash snapshot for staleness detection. Continua vindo
-        # de `pydantic_fields`, e não do código compilado (#747): quem lê o
-        # snapshot (Comparação, `response_answers_current_question`) o compara
-        # com o `hash` gravado nesse JSON, e o código já salvo ainda não
-        # reproduz esse valor em todo campo — as respostas padronizadas de
-        # campo de texto entram no hash e só vão no código a partir do save
-        # seguinte de cada projeto.
-        answer_field_hashes = {
-            f["name"]: f.get("hash") for f in (project.get("pydantic_fields") or [])
-        } or None
+        # O modelo do LLM e o hash por campo saem do mesmo JSON: quem lê o
+        # snapshot (Comparação, `response_answers_current_question`) compara
+        # com o `hash` gravado nele.
+        fields = project.get("pydantic_fields") or []
+        answer_field_hashes = {f["name"]: f.get("hash") for f in fields} or None
 
         docs = _load_documents_for_run(
             sb,
@@ -2425,7 +2391,7 @@ def run_llm(
         )
 
         _jobs[job_id]["total"] = len(docs)
-        _jobs[job_id]["pydantic_code"] = pydantic_code
+        _jobs[job_id]["pydantic_code"] = project["pydantic_code"]
         _persist_run_snapshot(sb, job_id, project, len(docs))
 
         if not docs:
@@ -2438,17 +2404,14 @@ def run_llm(
         # dizem. Com False aqui, um projeto que nunca foi salvo depois da
         # mudança de default mostraria justificativas ligadas e rodaria sem elas.
         include_justifications = bool(llm_kwargs.pop("include_justifications", True))
-        prepared_model = _prepare_llm_model(
-            pydantic_code,
-            include_justifications,
-        )
+        prepared_model = _prepare_llm_model(fields, include_justifications)
         run_config = _normalize_llm_kwargs(llm_kwargs)
         run_metadata = _RunMetadata(
             project_id=project_id,
             round_id=project["current_round_id"],
             llm_provider=llm_provider,
             llm_model=llm_model,
-            pydantic_hash=pydantic_hash,
+            pydantic_hash=project["pydantic_hash"],
             answer_field_hashes=answer_field_hashes,
             schema_version_major=schema_version_major,
             schema_version_minor=schema_version_minor,
@@ -2475,8 +2438,6 @@ def run_llm(
             publisher=publisher,
         )
         outcome = publisher.outcome()
-
-        _persist_project_pydantic_hash(sb, project_id, pydantic_hash)
 
         _raise_if_publish_failed(outcome)
         _raise_if_run_compromised(

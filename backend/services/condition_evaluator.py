@@ -159,9 +159,7 @@ def extract_field_conditions(model_class) -> dict:
     """Lê condições do modelo Pydantic compilado.
 
     Fonte de verdade: a condição de visibilidade no ``json_schema_extra`` do
-    campo (``VISIBILITY_KEY`` em ``pydantic_compiler``, populada por
-    ``generatePydanticCode`` e lida por ``compile_pydantic``). Nunca ler de
-    ``projects.pydantic_fields`` — regra do CLAUDE.md.
+    campo, que ``build_model_from_fields`` (``schema_model``) preenche.
     """
     result: dict = {}
     for field_name, field_info in model_class.model_fields.items():
