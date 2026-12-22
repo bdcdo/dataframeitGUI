@@ -76,19 +76,19 @@ INSERT INTO public.documents (id, project_id, external_id, title, text) VALUES
    '17700000-0000-0000-0000-000000000002', '177-D3', 'Doc 3', 'texto');
 
 -- Do alvo: uma pendência (deve sumir) e um histórico concluído (deve ficar).
-INSERT INTO public.assignments (id, project_id, document_id, user_id, status, type) VALUES
+INSERT INTO public.assignments (id, project_id, document_id, user_id, status, type, completed_at) VALUES
   ('17750000-0000-0000-0000-000000000001',
    '17700000-0000-0000-0000-000000000001',
    '17740000-0000-0000-0000-000000000001',
-   '17710000-0000-0000-0000-000000000003', 'pendente', 'codificacao'),
+   '17710000-0000-0000-0000-000000000003', 'pendente', 'codificacao', NULL),
   ('17750000-0000-0000-0000-000000000002',
    '17700000-0000-0000-0000-000000000001',
    '17740000-0000-0000-0000-000000000002',
-   '17710000-0000-0000-0000-000000000003', 'concluido', 'codificacao'),
+   '17710000-0000-0000-0000-000000000003', 'concluido', 'codificacao', '2026-01-01T00:00:00Z'),
   ('17750000-0000-0000-0000-000000000003',
    '17700000-0000-0000-0000-000000000002',
    '17740000-0000-0000-0000-000000000003',
-   '17710000-0000-0000-0000-000000000005', 'pendente', 'codificacao'),
+   '17710000-0000-0000-0000-000000000005', 'pendente', 'codificacao', NULL),
   -- Pendência gravada sob o uid CRU da conta-alias (legado anterior à
   -- 20260716155000, quando as filas já resolviam a identidade canônica mas
   -- nem toda escrita resolvia). Não há membership com esse user_id, então ela
@@ -97,7 +97,7 @@ INSERT INTO public.assignments (id, project_id, document_id, user_id, status, ty
   ('17750000-0000-0000-0000-000000000004',
    '17700000-0000-0000-0000-000000000001',
    '17740000-0000-0000-0000-000000000001',
-   '17710000-0000-0000-0000-000000000002', 'pendente', 'codificacao');
+   '17710000-0000-0000-0000-000000000002', 'pendente', 'codificacao', NULL);
 
 GRANT SELECT, UPDATE, DELETE ON public.project_members TO authenticated;
 

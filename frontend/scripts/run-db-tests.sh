@@ -63,6 +63,7 @@ GATE_SUITES=(
   atomic_replace_rpcs
   explicit_assignment_rounds
   projects_current_round
+  assignments_completed_at
   projects_pydantic_fields_shape
   round_write_maintenance
   llm_rate_limit

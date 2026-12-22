@@ -234,11 +234,11 @@ INSERT INTO public.responses (
   'scope-contract/test',
   '{}'::jsonb
 );
-INSERT INTO public.assignments (project_id, document_id, type, status) VALUES
-  ('71000000-0000-0000-0000-000000000003', '72000000-0000-0000-0000-000000000003', 'codificacao', 'em_andamento'),
-  ('71000000-0000-0000-0000-000000000003', '72000000-0000-0000-0000-000000000004', 'arbitragem', 'pendente'),
-  ('71000000-0000-0000-0000-000000000003', '72000000-0000-0000-0000-000000000005', 'comparacao', 'em_andamento'),
-  ('71000000-0000-0000-0000-000000000003', '72000000-0000-0000-0000-000000000003', 'arbitragem', 'concluido');
+INSERT INTO public.assignments (project_id, document_id, type, status, completed_at) VALUES
+  ('71000000-0000-0000-0000-000000000003', '72000000-0000-0000-0000-000000000003', 'codificacao', 'em_andamento', NULL),
+  ('71000000-0000-0000-0000-000000000003', '72000000-0000-0000-0000-000000000004', 'arbitragem', 'pendente', NULL),
+  ('71000000-0000-0000-0000-000000000003', '72000000-0000-0000-0000-000000000005', 'comparacao', 'em_andamento', NULL),
+  ('71000000-0000-0000-0000-000000000003', '72000000-0000-0000-0000-000000000003', 'arbitragem', 'concluido', '2026-01-01T00:00:00Z');
 
 DO $$
 DECLARE

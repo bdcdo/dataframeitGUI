@@ -32,7 +32,7 @@ export const PAYLOAD_TOO_LARGE_MESSAGE =
 // Recusa de replace_and_add mantendo respostas quando algum documento já
 // respondido receberia texto diferente. É o texto do RAISE da guarda em
 // replace_and_add_documents (migration
-// 20260927160000_replace_documents_keeps_judged_text.sql), repetido aqui porque
+// 20261222190000_assignments_completed_at_matches_status.sql), repetido aqui porque
 // a pré-checagem do upload devolve o mesmo erro antes de gravar o primeiro
 // chunk; upload-chunking.test.ts confere que os dois continuam iguais. Sem
 // dígitos, por causa de isPayloadTooLarge.
