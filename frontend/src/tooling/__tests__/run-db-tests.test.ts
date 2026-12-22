@@ -37,6 +37,13 @@ case "$1" in
       *Networks*) echo 172.17.0.2 ;;
     esac ;;
   exec)
+    # Leitura dos privilégios (guarda 5): FAKE_LOST_GRANT some na segunda.
+    if [[ "$*" == *has_table_privilege* ]]; then
+      echo "documents authenticated SELECT"
+      [[ -z "\${FAKE_LOST_GRANT:-}" || -e "$FAKE_BIN/grants-read" ]] || echo "$FAKE_LOST_GRANT"
+      touch "$FAKE_BIN/grants-read"
+      exit 0
+    fi
     input="$(mktemp "$FAKE_BIN/input.XXXXXX")" || exit 1
     cat >"$input"
     # Cada chamada registra no log o usuário (-U), se o preâmbulo do dblink
@@ -220,6 +227,17 @@ describe("run-db-tests.sh", () => {
     expect(stdout).toContain("linha 30 de rls_audit.test.sql");
     expect(stdout).not.toContain("linha 1 de rls_audit.test.sql\n");
     expect(stdout).not.toContain("::group::");
+  });
+
+  // As suítes concorrentes commitam na pilha que o app e o e2e também usam: um
+  // REVOKE no teardown de uma delas deixava `projects` em 403 (#735).
+  it("reprova quando as suítes tiram um privilégio dos papéis da API", () => {
+    const { status, stdout, stderr } = run([], { FAKE_LOST_GRANT: "projects authenticated SELECT" }, ["rls_audit"]);
+    expect(stdout).toContain("  PASS  rls_audit");
+    expect(stderr).toContain("PRIVILÉGIO PERDIDO");
+    expect(stderr).toContain("   - projects authenticated SELECT");
+    expect(stderr).not.toContain("documents authenticated SELECT");
+    expect(status).toBe(1);
   });
 
   // O workflow roda tudo num passo só. O passo por suíte de antes mostrava a
