@@ -4,9 +4,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import type { ArbitrationDraft } from "@/hooks/useArbitrationDoc";
+import type { ArbitrationField } from "@/lib/arbitration-types";
 import { formatAnswerDisplay } from "@/lib/format-answer";
 import { cn } from "@/lib/utils";
-import type { ArbitrationField } from "./ArbitrationPage";
 
 const SIDES = ["a", "b"] as const;
 

@@ -28,11 +28,8 @@ vi.mock("@/components/coding/DocumentReader", () => ({
 }));
 
 import { ArbitrationPage } from "../ArbitrationPage";
-import type {
-  ArbitrationDoc,
-  ArbitrationField,
-  ArbitrationPageProps,
-} from "../ArbitrationPage";
+import type { ArbitrationPageProps } from "../ArbitrationPage";
+import type { ArbitrationDoc, ArbitrationField } from "@/lib/arbitration-types";
 
 // Exigido pela regra test-jsdom-warm-up (eslint-rules/test-jsdom-warm-up.mjs).
 beforeAll(() => warmUpJsdom(), 30_000);

@@ -14,7 +14,7 @@ vi.mock("@/actions/field-reviews", () => ({ submitArbitration }));
 vi.mock("sonner", () => ({ toast: { success: toastSuccess, error: toastError } }));
 
 import { useArbitrationDoc } from "../useArbitrationDoc";
-import type { ArbitrationDoc } from "@/components/arbitration/ArbitrationPage";
+import type { ArbitrationDoc } from "@/lib/arbitration-types";
 import { maskedServerError } from "@/test-utils/masked-server-error";
 import { ACTION_TIMEOUT_MESSAGE, ACTION_TIMEOUT_MS } from "@/lib/action-timeout";
 

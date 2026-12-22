@@ -4,12 +4,9 @@ import {
   resolveProjectQueueIdentity,
 } from "@/lib/auth";
 import { requirePageAuthUser } from "@/lib/page-auth";
-import {
-  ArbitrationPage,
-  type ArbitrationDoc,
-  type ArbitrationField,
-} from "@/components/arbitration/ArbitrationPage";
+import { ArbitrationPage } from "@/components/arbitration/ArbitrationPage";
 import { verdictOfSide, type ArbitrationSide } from "@/lib/arbitration-order";
+import type { ArbitrationDoc, ArbitrationField } from "@/lib/arbitration-types";
 import {
   openArbitrationAssignmentsQuery,
   pendingArbitrationFieldsQuery,

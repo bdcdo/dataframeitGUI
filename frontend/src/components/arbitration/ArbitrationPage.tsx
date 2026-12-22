@@ -5,30 +5,10 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { ReviewQueueDocList } from "@/components/shared/ReviewQueueDocList";
 import { useArbitrationDoc } from "@/hooks/useArbitrationDoc";
 import { useReviewQueueNavigation } from "@/hooks/useReviewQueueNavigation";
+import type { ArbitrationDoc } from "@/lib/arbitration-types";
 import { ArbitrationEmptyState } from "./ArbitrationEmptyState";
 import { ArbitrationFieldCard } from "./ArbitrationFieldCard";
 import { ArbitrationPageHeader } from "./ArbitrationPageHeader";
-
-interface ArbitrationAnswer {
-  answer: unknown;
-  justification: string | null;
-}
-
-export interface ArbitrationField {
-  fieldReviewId: string;
-  fieldName: string;
-  description: string | undefined;
-  a: ArbitrationAnswer;
-  b: ArbitrationAnswer;
-}
-
-export interface ArbitrationDoc {
-  docId: string;
-  title: string | null;
-  externalId: string | null;
-  text: string;
-  fields: ArbitrationField[];
-}
 
 export interface ArbitrationPageProps {
   projectId: string;

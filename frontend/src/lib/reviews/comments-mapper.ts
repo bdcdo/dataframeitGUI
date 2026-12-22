@@ -1,6 +1,6 @@
 import { ambiguityCommentBody } from "@/lib/reviews/ambiguity-comment";
 import type { PydanticField } from "@/lib/types";
-import type { ReviewComment } from "@/components/stats/comment-card-utils";
+import type { ReviewComment } from "@/lib/reviews/comment-types";
 import { invalidReasonOf } from "@/lib/review-validity";
 import { profileDisplayName } from "@/lib/respondent-names";
 import { acknowledgmentIsCurrent } from "@/lib/reviews/verdict-acknowledgment";

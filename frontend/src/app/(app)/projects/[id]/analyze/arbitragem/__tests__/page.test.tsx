@@ -6,7 +6,7 @@ import {
   type ReadCall,
 } from "@/test-utils/supabase-mock";
 
-import type { ArbitrationField } from "@/components/arbitration/ArbitrationPage";
+import type { ArbitrationField } from "@/lib/arbitration-types";
 import { verdictOfSide } from "@/lib/arbitration-order";
 
 const createSupabaseServer = vi.hoisted(() => vi.fn());

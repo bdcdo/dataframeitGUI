@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { withErrorCode } from "@/lib/server-error";
 import { withActionTimeout } from "@/lib/action-timeout";
 import { submitArbitration, type ArbitrationChoice } from "@/actions/field-reviews";
-import type { ArbitrationDoc } from "@/components/arbitration/ArbitrationPage";
+import type { ArbitrationDoc } from "@/lib/arbitration-types";
 
 /** O que o árbitro preencheu num campo, ainda não enviado. */
 export type ArbitrationDraft = Partial<
