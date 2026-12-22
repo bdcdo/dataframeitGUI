@@ -84,7 +84,7 @@ BEGIN
 END;
 $$;
 
--- ============ 2. Promover histórica do mesmo autor (demover antes) ======
+-- ============ 2. Promover histórica do mesmo autor (demover antes) ===========
 INSERT INTO public.responses
   (id, project_id, document_id, respondent_id, respondent_type,
    respondent_name, answers, is_latest, is_partial)

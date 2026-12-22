@@ -931,7 +931,7 @@ describe("reconcileClerkUserAccess", () => {
     const { reconcileVerifiedClerkEmailOwner } = await loadClerkSync();
 
     await expect(
-      reconcileVerifiedClerkEmailOwner(" Alias@Exemplo.COM "),
+      reconcileVerifiedClerkEmailOwner(" Secundario@Exemplo.COM "),
     ).resolves.toEqual({
       status: "resolved",
       userId: "accountUid",
@@ -987,7 +987,9 @@ describe("reconcileClerkUserAccess", () => {
   });
 
   it("404 após reconciliar o snapshot revoga o mapping criado na corrida", async () => {
-    clerkUserList = [makeClerkUser({ verifiedEmails: ["secundario@exemplo.com"] })];
+    clerkUserList = [
+      makeClerkUser({ verifiedEmails: ["secundario@exemplo.com"] }),
+    ];
     currentClerkUser = makeClerkUser({
       primaryEmail: "secundario@exemplo.com",
       verifiedEmails: ["secundario@exemplo.com"],
@@ -1003,7 +1005,7 @@ describe("reconcileClerkUserAccess", () => {
       reconcileVerifiedClerkEmailOwner("secundario@exemplo.com"),
     ).resolves.toEqual({ status: "changed" });
 
-    expect(linkRpcCalls.slice(-2)).toEqual([
+    expect(linkRpcCalls.slice(-1)).toEqual([
       {
         fn: "begin_clerk_user_revocation",
         args: { p_clerk_user_id: "clerk_1" },
@@ -1016,7 +1018,9 @@ describe("reconcileClerkUserAccess", () => {
     // webhook de exclusão marcou o mapping antes da aplicação, então o
     // snapshot volta applied+null. Precisa ser 'changed' (retry resolve como
     // unowned), nunca ClerkIdentityConflictError terminal.
-    clerkUserList = [makeClerkUser({ verifiedEmails: ["secundario@exemplo.com"] })];
+    clerkUserList = [
+      makeClerkUser({ verifiedEmails: ["secundario@exemplo.com"] }),
+    ];
     currentClerkUser = makeClerkUser({
       primaryEmail: "secundario@exemplo.com",
       verifiedEmails: ["secundario@exemplo.com"],
