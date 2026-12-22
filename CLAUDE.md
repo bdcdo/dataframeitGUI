@@ -53,17 +53,21 @@ Nao ha API publicada: o app nao dispara LLM. O CLI le prompt e configuracao do p
 
 ## Supabase CLI
 
-Projeto remoto: `nryebmwlmxuwvynfuzsv` (extraido de `NEXT_PUBLIC_SUPABASE_URL` em `frontend/.env.local`).
+Projeto remoto: `nryebmwlmxuwvynfuzsv`.
 
-Antes de rodar qualquer comando `supabase` (db push, migration list, etc.):
+Antes de rodar qualquer comando `supabase` contra o remoto (db push, db query, migration list etc.):
 
 ```bash
 cd frontend
-# Exportar token (obrigatorio para CLI)
-export SUPABASE_ACCESS_TOKEN=$(grep SUPABASE_ACCESS_TOKEN .env.local | cut -d= -f2)
+# Le o token de ~/.supabase/access-token (0600) em vez das Chaves do macOS
+export SUPABASE_NO_KEYRING=1
 # Linkar se necessario (idempotente, nao falha se ja linkado)
 npx supabase link --project-ref nryebmwlmxuwvynfuzsv
 ```
+
+Sem `SUPABASE_NO_KEYRING`, a CLI consulta as Chaves, e o macOS abre um pedido de senha que trava a sessao do agente: o binario tem assinatura ad hoc, entao o "Permitir sempre" vale so para aquele binario e volta a cada versao. Se o arquivo faltar ou o token for recusado, peca um token novo ao Bruno (https://supabase.com/dashboard/account/tokens); nao imprima o valor.
+
+Leitura em producao: `npx supabase db query --remote=nryebmwlmxuwvynfuzsv --read-only -f consulta.sql -o table`.
 
 Para aplicar migrations pendentes no projeto remoto: `npx supabase db push --remote --dry-run` para conferir e depois `npx supabase db push --remote`, que pede confirmação (sem terminal, a CLI recusa sem `--yes`). Sem `--remote`, `db push`, `migration list` e os outros comandos de banco miram a pilha local.
 
