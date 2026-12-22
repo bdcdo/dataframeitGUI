@@ -11,14 +11,13 @@ const mocks = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
 }));
 
-// O módulo importa seis actions; declarar só a testada quebraria o import.
+// O módulo importa cinco actions; declarar só a testada quebraria o import.
 vi.mock("@/actions/members", () => ({
   removeMember: mocks.removeMember,
   changeRole: vi.fn(),
   setCanArbitrate: vi.fn(),
   setCanResolve: vi.fn(),
   setCanCompare: vi.fn(),
-  unlinkMemberEmail: vi.fn(),
 }));
 
 vi.mock("sonner", () => ({
@@ -56,7 +55,6 @@ function renderList({
     <MemberList
       projectId="project-1"
       members={[member]}
-      emailLinks={[]}
       currentUserId={currentUserId}
     />,
   );

@@ -110,7 +110,7 @@ Mapa do que existe e para que serve, conferido contra as migrations por `fronten
 | `clerk_user_mapping` | vínculo permanente conta Clerk ↔ profile, lido por `clerk_uid()`; sem policy |
 | `master_users` | quem é master; sem policy |
 | `project_members` | papel e flags de cada membro em cada projeto |
-| `member_email_links` | contas-alias: outra conta que age como um membro num projeto |
+| `member_email_links` | contas-alias: outra conta que age como um membro num projeto; vazia e em retirada, porque o app não cria mais vínculo |
 
 **Projeto, schema e rodadas**
 

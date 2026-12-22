@@ -1,5 +1,4 @@
 import { useState } from "react";
-import type { UnificationPreview } from "@/actions/members";
 import type { MemberRow } from "@/components/members/member-list-utils";
 
 // Agrupa os estados que controlam quais dialogs estão abertos em MemberList,
@@ -8,13 +7,6 @@ import type { MemberRow } from "@/components/members/member-list-utils";
 // por toggle), não aqui.
 export function useMemberListDialogs() {
   const [editingEmailMemberId, setEditingEmailMemberId] = useState<string | null>(null);
-  // Vínculo de e-mails: um único par de dialogs no root, dirigido pelo
-  // membro selecionado / preview de unificação retornado pela action.
-  const [linkingMember, setLinkingMember] = useState<MemberRow | null>(null);
-  const [unify, setUnify] = useState<{
-    preview: UnificationPreview;
-    targetName: string;
-  } | null>(null);
   // Confirmação de remoção (#177): guarda o membro inteiro, não o id, porque a
   // pergunta precisa nomeá-lo e a linha some da lista assim que a action volta.
   const [removingMember, setRemovingMember] = useState<MemberRow | null>(null);
@@ -22,10 +14,6 @@ export function useMemberListDialogs() {
   return {
     editingEmailMemberId,
     setEditingEmailMemberId,
-    linkingMember,
-    setLinkingMember,
-    unify,
-    setUnify,
     removingMember,
     setRemovingMember,
   };

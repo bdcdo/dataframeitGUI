@@ -1,4 +1,4 @@
-import type { MemberEmailLink, ProjectMember, Profile } from "@/lib/types";
+import type { ProjectMember, Profile } from "@/lib/types";
 
 // `Omit` antes da interseção: ProjectMember declara `profiles?: Profile`, e
 // `Profile | undefined` interseccionado com `Profile | null` colapsa para
@@ -13,10 +13,6 @@ export type MemberRow = Omit<ProjectMember, "profiles"> & {
 
 export type MemberAccessState = "ready" | "pending" | "unavailable";
 
-export type MemberEmailLinkView = MemberEmailLink & {
-  accessReady: boolean;
-};
-
 export interface ClerkMappingAccessState {
   access_sync_version: number;
   clerk_deleted: boolean;
@@ -25,11 +21,6 @@ export interface ClerkMappingAccessState {
 export type ClerkMappingAccessRow = ClerkMappingAccessState & {
   supabase_user_id: string;
 };
-
-export interface MemberActivationLink {
-  member_user_id: string;
-  accessReady: boolean;
-}
 
 export function clerkMappingAccessStatesByUserId(
   mappings: readonly ClerkMappingAccessRow[],
@@ -52,33 +43,10 @@ function isClerkMappingAccessReady(
   return mapping.access_sync_version >= 1 && !mapping.clerk_deleted;
 }
 
-export function isMemberEmailLinkAccessReady(
-  linkedUserId: string | null,
-  profileActivatedAt: string | null | undefined,
-  mapping: ClerkMappingAccessState | undefined,
-): boolean {
-  return (
-    linkedUserId !== null &&
-    profileActivatedAt != null &&
-    isClerkMappingAccessReady(mapping)
-  );
-}
-
-export function activeAliasMemberIds(
-  links: readonly MemberActivationLink[],
-): Set<string> {
-  return new Set(
-    links.filter((link) => link.accessReady).map((link) => link.member_user_id),
-  );
-}
-
 export function projectMemberAccessState(
-  memberUserId: string,
   profileActivatedAt: string | null | undefined,
   mapping: ClerkMappingAccessState | undefined,
-  activeAliasIds: ReadonlySet<string>,
 ): MemberAccessState {
-  if (activeAliasIds.has(memberUserId)) return "ready";
   if (profileActivatedAt != null && isClerkMappingAccessReady(mapping)) {
     return "ready";
   }
@@ -87,20 +55,10 @@ export function projectMemberAccessState(
 }
 
 export function canEditPendingMemberEmail(
-  memberUserId: string,
   profileActivatedAt: string | null | undefined,
   hasClerkMapping: boolean,
-  activeAliasIds: ReadonlySet<string>,
 ): boolean {
-  // Membro "ready" via alias resolvido não é um placeholder reivindicável:
-  // repontar o e-mail dele abriria a mesma identidade canônica para uma
-  // segunda pessoa enquanto o alias continua resolvendo para a primeira.
-  // Mesmo critério de projectMemberAccessState — os dois não podem divergir.
-  return (
-    profileActivatedAt === null &&
-    !hasClerkMapping &&
-    !activeAliasIds.has(memberUserId)
-  );
+  return profileActivatedAt === null && !hasClerkMapping;
 }
 
 // O trim impede que um `first_name` só de espaços conte como nome, como em
@@ -116,16 +74,4 @@ export function memberSecondaryEmail(m: MemberRow): string | null {
   const email = m.profiles?.email;
   if (!email || email === memberDisplayName(m)) return null;
   return email;
-}
-
-export function groupLinksByMember(
-  emailLinks: MemberEmailLinkView[],
-): Map<string, MemberEmailLinkView[]> {
-  const linksByMember = new Map<string, MemberEmailLinkView[]>();
-  for (const link of emailLinks) {
-    const list = linksByMember.get(link.member_user_id) ?? [];
-    list.push(link);
-    linksByMember.set(link.member_user_id, list);
-  }
-  return linksByMember;
 }
