@@ -8,7 +8,7 @@
 // coordenador ou criador do projeto.
 
 import { scanComparisonBacklog } from "@/lib/auto-comparison";
-import { rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllIn, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 
 type SelfComparisonSource = { kind: "backlog" } | { kind: "documents"; ids: string[] };
@@ -151,29 +151,35 @@ export async function assignSelfComparisons(
   if (documentIds.length === 0) return { assign: [], skipped: [] };
 
   const [documentsResult, codedResult, assignmentsResult] = await Promise.all([
-    client
-      .from("documents")
-      .select("id")
-      .eq("project_id", args.projectId)
-      .is("excluded_at", null)
-      .is("exclusion_pending_at", null)
-      .in("id", documentIds),
-    client
-      .from("responses")
-      .select("document_id")
-      .eq("project_id", args.projectId)
-      .eq("respondent_id", args.userId)
-      .eq("respondent_type", "humano")
-      .eq("is_latest", true)
-      .eq("is_partial", false)
-      .in("document_id", documentIds),
-    client
-      .from("assignments")
-      .select("document_id, user_id, type, status")
-      .eq("project_id", args.projectId)
-      .eq("round_id", roundId)
-      .in("type", ["codificacao", "comparacao"])
-      .in("document_id", documentIds),
+    fetchAllIn(documentIds, (ids) =>
+      client
+        .from("documents")
+        .select("id")
+        .eq("project_id", args.projectId)
+        .is("excluded_at", null)
+        .is("exclusion_pending_at", null)
+        .in("id", ids),
+    ),
+    fetchAllIn(documentIds, (ids) =>
+      client
+        .from("responses")
+        .select("id, document_id")
+        .eq("project_id", args.projectId)
+        .eq("respondent_id", args.userId)
+        .eq("respondent_type", "humano")
+        .eq("is_latest", true)
+        .eq("is_partial", false)
+        .in("document_id", ids),
+    ),
+    fetchAllIn(documentIds, (ids) =>
+      client
+        .from("assignments")
+        .select("id, document_id, user_id, type, status")
+        .eq("project_id", args.projectId)
+        .eq("round_id", roundId)
+        .in("type", ["codificacao", "comparacao"])
+        .in("document_id", ids),
+    ),
   ]);
   const assignments = rowsOrThrow("assignments", assignmentsResult);
   const ids = (rows: { document_id: string }[]) => new Set(rows.map((r) => r.document_id));

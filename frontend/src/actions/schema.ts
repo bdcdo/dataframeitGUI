@@ -16,6 +16,7 @@ import {
   type SchemaPersistencePlan,
 } from "@/lib/schema-utils";
 import { updateOrThrow } from "@/lib/supabase/rls-guard";
+import { fetchAllAfterId, type PagedRead } from "@/lib/supabase/fetch-all-paged";
 import { resyncProjectCompareAssignments } from "@/lib/compare-assignment-sync";
 import { errorMessage } from "@/lib/utils";
 import { caughtErrorCopy, serverErrorCopy, type ServerError, type ServerErrorCopy } from "@/lib/server-error";
@@ -35,6 +36,7 @@ import {
   isProvider,
 } from "@/lib/model-registry";
 import {
+  byChangeOrder,
   classifyLogEntries,
   reconstructSnapshotsByVersion,
   matchResponsesToVersions,
@@ -570,70 +572,51 @@ export async function backfillSchemaVersionHistory(
   }
 }
 
-const BACKFILL_PAGE_SIZE = 500;
-
-interface BackfillPage<T> {
-  data: T[] | null;
-  error: ServerError | null;
+// Estes SELECT precedem a RPC, então escapam do mapeamento por (rpc, errcode) — e
+// eram o único ponto do backfill que entregava texto cru do Postgres ao toast
+// pt-BR ("canceling statement due to statement timeout", num projeto grande).
+// Vale a mesma regra do mapRpcError: o texto é diagnóstico de desenvolvedor e
+// vai para o log do servidor.
+async function backfillRows<T>(read: PagedRead<T>): Promise<T[]> {
+  const { data, error } = await read;
+  if (!error) return data;
+  throw new BackfillFailure(
+    serverErrorCopy("[schema] paginação do backfill falhou", error, {
+      generic: SCHEMA_RPC_COPY.apply_schema_backfill.generic,
+    }),
+  );
 }
 
-async function fetchAllPages<T>(
-  loadPage: (from: number, to: number) => Promise<BackfillPage<T>>,
-): Promise<T[]> {
-  const rows: T[] = [];
-  for (let from = 0; ; from += BACKFILL_PAGE_SIZE) {
-    // A próxima página depende de a anterior estar cheia; o total não é
-    // conhecido sem uma consulta adicional que também poderia ficar stale.
-    // react-doctor-disable-next-line react-doctor/async-await-in-loop
-    const { data, error } = await loadPage(from, from + BACKFILL_PAGE_SIZE - 1);
-    if (error) {
-      // Estes SELECT precedem a RPC, então escapam do mapeamento por (rpc,
-      // errcode) — e eram o único ponto do backfill que entregava texto cru do
-      // Postgres ao toast pt-BR ("canceling statement due to statement
-      // timeout", num projeto grande). Vale a mesma regra do mapRpcError: o
-      // texto é diagnóstico de desenvolvedor e vai para o log do servidor.
-      throw new BackfillFailure(
-        serverErrorCopy("[schema] paginação do backfill falhou", error, {
-          generic: SCHEMA_RPC_COPY.apply_schema_backfill.generic,
-        }),
-      );
-    }
-    if (!data || data.length === 0) return rows;
-    rows.push(...data);
-    if (data.length < BACKFILL_PAGE_SIZE) return rows;
-  }
-}
-
+// Cada resposta é casada com a versão sozinha, então a ordem é a do cursor.
 function fetchAllResponses(
   supabase: SupabaseServerClient,
   projectId: string,
 ): Promise<ResponseRow[]> {
-  return fetchAllPages(async (from, to) => {
-    const { data, error } = await supabase
-      .from("responses")
-      .select("id, created_at, answer_field_hashes, version_inferred_from")
-      .eq("project_id", projectId)
-      .order("created_at", { ascending: true })
-      .order("id", { ascending: true })
-      .range(from, to);
-    return { data: data as unknown as ResponseRow[] | null, error };
-  });
+  return backfillRows(
+    fetchAllAfterId<ResponseRow>(() =>
+      supabase
+        .from("responses")
+        .select("id, created_at, answer_field_hashes, version_inferred_from")
+        .eq("project_id", projectId),
+    ),
+  );
 }
 
-function fetchAllLogEntries(
+// O log é reconstruído na ordem em que as mudanças aconteceram, e não na do
+// cursor.
+async function fetchAllLogEntries(
   supabase: SupabaseServerClient,
   projectId: string,
 ): Promise<LogEntryRow[]> {
-  return fetchAllPages(async (from, to) => {
-    const { data, error } = await supabase
-      .from("schema_change_log")
-      .select("id, field_name, before_value, after_value, created_at, change_type")
-      .eq("project_id", projectId)
-      .order("created_at", { ascending: true })
-      .order("id", { ascending: true })
-      .range(from, to);
-    return { data: data as unknown as LogEntryRow[] | null, error };
-  });
+  const log = await backfillRows(
+    fetchAllAfterId<LogEntryRow>(() =>
+      supabase
+        .from("schema_change_log")
+        .select("id, field_name, before_value, after_value, created_at, change_type")
+        .eq("project_id", projectId),
+    ),
+  );
+  return log.toSorted(byChangeOrder);
 }
 
 // Só a ausência da linha é um estado real: a coluna é NOT NULL, então uma linha

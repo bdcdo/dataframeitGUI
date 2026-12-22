@@ -12,6 +12,8 @@ import { createHash } from "crypto";
 import { sanitizeStoredAnswers } from "@/lib/response-snapshot";
 import type { DocumentMetadata, PydanticField } from "@/lib/types";
 import { serverErrorScope, type ServerError } from "@/lib/server-error";
+import { fetchAllAfterId, fetchAllIn, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { byUploadOrder } from "@/lib/document-order";
 
 // Erro do Postgres ou PostgREST: o texto vai para o log, e o toast recebe a
 // copy pt-BR do fluxo (#502). A guarda de `replace_and_add_documents` sobre o
@@ -47,6 +49,24 @@ export interface DuplicateMatch {
   matchType: "external_id" | "text_hash";
 }
 
+// "Ativo" é o mesmo recorte do índice único parcial
+// documents_project_external_id_active_uniq.
+async function activeDocumentsByExternalId(
+  supabase: SupabaseServerClient,
+  projectId: string,
+  externalIds: string[],
+) {
+  const read = await fetchAllIn(externalIds, (chunk) =>
+    supabase
+      .from("documents")
+      .select("id, external_id, text_hash")
+      .eq("project_id", projectId)
+      .is("excluded_at", null)
+      .in("external_id", chunk),
+  );
+  return rowsOrThrow("Falha ao verificar duplicatas por ID externo", read);
+}
+
 export async function checkDuplicates(
   projectId: string,
   documents: { external_id?: string; text_hash: string; csvIndex?: number }[]
@@ -79,34 +99,19 @@ export async function checkDuplicates(
   // 1. Match by external_id (excluidos sao ignorados — re-upload de doc
   //    excluido por engano cria um novo registro normal)
   if (externalIds.length > 0) {
-    const { data: byExtId, error: byExtIdErr } = await supabase
-      .from("documents")
-      .select("id, external_id, text_hash")
-      .eq("project_id", projectId)
-      .is("excluded_at", null)
-      .in(
-        "external_id",
-        externalIds.map((e) => e.id!)
-      );
-    if (byExtIdErr)
-      throw new Error(
-        `Falha ao verificar duplicatas por ID externo: ${byExtIdErr.message}`,
-      );
-
-    if (byExtId) {
-      const extIdMap = new Map(byExtId.map((d) => [d.external_id, d]));
-      for (const { id, index } of externalIds) {
-        const existing = extIdMap.get(id!);
-        if (existing) {
-          duplicates.push({
-            csvIndex: indexFor(index),
-            existingDocId: existing.id,
-            matchType: "external_id",
-          });
-          matchedCsvIndices.add(index);
-          if (existing.text_hash && existing.text_hash !== hashes[index]) {
-            docIdsWithNewText.add(existing.id);
-          }
+    const byExtId = await activeDocumentsByExternalId(supabase, projectId, externalIds.map((e) => e.id));
+    const extIdMap = new Map(byExtId.map((d) => [d.external_id, d]));
+    for (const { id, index } of externalIds) {
+      const existing = extIdMap.get(id);
+      if (existing) {
+        duplicates.push({
+          csvIndex: indexFor(index),
+          existingDocId: existing.id,
+          matchType: "external_id",
+        });
+        matchedCsvIndices.add(index);
+        if (existing.text_hash && existing.text_hash !== hashes[index]) {
+          docIdsWithNewText.add(existing.id);
         }
       }
     }
@@ -118,29 +123,26 @@ export async function checkDuplicates(
   );
 
   if (unmatchedHashes.length > 0) {
-    const uniqueHashes = [...new Set(unmatchedHashes.map((h) => h.hash))];
-    const { data: byHash, error: byHashErr } = await supabase
-      .from("documents")
-      .select("id, text_hash")
-      .eq("project_id", projectId)
-      .is("excluded_at", null)
-      .in("text_hash", uniqueHashes);
-    if (byHashErr)
-      throw new Error(
-        `Falha ao verificar duplicatas por hash de conteúdo: ${byHashErr.message}`,
-      );
-
-    if (byHash) {
-      const hashMap = new Map(byHash.map((d) => [d.text_hash, d.id]));
-      for (const { hash, index } of unmatchedHashes) {
-        const existingId = hashMap.get(hash);
-        if (existingId) {
-          duplicates.push({
-            csvIndex: indexFor(index),
-            existingDocId: existingId,
-            matchType: "text_hash",
-          });
-        }
+    const byHash = rowsOrThrow(
+      "Falha ao verificar duplicatas por hash de conteúdo",
+      await fetchAllIn(unmatchedHashes.map((h) => h.hash), (chunk) =>
+        supabase
+          .from("documents")
+          .select("id, text_hash")
+          .eq("project_id", projectId)
+          .is("excluded_at", null)
+          .in("text_hash", chunk),
+      ),
+    );
+    const hashMap = new Map(byHash.map((d) => [d.text_hash, d.id]));
+    for (const { hash, index } of unmatchedHashes) {
+      const existingId = hashMap.get(hash);
+      if (existingId) {
+        duplicates.push({
+          csvIndex: indexFor(index),
+          existingDocId: existingId,
+          matchType: "text_hash",
+        });
       }
     }
   }
@@ -152,24 +154,22 @@ export async function checkDuplicates(
   let respondedDuplicatesWithNewText = 0;
   if (duplicates.length > 0) {
     const docIds = duplicates.map((d) => d.existingDocId);
-    const { data: responses, error: responsesErr } = await supabase
-      .from("responses")
-      .select("document_id")
-      .eq("project_id", projectId)
-      .in("document_id", docIds);
-    if (responsesErr)
-      throw new Error(
-        `Falha ao verificar respostas das duplicatas: ${responsesErr.message}`,
-      );
-
-    if (responses) {
-      const docsWithResponses = new Set(responses.map((r) => r.document_id));
-      const respondedIds = docIds.filter((id) => docsWithResponses.has(id));
-      duplicatesWithResponses = respondedIds.length;
-      respondedDuplicatesWithNewText = respondedIds.filter((id) =>
-        docIdsWithNewText.has(id)
-      ).length;
-    }
+    const responses = rowsOrThrow(
+      "Falha ao verificar respostas das duplicatas",
+      await fetchAllIn(docIds, (chunk) =>
+        supabase
+          .from("responses")
+          .select("id, document_id")
+          .eq("project_id", projectId)
+          .in("document_id", chunk),
+      ),
+    );
+    const docsWithResponses = new Set(responses.map((r) => r.document_id));
+    const respondedIds = docIds.filter((id) => docsWithResponses.has(id));
+    duplicatesWithResponses = respondedIds.length;
+    respondedDuplicatesWithNewText = respondedIds.filter((id) =>
+      docIdsWithNewText.has(id)
+    ).length;
   }
 
   return { duplicates, duplicatesWithResponses, respondedDuplicatesWithNewText };
@@ -199,22 +199,12 @@ async function filterActiveExternalIdConflicts<
   projectId: string,
   rows: T[],
 ): Promise<{ rows: T[]; skippedExisting: number; skippedInBatch: number }> {
-  const ids = [
-    ...new Set(rows.map((r) => r.external_id).filter((id): id is string => !!id)),
-  ];
-
-  const existing = new Set<string>();
-  if (ids.length > 0) {
-    const { data } = await supabase
-      .from("documents")
-      .select("external_id")
-      .eq("project_id", projectId)
-      .is("excluded_at", null)
-      .in("external_id", ids);
-    for (const d of data ?? []) {
-      if (d.external_id) existing.add(d.external_id);
-    }
-  }
+  const active = await activeDocumentsByExternalId(
+    supabase,
+    projectId,
+    rows.flatMap((r) => (r.external_id ? [r.external_id] : [])),
+  );
+  const existing = new Set(active.map((d) => d.external_id));
 
   const seen = new Set<string>();
   let skippedExisting = 0;
@@ -430,36 +420,45 @@ export async function getDocumentsForBrowse(projectId: string): Promise<BrowseDo
   if (!actor.ok) throw new Error(actor.error);
   const { user, memberUserId } = actor;
 
-  const [{ data: docs }, { data: responses }, { data: myPending }] =
-    await Promise.all([
+  const [docsRead, responsesRead, myPendingRead] = await Promise.all([
+    fetchAllAfterId(() =>
       supabase
         .from("documents")
         .select("id, external_id, title, created_at, exclusion_pending_at")
         .eq("project_id", projectId)
-        .is("excluded_at", null)
-        .order("created_at", { ascending: true }),
-      // Get human response counts
+        .is("excluded_at", null),
+    ),
+    // Get human response counts
+    fetchAllAfterId(() =>
       supabase
         .from("responses")
-        .select("document_id, respondent_id")
+        .select("id, document_id, respondent_id")
         .eq("project_id", projectId)
         .eq("respondent_type", "humano"),
+    ),
+    fetchAllAfterId(() =>
       supabase
         .from("project_comments")
-        .select("document_id")
+        .select("id, document_id")
         .eq("project_id", projectId)
         .eq("author_id", user.id)
         .eq("kind", "exclusion_request")
         .is("resolved_at", null)
         .is("rejected_at", null),
-    ]);
+    ),
+  ]);
+  // Falha alto: `useBrowseDocuments` mostra o erro com "tentar de novo", e meia
+  // lista passaria por lista inteira.
+  const docs = rowsOrThrow("documentos do Explorar", docsRead).toSorted(byUploadOrder);
+  const responses = rowsOrThrow("respostas do Explorar", responsesRead);
+  const myPending = rowsOrThrow("pedidos de exclusão do Explorar", myPendingRead);
 
-  if (!docs || docs.length === 0) return [];
+  if (docs.length === 0) return [];
 
   const countMap = new Map<string, Set<string>>();
   const userRespondedSet = new Set<string>();
 
-  responses?.forEach((r) => {
+  responses.forEach((r) => {
     let respondents = countMap.get(r.document_id);
     if (!respondents) {
       respondents = new Set();
@@ -470,7 +469,7 @@ export async function getDocumentsForBrowse(projectId: string): Promise<BrowseDo
   });
 
   const minePendingSet = new Set(
-    (myPending ?? []).map((p) => p.document_id as string),
+    myPending.map((p) => p.document_id as string),
   );
 
   return docs
