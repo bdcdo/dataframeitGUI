@@ -45,7 +45,7 @@ describe("buildEquivalenceFieldViews", () => {
   });
 
   it("coordenação desfaz qualquer uma", () => {
-    const views = buildEquivalenceFieldViews(FIELDS, rows, NAMES, { isCoordinator: true, userId: null });
+    const views = buildEquivalenceFieldViews(FIELDS, rows, NAMES, { isCoordinator: true, userId: "u9" });
     expect(views.flatMap((v) => v.classes.flatMap((c) => c.equivalences.map((e) => e.canUndo)))).toEqual([true, true, true]);
   });
 });

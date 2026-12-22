@@ -14,6 +14,7 @@ let isMaster: boolean;
 let accessByProject: Record<string, AccessScenario>;
 let membershipUserIds: string[];
 let serverQueries: number;
+let serverClientError: Error | null;
 
 type QueryFilters = Map<string, string>;
 type QueryResult = { data: unknown; error: { message: string } | null };
@@ -127,7 +128,10 @@ vi.mock("@/lib/supabase/admin", () => ({
 }));
 
 vi.mock("@/lib/supabase/server", () => ({
-  createSupabaseServer: async () => makeQueryClient(resolveServerQuery),
+  createSupabaseServer: async () => {
+    if (serverClientError) throw serverClientError;
+    return makeQueryClient(resolveServerQuery);
+  },
 }));
 
 beforeEach(() => {
@@ -138,6 +142,7 @@ beforeEach(() => {
   accessByProject = {};
   membershipUserIds = [];
   serverQueries = 0;
+  serverClientError = null;
 });
 
 // Carga a frio fora do primeiro teste (eslint-rules/test-cold-imports.mjs).
@@ -154,6 +159,20 @@ describe("resolveActor", () => {
       user: { id: "acc1" },
     });
     expect(serverQueries).toBe(0);
+  });
+
+  it("token recusado vira identidade indisponível, e não exceção", async () => {
+    serverClientError = new Error("Session token do Clerk sem supabase_uid");
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { resolveActor } = await import("@/lib/auth");
+
+    await expect(resolveActor()).resolves.toEqual({
+      ok: false,
+      code: "identity_unavailable",
+      error: "Não foi possível verificar sua identidade no projeto.",
+    });
+    expect(consoleError).toHaveBeenCalledOnce();
+    consoleError.mockRestore();
   });
 
   it("distingue ausência de sessão de indisponibilidade técnica", async () => {
@@ -192,24 +211,13 @@ async function resolveProjectAccess(
 describe("getProjectAccessContext", () => {
   it.each([false, true])("can_resolve=%s vem da membership sem conceder coordenação", async (canResolve) => {
     accessByProject.p1 = { project: { id: "p1", name: "Projeto", created_by: "owner" }, membershipRole: "pesquisador", canResolve };
-    expect(await resolveProjectAccess()).toMatchObject({ userId: "account-1", isCoordinator: false, canResolve });
-    expect(membershipUserIds).toEqual(["account-1"]);
-  });
-
-  it("resolve conta direta e papel pesquisador", async () => {
-    accessByProject.p1 = {
-      project: { id: "p1", name: "Projeto", created_by: "owner" },
-      membershipRole: "pesquisador",
-    };
-
-    const access = await resolveProjectAccess();
-
-    expect(access).toMatchObject({
+    expect(await resolveProjectAccess()).toMatchObject({
       status: "resolved",
       userId: "account-1",
       membershipRole: "pesquisador",
       isMaster: false,
       isCoordinator: false,
+      canResolve,
     });
     expect(membershipUserIds).toEqual(["account-1"]);
   });

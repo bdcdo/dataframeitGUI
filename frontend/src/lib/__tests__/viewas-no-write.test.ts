@@ -1,13 +1,12 @@
 // Invariante "viewAs é somente leitura": o ?viewAsUser= da URL só troca a
-// identidade EXIBIDA pela fila (resolveProjectQueueIdentity, testada aqui na
-// forma pura) e nunca chega às Server Actions de escrita — elas nem aceitam um
+// identidade EXIBIDA pela fila (resolveProjectQueueIdentity, testada em
+// auth-project-access.test.ts) e nunca chega às Server Actions de escrita — elas nem aceitam um
 // parâmetro de identidade: resolvem o ator via
-// resolveActor a partir da sessão autenticada. O segundo bloco
+// resolveActor a partir da sessão autenticada. Este arquivo
 // exercita uma action de escrita real (saveResponse) e prova que o valor
 // persistido é a própria conta mesmo quando o chamador tenta injetar um
 // viewAsUser como argumento extra.
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ResolvedProjectAccessContext } from "@/lib/auth";
 import { createFilterAwareProjectIdentityActionHarness } from "@/actions/__tests__/project-identity-harness";
 
 const resolveUserId = vi.hoisted(() =>
@@ -18,67 +17,13 @@ const harness = createFilterAwareProjectIdentityActionHarness(resolveUserId);
 vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
 }));
-// Clerk e supabase/admin são dependências transitivas do módulo real de auth
-// (importado via importOriginal abaixo para manter resolveProjectQueueIdentity
-// REAL); nunca devem ser alcançados pelos cenários deste arquivo.
-vi.mock("@clerk/nextjs/server", () => ({ currentUser: async () => null }));
-vi.mock("@/lib/supabase/admin", () => ({
-  createSupabaseAdmin: () => ({ from: () => ({}) }),
-}));
 vi.mock("@/lib/supabase/server", () => harness.supabaseServerModule);
-// Mantém a implementação real (resolveProjectQueueIdentity) e sobrepõe apenas
-// o ator autenticado das actions, como nos demais testes de Server Actions.
-vi.mock("@/lib/auth", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/auth")>();
-  return { ...actual, ...harness.authModule };
-});
-
-const access: ResolvedProjectAccessContext = {
-  status: "resolved",
-  userId: "master-1",
-  project: { id: "p1", name: "Projeto", created_by: "owner" },
-  membershipRole: null,
-  isMaster: true,
-  isCoordinator: true,
-  canResolve: true,
-};
+vi.mock("@/lib/auth", () => harness.authModule);
 
 // Carga a frio fora do primeiro teste (eslint-rules/test-cold-imports.mjs).
 beforeAll(async () => {
-  await import("@/lib/auth");
   await import("@/actions/responses");
 }, 30_000);
-
-describe("resolveProjectQueueIdentity — viewAs é somente leitura", () => {
-  it("troca a fila sem substituir a conta autenticada", async () => {
-    const { resolveProjectQueueIdentity } = await import("@/lib/auth");
-
-    const result = resolveProjectQueueIdentity(access, "member-viewed");
-
-    expect(result).toEqual({
-      ownMemberUserId: "master-1",
-      queueUserId: "member-viewed",
-      isImpersonating: true,
-    });
-    expect(result.queueUserId).not.toBe(access.userId);
-    expect(harness.supabase.writeCalls).toEqual([]);
-  });
-
-  it("não-master não pode trocar a fila pela URL", async () => {
-    const { resolveProjectQueueIdentity } = await import("@/lib/auth");
-
-    expect(
-      resolveProjectQueueIdentity(
-        { ...access, isMaster: false, isCoordinator: false },
-        "member-viewed",
-      ),
-    ).toEqual({
-      ownMemberUserId: "master-1",
-      queueUserId: "master-1",
-      isImpersonating: false,
-    });
-  });
-});
 
 describe("saveResponse — escrita persiste o ator real, nunca o viewAs", () => {
   beforeEach(() => {

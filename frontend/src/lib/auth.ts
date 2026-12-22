@@ -332,13 +332,28 @@ type ActorResult =
     };
 
 // Porta única para mutations pessoais: resolve a conta autenticada sem
-// transformar falhas técnicas em "não autenticado".
+// transformar falhas técnicas em "não autenticado". O client da sessão é criado
+// aqui só para conferir o token: as actions criam o seu fora de try, e um token
+// recusado (ver `assertTokenContract`) derrubaria a tela em vez de virar aviso.
 export async function resolveActor(): Promise<ActorResult> {
   const resolution = await resolveAuth();
   if (resolution.status === "signed-out") {
     return { ok: false, code: "unauthenticated", error: "Não autenticado" };
   }
   if (resolution.status !== "authenticated") {
+    return {
+      ok: false,
+      code: "identity_unavailable",
+      error: PROJECT_IDENTITY_UNAVAILABLE_MESSAGE,
+    };
+  }
+  try {
+    await createSupabaseServer();
+  } catch (error) {
+    console.error("resolveActor: session client failed", {
+      userId: resolution.user.id,
+      error,
+    });
     return {
       ok: false,
       code: "identity_unavailable",

@@ -24,9 +24,8 @@ export function requireResolvedProjectAccess(
 // SEGURANÇA: `failOpen` só pode ser `true` onde `isCoordinator` liga apenas
 // affordances que são re-checadas na mutation (`requireCoordinator`,
 // fail-closed). Onde `isCoordinator` recorta DADOS por papel (fila de
-// comparação, gabarito de terceiros) — ou onde a página precisa da identidade
-// resolvida (`userId`) — use `requireResolvedProjectAccess`: tratar
-// "unavailable" como coordenador ali exporia dados de terceiros num erro
+// comparação, gabarito de terceiros), use `requireResolvedProjectAccess`:
+// tratar "unavailable" como coordenador ali exporia dados de terceiros num erro
 // transitório.
 export function coordinatorGate(
   access: ProjectAccessContext,

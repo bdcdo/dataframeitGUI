@@ -23,10 +23,10 @@ function rowsOrEmpty<T>(rows: unknown): T[] {
 
 // Fail-open só no papel: `canUndo` liga um botão, e a RPC
 // remove_value_equivalence recheca dono e coordenação (fail-closed).
-function viewerAuthority(access: ProjectAccessContext): ViewerAuthority {
+function viewerAuthority(access: ProjectAccessContext, userId: string): ViewerAuthority {
   return {
     isCoordinator: coordinatorGate(access, { failOpen: true }),
-    userId: access.status === "resolved" ? access.userId : null,
+    userId,
   };
 }
 
@@ -61,7 +61,7 @@ export default async function EquivalencesPage({
   );
 
   const fields = (project?.pydantic_fields ?? []) as PydanticField[];
-  const viewer = viewerAuthority(access);
+  const viewer = viewerAuthority(access, user.id);
 
   return (
     <EquivalencesView

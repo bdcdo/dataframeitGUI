@@ -1,4 +1,5 @@
 import { beforeAll, describe, it, expect, beforeEach, vi } from "vitest";
+import { projectIdentityAuthModuleMock } from "@/test-utils/auth-mock";
 import { copyWithRef, loggedLine } from "@/test-utils/error-ref";
 
 // Cobertura de regressão para o bug relatado na issue #366 ("não tá indo a
@@ -25,12 +26,7 @@ let rpcResults: Record<string, {
 }>;
 
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
-vi.mock("@/lib/auth", () => ({
-  resolveActor: async () => ({
-    ok: true,
-    user: { id: "reviewer-1" },
-  }),
-}));
+vi.mock("@/lib/auth", () => projectIdentityAuthModuleMock(async () => "reviewer-1"));
 vi.mock("@/lib/supabase/server", () => ({
   createSupabaseServer: async () =>
     makeFilterAwareSupabaseMock({

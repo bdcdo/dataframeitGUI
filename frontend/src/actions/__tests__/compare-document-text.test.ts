@@ -41,7 +41,7 @@ const readCalls: ReadCall[] = [];
 beforeEach(() => {
   vi.clearAllMocks();
   readCalls.length = 0;
-  resolveAuth.mockResolvedValue({ status: "authenticated", user: { id: "conta" } });
+  resolveAuth.mockResolvedValue({ status: "authenticated", user: { id: member } });
   getProjectAccessContext.mockResolvedValue(access);
   createSupabaseServer.mockResolvedValue(makeFilterAwareSupabaseMock({
     tableData: { documents }, writeCalls: [], readCalls,
@@ -50,9 +50,9 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("getCompareDocumentTexts", () => {
-  it("restringe a atribuições de comparação do membro canônico, mesmo com Todos forjado", async () => {
+  it("restringe a atribuições de comparação da própria conta, mesmo com Todos forjado", async () => {
     expect(await getCompareDocumentTexts({ ...request, showingAll: true })).toEqual([{ id: first, text: "A" }]);
-    expect(getProjectAccessContext).toHaveBeenCalledWith(projectId, { id: "conta" });
+    expect(getProjectAccessContext).toHaveBeenCalledWith(projectId, { id: member });
     expect(readCalls).toHaveLength(1);
     expect(readCalls[0].columns).toContain("assignments!inner");
   });

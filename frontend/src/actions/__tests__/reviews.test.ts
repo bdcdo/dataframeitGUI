@@ -1,4 +1,5 @@
 import { beforeAll, describe, it, expect, vi, beforeEach } from "vitest";
+import { projectIdentityAuthModuleMock } from "@/test-utils/auth-mock";
 import { copyWithRef, loggedLine } from "@/test-utils/error-ref";
 
 import {
@@ -39,12 +40,7 @@ const projectRow = (pydanticFields: unknown[], id = "p1") => ({
 });
 
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
-vi.mock("@/lib/auth", () => ({
-  resolveActor: async () => ({
-    ok: true,
-    user: { id: "reviewer-1" },
-  }),
-}));
+vi.mock("@/lib/auth", () => projectIdentityAuthModuleMock(async () => "reviewer-1"));
 vi.mock("@/lib/supabase/server", () => ({
   createSupabaseServer: async () => makeClient(),
 }));
