@@ -167,8 +167,10 @@ INSERT INTO cruzados VALUES
        '60330000-0000-0000-0000-000000000002')$q$,
    'assignments_project_batch_fk'),
   ('responses.document_id',
-   $q$INSERT INTO public.responses (project_id, document_id, respondent_type, respondent_name, answers) VALUES
-      ('60310000-0000-0000-0000-000000000001', '60320000-0000-0000-0000-000000000002', 'llm', 'x', '{}')$q$,
+   -- Humana: a do LLM já era recusada por validate_auto_review_reconciliation_request.
+   $q$INSERT INTO public.responses (project_id, document_id, respondent_type, respondent_id, answers) VALUES
+      ('60310000-0000-0000-0000-000000000001', '60320000-0000-0000-0000-000000000002', 'humano',
+       '60300000-0000-0000-0000-000000000001', '{}')$q$,
    'responses_project_document_fk'),
   ('reviews.document_id',
    $q$INSERT INTO public.reviews (project_id, document_id, field_name, reviewer_id, verdict) VALUES
@@ -219,6 +221,8 @@ BEGIN
         END IF;
       WHEN SQLSTATE 'ZZ603' THEN
         v_falhas := v_falhas || format('%s: aceito', caso.vinculo);
+      WHEN OTHERS THEN
+        v_falhas := v_falhas || format('%s: recusado fora da FK (%s)', caso.vinculo, SQLERRM);
     END;
   END LOOP;
 
