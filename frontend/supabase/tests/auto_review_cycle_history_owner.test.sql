@@ -5,7 +5,7 @@
 -- encerrado e só no histórico. O codificador que seguia divergindo ficava sem
 -- auto-revisão, e `final_answers` exportava a resposta do LLM como consenso.
 -- A regra nova está no cabeçalho de
--- 20261222170000_auto_review_cycle_without_history_owner.sql.
+-- 20261222193000_auto_review_cycle_without_history_owner.sql.
 --
 -- Cada chamada manda o lote como o worker: todo humano corrente do documento,
 -- com os campos em que diverge. A RPC percorre o lote em ordem de
