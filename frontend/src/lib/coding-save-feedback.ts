@@ -64,3 +64,12 @@ export function notifySaved(
 
   toast.warning(`Salvo — falta responder "${labelOf(first)}"${resto}`);
 }
+
+// O envio gravou o que estava no formulário, mas o rascunho local tem mais: uma
+// oferta que não foi decidida ou respostas que não cabem no schema atual (#633).
+// Diz por que a tela não avançou e onde está a decisão que falta.
+export function notifyDraftRemains(): void {
+  toast.warning(
+    "O rascunho deste documento não foi incluído no envio. Decida sobre ele na faixa acima das perguntas.",
+  );
+}
