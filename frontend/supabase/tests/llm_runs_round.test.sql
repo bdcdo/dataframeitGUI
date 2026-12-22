@@ -70,8 +70,6 @@ INSERT INTO public.projects (id, name, created_by) VALUES
   ('7c100000-0000-0000-0000-000000000001', 'run com rodada corrente',
    '7c000000-0000-0000-0000-000000000001'),
   ('7c100000-0000-0000-0000-000000000002', 'projeto vizinho',
-   '7c000000-0000-0000-0000-000000000001'),
-  ('7c100000-0000-0000-0000-000000000003', 'projeto sem rodada',
    '7c000000-0000-0000-0000-000000000001');
 
 -- (b) Replay de `_persist_run_insert`: o `init_job` cria a linha sem
@@ -177,27 +175,12 @@ BEGIN
 END;
 $$;
 
--- (d) O NOT NULL morde de fato, nao so no catalogo. A trigger cobre INSERT;
--- projeto sem rodada corrente e UPDATE para NULL continuam barrados.
-UPDATE public.projects
-SET current_round_id = NULL
-WHERE id = '7c100000-0000-0000-0000-000000000003';
-
+-- (d) O NOT NULL morde de fato, nao so no catalogo: a trigger cobre INSERT, e
+-- o UPDATE para NULL continua barrado. O INSERT em projeto sem rodada corrente
+-- nao aparece aqui porque o projeto nesse estado e inconstruivel
+-- (projects_current_round.test.sql).
 DO $$
 BEGIN
-  BEGIN
-    INSERT INTO public.llm_runs (job_id, project_id, status, phase)
-    VALUES (
-      '7c200000-0000-0000-0000-000000000002',
-      '7c100000-0000-0000-0000-000000000003',
-      'running', 'loading'
-    );
-    RAISE EXCEPTION 'TESTE FALHOU: run de projeto sem rodada foi aceita';
-  EXCEPTION
-    WHEN not_null_violation THEN
-      NULL;
-  END;
-
   BEGIN
     UPDATE public.llm_runs
     SET round_id = NULL
@@ -208,7 +191,7 @@ BEGIN
       NULL;
   END;
 
-  RAISE NOTICE 'OK: run sem rodada e irrepresentavel no INSERT e no UPDATE';
+  RAISE NOTICE 'OK: run sem rodada e irrepresentavel no UPDATE';
 END;
 $$;
 
