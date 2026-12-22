@@ -9,12 +9,14 @@ interface ConcludedCodingAssignment {
   id: string;
   document_id: string;
   user_id: string;
+  round_id: string;
   completed_at: string | null;
 }
 
 interface HumanLatestResponse {
   document_id: string;
   respondent_id: string | null;
+  round_id: string;
   is_partial: boolean | null;
   /** NOT NULL com DEFAULT now() desde 20260514010000_responses_updated_at. */
   updated_at: string;
@@ -74,8 +76,12 @@ export function concludedCodingDraftViolations({
     .filter((a) => {
       if (!activeDocIds.has(a.document_id)) return false;
       const response = latestOf.get(`${a.document_id}|${a.user_id}`);
+      // A conclusão de uma rodada anterior foi sustentada pela response
+      // daquela rodada, que a troca de rodada rebaixou; o rascunho da rodada
+      // corrente não diz nada sobre ela (ver lib/assignment-status-invariants).
       return (
-        response?.is_partial === true &&
+        response?.round_id === a.round_id &&
+        response.is_partial === true &&
         !resubmittedAfterConclusion(a.completed_at, response.updated_at)
       );
     })
