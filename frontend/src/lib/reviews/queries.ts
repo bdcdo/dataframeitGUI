@@ -8,10 +8,15 @@ import type {
   RespondentAnswer,
 } from "./types";
 import { buildReviewLookupMaps } from "./lookup-maps";
+import { fetchActiveDocuments } from "@/lib/supabase/fetch-active-documents";
 import { fetchAllAfterId, readAllOrThrow, type PagedRead } from "@/lib/supabase/fetch-all-paged";
 import { fetchLatestResponses } from "@/lib/supabase/fetch-latest-responses";
-import { effectiveErrorResolution, errorResolutionComment, ERROR_DECISION_LABELS, isBlankAnswer, type ErrorResolutionRow, type EffectiveErrorResolution } from "@/lib/error-resolution";
-import { pickValidCellReviews } from "@/lib/review-validity";
+import { decisionUnderVerdict, effectiveErrorResolution, errorResolutionComment, ERROR_DECISION_LABELS, isBlankAnswer, type ErrorResolutionRow, type EffectiveErrorResolution } from "@/lib/error-resolution";
+import { resolveValidCells, type ReviewerRole } from "@/lib/review-validity";
+import { loadReviewerNames } from "@/lib/reviews/reviewer-names";
+import { verdictDivergence, type VerdictDivergence } from "@/lib/reviews/verdict-divergence";
+import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
+import type { ValueEquivalence } from "@/lib/equivalence";
 import { stableStringify } from "@/lib/schema-utils";
 import { isComparedField } from "@/lib/compare-divergence";
 import { fetchProfileNames, respondentDisplayName } from "@/lib/respondent-names";
@@ -39,9 +44,12 @@ export interface ReviewRow {
   chosen_response_id: string | null;
   comment: string | null;
   reviewer_id: string | null;
-  created_at: string;
+  reviewer_role: ReviewerRole | null;
+  decided_at: string;
   /** `reviews.field_hash`: o hash do campo quando a arbitragem foi feita. */
   field_hash: string | null;
+  /** Presente quando outro revisor deu veredito diferente do que vale. */
+  divergence?: VerdictDivergence;
   resolutionLabel?: string;
   resolution?: Extract<EffectiveErrorResolution, { status: "approved" | "discussion" | "upheld" }>;
 }
@@ -148,14 +156,20 @@ function getRespondentKey(r: {
 /**
  * A review vigente de cada (documento, campo) do Gabarito, pela regra única de
  * `review-validity.ts`: vale o veredito enquanto a pergunta não muda, de
- * qualquer rodada, e entre os válidos da célula o de `pickCellReview`. Célula
- * cujo veredito perdeu a validade sai do Gabarito até ser rearbitrada.
+ * qualquer rodada, e entre os válidos da célula o de `pickCellReview`, com a
+ * divergência dos demais. Célula cujo veredito perdeu a validade sai do
+ * Gabarito até ser rearbitrada.
  */
 export function gabaritoReviews(
   reviews: ReviewRow[] | null,
   fieldMap: ReadonlyMap<string, PydanticField>,
+  equivalences: readonly ValueEquivalence[],
+  reviewerNames: ReadonlyMap<string, string>,
 ): ReviewRow[] {
-  return [...pickValidCellReviews(reviews, fieldMap).values()];
+  return [...resolveValidCells(reviews, fieldMap).values()].map((decision) => ({
+    ...decision.review,
+    divergence: verdictDivergence(decision, equivalences, reviewerNames),
+  }));
 }
 
 // Metade das linhas renderizaria um Gabarito com cara de completo.
@@ -163,19 +177,32 @@ function gabaritoRows<T>(read: PagedRead<T>, what: string): Promise<T[]> {
   return readAllOrThrow(`Não foi possível carregar ${what}`, read);
 }
 
-// As três tabelas são lidas inteiras, página a página: o PostgREST corta cada
+// As tabelas são lidas inteiras, página a página: o PostgREST corta cada
 // resposta em `max_rows` sem erro, e um `.limit()` acima disso não muda o corte.
 export async function fetchReviewBaseData(
   supabase: SupabaseClient,
   projectId: string,
 ): Promise<ReviewComputationContext> {
+  const reviewsRead = gabaritoRows(
+    fetchAllAfterId<ReviewRow>(() =>
+      supabase
+        .from("reviews")
+        .select(
+          "id, document_id, field_name, verdict, chosen_response_id, comment, reviewer_id, reviewer_role, decided_at, field_hash",
+        )
+        .eq("project_id", projectId),
+    ),
+    "as revisões",
+  );
   const [
     { data: project, error: projectError },
     responses,
     reviews,
     documents,
     errorResolutions,
+    equivalences,
     profileNames,
+    reviewerNames,
   ] = await Promise.all([
     supabase
       .from("projects")
@@ -190,33 +217,15 @@ export async function fetchReviewBaseData(
       ),
       "as respostas",
     ),
-    gabaritoRows(
-      fetchAllAfterId<ReviewRow>(() =>
-        supabase
-          .from("reviews")
-          .select(
-            "id, document_id, field_name, verdict, chosen_response_id, comment, reviewer_id, created_at, field_hash",
-          )
-          .eq("project_id", projectId),
-      ),
-      "as revisões",
-    ),
-    gabaritoRows(
-      fetchAllAfterId<{ id: string; title: string | null; external_id: string | null }>(() =>
-        supabase
-          .from("documents")
-          .select("id, title, external_id")
-          .eq("project_id", projectId)
-          .is("excluded_at", null)
-          .is("exclusion_pending_at", null),
-      ),
-      "os documentos",
-    ),
+    reviewsRead,
+    gabaritoRows(fetchActiveDocuments(supabase, projectId), "os documentos"),
     gabaritoRows(
       fetchAllAfterId<ErrorResolutionRow>(() => supabase.rpc("read_error_resolutions", { p_project_id: projectId })),
       "as decisões",
     ),
+    gabaritoRows(fetchProjectValueEquivalences(supabase, projectId), "as equivalências"),
     fetchProfileNames(supabase, projectId),
+    reviewsRead.then((rows) => loadReviewerNames(supabase, rows.map((row) => row.reviewer_id))),
   ]);
   const fields = (project?.pydantic_fields || []) as PydanticField[];
   const projectPydanticHash = project?.pydantic_hash || null;
@@ -240,7 +249,7 @@ export async function fetchReviewBaseData(
     list.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || (a.id < b.id ? -1 : 1));
   }
 
-  const uniqueReviews = gabaritoReviews(reviews, fieldMap);
+  const uniqueReviews = gabaritoReviews(reviews, fieldMap, equivalences, reviewerNames);
 
   const comparableFields = fields.filter(isComparedField);
 
@@ -293,7 +302,7 @@ function resolvedReview(
     chosen_response_id: null, comment: errorResolutionComment(row), reviewer_id: row.resolved_by,
     // A linha é da decisão, não de uma review: sem hash de pergunta a conferir,
     // porque a decisão já foi validada contra a definição atual do campo.
-    created_at: row.resolved_at, field_hash: null,
+    reviewer_role: null, decided_at: row.resolved_at, field_hash: null,
     resolutionLabel, resolution,
   };
 }
@@ -305,10 +314,10 @@ function appliesToGabarito(resolution: EffectiveErrorResolution): resolution is 
 function reviewsWithResolutions(ctx: ReviewComputationContext): Map<string, ReviewRow> {
   const effectiveReviews = new Map(ctx.uniqueReviews.map((r) => [`${r.document_id}:${r.field_name}`, r]));
   for (const row of ctx.errorResolutions ?? []) {
-    const resolution = effectiveErrorResolution(row);
+    const key = `${row.document_id}:${row.field_name}`;
+    const resolution = effectiveErrorResolution(decisionUnderVerdict(row, effectiveReviews.get(key)));
     const field = ctx.fieldMap.get(row.field_name);
     if (!field || !ctx.docMap.has(row.document_id) || !appliesToGabarito(resolution)) continue;
-    const key = `${row.document_id}:${row.field_name}`;
     const review = resolvedReview(row, resolution, field.type, effectiveReviews.get(key));
     if (review) effectiveReviews.set(key, review);
   }
@@ -394,6 +403,7 @@ export function computeReviewedDocuments(ctx: ReviewComputationContext): Reviewe
         // Em "Ambos corretos" o veredito da arbitragem segue valendo, então a
         // tela o lê como qualquer veredito, sem status de resolução.
         resolutionStatus: resolution?.status === "upheld" ? undefined : resolution?.status,
+        divergence: review.divergence,
         respondentAnswers,
       });
     }

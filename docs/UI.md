@@ -28,6 +28,12 @@ Escolher uma resposta na tela de comparação não grava o veredito: a escolha f
 
 A mudança veio de perda silenciosa observada em produção ([#417](https://github.com/bdcdo/dataframeitGUI/issues/417), [#430](https://github.com/bdcdo/dataframeitGUI/issues/430), corrigida no PR [#434](https://github.com/bdcdo/dataframeitGUI/pull/434)): com gravação implícita, uma navegação que acontecesse antes de a escrita concluir descartava o veredito sem que nada na tela indicasse a falha. O passo de confirmação existe para que o gesto de decidir e o de gravar sejam o mesmo evento, observável pelo usuário.
 
+## Veredito do coordenador prevalece, e a divergência aparece
+
+Quando mais de um revisor deu veredito na mesma célula, vale o do coordenador e, entre revisores do mesmo papel, a decisão mais recente, inclusive uma rearbitragem ([#489](https://github.com/bdcdo/dataframeitGUI/issues/489)). O papel que conta é o do momento da decisão: promover ou rebaixar alguém depois não muda o Gabarito. Os vereditos anteriores à migration `20261223105000_reviews_decision_stamp.sql` são a exceção, porque o papel não era guardado: usam o que o revisor tinha quando ela foi aplicada.
+
+O Gabarito e o export mostram o veredito que vale e avisam quando outro revisor decidiu diferente, com autor, papel e data. A alternativa de só aplicar a regra foi descartada: a plataforma existe para expor divergência, e antes dela um veredito podia substituir outro sem que nenhuma tela o dissesse. Vereditos marcados como equivalentes ("=") não contam como divergência. "Ambos corretos", do LLM Insights, é sobre um veredito: se passa a valer outro, a decisão perde a validade e o caso volta à triagem, porque ninguém comparou o novo com o LLM.
+
 ## A equivalência "=" é de valor, e desfazê-la não apaga veredito
 
 Marcar respostas como equivalentes grava que, naquele campo e na versão atual da pergunta, os **valores** são a mesma resposta, no projeto inteiro. A equivalência ligava duas respostas até a migration `20261112120000_value_equivalences.sql`. Nesse modelo, uma execução nova do LLM apagava todas as equivalências do projeto, mesmo quando o LLM repetia os valores, e as mesmas fusões tinham de ser refeitas documento a documento. O hash do campo cobre enunciado, opções, tipo e revisão da pergunta, mas não o `help_text`, como nos demais julgamentos presos à versão.

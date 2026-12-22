@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { ExportOption } from "@/components/documents/ExportOption";
+import { WarningNote } from "@/components/shared/WarningNote";
 import { getExportDataset } from "@/actions/export";
 import { formatDateForFilename } from "@/lib/date-format";
 import { downloadBlob } from "@/lib/download-blob";
@@ -180,6 +181,18 @@ function PreviewTable({ sheet, limit }: { sheet: ExportSheet; limit: number }) {
   );
 }
 
+function DivergenceNote({ count }: { count: number }) {
+  return (
+    <WarningNote>
+      {count === 1
+        ? "1 célula do Gabarito tem vereditos divergentes."
+        : `${count} células do Gabarito têm vereditos divergentes.`}{" "}
+      O arquivo traz o do coordenador e, entre revisores do mesmo papel, o mais recente. Os demais estão na coluna
+      “vereditos_divergentes”.
+    </WarningNote>
+  );
+}
+
 export function ExportCard({ projectId }: { projectId: string }) {
   const [format, setFormat] = useState<ExportFormat>("csv");
   const [fillFromLlm, setFillFromLlm] = useState(false);
@@ -296,6 +309,10 @@ export function ExportCard({ projectId }: { projectId: string }) {
           <p className="text-sm text-muted-foreground">
             Nenhum documento para exportar.
           </p>
+        )}
+
+        {dataset !== null && dataset.divergentCells > 0 && (
+          <DivergenceNote count={dataset.divergentCells} />
         )}
 
         {dataset !== null && !isEmpty && (

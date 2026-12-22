@@ -7,6 +7,7 @@ import { MyVerdictsView } from "@/components/reviews/MyVerdictsView";
 import { resolveViewedRespondentId } from "@/lib/reviews/queries";
 import { buildMyVerdictItems, type MyVerdictReviewRow } from "@/lib/reviews/my-verdicts";
 import { fetchProfileNames, withProfileNames } from "@/lib/respondent-names";
+import { fetchActiveDocuments } from "@/lib/supabase/fetch-active-documents";
 import { fetchAllAfterId, fetchAllIn, rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type { PydanticField } from "@/lib/types";
 
@@ -55,7 +56,14 @@ export default async function MyVerdictsPage({
   // Fetch responses for the effective user. Os ids vêm numa leitura à parte,
   // sem `is_latest`: o snapshot do veredito guarda o id da resposta que o
   // árbitro viu, que pode não ser mais a última.
-  const [myResponsesRead, ownResponseIdsRead] = await Promise.all([
+  const [
+    myResponsesRead,
+    ownResponseIdsRead,
+    documentsRead,
+    acknowledgmentsRead,
+    respondentsRead,
+    profileNames,
+  ] = await Promise.all([
     fetchAllAfterId(() =>
       supabase
         .from("responses")
@@ -65,7 +73,7 @@ export default async function MyVerdictsPage({
         .eq("respondent_type", "humano")
         .eq("is_latest", true),
     ),
-    fetchAllAfterId<{ id: string }>(() =>
+    fetchAllAfterId(() =>
       supabase
         .from("responses")
         .select("id")
@@ -73,6 +81,25 @@ export default async function MyVerdictsPage({
         .eq("respondent_id", viewedRespondentId)
         .eq("respondent_type", "humano"),
     ),
+    fetchActiveDocuments(supabase, id),
+    fetchAllAfterId(() =>
+      supabase
+        .from("verdict_acknowledgments")
+        .select("id, review_id, status, comment, acknowledged_verdict")
+        .eq("respondent_id", viewedRespondentId),
+    ),
+    // Só o coordenador escolhe de quem ver os vereditos.
+    isCoordinator
+      ? fetchAllAfterId(() =>
+          supabase
+            .from("responses")
+            .select("id, respondent_id, respondent_type, respondent_name")
+            .eq("project_id", id)
+            .eq("respondent_type", "humano")
+            .eq("is_latest", true),
+        )
+      : { data: [], error: null },
+    isCoordinator ? fetchProfileNames(supabase, id) : new Map<string, string>(),
   ]);
   const myResponses = rowsOrThrow("[my-verdicts] respostas", myResponsesRead);
   // A tela segue usável sem os ids: a resposta do próprio respondente só
@@ -98,63 +125,28 @@ export default async function MyVerdictsPage({
     );
   }
 
-  // Fetch reviews for those documents + document titles + my acknowledgments + respondents (for coordinator)
-  const [
-    reviewsRead,
-    documentsRead,
-    acknowledgmentsRead,
-    respondentsRead,
-    profileNames,
-  ] = await Promise.all([
-    fetchAllIn(myDocIds, (ids) =>
-      supabase
-        .from("reviews")
-        .select("id, document_id, field_name, verdict, comment, response_snapshot, created_at, field_hash, chosen_response_id")
-        .eq("project_id", id)
-        .in("document_id", ids),
-    ),
-    fetchAllIn(myDocIds, (ids) =>
-      supabase
-        .from("documents")
-        .select("id, title, external_id")
-        .in("id", ids)
-        .is("excluded_at", null)
-        .is("exclusion_pending_at", null),
-    ),
-    fetchAllAfterId(() =>
-      supabase
-        .from("verdict_acknowledgments")
-        .select("id, review_id, status, comment, acknowledged_verdict")
-        .eq("respondent_id", viewedRespondentId),
-    ),
-    isCoordinator
-      ? fetchAllAfterId(() =>
-          supabase
-            .from("responses")
-            .select("id, respondent_id, respondent_type, respondent_name")
-            .eq("project_id", id)
-            .eq("respondent_type", "humano")
-            .eq("is_latest", true),
-        )
-      : { data: [], error: null },
-    isCoordinator ? fetchProfileNames(supabase, id) : new Map<string, string>(),
-  ]);
-
+  // Todas as reviews ou nenhuma: numa leitura cortada, o veredito que vale pode
+  // ser justamente o que ficou de fora.
+  const reviewsRead = await fetchAllIn(myDocIds, (ids) =>
+    supabase
+      .from("reviews")
+      .select("id, document_id, field_name, verdict, comment, response_snapshot, reviewer_role, decided_at, field_hash, chosen_response_id")
+      .eq("project_id", id)
+      .in("document_id", ids),
+  );
   // Na ordem em que foram dados: o cursor devolve a da PK, que é aleatória.
   const reviews = (rowsOrThrow("[my-verdicts] vereditos", reviewsRead) as MyVerdictReviewRow[]).toSorted(
-    (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
+    (a, b) => Date.parse(a.decided_at) - Date.parse(b.decided_at),
   );
   const documents = rowsOrThrow("[my-verdicts] documentos", documentsRead);
   const acknowledgments = rowsOrThrow("[my-verdicts] ciências", acknowledgmentsRead);
 
   // Deduplicate respondents
-  const respondentsList = [
-    ...new Map(
-      withProfileNames(rowsOrThrow("[my-verdicts] respondentes", respondentsRead), profileNames)
-        .filter((r) => r.respondent_id && r.respondent_id !== userId)
-        .map((r) => [r.respondent_id, { id: r.respondent_id as string, name: r.respondent_name || "Anônimo" }]),
-    ).values(),
-  ];
+  const respondentsList = [...new Map(
+    withProfileNames(rowsOrThrow("[my-verdicts] respondentes", respondentsRead), profileNames)
+      .filter((r) => r.respondent_id && r.respondent_id !== userId)
+      .map((r) => [r.respondent_id, { id: r.respondent_id as string, name: r.respondent_name || "Anônimo" }]),
+  ).values()];
 
   const verdictItems = buildMyVerdictItems({
     reviews,

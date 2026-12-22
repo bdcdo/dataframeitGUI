@@ -82,11 +82,11 @@ describe("resolveViewedRespondentId — viewAsUser só para coordenador/criador/
   });
 });
 
-// A escolha da review por célula é de `pickValidCellReviews`, testada em
+// A escolha da review por célula é de `resolveValidCells`, testada em
 // review-validity.test.ts.
 describe("gabaritoReviews", () => {
   it("query falhada (null) vira Gabarito vazio", () => {
-    expect(gabaritoReviews(null, new Map())).toEqual([]);
+    expect(gabaritoReviews(null, new Map(), [], new Map())).toEqual([]);
   });
 });
 
@@ -97,9 +97,9 @@ describe("gabaritoReviews", () => {
 describe("fetchReviewBaseData: decisão ancorada em veredito válido que não é o escolhido da célula", () => {
   const HASH = "aaaaaaaaaaaa";
   const x = { id: "00000000-0000-4000-8000-000000000001", name: "x", type: "text", description: "Pergunta", options: null, hash: HASH } as PydanticField;
-  const reviewRow = (id: string, reviewer: string, created_at: string) => ({
+  const reviewRow = (id: string, reviewer: string, decided_at: string) => ({
     id, project_id: "p1", document_id: "doc1", field_name: "x", verdict: "Humano", chosen_response_id: "rh", comment: null,
-    reviewer_id: reviewer, created_at, field_hash: HASH,
+    reviewer_id: reviewer, reviewer_role: "pesquisador", decided_at, field_hash: HASH,
   });
 
   it.each<[ErrorDecision, string]>([["discussion", "ambiguo"], ["both_correct", "Humano"]])(
@@ -148,7 +148,7 @@ describe("fetchReviewBaseData: autoria vem do perfil", () => {
       tableData: {
         projects: [{ id: "p1", pydantic_fields: [x], pydantic_hash: null, created_by: "owner" }],
         responses: [human("r1", "ana", "ana@example.com"), human("r2", "bia", "bia@example.com")],
-        reviews: [{ id: "rv", project_id: "p1", document_id: "doc1", field_name: "x", verdict: "A", chosen_response_id: "r1", comment: null, reviewer_id: "caio", created_at: "2026-09-02T00:00:00Z", field_hash: HASH }],
+        reviews: [{ id: "rv", project_id: "p1", document_id: "doc1", field_name: "x", verdict: "A", chosen_response_id: "r1", comment: null, reviewer_id: "caio", reviewer_role: "pesquisador", decided_at: "2026-09-02T00:00:00Z", field_hash: HASH }],
         documents: [{ id: "doc1", project_id: "p1", title: "Documento", external_id: null, excluded_at: null, exclusion_pending_at: null }],
         project_members: [
           { project_id: "p1", user_id: "ana", profiles: { first_name: "Ana", last_name: "Lima" } },
@@ -191,7 +191,7 @@ describe("fetchReviewBaseData: lê as tabelas inteiras, página a página", () =
     })),
     reviews: docs.map((doc) => ({
       id: `rv-${doc}`, project_id: "p1", document_id: doc, field_name: "x", verdict: "A", chosen_response_id: `r-${doc}`, comment: null,
-      reviewer_id: "caio", created_at: "2026-09-02T00:00:00Z", field_hash: HASH,
+      reviewer_id: "caio", reviewer_role: "pesquisador", decided_at: "2026-09-02T00:00:00Z", field_hash: HASH,
     })),
     documents: docs.map((doc) => ({ id: doc, project_id: "p1", title: `Título ${doc}`, external_id: null, excluded_at: null, exclusion_pending_at: null })),
     profiles: [],

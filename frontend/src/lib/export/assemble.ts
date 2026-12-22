@@ -28,8 +28,9 @@ import { isComparedField, isFieldApplicable } from "@/lib/compare-divergence";
 import { isFieldVisible } from "@/lib/conditional";
 import type { AutoReviewCell, AutoReviewProvenance } from "@/lib/auto-review-computed";
 import { formatExportValue, formatVerdict } from "./format";
-import { effectiveErrorResolution, errorResolutionComment, type EffectiveErrorResolution, type ErrorResolutionRow } from "@/lib/error-resolution";
-import { pickValidCellReviews, reviewIsValid } from "@/lib/review-validity";
+import { decisionUnderVerdict, effectiveErrorResolution, errorResolutionComment, type EffectiveErrorResolution, type ErrorResolutionRow } from "@/lib/error-resolution";
+import { resolveValidCells, reviewIsValid, type CellDecision, type ReviewerRole } from "@/lib/review-validity";
+import { verdictDivergence, type VerdictDivergence } from "@/lib/reviews/verdict-divergence";
 import { isSubmittedResponse } from "@/lib/compare-version";
 
 export interface ExportSheet {
@@ -47,6 +48,8 @@ export interface ExportDataset {
   /** Células do Gabarito preenchidas pela opção `fillFromLlm`. Só vai para o XLSX. */
   llmOnly: ExportSheet;
   csv: ExportSheet;
+  /** Células com vereditos divergentes, listadas em `DIVERGENCE_COLUMN`. */
+  divergentCells: number;
 }
 
 export interface ExportDocument {
@@ -80,11 +83,12 @@ export interface ExportReview {
   field_name: string;
   verdict: string;
   comment: string | null;
-  created_at: string;
+  reviewer_role: ReviewerRole | null;
+  decided_at: string;
   /** `reviews.field_hash`: o hash do campo quando a arbitragem foi feita. */
   field_hash: string | null;
   chosen_response_id: string | null;
-  /** Comparado aos codificadores do documento para marcar a autocomparação. */
+  /** Marca a autocomparação e dá o autor do veredito divergente. */
   reviewer_id?: string | null;
 }
 
@@ -95,6 +99,8 @@ export interface AssembleInput {
   documents: ExportDocument[];
   responses: ExportResponse[];
   reviews: ExportReview[];
+  /** id do revisor -> nome do perfil, para a coluna de divergência. */
+  reviewerNames?: ReadonlyMap<string, string>;
   errorResolutions?: ErrorResolutionRow[];
   /** Equivalências de valor do projeto (`value_equivalences`), COM `field_hash`. */
   equivalences?: ValueEquivalence[];
@@ -154,6 +160,17 @@ const draftCell = (r: ExportResponse): string => (isSubmittedResponse(r) ? "não
 // qualquer outro; a coluna só deixa a origem visível para quem analisa. Vai
 // no fim, pelo mesmo motivo de `DRAFT_COLUMN`.
 const SELF_COMPARISON_COLUMN = "autocomparacao";
+// Na linha de Gabarito, os campos em que os revisores deram vereditos
+// diferentes: o que vale e os demais, com autor, papel e data. A célula do
+// campo traz só o que vale (`pickCellReview`). Vai no fim, pelo mesmo motivo
+// de `DRAFT_COLUMN`. Decisão do LLM Insights que grava valor próprio, ou põe a
+// célula em discussão, substitui os vereditos e tira o campo daqui.
+const DIVERGENCE_COLUMN = "vereditos_divergentes";
+
+function formatDivergence(fieldName: string, { applied, overruled }: VerdictDivergence): string {
+  const others = overruled.map((other) => `"${other.verdict}", de ${other.author}`).join("; ");
+  return `[${fieldName}] vale "${applied.verdict}", de ${applied.author}; diverge: ${others}`;
+}
 
 // Resolve os cabeçalhos exibidos das colunas originais garantindo unicidade:
 // colidiu com um nome reservado → prefixo `original_`; se o resultado ainda
@@ -184,9 +201,13 @@ interface DocIdentity {
 interface VerdictEntry {
   fields: Map<string, string>;
   comments: string[];
+  /** Campo -> texto da divergência, para `DIVERGENCE_COLUMN`. */
+  divergences: Map<string, string>;
   /** Algum valor da linha veio de veredito de quem codificou o documento. */
   selfCompared?: boolean;
 }
+
+const emptyVerdictEntry = (): VerdictEntry => ({ fields: new Map(), comments: [], divergences: new Map() });
 
 // Identidade e título de cada documento derivam da base (document_id =
 // external_id || id), consistentes em todas as visões. O título é `title || ""`
@@ -219,7 +240,7 @@ function unionOriginalColumns(baseDocs: ExportDocument[]): string[] {
 
 // Agrupa os veredictos do revisor por documento (valor formatado + comentários),
 // pela regra única de `review-validity.ts`: o valor da célula é o da review de
-// `pickValidCellReviews`, de qualquer rodada, e os comentários são os das
+// `resolveValidCells`, de qualquer rodada, e os comentários são os das
 // reviews válidas da célula. Veredito que perdeu a validade (a pergunta mudou
 // depois dele, ou o valor saiu das opções) não é gabarito, e o comentário dele
 // sai junto, de propósito: foi escrito sobre outra versão da pergunta. Sai do
@@ -229,22 +250,28 @@ function unionOriginalColumns(baseDocs: ExportDocument[]): string[] {
 // comentários (ver o `return` de `assembleExport`). Quem precisar dele lê a
 // tela de Comentários do app, que mostra todo comentário.
 function buildVerdictsByDoc(
+  cells: ReadonlyMap<string, CellDecision<ExportReview>>,
   reviews: ExportReview[],
   fieldByName: ReadonlyMap<string, PydanticField>,
   coderIdsByDoc: ReadonlyMap<string, ReadonlySet<string>>,
+  equivalences: readonly ValueEquivalence[] = [],
+  reviewerNames: ReadonlyMap<string, string> = new Map(),
 ): Map<string, VerdictEntry> {
   const byDoc = new Map<string, VerdictEntry>();
   const entryOf = (documentId: string) => {
     let entry = byDoc.get(documentId);
     if (!entry) {
-      entry = { fields: new Map(), comments: [] };
+      entry = emptyVerdictEntry();
       byDoc.set(documentId, entry);
     }
     return entry;
   };
-  for (const r of pickValidCellReviews(reviews, fieldByName).values()) {
+  for (const decision of cells.values()) {
+    const r = decision.review;
     const entry = entryOf(r.document_id);
     entry.fields.set(r.field_name, formatVerdict(r.verdict));
+    const divergence = verdictDivergence(decision, equivalences, reviewerNames);
+    if (divergence) entry.divergences.set(r.field_name, formatDivergence(r.field_name, divergence));
     if (r.reviewer_id && coderIdsByDoc.get(r.document_id)?.has(r.reviewer_id)) {
       entry.selfCompared = true;
     }
@@ -288,13 +315,18 @@ function applyExportResolutions(
     const resolution = exportedResolution(row);
     if (!resolution) continue;
     const existing = verdicts.get(row.document_id);
-    const entry = existing ?? { fields: new Map<string, string>(), comments: [] };
+    const entry = existing ?? emptyVerdictEntry();
     const value = exportResolutionValue(resolution, entry.fields.has(row.field_name));
     // Decisão que não escreve valor não cria linha de Gabarito sozinha: um
     // documento só com o comentário sairia no arquivo com todos os campos em
     // branco, e a tela do Gabarito não o mostra.
     if (value === undefined && !existing) continue;
-    if (value !== undefined) entry.fields.set(row.field_name, value);
+    // O valor da decisão substitui os vereditos. "Ambos corretos" sobre um
+    // veredito não escreve valor, e a divergência sobre ele continua.
+    if (value !== undefined) {
+      entry.fields.set(row.field_name, value);
+      entry.divergences.delete(row.field_name);
+    }
     entry.comments.push(errorResolutionComment(row));
     verdicts.set(row.document_id, entry);
   }
@@ -812,6 +844,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
     REVIEWER_COMMENTS,
     DRAFT_COLUMN,
     SELF_COMPARISON_COLUMN,
+    DIVERGENCE_COLUMN,
     ...fieldNames,
   ]);
   // Reserva `document_text` só quando há coluna de texto: assim uma coluna
@@ -840,8 +873,14 @@ export function assembleExport(input: AssembleInput): ExportDataset {
 
   const fieldByName = new Map<string, PydanticField>();
   for (const f of fields) if (!fieldByName.has(f.name)) fieldByName.set(f.name, f);
-  const verdictsByDoc = buildVerdictsByDoc(baseReviews, fieldByName, coderIdsByDocument(baseResponses));
-  applyExportResolutions(verdictsByDoc, input.errorResolutions ?? [], identity, fieldNameSet);
+  const cells = resolveValidCells(baseReviews, fieldByName);
+  const errorResolutions = (input.errorResolutions ?? []).map((row) =>
+    decisionUnderVerdict(row, cells.get(cellKey(row.document_id, row.field_name))?.review),
+  );
+  const verdictsByDoc = buildVerdictsByDoc(
+    cells, baseReviews, fieldByName, coderIdsByDocument(baseResponses), input.equivalences, input.reviewerNames,
+  );
+  applyExportResolutions(verdictsByDoc, errorResolutions, identity, fieldNameSet);
   const { filledByDoc, notApplicableByDoc, pendingRows, llmOnlyRows } = resolveOpenCells({
     baseDocs,
     identity,
@@ -919,6 +958,8 @@ export function assembleExport(input: AssembleInput): ExportDataset {
 
   const selfComparisonCell = (docId: string): string =>
     verdictsByDoc.get(docId)?.selfCompared ? "sim" : "não";
+  const divergencesOf = (docId: string): string[] =>
+    fieldNames.flatMap((name) => verdictsByDoc.get(docId)?.divergences.get(name) ?? []);
 
   // --- Visão Gabarito ---
   const verdictsSheet: ExportSheet = {
@@ -929,6 +970,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
       ...fieldNames,
       REVIEWER_COMMENTS,
       SELF_COMPARISON_COLUMN,
+      DIVERGENCE_COLUMN,
     ],
     rows: gabaritoIds.map((docId) => {
       const info = identity.get(docId)!;
@@ -939,6 +981,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
         ...verdictFieldCells(docId),
         (verdictsByDoc.get(docId)?.comments ?? []).join(" | "),
         selfComparisonCell(docId),
+        divergencesOf(docId).join(" | "),
       ];
     }),
   };
@@ -970,6 +1013,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
       "",
       draftCell(r),
       "",
+      "",
     ];
   });
   const verdictCsvRows = gabaritoIds.map((docId) => {
@@ -985,6 +1029,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
       (verdictsByDoc.get(docId)?.comments ?? []).join(" | "),
       "",
       selfComparisonCell(docId),
+      divergencesOf(docId).join(" | "),
     ];
   });
   // Linha source=documento apenas para documentos SEM resposta E SEM gabarito.
@@ -1003,6 +1048,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
         "",
         "",
         "",
+        "",
       ];
     });
 
@@ -1014,6 +1060,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
       REVIEWER_COMMENTS,
       DRAFT_COLUMN,
       SELF_COMPARISON_COLUMN,
+      DIVERGENCE_COLUMN,
     ],
     rows: [...responseCsvRows, ...verdictCsvRows, ...documentoCsvRows],
   };
@@ -1026,5 +1073,6 @@ export function assembleExport(input: AssembleInput): ExportDataset {
     pending: pendingSheet,
     llmOnly: llmOnlySheet,
     csv: csvSheet,
+    divergentCells: gabaritoIds.reduce((total, docId) => total + divergencesOf(docId).length, 0),
   };
 }
