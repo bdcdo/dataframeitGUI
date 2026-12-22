@@ -15,7 +15,7 @@ name: CI
 # as exceções com motivo de .github/ci-exempt-gates.json. Hook novo vira
 # célula sem tocar neste arquivo (#649).
 #
-# `ci-required` é o único check a marcar como obrigatório no ruleset (#651):
+# `ci-required` é o único check obrigatório no ruleset da `main` (#651):
 # uma lista de checks na UI do GitHub seria outra lista à mão, fora do repo.
 #
 # Sem filtro de `paths`, de propósito: workflow que não dispara deixa o check

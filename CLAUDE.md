@@ -69,7 +69,7 @@ Para aplicar migrations pendentes no projeto remoto: `npx supabase db push --rem
 
 ## Deploy
 
-Deploy e automatico a partir de merge no branch `main`. Frontend: Fly.io (app `gui-analise-sistematica-frontend`), servindo `dataframeit.com.br`. O backend nao tem deploy: e o CLI local de LLM (README, secao "CLI de LLM"). **Preferir branch + PR** ao push direto na main. Fluxo recomendado:
+Deploy e automatico a partir de merge no branch `main`. Frontend: Fly.io (app `gui-analise-sistematica-frontend`), servindo `dataframeit.com.br`. O backend nao tem deploy: e o CLI local de LLM (README, secao "CLI de LLM"). A `main` só recebe merge por PR com o check `ci-required` verde: o ruleset recusa push direto (ver "Ruleset da `main`" em `docs/CODE_QUALITY_TOOLING.md`). Fluxo:
 
 1. **Criar git worktree isolado** para a tarefa (ver secao "Workspace isolado" abaixo) — nao trabalhar no diretorio principal
 2. Criar branch descritiva (`feat/...`, `fix/...`, `perf/...`) na worktree
