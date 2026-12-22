@@ -16,7 +16,7 @@ import { serverErrorScope, type ServerError } from "@/lib/server-error";
 // Erro do Postgres ou PostgREST: o texto vai para o log, e o toast recebe a
 // copy pt-BR do fluxo (#502). A guarda de `replace_and_add_documents` sobre o
 // texto de documento já respondido levanta copy pt-BR própria com 55000
-// (20260927160000): essa passa como veio.
+// (20261222190000): essa passa como veio.
 const UPLOAD_FAILED = "Não foi possível gravar os documentos. Tente novamente.";
 const ANSWERED_TEXT_GUARD_SQLSTATE = "55000";
 
