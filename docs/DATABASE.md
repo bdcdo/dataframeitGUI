@@ -18,7 +18,7 @@ Três regras de identidade que o banco impõe:
 
 - **O vínculo Clerk↔profile é permanente.** O trigger de `clerk_user_mapping` recusa trocar qualquer dos dois lados; excluir a conta no Clerk marca `clerk_deleted`, revoga o acesso e não libera o UUID para outra conta.
 - **Membro convidado existe antes da conta.** Adicionar alguém por e-mail cria, pela service key, um usuário em `auth.users` e o profile placeholder dele (`activated_at` nulo). No primeiro login, `claim_clerk_supabase_identity` liga a conta Clerk a esse UUID pelo e-mail verificado, e nunca reatribui um profile já ativado.
-- **Conta-alias herda a identidade do membro-alvo.** `member_email_links` liga uma segunda conta (`linked_user_id`) a um membro (`member_user_id`) num projeto. Nesse projeto a conta-alias age como o membro: herda acesso, papel e flags dele (identidade canônica, `20260716155000_canonical_project_identity_rls.sql`). A conta bruta continua sendo a autora global (comentários, sugestões, log de schema) e a dona em `projects.created_by`. Em retirada: a tabela está vazia, e o app não cria mais vínculo nem unifica membros.
+- **Conta-alias está em retirada.** `member_email_links` ligaria uma segunda conta (`linked_user_id`) a um membro (`member_user_id`) num projeto. A tabela está vazia, e o app não cria nem lê vínculo: a conta logada é a única identidade. As funções e policies do banco ainda resolvem o vínculo (`20260716155000_canonical_project_identity_rls.sql`), o que, sem linhas, devolve sempre a própria conta.
 
 ## Papéis e flags
 
@@ -110,7 +110,7 @@ Mapa do que existe e para que serve, conferido contra as migrations por `fronten
 | `clerk_user_mapping` | vínculo permanente conta Clerk ↔ profile, lido por `clerk_uid()`; sem policy |
 | `master_users` | quem é master; sem policy |
 | `project_members` | papel e flags de cada membro em cada projeto |
-| `member_email_links` | contas-alias: outra conta que age como um membro num projeto; vazia e em retirada, porque o app não cria mais vínculo |
+| `member_email_links` | contas-alias: outra conta que age como um membro num projeto; vazia e em retirada, porque o app não cria nem lê vínculo |
 
 **Projeto, schema e rodadas**
 

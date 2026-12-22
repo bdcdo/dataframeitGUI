@@ -43,10 +43,10 @@ export default async function MyVerdictsPage({
     getProjectAccessContext(id, user),
   ]);
   const access = requireResolvedProjectAccess(rawAccess);
-  const { isCoordinator, memberUserId } = access;
+  const { isCoordinator, userId } = access;
 
   const viewedRespondentId = resolveViewedRespondentId({
-    ownMemberUserId: memberUserId,
+    ownMemberUserId: userId,
     isCoordinator,
     viewAsUser: sp.viewAsUser,
   });
@@ -150,7 +150,7 @@ export default async function MyVerdictsPage({
   const respondentsList = [
     ...new Map(
       withProfileNames(rowsOrThrow("[my-verdicts] respondentes", respondentsRead), profileNames)
-        .filter((r) => r.respondent_id && r.respondent_id !== memberUserId)
+        .filter((r) => r.respondent_id && r.respondent_id !== userId)
         .map((r) => [r.respondent_id, { id: r.respondent_id as string, name: r.respondent_name || "Anônimo" }]),
     ).values(),
   ];
@@ -180,7 +180,7 @@ export default async function MyVerdictsPage({
           isCoordinator={isCoordinator}
           respondents={respondentsList}
           currentViewUserId={
-            viewedRespondentId !== memberUserId
+            viewedRespondentId !== userId
               ? viewedRespondentId
               : undefined
           }

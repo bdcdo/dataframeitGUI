@@ -107,7 +107,6 @@ class Query {
       value_equivalences: state.equivalences,
       field_reviews: [],
       field_review_cycle_history_entries: [{ self_reviewer_id: "user-1" }],
-      member_email_links: [],
       project_members: [{ user_id: "user-1" }],
     };
     if (!(this.table in rowsByTable)) throw new Error(`Tabela inesperada: ${this.table}`);

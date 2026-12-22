@@ -1,9 +1,9 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFilterAwareProjectIdentityActionHarness } from "./project-identity-harness";
-const resolveMemberUserId = vi.hoisted(() =>
-  vi.fn(async () => "canonical-member"),
+const resolveUserId = vi.hoisted(() =>
+  vi.fn(async () => "member-1"),
 );
-const harness = createFilterAwareProjectIdentityActionHarness(resolveMemberUserId);
+const harness = createFilterAwareProjectIdentityActionHarness(resolveUserId);
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/auth", () => harness.authModule);
@@ -11,8 +11,8 @@ vi.mock("@/lib/supabase/server", () => harness.supabaseServerModule);
 
 beforeEach(() => {
   harness.reset();
-  resolveMemberUserId.mockReset();
-  resolveMemberUserId.mockResolvedValue("canonical-member");
+  resolveUserId.mockReset();
+  resolveUserId.mockResolvedValue("member-1");
 });
 
 // Carga a frio fora do primeiro teste (eslint-rules/test-cold-imports.mjs).
@@ -21,7 +21,7 @@ beforeAll(async () => {
 }, 30_000);
 
 describe("acknowledgeVerdict", () => {
-  it("grava o reconhecimento em nome do membro canônico", async () => {
+  it("grava o reconhecimento em nome da própria conta", async () => {
     const { acknowledgeVerdict } = await import("@/actions/verdicts");
 
     const result = await acknowledgeVerdict(
@@ -38,7 +38,7 @@ describe("acknowledgeVerdict", () => {
       op: "upsert",
       payload: {
         review_id: "review-1",
-        respondent_id: "canonical-member",
+        respondent_id: "member-1",
         status: "accepted",
         comment: null,
         acknowledged_verdict: "Sim",
@@ -63,8 +63,8 @@ describe("acknowledgeVerdict", () => {
     expect(write?.payload).toHaveProperty("acknowledged_verdict", verdict);
   });
 
-  it("não grava quando a identidade canônica está indisponível", async () => {
-    resolveMemberUserId.mockRejectedValueOnce(
+  it("não grava quando a identidade está indisponível", async () => {
+    resolveUserId.mockRejectedValueOnce(
       new Error("identity unavailable"),
     );
     const { acknowledgeVerdict } = await import("@/actions/verdicts");

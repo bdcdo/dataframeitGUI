@@ -5,7 +5,7 @@ import {
   getAuthUser,
   getProjectAccessContext,
   requireCoordinator,
-  resolveProjectMemberActor,
+  resolveActor,
 } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import { createHash } from "crypto";
@@ -396,10 +396,10 @@ export interface BrowseDocument {
 export async function getDocumentsForBrowse(projectId: string): Promise<BrowseDocument[]> {
   const [supabase, actor] = await Promise.all([
     createSupabaseServer(),
-    resolveProjectMemberActor(projectId),
+    resolveActor(),
   ]);
   if (!actor.ok) throw new Error(actor.error);
-  const { user, memberUserId } = actor;
+  const { user } = actor;
 
   const [docsRead, responsesRead, myPendingRead] = await Promise.all([
     fetchAllAfterId(() =>
@@ -446,7 +446,7 @@ export async function getDocumentsForBrowse(projectId: string): Promise<BrowseDo
       countMap.set(r.document_id, respondents);
     }
     respondents.add(r.respondent_id);
-    if (r.respondent_id === memberUserId) userRespondedSet.add(r.document_id);
+    if (r.respondent_id === user.id) userRespondedSet.add(r.document_id);
   });
 
   const minePendingSet = new Set(
@@ -482,10 +482,10 @@ export async function getDocumentForCoding(
 ): Promise<{ document: { id: string; external_id: string | null; title: string | null; text: string; exclusionPending: DocumentExclusionPending | null }; existingAnswers: Record<string, unknown> | null; existingJustifications: Record<string, unknown> | null }> {
   const [supabase, actor] = await Promise.all([
     createSupabaseServer(),
-    resolveProjectMemberActor(projectId),
+    resolveActor(),
   ]);
   if (!actor.ok) throw new Error(actor.error);
-  const { user, memberUserId } = actor;
+  const { user } = actor;
 
   // Sem filtro de exclusion_pending_at: quem sinalizou precisa continuar
   // abrindo o doc (bloqueado) para poder desfazer; deep-link de terceiro
@@ -543,7 +543,7 @@ export async function getDocumentForCoding(
     .select("answers, justifications")
     .eq("project_id", projectId)
     .eq("document_id", documentId)
-    .eq("respondent_id", memberUserId)
+    .eq("respondent_id", user.id)
     .eq("respondent_type", "humano")
     .eq("is_latest", true)
     .maybeSingle();

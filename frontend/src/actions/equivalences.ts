@@ -3,7 +3,7 @@
 import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { createSupabaseServer } from "@/lib/supabase/server";
-import { resolveProjectMemberActor } from "@/lib/auth";
+import { resolveActor } from "@/lib/auth";
 import { syncCompareAssignment } from "@/lib/compare-sync";
 import {
   propagateValueEquivalenceChange,
@@ -134,9 +134,9 @@ export async function confirmEquivalentVerdict({
     return { error: "Gabarito precisa estar na lista de respostas selecionadas." };
   }
 
-  const actor = await resolveProjectMemberActor(projectId);
+  const actor = await resolveActor();
   if (!actor.ok) return { error: actor.error };
-  const reviewerId = actor.memberUserId;
+  const reviewerId = actor.user.id;
 
   const supabase = await createSupabaseServer();
 
@@ -210,9 +210,9 @@ export async function markLlmEquivalent(
     return { error: "Respostas já são as mesmas." };
   }
 
-  const actor = await resolveProjectMemberActor(projectId);
+  const actor = await resolveActor();
   if (!actor.ok) return { error: actor.error };
-  const reviewerId = actor.memberUserId;
+  const reviewerId = actor.user.id;
 
   const supabase = await createSupabaseServer();
   const rows = equivalenceRows(chosenResponseId, [llmResponseId], {
@@ -247,7 +247,7 @@ export async function unmarkEquivalencePair(
   equivalenceId: string,
   documentId?: string,
 ): Promise<{ error?: string }> {
-  const actor = await resolveProjectMemberActor(projectId);
+  const actor = await resolveActor();
   if (!actor.ok) return { error: actor.error };
 
   const supabase = await createSupabaseServer();
@@ -285,7 +285,7 @@ export async function unmarkEquivalencePair(
 
   if (documentId) {
     try {
-      await syncCompareAssignment(supabase, projectId, documentId, actor.memberUserId);
+      await syncCompareAssignment(supabase, projectId, documentId, actor.user.id);
     } catch (e) {
       console.error(
         `[unmarkEquivalencePair] falha ao sincronizar o assignment: ${errorMessage(e)}`,
@@ -311,7 +311,7 @@ export async function loadEquivalenceUsage(
   projectId: string,
   fieldName: string,
 ): Promise<{ usage?: Record<string, UsageDocument[]>; error?: string }> {
-  const actor = await resolveProjectMemberActor(projectId);
+  const actor = await resolveActor();
   if (!actor.ok) return { error: actor.error };
 
   const supabase = await createSupabaseServer();

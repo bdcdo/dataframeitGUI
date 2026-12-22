@@ -6,8 +6,7 @@ import {
 
 const resolved = {
   status: "resolved" as const,
-  accountUserId: "account-user",
-  memberUserId: "member-user",
+  userId: "user-1",
   project: null,
   membershipRole: null,
   isMaster: false,

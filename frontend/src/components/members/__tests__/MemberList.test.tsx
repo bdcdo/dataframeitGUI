@@ -194,7 +194,7 @@ describe("MemberList — confirmação de remoção (#177)", () => {
     consoleError.mockRestore();
   });
 
-  it("não oferece remoção para a identidade canônica exercida pela conta atual", () => {
+  it("não oferece remoção para a própria conta", () => {
     renderList({ currentUserId: targetMember.user_id });
 
     expect(screen.queryByRole("button", { name: "Remover" })).toBeNull();

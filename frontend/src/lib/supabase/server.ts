@@ -66,10 +66,10 @@ function decodeClaims(token: string): TokenClaims {
  * erro VISÍVEL num usuário já em fluxo de reparo, não o silêncio que a barreira
  * existe para evitar.
  *
- * Ressalva de alcance: `resolveProjectMemberIdentity` e `readProjectAccess`
- * (`lib/auth.ts`) envolvem a criação do cliente em try/catch e traduzem qualquer
- * exceção em `{ status: "unavailable" }`. Nesses dois call sites a causa nomeada
- * sobrevive só no `console.error` deles. Para os demais consumidores o erro
+ * Ressalva de alcance: `readProjectAccess` e `resolveActor` (`lib/auth.ts`)
+ * envolvem a criação do cliente em try/catch e traduzem qualquer exceção em
+ * identidade indisponível. Nesses dois call sites a causa nomeada sobrevive só
+ * no `console.error` deles. Para os demais consumidores o erro
  * sobe de verdade. */
 async function assertTokenContract(token: string): Promise<void> {
   const { supabase_uid, role } = decodeClaims(token);
