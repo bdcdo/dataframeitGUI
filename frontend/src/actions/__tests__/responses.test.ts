@@ -588,7 +588,7 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", {});
 
-    expect(state.responseInsertPayload?.answer_field_hashes).toBeNull();
+    expect(state.responseInsertPayload).not.toHaveProperty("answer_field_hashes");
     expect(state.responseInsertPayload?.pydantic_hash).toBe("hash-1");
     expect(state.responseInsertPayload?.schema_version_major).toBe(1);
     expect(state.responseInsertPayload?.version_inferred_from).toBe("live_save");

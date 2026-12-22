@@ -1,6 +1,10 @@
 import { isFieldVisible } from "@/lib/conditional";
 import { isIncompleteOther } from "@/lib/other-option";
-import { fieldExistedWhenCoded, type AnswerProvenance } from "@/lib/answer-staleness";
+import {
+  fieldExistedWhenCoded,
+  LEGACY_UNKNOWN,
+  type AnswerProvenance,
+} from "@/lib/answer-staleness";
 import {
   resolveRequired,
   resolveSubfieldRequired,
@@ -13,7 +17,7 @@ import type { PydanticField } from "@/lib/types";
 function isRequiredHumanField(
   field: PydanticField,
   answers: Record<string, unknown>,
-  provenance?: AnswerProvenance,
+  provenance: AnswerProvenance,
 ): boolean {
   const target = resolveTarget(field.target);
   return (
@@ -21,7 +25,7 @@ function isRequiredHumanField(
     target !== "none" &&
     resolveRequired(field.required) &&
     isFieldVisible(field, answers) &&
-    (provenance === undefined || fieldExistedWhenCoded(provenance, field.name))
+    fieldExistedWhenCoded(provenance, field.name)
   );
 }
 
@@ -36,7 +40,7 @@ function isRequiredHumanField(
 export function requiredHumanFields(
   fields: PydanticField[],
   answers: Record<string, unknown>,
-  provenance?: AnswerProvenance,
+  provenance: AnswerProvenance = LEGACY_UNKNOWN,
 ): PydanticField[] {
   return fields.filter((field) => isRequiredHumanField(field, answers, provenance));
 }
@@ -106,7 +110,7 @@ function isSubfieldFilled(value: unknown): boolean {
 function isMissingRequiredHumanField(
   field: PydanticField,
   answers: Record<string, unknown>,
-  provenance?: AnswerProvenance,
+  provenance: AnswerProvenance,
 ): boolean {
   return (
     isRequiredHumanField(field, answers, provenance) &&
@@ -122,7 +126,7 @@ function isMissingRequiredHumanField(
 export function missingRequiredHumanFields(
   fields: PydanticField[],
   answers: Record<string, unknown>,
-  provenance?: AnswerProvenance,
+  provenance: AnswerProvenance = LEGACY_UNKNOWN,
 ): PydanticField[] {
   return fields.filter((field) => isMissingRequiredHumanField(field, answers, provenance));
 }
@@ -135,7 +139,7 @@ export function missingRequiredHumanFields(
 // apareciam como "(vazio)" em diversos campos. Puro/client-safe — usado tanto
 // em server actions quanto em testes Vitest.
 //
-// `provenance` (opcional): passar o snapshot per-campo da resposta torna a
+// `provenance` (sem ela, todos os campos existiam): passar o snapshot per-campo da resposta torna a
 // avaliação staleness-aware — um campo obrigatório recém-adicionado ao schema não
 // rebaixa uma codificação que estava completa à época, porque o carimbo prova
 // quais campos existiam (ver fieldExistedWhenCoded). Dois consumidores passam o
@@ -158,7 +162,7 @@ export function missingRequiredHumanFields(
 export function isCodingComplete(
   fields: PydanticField[],
   answers: Record<string, unknown>,
-  provenance?: AnswerProvenance,
+  provenance: AnswerProvenance = LEGACY_UNKNOWN,
 ): boolean {
   return !fields.some((field) => isMissingRequiredHumanField(field, answers, provenance));
 }

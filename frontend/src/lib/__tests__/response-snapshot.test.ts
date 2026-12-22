@@ -8,7 +8,6 @@ import {
   buildFieldHashMap,
   isFieldStale,
   parseAnswerProvenance,
-  serializeAnswerProvenance,
 } from "@/lib/answer-staleness";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 
@@ -524,7 +523,7 @@ describe("buildPersistedResponseSnapshot", () => {
 
       expect(result.persistedAnswers.q7).toBe("18 anos e 6 meses");
       // Hash da época preservado: o campo não entrou como revisado.
-      expect(serializeAnswerProvenance(result.provenance)?.q7).toBe("q7-antigo");
+      expect(result.provenance).toEqual(parseAnswerProvenance({ q7: "q7-antigo" }));
     });
 
     it("mover o texto para um subcampo grava o registro sob o schema de hoje", () => {
@@ -538,7 +537,7 @@ describe("buildPersistedResponseSnapshot", () => {
       });
 
       expect(result.persistedAnswers.q7).toEqual({ anos: "18 anos e 6 meses" });
-      expect(serializeAnswerProvenance(result.provenance)?.q7).toBe("q7-novo");
+      expect(result.provenance).toEqual(parseAnswerProvenance({ q7: "q7-novo" }));
       expect(result.stampsCurrentSchema).toBe(true);
     });
   });

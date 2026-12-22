@@ -600,7 +600,9 @@ const invariants: Invariant[] = [
           if (!activeDocs.has(r.document_id)) continue;
           // Sem hash não-nulo não há evidência de época — linhas legadas (#528)
           // e mapas só-null ficam fora, não são violação.
-          const nonNull = Object.entries(r.answer_field_hashes ?? {}).filter(([, h]) => h !== null);
+          const provenance = parseAnswerProvenance(r.answer_field_hashes);
+          if (provenance.kind === "legacy_unknown") continue;
+          const nonNull = Object.entries(provenance.hashes).filter(([, h]) => h !== null);
           if (nonNull.length === 0) continue;
           const stampedKey = `${r.schema_version_major}.${r.schema_version_minor ?? 0}.${r.schema_version_patch ?? 0}`;
           const snap = hashesByVersion.get(stampedKey);

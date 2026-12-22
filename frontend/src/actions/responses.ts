@@ -5,7 +5,6 @@ import { resolveProjectMemberActor } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import {
   parseAnswerProvenance,
-  serializeAnswerProvenance,
   type AnswerProvenance,
 } from "@/lib/answer-staleness";
 import { buildPersistedResponseSnapshot } from "@/lib/response-snapshot";
@@ -144,8 +143,8 @@ interface BuildResponsePayloadParams {
 // mapa por construção, e não por dois gatilhos mantidos em acordo. Ele é falso, e
 // as colunas são preservadas, em dois casos que antes tinham tratamento separado:
 //
-// 1. STALENESS (legacy, #520/#528/#548). Enquanto a response conserva o sentinela
-//    legacy (`answer_field_hashes` nulo), `isFieldStale` cai no fallback do
+// 1. STALENESS (legacy, #520/#528/#548). Enquanto a proveniência da response é
+//    `legacy_unknown`, `isFieldStale` cai no fallback do
 //    schema INTEIRO e compara `pydantic_hash`. Promovê-lo aqui tornaria o fallback
 //    permissivo — a codificação antiga seria lida como feita contra o schema de
 //    hoje e nada apareceria stale, reintroduzindo o falso "(vazio)" divergente de
@@ -228,13 +227,12 @@ function buildResponsePayload({
   const payload = {
     answers: answersToPersist,
     justifications,
-    // Resposta que segue legada fica com a coluna como está. Regravar um `{}`
-    // antigo como NULL não muda o que se sabe dela, mas muda o `responses_hash`
-    // de `llm_error_context`, que lê o valor cru: a decisão do LLM Insights
-    // cairia como "Fontes alteradas" sem nenhuma resposta ter mudado (#654).
-    ...(existing && provenance.kind === "legacy_unknown"
-      ? {}
-      : { answer_field_hashes: serializeAnswerProvenance(provenance) }),
+    // Legado não grava a coluna: no INSERT ela nasce NULL, no UPDATE fica como
+    // está. Trocar um `{}` antigo por NULL aqui mudaria o `responses_hash` de
+    // `llm_error_context`, que lê o valor cru, e a decisão do LLM Insights
+    // cairia como "Fontes alteradas" sem resposta nenhuma ter mudado. A troca
+    // é da migration do passo 2 da #654, junto com esse hash.
+    ...(provenance.kind === "per_field" && { answer_field_hashes: provenance.hashes }),
     ...resolveSchemaProvenance({ project, stampsCurrentSchema, existing }),
     // O id vem da tela, não da releitura feita durante o save. O trigger do
     // banco compara este valor sob lock com projects.current_round_id.

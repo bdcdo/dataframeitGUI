@@ -1,10 +1,6 @@
 // Primitivas da relação entre uma resposta e o schema contra o qual ela foi
 // codificada — ou seja, tudo que se apoia em `responses.answer_field_hashes`.
 // Puro/client-safe: usado por server actions, componentes client e testes.
-//
-// Fonte única da relação entre uma resposta e o schema por campo. Uma chave
-// com hash conhecido permite comparar versões; `null` prova apenas que o campo
-// existia. Ausência em mapa não vazio significa que ele ainda não existia.
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 
 /**
@@ -18,7 +14,7 @@ export type AnswerProvenance =
   | { readonly kind: "per_field"; readonly hashes: Readonly<Record<string, string | null>> }
   | { readonly kind: "legacy_unknown" };
 
-const LEGACY_UNKNOWN: AnswerProvenance = { kind: "legacy_unknown" };
+export const LEGACY_UNKNOWN: AnswerProvenance = { kind: "legacy_unknown" };
 
 /**
  * Único ponto que interpreta o valor cru de `responses.answer_field_hashes`.
@@ -27,11 +23,6 @@ const LEGACY_UNKNOWN: AnswerProvenance = { kind: "legacy_unknown" };
  */
 export function parseAnswerProvenance(raw: AnswerFieldHashes | undefined): AnswerProvenance {
   return raw && Object.keys(raw).length > 0 ? { kind: "per_field", hashes: raw } : LEGACY_UNKNOWN;
-}
-
-/** O valor a gravar na coluna: legado vai como `NULL`, nunca como `{}`. */
-export function serializeAnswerProvenance(provenance: AnswerProvenance): AnswerFieldHashes {
-  return provenance.kind === "per_field" ? provenance.hashes : null;
 }
 
 /** Respostas de uma linha com a proveniência já interpretada. */

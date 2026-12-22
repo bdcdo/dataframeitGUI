@@ -5,7 +5,6 @@ import {
   fieldExistedWhenCoded,
   isFieldStale,
   parseAnswerProvenance,
-  serializeAnswerProvenance,
   withProvenance,
 } from "@/lib/answer-staleness";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
@@ -40,12 +39,6 @@ describe("parseAnswerProvenance", () => {
   it("mapa populado é por campo, mesmo só com hash null", () => {
     expect(parseAnswerProvenance({ q: "h1" })).toEqual({ kind: "per_field", hashes: { q: "h1" } });
     expect(parseAnswerProvenance({ q: null })).toEqual({ kind: "per_field", hashes: { q: null } });
-  });
-
-  it("legado volta ao banco como NULL, nunca como {}", () => {
-    expect(serializeAnswerProvenance(parseAnswerProvenance({}))).toBeNull();
-    expect(serializeAnswerProvenance(parseAnswerProvenance(null))).toBeNull();
-    expect(serializeAnswerProvenance(parseAnswerProvenance({ q: "h1" }))).toEqual({ q: "h1" });
   });
 
   it("withProvenance interpreta a coluna da linha", () => {
