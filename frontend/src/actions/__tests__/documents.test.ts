@@ -863,6 +863,32 @@ describe("ações em massa em lotes", () => {
   });
 });
 
+describe("restoreDocuments — identificador já ativo no projeto", () => {
+  it("diz o que fazer, em vez de mandar repetir o que falharia igual", async () => {
+    queryErrors["documents:update"] = { code: "23505", message: "duplicate key value violates unique constraint" };
+    const result = await (await loadRestore())("proj-1", ["doc1"]);
+    expect(result).toEqual({ error: expect.stringContaining("mesmo identificador de outro já ativo") });
+  });
+});
+
+describe("getDocumentForCoding — dois pedidos de exclusão pendentes do mesmo autor", () => {
+  it("abre o documento como sinalizado por ele", async () => {
+    const request = {
+      project_id: "proj-1", document_id: "doc1", author_id: "userCoord", kind: "exclusion_request",
+      resolved_at: null, rejected_at: null, body: "fora do tema",
+    };
+    tableData = {
+      documents: [{ id: "doc1", project_id: "proj-1", excluded_at: null, exclusion_pending_at: "2026-01-01" }],
+      projects: [{ id: "proj-1", pydantic_fields: [] }],
+      project_comments: [{ id: "c1", ...request }, { id: "c2", ...request }],
+      responses: [],
+    };
+    const { getDocumentForCoding } = await import("@/actions/documents");
+    const { document } = await getDocumentForCoding("proj-1", "doc1");
+    expect(document.exclusionPending).toEqual({ mine: true, reason: "fora do tema" });
+  });
+});
+
 describe("getDocumentForCoding — leitura que falha", () => {
   it.each(["documents", "projects", "project_comments"])("falha em %s é erro da leitura", async (table) => {
     tableData = {

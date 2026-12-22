@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, beforeAll } from "vitest";
 import { warmUpJsdom } from "@/test-utils/jsdom-warm-up";
 import { pasteInto } from "@/test-utils/paste-into";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { DocumentSummary } from "@/components/documents/DocumentList";
 
@@ -152,5 +152,18 @@ describe("ExcludeDocumentsDialog — fechamento sob controle do pai", () => {
     );
 
     expect((await findConfirmButton()).hasAttribute("disabled")).toBe(false);
+  });
+});
+
+describe("useDocumentActions — seleção depois de uma ação que parou no meio", () => {
+  it("solta os documentos que saíram da lista", () => {
+    const docs = ["a", "b", "c"].map((id) => ({ ...doc, id }));
+    const { result, rerender } = renderHook(({ list }) => useDocumentActions("project-1", list), {
+      initialProps: { list: docs },
+    });
+    act(() => result.current.toggleAll(true));
+    expect([...result.current.selectedIds]).toEqual(["a", "b", "c"]);
+    rerender({ list: docs.slice(1) });
+    expect([...result.current.selectedIds]).toEqual(["b", "c"]);
   });
 });

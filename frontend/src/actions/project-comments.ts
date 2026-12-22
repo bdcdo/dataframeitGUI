@@ -83,6 +83,8 @@ export async function requestDocumentExclusion(
         .eq("kind", "exclusion_request")
         .is("resolved_at", null)
         .is("rejected_at", null)
+        // Dois pedidos pendentes do mesmo autor (clique duplo) também contam.
+        .limit(1)
         .maybeSingle(),
       supabase
         .from("projects")

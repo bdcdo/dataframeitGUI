@@ -86,13 +86,12 @@ describe("rowsOrThrow", () => {
     expect(rowsOrThrow("documents", { data: null, error: null })).toEqual([]);
   });
 
-  it("lança com o rótulo e guarda o erro original, mesmo com linhas parciais", () => {
-    const error = { message: "gateway fora" };
+  it("lança com o rótulo e o código do Postgres, mesmo com linhas parciais", () => {
+    const error = { message: "gateway fora", code: "57014" };
     const thrown = (() => {
       try { rowsOrThrow("responses", { data: [{ id: "r1" }], error }); } catch (e) { return e as Error; }
     })();
-    expect(thrown?.message).toBe("responses: gateway fora");
-    expect(thrown?.cause).toBe(error);
+    expect(thrown).toMatchObject({ message: "responses: gateway fora", code: "57014" });
   });
 });
 

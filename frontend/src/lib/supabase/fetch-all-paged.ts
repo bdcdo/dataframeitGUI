@@ -59,9 +59,9 @@ export function fetchAllAfterDocumentField<T extends { document_id: string; fiel
 // número errado com cara de completo.
 export function rowsOrThrow<T>(
   label: string,
-  { data, error }: { data: T[] | null; error: { message: string } | null },
+  { data, error }: { data: T[] | null; error: ServerError | null },
 ): T[] {
-  if (error) throw new Error(`${label}: ${error.message}`, { cause: error });
+  if (error) throw new PostgrestWriteError(error, label);
   return data ?? [];
 }
 

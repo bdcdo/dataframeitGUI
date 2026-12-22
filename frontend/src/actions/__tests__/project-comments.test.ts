@@ -125,6 +125,17 @@ describe("requestDocumentExclusion — guardas", () => {
     expect(writeCalls).toHaveLength(0);
   });
 
+  it("dois pedidos pendentes do mesmo autor (clique duplo) → a mesma recusa, e não falha", async () => {
+    tableData = {
+      documents: [doc({ exclusion_pending_at: "2026-01-01" })],
+      project_comments: [comment("c1"), comment("c2")],
+      projects: project(),
+    };
+    const { requestDocumentExclusion } = await loadActions();
+    const r = await requestDocumentExclusion("p1", "d1", "fora do tema");
+    expect(r.error).toContain("já tem uma sugestão pendente");
+  });
+
   it("duplicata: já existe pedido pendente do MESMO autor → erro", async () => {
     tableData = {
       documents: [doc({ exclusion_pending_at: "2026-01-01" })],

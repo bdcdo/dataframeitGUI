@@ -1,4 +1,4 @@
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import {
   excludeDocuments,
   restoreDocuments,
@@ -21,7 +21,13 @@ export function useDocumentActions(
   documents: DocumentSummary[],
 ) {
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [checkedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  // Ação em massa que para no meio tira da lista os que já foram: eles saem da
+  // seleção junto, para a próxima ação não os alcançar.
+  const selectedIds = useMemo(
+    () => new Set(documents.flatMap((d) => (checkedIds.has(d.id) ? [d.id] : []))),
+    [documents, checkedIds],
+  );
   const [excludeTarget, setExcludeTarget] = useState<ExcludeTarget | null>(null);
   const [excludeReason, setExcludeReason] = useState("");
   const [restoreTarget, setRestoreTarget] = useState<RestoreTarget | null>(null);

@@ -50,11 +50,26 @@ const requireErrorHandling = {
   create(context) {
     const { sourceCode } = context;
 
+    // As leituras da variável que `identifier` declara ou menciona.
     function referencesOf(identifier) {
-      const declared = sourceCode.scopeManager
-        .scopes.flatMap((scope) => scope.variables)
-        .find((variable) => variable.identifiers.includes(identifier));
-      return (declared?.references ?? []).filter((ref) => ref.isRead()).map((ref) => ref.identifier);
+      const variable = sourceCode.scopeManager.scopes
+        .flatMap((scope) => scope.variables)
+        .find(({ identifiers, references }) =>
+          identifiers.includes(identifier) || references.some((ref) => ref.identifier === identifier));
+      return (variable?.references ?? []).filter((ref) => ref.isRead()).map((ref) => ref.identifier);
+    }
+
+    // A query guardada em variável, declarada ali ou antes. `query = query.eq(...)`
+    // é um uso da própria variável: `visiting` impede a volta em círculo.
+    const visiting = new Set();
+    function variableReadsError(target) {
+      if (target.type !== "Identifier") return false;
+      const uses = referencesOf(target);
+      const pending = uses.filter((use) => !visiting.has(use));
+      for (const use of pending) visiting.add(use);
+      const read = uses.length > 0 && pending.every(queryReadsError);
+      for (const use of pending) visiting.delete(use);
+      return read;
     }
 
     // `pattern` recebe o resultado `{ data, error }` da query.
@@ -123,14 +138,12 @@ const requireErrorHandling = {
           const combinator = skipTransparent(parent).parent;
           return isPromiseAll(combinator) && combinedReadsError(combinator, parent.elements.indexOf(value));
         }
-        case "VariableDeclarator": {
-          if (parent.id.type !== "Identifier") return false;
-          const uses = referencesOf(parent.id);
-          return uses.length > 0 && uses.every(queryReadsError);
-        }
+        case "VariableDeclarator":
+          return variableReadsError(parent.id);
+        case "AssignmentExpression":
+          return parent.right === value && variableReadsError(parent.left);
         case "CallExpression":
           return parent.arguments.includes(value);
-        case "AssignmentExpression":
         case "ReturnStatement":
         case "ArrowFunctionExpression":
         case "Property":

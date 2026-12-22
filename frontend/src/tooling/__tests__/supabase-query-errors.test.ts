@@ -28,6 +28,8 @@ describe("falha da query do Supabase", () => {
     ["(await q).data", `use((await ${ONE}).data);`],
     ["resultado em variável, só .data", `const read = await ${ONE}; use(read.data);`],
     ["query em variável, só o data", `const query = ${ONE}; const { data } = await query; use(data);`],
+    ["query atribuída a variável já declarada", `let query; query = ${ONE}; const { data } = await query; use(data);`],
+    ["query remontada, só o data", `let query = supabase.from("projects").select("id"); if (on) query = query.eq("id", id); const { data } = await query.limit(1); use(data);`],
     ["await solto", `await supabase.from("projects").update({ name: "x" }).eq("id", id);`],
     ["RPC", `const { data } = await supabase.rpc("f"); use(data);`],
     ["retorno de escrita", `const { data } = await supabase.from("projects").insert({}).select("id"); use(data);`],

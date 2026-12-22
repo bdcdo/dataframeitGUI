@@ -11,7 +11,7 @@ import { revalidatePath } from "next/cache";
 import { createHash } from "crypto";
 import { sanitizeStoredAnswers } from "@/lib/response-snapshot";
 import type { DocumentMetadata, PydanticField } from "@/lib/types";
-import { serverErrorScope, type ServerError } from "@/lib/server-error";
+import { serverErrorCopy, serverErrorScope, type ServerError } from "@/lib/server-error";
 import { fetchAllAfterId, fetchAllIn, rowOrThrow, rowsOrThrow, writeIn } from "@/lib/supabase/fetch-all-paged";
 import { byUploadOrder } from "@/lib/document-order";
 
@@ -532,6 +532,9 @@ export async function getDocumentForCoding(
         .eq("kind", "exclusion_request")
         .is("resolved_at", null)
         .is("rejected_at", null)
+        // Nada no banco impede dois pedidos pendentes do mesmo autor (clique
+        // duplo), e com duas linhas o `maybeSingle` sozinho erra.
+        .limit(1)
         .maybeSingle(),
     ]);
 
@@ -634,14 +637,20 @@ async function mutateDocuments(
   const { processed, error } = await writeIn(documentIds, build);
   if (!error || processed > 0) await revalidateProjectDocumentsCache(projectId);
   if (!error) return { count: documentIds.length };
+  const done = processed > 0
+    ? `A operação parou no meio: ${processed} de ${documentIds.length} documentos foram processados. `
+    : "";
   return {
-    error: documentsServerError(
-      "alteração dos documentos",
-      error,
-      processed > 0
-        ? `A operação parou no meio: ${processed} de ${documentIds.length} documentos foram processados. Tente novamente para concluir os demais.`
+    error: serverErrorCopy("[documents] alteração dos documentos falhou", error, {
+      generic: done
+        ? `${done}Tente novamente para concluir os demais.`
         : "Não foi possível alterar os documentos. Tente novamente.",
-    ),
+      // documents_project_external_id_active_uniq, só alcançável ao restaurar.
+      // Repetir não resolve: o lote esbarra sempre no mesmo documento.
+      byCode: {
+        "23505": `${done}Há documento na seleção com o mesmo identificador de outro já ativo no projeto. Tire-o da seleção ou exclua o ativo antes de restaurar.`,
+      },
+    }),
   };
 }
 
