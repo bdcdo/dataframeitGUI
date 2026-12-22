@@ -7,10 +7,12 @@ import { describe, expect, it } from "vitest";
 // docs/DATABASE.md guarda o mapa das tabelas e o papel de cada helper de
 // policy, não o DDL. O que ele ainda nomeia é conferido aqui contra as
 // migrations. A conferência é textual: reproduz, em ordem, os CREATE e DROP
-// de tabela, view, função e trigger das migrations em supabase/migrations. Ela
-// não entende `ALTER ... RENAME TO`, overload de função nem DROP com lista de
-// nomes, que nenhuma migration usou nesses objetos até aqui. Se um deles
-// aparecer, o teste falha alto apontando o nome, e o replay ganha o caso.
+// de tabela, view, função e trigger das migrations em supabase/migrations,
+// pelo nome solto. Não entende `ALTER ... RENAME TO` nem DROP com lista de
+// nomes, e trata o DROP de um overload de função (ou de um trigger homônimo
+// em outra tabela) como remoção do nome inteiro. Se isso acontecer com um nome
+// que o doc cita, o terceiro teste acusa "removido" em falso: o replay ganha o
+// caso em vez de o doc perder a citação.
 
 const frontend = fileURLToPath(new URL("../../../", import.meta.url));
 const migrationsDir = path.join(frontend, "supabase", "migrations");
@@ -74,7 +76,8 @@ describe("docs/DATABASE.md", () => {
 
   it("nada citado em crase foi removido por migration", () => {
     const alive = new Set(Object.values(live).flatMap((set) => [...set]));
-    const cited = [...doc.matchAll(/`(?:public\.)?([a-z_][a-z0-9_]*)(?:\([^`]*\))?`/g)].map((match) => match[1]);
+    // Todo identificador dentro de qualquer trecho em crase, inclusive SQL de exemplo.
+    const cited = [...doc.matchAll(/`([^`\n]+)`/g)].flatMap(([, span]) => span.toLowerCase().match(/[a-z_][a-z0-9_]*/g) ?? []);
     const removed = cited.filter((name) => everCreated.has(name) && !alive.has(name));
     expect([...new Set(removed)]).toEqual([]);
   });

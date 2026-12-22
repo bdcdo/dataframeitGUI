@@ -25,7 +25,7 @@ cd "$(dirname "$0")/.."
 # Caminhos de entrada, relativos à raiz do repositório, e o mesmo padrão como
 # aparece no código dos testes (literal de caminho ou argumentos de join).
 INPUTS='^(frontend/supabase/(migrations|tests)/|backend/|\.pre-commit-config\.yaml$|docs/DATABASE\.md$)'
-REFERENCE='"supabase", "(migrations|tests)"|supabase/(migrations|tests)([^[:alnum:]_]|$)|backend/|"backend"|pre-commit-config|@vitest-non-ts-inputs'
+REFERENCE='"supabase", "(migrations|tests)"|supabase/(migrations|tests)([^[:alnum:]_]|$)|backend/|"backend"|pre-commit-config|DATABASE\.md|@vitest-non-ts-inputs'
 
 derive_suites() {
   # Duas etapas, e não um pipe numa substituição de processo, para que uma falha
@@ -63,7 +63,7 @@ if [[ -n "${PRE_COMMIT_FROM_REF:-}" && -n "${PRE_COMMIT_TO_REF:-}" ]]; then
   grep -qE "${INPUTS}" <<<"${changed}" || {
     code=$?
     [[ $code -eq 1 ]] || exit "$code"
-    echo "nenhuma migration, suíte SQL, arquivo do backend ou config de hooks no push: pulado"
+    echo "nenhuma migration, suíte SQL, arquivo do backend, config de hooks ou docs/DATABASE.md no push: pulado"
     exit 0
   }
 fi

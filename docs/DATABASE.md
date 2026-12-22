@@ -30,7 +30,7 @@ Três regras de identidade que o banco impõe:
   - `can_arbitrate` e `can_compare`: tornam o membro elegível para arbitragem e para o sorteio de comparação. Não entram em policy, e sim nas RPCs que atribuem a tarefa ou gravam o veredito (`assign_arbitration_cycles_if_eligible`, `assign_comparison_if_eligible`, `submit_auto_review_verdicts`; ver as regras abaixo);
   - `assignment_weight` e `assignment_cap`: peso e teto do membro no sorteio de atribuições. O banco só guarda; quem grava é `frontend/src/actions/assignments.ts`, e o default e a aplicação no sorteio ficam em `frontend/src/lib/lottery-utils.ts`.
 
-  Quem gere o projeto muda papel e flags dos membros (`can_arbitrate` e `can_compare` pelas RPCs `set_member_*_permission`), inclusive as flags da própria linha. Duas coisas ninguém faz sobre a própria identidade de membro, nem por alias, salvo o master: mudar o próprio papel (trigger `enforce_project_members_column_guard`) e apagar a própria linha (policy restritiva "Members cannot remove their own identity").
+  As flags `can_arbitrate` e `can_compare` mudam pelas RPCs `set_member_*_permission`, e quem gere o projeto pode mexer nas flags da própria linha. Duas coisas ninguém faz sobre a própria identidade de membro, nem por alias, salvo o master: mudar o próprio papel (trigger `enforce_project_members_column_guard_trigger`) e apagar a própria linha (policy restritiva "Members cannot remove their own identity").
 
 ## Helpers de policy
 
@@ -68,7 +68,7 @@ Exceção a qualquer das três só com justificativa escrita na própria suíte 
 
 ## Tabelas e views
 
-Mapa do que existe e para que serve; colunas, constraints e índices ficam no banco e nas migrations. O teste `frontend/src/tooling/__tests__/database-doc.test.ts` reprova quando uma tabela ou view criada pelas migrations fica fora deste mapa, e quando este arquivo cita tabela, view, função ou trigger que uma migration já removeu.
+Mapa do que existe e para que serve, conferido contra as migrations por `frontend/src/tooling/__tests__/database-doc.test.ts`.
 
 **Identidade e acesso**
 
@@ -117,7 +117,7 @@ O formato de cada item de `projects.pydantic_fields` é o schema Zod `PydanticFi
 | `verdict_acknowledgments` | ciência ou contestação do respondente diante de um veredito |
 | `value_equivalences` | equivalência "=" entre valores de um campo, no projeto inteiro (ver `docs/UI.md`) |
 | `value_equivalence_history_entries` | equivalências de valor desfeitas ou superadas |
-| `response_equivalences` | equivalência entre duas respostas, modelo anterior ao de valor; o app não grava mais nela |
+| `response_equivalences` | equivalência entre duas respostas, modelo anterior ao de valor; nada cria linha nova nela, mas a unificação de membros e as RPCs de equivalência ainda reescrevem ou retiram as existentes |
 | `response_equivalence_history_entries` | histórico das equivalências entre respostas |
 
 A divergência que põe um documento na fila da Comparação não é query: é calculada no TS, em `computeDivergentFieldNames` (`frontend/src/lib/compare-divergence.ts`), porque depende do schema (versão e visibilidade de cada pergunta) e das equivalências de valor.
