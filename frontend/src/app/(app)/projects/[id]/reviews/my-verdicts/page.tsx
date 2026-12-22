@@ -7,7 +7,7 @@ import { MyVerdictsView } from "@/components/reviews/MyVerdictsView";
 import { resolveViewedRespondentId } from "@/lib/reviews/queries";
 import { buildMyVerdictItems, type MyVerdictReviewRow } from "@/lib/reviews/my-verdicts";
 import { fetchProfileNames, withProfileNames } from "@/lib/respondent-names";
-import { fetchAllAfterId } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, fetchByDocumentChunks, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type { PydanticField } from "@/lib/types";
 
 export type { VerdictItem } from "@/lib/reviews/my-verdicts";
@@ -96,17 +96,23 @@ export default async function MyVerdictsPage({
 
   // Fetch reviews for those documents + document titles + my acknowledgments + respondents (for coordinator)
   const [
-    { data: reviews },
+    reviewsRead,
     { data: documents },
     { data: acknowledgments },
     { data: allRespondents },
     profileNames,
   ] = await Promise.all([
-    supabase
-      .from("reviews")
-      .select("id, document_id, field_name, verdict, comment, response_snapshot, reviewer_role, decided_at, field_hash, chosen_response_id")
-      .eq("project_id", id)
-      .in("document_id", myDocIds),
+    // Todas as reviews ou nenhuma: numa leitura cortada, o veredito que vale
+    // pode ser justamente o que ficou de fora.
+    fetchByDocumentChunks(myDocIds, (ids) =>
+      fetchAllAfterId<MyVerdictReviewRow>(() =>
+        supabase
+          .from("reviews")
+          .select("id, document_id, field_name, verdict, comment, response_snapshot, reviewer_role, decided_at, field_hash, chosen_response_id")
+          .eq("project_id", id)
+          .in("document_id", ids),
+      ),
+    ),
     supabase
       .from("documents")
       .select("id, title, external_id")
@@ -138,7 +144,7 @@ export default async function MyVerdictsPage({
     : [];
 
   const verdictItems = buildMyVerdictItems({
-    reviews: (reviews ?? []) as MyVerdictReviewRow[],
+    reviews: rowsOrThrow("MyVerdictsPage: leitura dos vereditos", reviewsRead),
     fields,
     myAnswersByDoc: new Map(
       myResponses?.map((r) => [r.document_id, r.answers as Record<string, unknown>]) || [],

@@ -29,6 +29,10 @@
 
 BEGIN;
 
+-- O ALTER bloqueia `reviews` até o COMMIT. Se uma transação longa a segurar, é
+-- melhor desistir do que enfileirar o app atrás desta migration.
+SET LOCAL lock_timeout = '10s';
+
 ALTER TABLE public.reviews
   ADD COLUMN reviewer_role text CHECK (reviewer_role IN ('coordenador', 'pesquisador')),
   ADD COLUMN decided_at timestamptz;
