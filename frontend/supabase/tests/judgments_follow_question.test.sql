@@ -214,8 +214,7 @@ END;
 $$;
 
 -- O codificador nao muda o carimbo, nem sozinho num ciclo decidido nem junto
--- do veredito num ciclo pendente (documento 4, `q`): a guarda de fases so lhe
--- deixa as colunas self_*.
+-- do veredito num ciclo pendente (documento 4, `q`): so as RPCs escrevem.
 SELECT set_config('request.jwt.claims', '{"sub":"7a000000-0000-0000-0000-000000000002","supabase_uid":"7a000000-0000-0000-0000-000000000002"}', true);
 SET LOCAL ROLE authenticated;
 DO $$

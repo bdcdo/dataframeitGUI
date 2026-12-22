@@ -39,7 +39,7 @@ import {
 } from "@/lib/compare-version";
 import type { ValueEquivalencesByField } from "@/lib/equivalence";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
-import { respondentKey } from "@/components/compare/compare-types";
+import { respondentKey } from "@/lib/compare-types";
 
 // Modos de automação que materializam uma comparação para um revisor terceiro.
 // auto_review_llm e none não têm disparo de comparação.

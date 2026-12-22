@@ -38,10 +38,10 @@ describe("buildReviewLookupMaps", () => {
 // "Members view responses" não filtra por respondent_id, então esta função é a
 // única barreira — por isso `isCoordinator` aqui é fail-closed.
 describe("resolveViewedRespondentId — viewAsUser só para coordenador/criador/master", () => {
-  const ownMemberUserId = "canonical-member";
+  const ownMemberUserId = "member-1";
   const other = "user-other";
 
-  it("não-coordenador vê o membro canônico, mesmo passando viewAsUser", () => {
+  it("não-coordenador vê as próprias respostas, mesmo passando viewAsUser", () => {
     expect(
       resolveViewedRespondentId({
         ownMemberUserId,
@@ -61,7 +61,7 @@ describe("resolveViewedRespondentId — viewAsUser só para coordenador/criador/
     ).toBe(other);
   });
 
-  it("sem viewAsUser, sempre o membro canônico (mesmo coordenador)", () => {
+  it("sem viewAsUser, sempre as próprias respostas (mesmo coordenador)", () => {
     expect(
       resolveViewedRespondentId({
         ownMemberUserId,

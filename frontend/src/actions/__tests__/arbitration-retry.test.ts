@@ -322,6 +322,18 @@ describe("retryPendingArbitrations — erro na leitura da carga", () => {
   });
 });
 
+describe("retryPendingArbitrations — erro na leitura dos elegíveis", () => {
+  it("é falha, e não projeto sem árbitro elegível", async () => {
+    tableData.field_reviews = [pendingReview("fr1", "doc1", "userA")];
+    tableData.project_members = [arbiter("userB")];
+    queryErrors["project_members:select"] = { message: "timeout" };
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const retry = await loadRetry();
+    expect(await retry("p1")).toMatchObject({ success: false, stillNoPool: 0 });
+    consoleError.mockRestore();
+  });
+});
+
 describe("retryPendingArbitrations — erro na RPC de atribuição", () => {
   // assignArbitrator lança o erro do PostgREST, e o catch da action o converte:
   // o texto em inglês e o code vão ao log, o toast recebe a copy pt-BR.

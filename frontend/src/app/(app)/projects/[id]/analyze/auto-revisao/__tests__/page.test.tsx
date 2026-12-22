@@ -105,17 +105,16 @@ beforeEach(() => {
     makeFilterAwareSupabaseMock({ tableData, writeCalls: [] }),
   );
   authMocks.getAuthUser.mockResolvedValue({
-    id: "linked-account",
-    email: "alias@example.com",
+    id: "member-1",
+    email: "ana@example.com",
     firstName: "Conta",
-    lastName: "Alias",
-    clerkId: "clerk-alias",
+    lastName: "Souza",
+    clerkId: "clerk-1",
     isMaster: false,
   });
   authMocks.getProjectAccessContext.mockResolvedValue({
     status: "resolved",
-    accountUserId: "linked-account",
-    memberUserId: "canonical-member",
+    userId: "member-1",
     project: { id: "project-1", name: "Projeto", created_by: "coordinator" },
     membershipRole: "pesquisador",
     isMaster: false,
@@ -129,27 +128,27 @@ beforeAll(async () => {
 }, 30_000);
 
 describe("AutoReviewRoute — identidade efetiva", () => {
-  it("filtra ciclos ativos pelo membro canônico da conta-alias", async () => {
-    seedQueue("canonical-member");
+  it("filtra ciclos ativos pela própria conta", async () => {
+    seedQueue("member-1");
     const props = await renderRoute();
 
     expect(authMocks.getProjectAccessContext).toHaveBeenCalledWith(
       "project-1",
-      expect.objectContaining({ id: "linked-account", isMaster: false }),
+      expect.objectContaining({ id: "member-1", isMaster: false }),
     );
     expect(props).toMatchObject({
-      ownQueueUserId: "canonical-member",
-      queueUserId: "canonical-member",
+      ownQueueUserId: "member-1",
+      queueUserId: "member-1",
       docs: [{ docId: "doc-1" }],
     });
   });
 
-  it("ignora viewAs para não-coordenador e mantém a fila canônica editável", async () => {
-    seedQueue("canonical-member");
+  it("ignora viewAs para não-coordenador e mantém a própria fila editável", async () => {
+    seedQueue("member-1");
     const props = await renderRoute("selected-member");
     expect(props).toMatchObject({
-      ownQueueUserId: "canonical-member",
-      queueUserId: "canonical-member",
+      ownQueueUserId: "member-1",
+      queueUserId: "member-1",
       docs: [{ docId: "doc-1" }],
     });
     expect(props.queueUserId === props.ownQueueUserId).toBe(true);
@@ -159,8 +158,7 @@ describe("AutoReviewRoute — identidade efetiva", () => {
     seedQueue("selected-member");
     authMocks.getProjectAccessContext.mockResolvedValue({
       status: "resolved",
-      accountUserId: "linked-account",
-      memberUserId: "canonical-member",
+      userId: "member-1",
       project: { id: "project-1", name: "Projeto", created_by: "coordinator" },
       membershipRole: "coordenador",
       isMaster: false,
@@ -168,7 +166,7 @@ describe("AutoReviewRoute — identidade efetiva", () => {
     });
     const props = await renderRoute("selected-member");
     expect(props).toMatchObject({
-      ownQueueUserId: "canonical-member",
+      ownQueueUserId: "member-1",
       queueUserId: "selected-member",
       docs: [{ docId: "doc-1" }],
     });
@@ -180,7 +178,7 @@ describe("AutoReviewRoute — identidade efetiva", () => {
 // sem erro: a fila perdia documentos que o contador de /config/members contava.
 describe("AutoReviewRoute — leitura da fila", () => {
   it("fila com mais de 1000 campos pendentes vem inteira", async () => {
-    seedQueue("canonical-member");
+    seedQueue("member-1");
     const [template] = tableData.field_reviews as Array<Record<string, unknown>>;
     tableData.field_reviews = [
       ...Array.from({ length: 1000 }, (_, i) => ({
@@ -201,7 +199,7 @@ describe("AutoReviewRoute — leitura da fila", () => {
   });
 
   it("leitura que falha derruba a página em vez de abrir a fila vazia", async () => {
-    seedQueue("canonical-member");
+    seedQueue("member-1");
     createSupabaseServer.mockImplementation(async () =>
       makeFilterAwareSupabaseMock({
         tableData,
@@ -222,8 +220,7 @@ describe("AutoReviewRoute — leitura da fila", () => {
 describe("AutoReviewRoute — fila vazia por falta de geração LLM", () => {
   const coordinator = {
     status: "resolved",
-    accountUserId: "linked-account",
-    memberUserId: "canonical-member",
+    userId: "member-1",
     project: { id: "project-1", name: "Projeto", created_by: "coordinator" },
     membershipRole: "coordenador",
     isMaster: false,
@@ -282,7 +279,7 @@ describe("AutoReviewRoute — fila vazia por falta de geração LLM", () => {
     seedRestartedRound();
     expect((await renderRoute()).docsWithoutLlm).toBeUndefined();
 
-    seedQueue("canonical-member");
+    seedQueue("member-1");
     authMocks.getProjectAccessContext.mockResolvedValue(coordinator);
     expect((await renderRoute()).docsWithoutLlm).toBeUndefined();
   });

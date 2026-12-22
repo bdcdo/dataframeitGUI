@@ -3,16 +3,17 @@ import { getProjectAccessContext } from "@/lib/auth";
 import { requirePageAuthUser } from "@/lib/page-auth";
 import { coordinatorGate } from "@/lib/project-access";
 import { LlmInsightsView } from "@/components/stats/LlmInsightsView";
-import { fetchAllAfterId, fetchAllAfterDocumentField } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, rowOrThrow } from "@/lib/supabase/fetch-all-paged";
 import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
 import {
   computeLlmErrorMetrics,
   isMeasurableField,
-  usesAutoReviewSource,
-  type MetricsFinalAnswer,
   type MetricsResponse,
   type MetricsReview,
 } from "@/lib/llm-error-metrics";
+import { computeAutoReviewCells, type AutoReviewResponse } from "@/lib/auto-review-computed";
+import { fetchAutoReviewDecisions } from "@/lib/auto-review-query";
+import { groupValueEquivalencesByField } from "@/lib/equivalence";
 import { fetchProfileNames, withProfileNames } from "@/lib/respondent-names";
 import type { PydanticField } from "@/lib/types";
 
@@ -24,37 +25,26 @@ interface DocumentRow {
 
 import type { ErrorResolutionRow } from "@/lib/error-resolution";
 
-// Carga de dados da página. Fora do componente porque o RSC fica ilegível com
-// sete queries inline — e porque a lista de colunas é o contrato real com
-// `computeLlmErrorMetrics`.
-//
-// Duas fases, e não uma só: `automation_mode` decide se a view `final_answers`
-// vale a pena, e ela é a query mais cara da página (`CROSS JOIN LATERAL` de
-// `is_auto_review_reconciliation_pending`, SECURITY DEFINER e não-inlinável,
-// uma execução por linha documento × campo — 2944 no Zolgensma). Pagar uma ida
-// a mais ao banco em série é mais barato que varrer a view inteira para
-// descartá-la em todo projeto que não usa auto-revisão.
 type SupabaseServer = Awaited<ReturnType<typeof createSupabaseServer>>;
 
-// As seis leituras de dados do projeto, com as colunas explícitas que formam o
+/** Uma linha de `responses`, com o que a métrica e a auto-revisão leem dela. */
+type InsightsResponse = MetricsResponse & AutoReviewResponse;
+
+// As leituras de dados do projeto, com as colunas explícitas que formam o
 // contrato real com `computeLlmErrorMetrics`. Todas paginadas com ordem total:
 // ver `fetch-all-paged.ts` para a ordem e o cursor.
-function fetchMetricsSources(
-  supabase: SupabaseServer,
-  id: string,
-  automationMode: string | null,
-) {
+function fetchMetricsSources(supabase: SupabaseServer, id: string) {
   return Promise.all([
     // Todas as responses, de todas as rodadas e dos dois tipos de respondente:
     // o union-find de equivalência precisa dos dois endpoints de cada par, e
     // `chosen_response_id` pode apontar para uma resposta que não é mais
     // `is_latest`. Paginado — um projeto grande passa de 1000 responses.
-    fetchAllAfterId<MetricsResponse>(
+    fetchAllAfterId<InsightsResponse>(
       () =>
         supabase
           .from("responses")
           .select(
-            "id, document_id, respondent_type, respondent_id, respondent_name, is_latest, answers, justifications, answer_field_hashes, created_at, schema_version_major, schema_version_minor, schema_version_patch",
+            "id, document_id, respondent_type, respondent_id, respondent_name, is_latest, is_partial, answers, justifications, answer_field_hashes, created_at, schema_version_major, schema_version_minor, schema_version_patch",
           )
           .eq("project_id", id),
     ),
@@ -94,33 +84,15 @@ function fetchMetricsSources(
     // Fonte de veredito do fluxo de auto-revisão. A RPC desse fluxo grava em
     // `field_reviews` e nunca em `reviews`, então sem esta query os projetos
     // em `automation_mode = 'auto_review_llm'` não teriam taxa nenhuma.
-    // `final_answers` é view: não tem PK, e (documento, campo) é a ordem total
-    // que a invariante de uma única resposta LLM `is_latest` por documento
-    // sustenta.
-    usesAutoReviewSource(automationMode)
-      ? fetchAllAfterDocumentField<MetricsFinalAnswer>(
-          () =>
-            supabase
-              .from("final_answers")
-              .select(
-                "field_review_id, document_id, field_name, provenance, final_verdict, self_reviewed_at, final_decided_at, human_response_id, llm_response_id, human_answer_snapshot, llm_answer_snapshot, arbitrator_comment",
-              )
-              .eq("project_id", id),
-        )
-      : { data: [] as MetricsFinalAnswer[], error: null },
+    fetchAutoReviewDecisions(supabase, id),
   ] as const);
 }
 
-// Falha numa fonte ESTRUTURAL não pode virar número: a leitura paginada devolve o
+// Falha numa fonte não pode virar número: a leitura paginada devolve o
 // que já acumulou JUNTO com o erro, então ignorá-lo exibiria uma taxa calculada
 // sobre um recorte arbitrário dos dados — ou "0 erros / 0%" sem aviso nenhum.
-// As cinco são estruturais: sem `documents` a métrica mede zero documento, e
-// sem `error_resolutions` erro já resolvido reaparece como aberto.
-//
-// `final_answers` fica de fora de propósito, e é a única: é fonte OPCIONAL, e o
-// modo de falha esperado dela é a janela de deploy em que o código já subiu mas
-// a migration que expõe os vereditos ainda não foi aplicada. Ali degradar para
-// a Comparação é melhor que derrubar a página — mas em silêncio, não.
+// Todas são estruturais: sem `documents` a métrica mede zero documento, e sem
+// `error_resolutions` erro já resolvido reaparece como aberto.
 function firstStructuralError(
   results: ReadonlyArray<{ error: { message: string } | null }>,
 ): { message: string } | null {
@@ -132,24 +104,29 @@ async function loadInsightsData(
   id: string,
   user: Awaited<ReturnType<typeof requirePageAuthUser>>,
 ) {
-  const [{ data: project }, accessResult, profileNames] = await Promise.all([
+  const [
+    projectRead,
+    accessResult,
+    profileNames,
+    [
+      responsesResult,
+      reviewsResult,
+      documentsResult,
+      errorResolutionsResult,
+      equivalencesResult,
+      decisionsResult,
+    ],
+  ] = await Promise.all([
     supabase
       .from("projects")
       .select("pydantic_fields, schema_revision, automation_mode")
       .eq("id", id)
-      .single(),
+      .maybeSingle(),
     getProjectAccessContext(id, user),
     fetchProfileNames(supabase, id),
+    fetchMetricsSources(supabase, id),
   ]);
-
-  const [
-    responsesResult,
-    reviewsResult,
-    documentsResult,
-    errorResolutionsResult,
-    equivalencesResult,
-    finalAnswersResult,
-  ] = await fetchMetricsSources(supabase, id, project?.automation_mode ?? null);
+  const project = rowOrThrow("[llm-insights] projeto", projectRead);
 
   return {
     project,
@@ -159,15 +136,15 @@ async function loadInsightsData(
     documents: documentsResult.data,
     errorResolutions: errorResolutionsResult.data,
     equivalences: equivalencesResult.data,
-    finalAnswers: finalAnswersResult.data,
+    decisions: decisionsResult.data,
     structuralError: firstStructuralError([
       responsesResult,
       reviewsResult,
       documentsResult,
       errorResolutionsResult,
       equivalencesResult,
+      decisionsResult,
     ]),
-    finalAnswersError: finalAnswersResult.error,
   };
 }
 
@@ -208,9 +185,8 @@ export default async function LlmInsightsPage({
     documents,
     errorResolutions,
     equivalences,
-    finalAnswers,
+    decisions,
     structuralError,
-    finalAnswersError,
   } = await loadInsightsData(supabase, id, user);
 
   if (structuralError) {
@@ -234,13 +210,6 @@ export default async function LlmInsightsPage({
     );
   }
 
-  if (finalAnswersError) {
-    console.error(
-      `[llm-insights] projeto ${id}: fonte de auto-revisão indisponível, taxa calculada só com a Comparação —`,
-      finalAnswersError.message,
-    );
-  }
-
   // Fail-open em contexto de acesso indisponível (erro transitório de query):
   // não rebaixa um coordenador legítimo a não-coordenador por falha transiente.
   // Seguro aqui porque isCoordinator só liga affordances no LlmInsightsView
@@ -259,13 +228,18 @@ export default async function LlmInsightsPage({
 
   const { errors, reviewedEntries, lapsedDecisions } = computeLlmErrorMetrics({
     fields: allFields,
-    automationMode: project?.automation_mode ?? null,
     documentTitles: new Map(
       documents.map((d) => [d.id, d.title || d.external_id || d.id]),
     ),
     responses,
     reviews,
-    finalAnswers,
+    autoReviewCells: computeAutoReviewCells({
+      automationMode: project?.automation_mode ?? null,
+      fields: allFields,
+      responses: responses.filter((response) => response.is_latest),
+      equivalencesByField: groupValueEquivalencesByField(equivalences),
+      decisions,
+    }),
     equivalences,
     errorResolutions: new Map(
       errorResolutions.map((r) => [

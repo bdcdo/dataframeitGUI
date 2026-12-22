@@ -7,8 +7,12 @@ import {
 } from "./eslint-rules/server-action-exports.mjs";
 import {
   RULE_NAME as BOUNDED_READS_RULE,
-  supabaseBoundedReadsPlugin,
+  requireBoundedRead,
 } from "./eslint-rules/supabase-bounded-reads.mjs";
+import {
+  ERROR_HANDLING_RULE,
+  requireErrorHandling,
+} from "./eslint-rules/supabase-query-errors.mjs";
 import {
   RULE_NAME as COLD_IMPORTS_RULE,
   testColdImportsPlugin,
@@ -171,9 +175,17 @@ const eslintConfig = defineConfig([
       // Cinco leituras por corrigir depois do #999, que mexe no mesmo arquivo.
       "src/lib/auto-comparison.ts",
     ],
-    plugins: { "supabase-reads": supabaseBoundedReadsPlugin },
+    plugins: {
+      "supabase-reads": {
+        rules: {
+          [BOUNDED_READS_RULE]: requireBoundedRead,
+          [ERROR_HANDLING_RULE]: requireErrorHandling,
+        },
+      },
+    },
     rules: {
       [`supabase-reads/${BOUNDED_READS_RULE}`]: "error",
+      [`supabase-reads/${ERROR_HANDLING_RULE}`]: "error",
     },
   },
   {

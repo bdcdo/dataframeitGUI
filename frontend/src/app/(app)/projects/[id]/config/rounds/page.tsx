@@ -1,4 +1,5 @@
 import { createSupabaseServer } from "@/lib/supabase/server";
+import { rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import { getProjectAccessContext } from "@/lib/auth";
 import { requirePageAuthUser } from "@/lib/page-auth";
 import { RoundsConfig } from "@/components/config/RoundsConfig";
@@ -16,12 +17,12 @@ export default async function RoundsConfigPage({
     createSupabaseServer(),
   ]);
 
-  const [{ data: project }, { data: rounds }, accessResult] = await Promise.all([
+  const [projectRead, roundsRead, accessResult] = await Promise.all([
     supabase
       .from("projects")
       .select("current_round_id")
       .eq("id", id)
-      .single(),
+      .maybeSingle(),
     supabase
       .from("rounds")
       .select("id, project_id, label, created_at")
@@ -31,12 +32,14 @@ export default async function RoundsConfigPage({
   ]);
 
   requireResolvedProjectAccess(accessResult);
+  const project = rowOrThrow("[rounds] projeto", projectRead);
+  const rounds = rowsOrThrow("[rounds] rodadas", roundsRead);
 
   return (
     <div className="mx-auto max-w-3xl p-6">
       <RoundsConfig
         currentRoundId={project?.current_round_id ?? null}
-        rounds={(rounds ?? []) as Round[]}
+        rounds={rounds as Round[]}
       />
     </div>
   );

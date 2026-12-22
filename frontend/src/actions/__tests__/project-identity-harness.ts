@@ -8,7 +8,7 @@ import {
 } from "@/test-utils/supabase-mock";
 
 export function createFilterAwareProjectIdentityActionHarness(
-  resolveMemberUserId: (projectId: string) => Promise<string>,
+  resolveUserId: () => Promise<string>,
 ) {
   const supabase = {
     tableData: {} as Record<string, unknown[]>,
@@ -18,7 +18,7 @@ export function createFilterAwareProjectIdentityActionHarness(
     projectColumns: true,
   };
   return {
-    authModule: projectIdentityAuthModuleMock(resolveMemberUserId),
+    authModule: projectIdentityAuthModuleMock(resolveUserId),
     supabase,
     supabaseServerModule: makeSupabaseServerModuleMock(() => makeFilterAwareSupabaseMock(supabase)),
     reset: (tableData: Record<string, unknown[]> = {}) => {

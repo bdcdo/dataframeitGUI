@@ -6,8 +6,8 @@
 //   do documento, qual é o gabarito. O LLM acertou se a resposta dele cai na
 //   mesma classe de equivalência da escolhida.
 //
-//   Fonte B — Auto-revisão (`field_reviews`, lida via a view `final_answers`):
-//   o próprio codificador confronta a sua resposta com a do LLM, com
+//   Fonte B — Auto-revisão (`field_reviews`, por `computeAutoReviewCells`): o
+//   próprio codificador confronta a sua resposta com a do LLM, com
 //   arbitragem quando ele contesta. A RPC desse fluxo nunca escreve em
 //   `reviews`, então antes desta métrica os projetos em `auto_review_llm`
 //   apareciam sem taxa nenhuma.
@@ -22,12 +22,12 @@ import {
   type ValueEquivalence,
 } from "@/lib/equivalence";
 import { parseAnswerProvenance, withProvenance } from "@/lib/answer-staleness";
-import { isComparedField, isFieldApplicable } from "@/lib/compare-divergence";
+import { isComparedField } from "@/lib/compare-divergence";
 import {
   multiSelectionSet,
   multiSelectionsAgree,
 } from "@/lib/compare-multi-options";
-import { isCodingComplete } from "@/lib/coding-completeness";
+import type { AutoReviewCell, AutoReviewDecision, AutoReviewProvenance } from "@/lib/auto-review-computed";
 import { formatAnswer } from "@/lib/reviews/queries";
 import { formatCardAnswer } from "@/lib/verdict-display";
 import { pickValidCellReviews, reviewValidity, verdictSelection, type ReviewInvalidReason } from "@/lib/review-validity";
@@ -145,39 +145,6 @@ export interface MetricsReview {
   field_hash: string | null;
 }
 
-// Os valores que o `CASE` de `final_answers` emite, e nada além deles. União
-// literal em vez de `string` de propósito: com `string`, um estado terminal
-// novo (ou renomeado) na view cairia no ramo "pendente" e sumiria em silêncio
-// do numerador E do denominador — sem erro, sem log e sem teste vermelho. Assim
-// o drift vira erro de compilação em `classifyAutoReview`.
-export type AutoReviewProvenance =
-  | "consenso"
-  | "auto_corrigido"
-  | "equivalente"
-  | "ambiguo"
-  | "arbitrado"
-  | "aguarda_reconciliacao"
-  | "aguarda_auto_revisao"
-  | "aguarda_arbitragem"
-  | "pergunta_alterada";
-
-// Linha da view `final_answers` (uma por documento com LLM × campo do schema).
-export interface MetricsFinalAnswer {
-  field_review_id?: string | null;
-  document_id: string;
-  field_name: string;
-  provenance: AutoReviewProvenance;
-  final_verdict: string | null;
-  self_reviewed_at: string | null;
-  final_decided_at: string | null;
-  human_response_id: string | null;
-  llm_response_id: string | null;
-  human_answer_snapshot: unknown;
-  llm_answer_snapshot: unknown;
-  /** Texto que o arbitrador escreveu ao decidir; exibido como "Comentário do revisor". */
-  arbitrator_comment: string | null;
-}
-
 /**
  * Decisão gravada que saiu da fila por ter perdido a validade: ou o contexto
  * mudou (`stale`), ou ela depende do veredito de origem e ele não vale mais.
@@ -195,13 +162,6 @@ export interface LapsedDecision {
 export interface LlmErrorMetricsInput {
   fields: PydanticField[];
   /**
-   * `projects.automation_mode`. A fonte de auto-revisão só é lida em
-   * 'auto_review_llm': `field_reviews` não é materializado nos outros modos, e
-   * a view devolveria 'consenso' — que ali significa apenas "este projeto não
-   * usa auto-revisão" — para todo campo de todo documento.
-   */
-  automationMode: string | null;
-  /**
    * Só os documentos ATIVOS do projeto. As chaves, e não só os valores, são
    * consumidas: elas definem o conjunto de documentos que a métrica mede.
    */
@@ -214,8 +174,8 @@ export interface LlmErrorMetricsInput {
    * `review-validity.ts`: a rodada não entra nela, a versão da pergunta sim.
    */
   reviews: MetricsReview[];
-  /** Já filtradas por projeto; vazio quando o projeto não usa auto-revisão. */
-  finalAnswers: MetricsFinalAnswer[];
+  /** Vazio quando o projeto não usa auto-revisão (`computeAutoReviewCells`). */
+  autoReviewCells: readonly AutoReviewCell[];
   /** Equivalências de valor do projeto, COM `field_hash`. */
   equivalences: ValueEquivalence[];
   errorResolutions: Map<string, ErrorResolutionRow>;
@@ -237,12 +197,6 @@ interface Candidate {
 // `none` e `llm_only` o coordenador tirou da superfície de revisão humana, e
 // `human_only` o LLM sequer recebe (`llm_runner._visible_fields` o descarta).
 //
-// `human_only` é o mais traiçoeiro dos três na fonte de auto-revisão: sem
-// resposta do LLM não há divergência, sem divergência `computeDivergentFieldNames`
-// não gera linha em `field_reviews`, e sem linha a view emite 'consenso' — um
-// acerto fabricado por campo `human_only` por documento codificado, sempre no
-// sentido de deflacionar a taxa.
-//
 // Os quatro valores de `target` deixam so `all`: e a mesma regra da Comparacao.
 export function isMeasurableField(
   field: PydanticField | undefined,
@@ -250,12 +204,8 @@ export function isMeasurableField(
   return field !== undefined && isComparedField(field);
 }
 
-// "O LLM acertou este campo?" a partir da proveniência da auto-revisão. O mapa
-// espelha o `CASE` da view `final_answers`, e o `satisfies` é o gate de drift:
-// acrescentar um estado à view sem classificá-lo aqui não compila.
+// "O LLM acertou este campo?" a partir da proveniência da auto-revisão.
 const AUTO_REVIEW_OUTCOME = {
-  // Sem linha em `field_reviews`: humano e LLM concordaram na codificação, e o
-  // campo nunca entrou na fila de auto-revisão.
   consenso: "acerto",
   // O codificador reconheceu que errou e o LLM estava certo.
   auto_corrigido: "acerto",
@@ -266,31 +216,22 @@ const AUTO_REVIEW_OUTCOME = {
   // `final_verdict`.
   arbitrado: "depende_do_veredito",
   // 'ambiguo' é terminal mas não produz gabarito: fica fora do numerador E do
-  // denominador, como já acontece com o veredito "ambiguo" da Comparação. Os
-  // 'aguarda_*' são pendências, não acertos.
+  // denominador, como já acontece com o veredito "ambiguo" da Comparação. Nos
+  // demais não há nada a medir ainda.
   ambiguo: "pendente",
-  aguarda_reconciliacao: "pendente",
+  sem_comparacao: "pendente",
   aguarda_auto_revisao: "pendente",
   aguarda_arbitragem: "pendente",
-  // O ciclo foi aberto sob outra versão da pergunta, ou a geração LLM não
-  // respondeu o campo (renomeado ou criado depois da rodada): nada a medir
-  // até a pergunta atual ser julgada.
   pergunta_alterada: "pendente",
 } satisfies Record<
   AutoReviewProvenance,
   "acerto" | "pendente" | "depende_do_veredito"
 >;
 
-function classifyAutoReview(
-  row: MetricsFinalAnswer,
-): "acerto" | "erro" | "pendente" {
-  // A indexação é total pelo tipo; o `undefined` só aparece se o banco emitir
-  // um valor fora da união, e aí "pendente" é a leitura conservadora.
-  const outcome: string | undefined = AUTO_REVIEW_OUTCOME[row.provenance];
-  if (outcome !== "depende_do_veredito") {
-    return outcome === "acerto" ? "acerto" : "pendente";
-  }
-  return row.final_verdict === "humano" ? "erro" : "acerto";
+function classifyAutoReview({ provenance, decision }: AutoReviewCell): "acerto" | "erro" | "pendente" {
+  const outcome = AUTO_REVIEW_OUTCOME[provenance];
+  if (outcome !== "depende_do_veredito") return outcome;
+  return decision?.final_verdict === "humano" ? "erro" : "acerto";
 }
 
 // Vence a decisão mais recente. Consenso não é decisão de ninguém e perde para
@@ -319,8 +260,6 @@ interface MetricsContext {
   groupKeysFor: (docId: string, fieldName: string) => Map<string, string>;
   /** Equivalências de valor do campo (escopo do projeto). */
   equivalencesFor: (fieldName: string) => readonly ValueEquivalence[];
-  /** `isCodingComplete` da response, memoizado por id. */
-  codingIsComplete: (response: MetricsResponse) => boolean;
 }
 
 // A validade de TODA review do projeto, e não só da escolhida por célula: a
@@ -378,24 +317,6 @@ function buildContext(input: LlmErrorMetricsInput): MetricsContext {
     return groupKeys;
   };
 
-  // Memoizado por response: a fonte de auto-revisão pergunta uma vez por
-  // (documento, campo), mas completude é propriedade da RESPONSE — só os checks
-  // de aplicabilidade dependem do campo. Sem o cache, um projeto de 5000
-  // documentos × 40 campos reavaliava `isCodingComplete` (que por sua vez itera
-  // todos os campos) centenas de milhares de vezes por render.
-  const completeCache = new Map<string, boolean>();
-  const codingIsComplete = (response: MetricsResponse) => {
-    const cached = completeCache.get(response.id);
-    if (cached !== undefined) return cached;
-    const complete = isCodingComplete(
-      fields,
-      response.answers ?? {},
-      parseAnswerProvenance(response.answer_field_hashes),
-    );
-    completeCache.set(response.id, complete);
-    return complete;
-  };
-
   const { validReviewIds, invalidReviewReasons } = indexReviewValidity(input.reviews, fieldMap);
 
   return {
@@ -411,7 +332,6 @@ function buildContext(input: LlmErrorMetricsInput): MetricsContext {
     invalidReviewReasons,
     groupKeysFor,
     equivalencesFor,
-    codingIsComplete,
   };
 }
 
@@ -714,178 +634,67 @@ function buildComparisonCandidate(
   };
 }
 
-// A view produz uma linha por campo do schema para TODO documento com resposta
-// do LLM, e marca 'consenso' sempre que não há linha em `field_reviews` —
-// inclusive em documentos que ninguém codificou. O gate espelha
-// `computeBacklogRows` (`auto-review-backlog.ts`), que é quem MATERIALIZA as
-// linhas, e precisa espelhá-lo nos DOIS eixos que ele usa:
-//
-//   • codificação humana COMPLETA (`isCodingComplete`), senão a ausência de
-//     linha num documento pela metade viraria concordância;
-//   • campo APLICÁVEL às duas responses (`isFieldApplicable`), como no
-//     `applicable.length < 2` de `computeDivergentFieldNames`. Sem o lado do
-//     LLM, um campo acrescentado ao schema depois da rodada — ausente do
-//     `answer_field_hashes` dela — e um condicional visível só para o humano
-//     entravam como acerto: acrescentar um campo obrigatório hoje daria um
-//     acerto de graça em cada documento já codificado.
-function hasComparableHumanCoding(
-  docId: string,
-  field: PydanticField,
-  llmResponse: MetricsResponse,
-  ctx: MetricsContext,
-): boolean {
-  if (
-    !isFieldApplicable(
-      field,
-      llmResponse.answers,
-      parseAnswerProvenance(llmResponse.answer_field_hashes),
-    )
-  )
-    return false;
-
-  return (ctx.responsesByDoc.get(docId) ?? []).some(
-    (response) =>
-      response.respondent_type === "humano" &&
-      response.is_latest &&
-      isFieldApplicable(
-        field,
-        response.answers,
-        parseAnswerProvenance(response.answer_field_hashes),
-      ) &&
-      ctx.codingIsComplete(response),
-  );
-}
-
 type SharedEntryFields = Omit<ReviewedEntry, "isError">;
 
 // Os snapshots congelam os valores sobre os quais o veredito foi dado; a
 // resposta atual pode já ter sido revisada desde então. `arbitratedLlm` é a
-// response a que o veredito se refere (`row.llm_response_id`), que depois de uma
-// nova rodada NÃO é mais a `is_latest`: parear o snapshot da rodada 1 com a
+// response a que o veredito se refere (`decision.llm_response_id`), que depois de
+// uma nova rodada NÃO é mais a `is_latest`: parear o snapshot da rodada 1 com a
 // justificativa e a versão de schema da rodada 2 mostraria ao coordenador um
 // argumento que defende outra resposta, e arquivaria o erro sob a versão errada.
 function buildAutoReviewError(
-  row: MetricsFinalAnswer,
+  decision: AutoReviewDecision,
   field: PydanticField,
   arbitratedLlm: MetricsResponse,
   shared: SharedEntryFields,
   ctx: MetricsContext,
 ): LlmError {
+  const { documentId, fieldName } = shared;
   return {
     ...shared,
-    fieldDescription: field.description || row.field_name,
-    llmAnswer: formatAnswer(
-      row.llm_answer_snapshot ?? arbitratedLlm.answers?.[row.field_name],
-    ),
-    llmJustification: arbitratedLlm.justifications?.[row.field_name] || null,
-    chosenVerdict: formatAnswer(row.human_answer_snapshot),
-    chosenValue: row.human_answer_snapshot,
-    reviewerComment: row.arbitrator_comment,
-    resolvedAt: ctx.resolvedAtOf(row.document_id, row.field_name),
+    fieldDescription: field.description || fieldName,
+    llmAnswer: formatAnswer(decision.llm_answer_snapshot ?? arbitratedLlm.answers?.[fieldName]),
+    llmJustification: arbitratedLlm.justifications?.[fieldName] || null,
+    chosenVerdict: formatAnswer(decision.human_answer_snapshot),
+    chosenValue: decision.human_answer_snapshot,
+    reviewerComment: decision.arbitrator_comment,
+    resolvedAt: ctx.resolvedAtOf(documentId, fieldName),
     llmResponseId: arbitratedLlm.id,
-    chosenResponseId: row.human_response_id,
+    chosenResponseId: decision.human_response_id,
     source: "auto_revisao",
-    sourceId: row.field_review_id,
-    currentHumanAnswers: currentHumanAnswersOf(row.document_id, row.field_name, ctx),
+    sourceId: decision.id,
+    currentHumanAnswers: currentHumanAnswersOf(documentId, fieldName, ctx),
   };
 }
 
-interface MeasurableAutoReviewRow {
-  field: PydanticField;
-  /** A response sobre a qual o veredito se deu, que só coincide com a corrente
-   *  enquanto não houve nova rodada. Em 'consenso' não há `llm_response_id`. */
-  arbitratedLlm: MetricsResponse;
-  isError: boolean;
-}
+/* ── Fonte B: Auto-revisão ── */
+function autoReviewCandidate(cell: AutoReviewCell, ctx: MetricsContext): Candidate | null {
+  const { documentId, fieldName, decision } = cell;
+  const outcome = classifyAutoReview(cell);
+  const field = ctx.fieldMap.get(fieldName);
+  const arbitratedLlm =
+    (decision && ctx.responseById.get(decision.llm_response_id)) ?? ctx.responseById.get(cell.llmResponseId);
+  if (outcome === "pendente" || !field || !arbitratedLlm || !ctx.isActiveDocument(documentId)) return null;
 
-// A cadeia de guardas da fonte B, separada da montagem do candidato. `null`
-// quando a linha não é mensurável: documento excluído, campo fora da superfície
-// de revisão, documento sem LLM corrente, codificação humana ausente ou
-// incompleta, campo inaplicável a um dos lados, ou veredito ainda pendente.
-function measurableAutoReviewRow(
-  row: MetricsFinalAnswer,
-  ctx: MetricsContext,
-): MeasurableAutoReviewRow | null {
-  // A view junta só `responses` e `projects` — nunca `documents` —, então
-  // documentos com `excluded_at`/`exclusion_pending_at` continuam nela com as
-  // responses que sobreviveram ao soft delete.
-  if (!ctx.isActiveDocument(row.document_id)) return null;
-
-  const field = ctx.fieldMap.get(row.field_name);
-  if (!isMeasurableField(field)) return null;
-
-  const llmResponse = ctx.llmLatestByDoc.get(row.document_id);
-  if (!llmResponse) return null;
-  if (!hasComparableHumanCoding(row.document_id, field, llmResponse, ctx))
-    return null;
-
-  const outcome = classifyAutoReview(row);
-  if (outcome === "pendente") return null;
-
-  return {
-    field,
-    arbitratedLlm:
-      (row.llm_response_id
-        ? ctx.responseById.get(row.llm_response_id)
-        : undefined) ?? llmResponse,
-    isError: outcome === "erro",
-  };
-}
-
-/* ── Fonte B: Auto-revisão (view `final_answers`) ── */
-function autoReviewCandidate(
-  row: MetricsFinalAnswer,
-  ctx: MetricsContext,
-): Candidate | null {
-  const measurable = measurableAutoReviewRow(row, ctx);
-  if (!measurable) return null;
-  const { field, arbitratedLlm, isError } = measurable;
-  const decidedAt = row.final_decided_at ?? row.self_reviewed_at ?? null;
+  const isError = outcome === "erro";
+  const decidedAt = decision?.final_decided_at ?? decision?.self_reviewed_at ?? null;
   const shared: SharedEntryFields = {
-    documentId: row.document_id,
-    documentTitle: ctx.titleOf(row.document_id),
-    fieldName: row.field_name,
+    documentId,
+    documentTitle: ctx.titleOf(documentId),
+    fieldName,
     schemaVersion: responseVersionLabel(arbitratedLlm),
     // Consenso não tem instante de decisão; a data da resposta do LLM é o que
     // situa a entrada no tempo para o filtro de período.
     reviewedAt: decidedAt ?? arbitratedLlm.created_at,
   };
-
   return {
-    documentId: row.document_id,
-    fieldName: row.field_name,
+    documentId,
+    fieldName,
     decidedAt,
     isError,
-    error: isError
-      ? buildAutoReviewError(row, field, arbitratedLlm, shared, ctx)
-      : null,
+    error: isError && decision ? buildAutoReviewError(decision, field, arbitratedLlm, shared, ctx) : null,
     entry: { ...shared, isError },
   };
-}
-
-function autoReviewCandidates(
-  finalAnswers: MetricsFinalAnswer[],
-  ctx: MetricsContext,
-): Candidate[] {
-  return finalAnswers.flatMap((row) => {
-    const candidate = autoReviewCandidate(row, ctx);
-    return candidate ? [candidate] : [];
-  });
-}
-
-// Único ponto que decide se a fonte de auto-revisão vale para um projeto.
-// Sem esse gate, um projeto de Comparação (`compare_llm`) veria toda a sua
-// grade documento × campo entrar como acerto: medido no Zolgensma, o
-// denominador saltava de 898 para 2944 e a taxa despencava de 37% para 11% —
-// puro ruído de linhas 'consenso' que nunca passaram por auto-revisão, porque
-// `field_reviews` não é materializado nesse modo.
-//
-// Exportado porque a página também precisa da resposta ANTES de consultar o
-// banco: a view `final_answers` é cara (uma chamada de
-// `is_auto_review_reconciliation_pending`, SECURITY DEFINER, por linha
-// documento × campo) e não faz sentido pagá-la para descartar o resultado.
-export function usesAutoReviewSource(automationMode: string | null): boolean {
-  return automationMode === "auto_review_llm";
 }
 
 // Caso que saiu da lista de divergências (o LLM corrente concorda, a review foi
@@ -959,11 +768,9 @@ export function computeLlmErrorMetrics(input: LlmErrorMetricsInput): {
 } {
   const ctx = buildContext(input);
 
-  const autoReviewEnabled = usesAutoReviewSource(input.automationMode);
-
   const candidates = [
     ...comparisonCandidates(input.reviews, ctx),
-    ...(autoReviewEnabled ? autoReviewCandidates(input.finalAnswers, ctx) : []),
+    ...input.autoReviewCells.flatMap((cell) => autoReviewCandidate(cell, ctx) ?? []),
   ];
 
   /* ── Deduplicação por (documento, campo) ── */

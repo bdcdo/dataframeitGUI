@@ -82,6 +82,14 @@ const response = (id: string, type: string, value: string, extra: Record<string,
   id, document_id: "d1", respondent_name: id, respondent_type: type, is_partial: false, answers: { campo: value },
   project_id: "proj-1", is_latest: true, ...extra,
 });
+// Decisão vigente da auto-revisão: a pessoa `h1` admitiu o erro no campo.
+const decision = (id: string, extra: Record<string, unknown> = {}) => ({
+  id, project_id: "proj-1", document_id: "d1", field_name: "campo", field_hash: "campo-hash",
+  self_reviewer_id: "u1", human_response_id: "h1", llm_response_id: "l",
+  human_answer_snapshot: "Sim", llm_answer_snapshot: "Não",
+  self_verdict: "admite_erro", self_reviewed_at: "2024-01-02", superseded_at: null,
+  final_verdict: null, final_decided_at: null, arbitrator_comment: null, ...extra,
+});
 const withOthers = (tables: Record<string, unknown[]>): Record<string, unknown[]> => {
   const other = { project_id: "proj-2" };
   const add = (table: string, rows: unknown[]) => [...(tables[table] ?? []), ...rows];
@@ -232,25 +240,20 @@ describe("getExportDataset — monta o dataset a partir das queries", () => {
     consoleError.mockRestore();
   });
 
-  it("pagina a RPC de resoluções e a view pela chave composta", async () => {
+  it("pagina a RPC de resoluções e as decisões da auto-revisão por id", async () => {
     const resolutions = Array.from({ length: 1001 }, (_, i) => ({ id: `r${String(i).padStart(4, "0")}` }));
-    const finalAnswers = Array.from({ length: 1001 }, (_, i) => ({
-      project_id: "proj-1", document_id: "d1", field_name: `f${String(i).padStart(4, "0")}`,
-      provenance: "consenso", answer: null,
-    }));
+    const decisions = Array.from({ length: 1001 }, (_, i) => decision(`fr${String(i).padStart(4, "0")}`));
     server = {
-      tableData: withOthers({ projects: [projectRow({ automation_mode: "auto_review_llm" })], final_answers: finalAnswers }),
+      tableData: withOthers({ projects: [projectRow({ automation_mode: "auto_review_llm" })], field_reviews: decisions }),
       // A RPC retorna as mesmas linhas em cada chamada; o cursor restringe a segunda.
       rpcResults: { read_error_resolutions: { data: resolutions } },
     };
     const getExportDataset = await loadAction();
     const r = await getExportDataset("proj-1");
     if ("error" in r) throw new Error(r.error);
-    expect(readCalls.filter((call) => call.table === "final_answers")).toHaveLength(2);
-    expect(readCalls.filter((call) => call.table === "final_answers")[1].filters).toEqual([
-      ["eq", "project_id", "proj-1"],
-      ["or", "", 'document_id.gt."d1",and(document_id.eq."d1",field_name.gt."f0999")'],
-    ]);
+    const decisionReads = readCalls.filter((call) => call.table === "field_reviews");
+    expect(decisionReads).toHaveLength(2);
+    expect(decisionReads[1].filters).toContainEqual(["gt", "id", "fr0999"]);
   });
 
   it("erro na segunda página da RPC impede exportação parcial", async () => {
@@ -345,8 +348,8 @@ describe("getExportDataset: resposta republicada entre duas páginas", () => {
 });
 
 // A ligação com o banco das duas fontes de julgamento que o export lê além das
-// respostas: os pares "=" da Comparação e a view `final_answers` da
-// auto-revisão. Um erro ignorado ou uma coluna faltando não quebra nada à
+// respostas: os pares "=" da Comparação e as decisões da auto-revisão em
+// `field_reviews`. Um erro ignorado ou uma coluna faltando não quebra nada à
 // vista; só deixa células do Gabarito em branco.
 describe("getExportDataset: equivalências \"=\" e auto-revisão", () => {
   const campo = [{ name: "campo", type: "text", options: null, description: "", hash: "campo-hash" }];
@@ -384,15 +387,24 @@ describe("getExportDataset: equivalências \"=\" e auto-revisão", () => {
     expect(r).toEqual({ error: copyWithRef("Não foi possível carregar os dados da exportação. Tente novamente.") });
   });
 
-  it("em projeto de auto-revisão, a célula resolvida pela view entra no Gabarito", async () => {
-    server = base("auto_review_llm", [response("h1", "humano", "Sim"), response("l", "llm", "Não")]);
-    server.tableData.final_answers = [
-      { document_id: "d1", field_name: "campo", provenance: "arbitrado", answer: "Não", project_id: "proj-1" },
-      // A de outro projeto vem depois: se passasse, sobrescreveria a célula.
-      { document_id: "d1", field_name: "campo", provenance: "arbitrado", answer: "Sim", project_id: "proj-2" },
+  it("em projeto de auto-revisão, a decisão vigente entra no Gabarito", async () => {
+    server = base("auto_review_llm", [
+      response("h1", "humano", "Sim", { respondent_id: "u1" }),
+      response("l", "llm", "Não"),
+    ]);
+    const celula = async () => gabaritoCell(await (await loadAction())("proj-1"));
+    expect(await celula()).toBe("");
+    // A de outro projeto e a substituída não decidem a célula.
+    server.tableData.field_reviews = [
+      decision("fr1", { project_id: "proj-2" }),
+      decision("fr2", { superseded_at: "2024-01-03" }),
     ];
-    const r = await (await loadAction())("proj-1");
-    expect(gabaritoCell(r)).toBe("Não");
+    expect(await celula()).toBe("");
+    server.tableData.field_reviews.push(decision("fr3"));
+    expect(await celula()).toBe("Não");
+    // Reabrir a codificação não desfaz o que já foi decidido.
+    server.tableData.responses = server.tableData.responses.map((r) => ({ ...(r as object), is_partial: (r as { id: string }).id === "h1" }));
+    expect(await celula()).toBe("Não");
   });
 
   it("a opção de preencher com o LLM chega à montagem, e só o true a liga", async () => {
@@ -426,8 +438,8 @@ describe("getExportDataset: equivalências \"=\" e auto-revisão", () => {
     expect(gabaritoCell(await (await loadAction())("proj-1", { includeDrafts: true }))).toBe("Sim");
   });
 
-  it("propaga o erro da leitura de final_answers", async () => {
-    server = { ...base("auto_review_llm", []), queryErrors: { "final_answers:select": { message: "boom na view" } } };
+  it("propaga o erro da leitura das decisões da auto-revisão", async () => {
+    server = { ...base("auto_review_llm", []), queryErrors: { "field_reviews:select": { message: "boom nas decisões" } } };
     const r = await (await loadAction())("proj-1");
     expect(r).toEqual({ error: copyWithRef("Não foi possível carregar os dados da exportação. Tente novamente.") });
   });

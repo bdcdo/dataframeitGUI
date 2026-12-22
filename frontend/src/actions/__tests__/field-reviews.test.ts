@@ -1,4 +1,5 @@
 import { beforeAll, describe, it, expect, vi, beforeEach } from "vitest";
+import { verdictOfSide } from "@/lib/arbitration-order";
 import { copyWithRef, loggedLine } from "@/test-utils/error-ref";
 import {
   makeFilterAwareSupabaseMock,
@@ -8,7 +9,7 @@ import {
 } from "@/test-utils/supabase-mock";
 
 // Mock filter-aware: aplica os filtros da query às linhas de `tableData`, então
-// cada linha declara as colunas que submitAutoReview/submitFinalVerdicts filtram
+// cada linha declara as colunas que submitAutoReview/submitArbitration filtram
 // (projeto, documento, revisor, árbitro, superseded_at). Uma linha de outro
 // ciclo precisa ser descartada como o Postgres descartaria.
 let writeCalls: WriteCall[];
@@ -19,7 +20,7 @@ let rpcResults: Record<string, RpcResult>;
 let tableData: Record<string, unknown[]>;
 let projectAccessible: boolean;
 let adminFactoryCalls: number;
-let memberUserId: string;
+let actorUserId: string;
 
 const updateCallsOf = (table?: string) =>
   writeCalls.filter((c) => c.op === "update" && (!table || c.table === table));
@@ -53,10 +54,9 @@ const { afterTasks, propagateValueEquivalenceChange } = vi.hoisted(() => ({
 vi.mock("next/server", () => ({ after: (task: () => unknown) => { afterTasks.push(task); } }));
 vi.mock("@/lib/value-equivalence-effects", () => ({ propagateValueEquivalenceChange }));
 vi.mock("@/lib/auth", () => ({
-  resolveProjectMemberActor: async () => ({
+  resolveActor: async () => ({
     ok: true,
-    user: { id: "user1", isMaster: false },
-    memberUserId,
+    user: { id: actorUserId, isMaster: false },
   }),
   getProjectAccessContext: async () => ({
     status: "resolved",
@@ -81,7 +81,7 @@ beforeEach(() => {
   rpcCalls = [];
   rpcResults = {};
   projectAccessible = true;
-  memberUserId = "user1";
+  actorUserId = "user1";
   adminFactoryCalls = 0;
   tableData = {
     // O SELECT do ciclo lê os snapshots — testes de equivalente/ambíguo
@@ -99,8 +99,8 @@ async function loadSubmit() {
   return (await import("@/actions/field-reviews")).submitAutoReview;
 }
 
-async function loadSubmitFinal() {
-  return (await import("@/actions/field-reviews")).submitFinalVerdicts;
+async function loadSubmitArbitration() {
+  return (await import("@/actions/field-reviews")).submitArbitration;
 }
 
 // Carga a frio fora do primeiro teste (eslint-rules/test-cold-imports.mjs).
@@ -123,9 +123,9 @@ describe("submitAutoReview — justificativa obrigatoria ao contestar o LLM", ()
     expect(writeCalls).toHaveLength(0);
   });
 
-  it("usa a identidade canônica do membro na RPC", async () => {
-    memberUserId = "canonical-reviewer";
-    tableData.field_reviews = [autoReview({ self_reviewer_id: "canonical-reviewer" })];
+  it("usa a identidade da conta logada na RPC", async () => {
+    actorUserId = "reviewer-1";
+    tableData.field_reviews = [autoReview({ self_reviewer_id: "reviewer-1" })];
     const submitAutoReview = await loadSubmit();
 
     const result = await submitAutoReview("p1", "doc1", [
@@ -134,7 +134,7 @@ describe("submitAutoReview — justificativa obrigatoria ao contestar o LLM", ()
 
     expect(result.success).toBe(true);
     expect(autoSubmitCall()?.args).toMatchObject({
-      p_reviewer_id: "canonical-reviewer",
+      p_reviewer_id: "reviewer-1",
     });
   });
 
@@ -428,91 +428,87 @@ describe("submitAutoReview — conclusão do assignment", () => {
   });
 });
 
-describe("submitFinalVerdicts — service role somente após os gates", () => {
-  const finalReview = (overrides: Record<string, unknown> = {}) => ({
+describe("submitArbitration", () => {
+  // O id sorteia os lados: em fr1 o lado A é o que `verdictOfSide` diz.
+  const sideOf = (verdict: "humano" | "llm") => (verdictOfSide("fr1", "a") === verdict ? "a" : "b");
+  const vote = (verdict: "humano" | "llm", texts: Record<string, string> = {}) => ({
+    fieldReviewId: "fr1",
+    fieldName: "q1",
+    choice: sideOf(verdict),
+    ...texts,
+  }) as const;
+  const review = (overrides: Record<string, unknown> = {}) => ({
     id: "fr1",
     project_id: "p1",
     document_id: "doc1",
     arbitrator_id: "user1",
     superseded_at: null,
     field_name: "q1",
-    human_response_id: "hr1",
-    llm_response_id: "lr1",
-    blind_verdict: "humano",
+    human_answer_snapshot: "sim",
+    llm_answer_snapshot: "não",
     final_verdict: null,
     ...overrides,
   });
-
-  it("linha ausente/RLS falha antes de criar o admin client", async () => {
-    tableData.field_reviews = [];
-    const submitFinalVerdicts = await loadSubmitFinal();
-    const result = await submitFinalVerdicts("p1", "doc1", [
-      { fieldReviewId: "fr1", fieldName: "q1", verdict: "humano" },
-    ]);
-
-    expect(result).toEqual({
-      success: false,
-      error: 'Campo "q1": linha de revisão não encontrada ou sem permissão.',
-    });
-    expect(adminFactoryCalls).toBe(0);
-  });
+  const submittedRow = () => {
+    const call = rpcCalls.find(({ fn }) => fn === "submit_final_review_verdicts");
+    return (call?.args as { p_rows: Array<Record<string, unknown>> }).p_rows[0];
+  };
 
   it.each([
+    ["ausente", null],
     ["de outro projeto", { project_id: "p2" }],
     ["de outro documento", { document_id: "doc2" }],
     ["de outro árbitro", { arbitrator_id: "user2" }],
     ["de ciclo substituído", { superseded_at: "2026-11-01T00:00:00Z" }],
+    ["de outro campo", { field_name: "q2" }],
   ])("linha %s falha antes de criar o admin client", async (_, overrides) => {
-    tableData.field_reviews = [finalReview(overrides)];
-    const submitFinalVerdicts = await loadSubmitFinal();
-    const result = await submitFinalVerdicts("p1", "doc1", [
-      { fieldReviewId: "fr1", fieldName: "q1", verdict: "humano" },
-    ]);
-
-    expect(result).toEqual({
+    tableData.field_reviews = overrides ? [review(overrides)] : [];
+    const submitArbitration = await loadSubmitArbitration();
+    expect(await submitArbitration("p1", "doc1", [vote("humano")])).toEqual({
       success: false,
       error: 'Campo "q1": linha de revisão não encontrada ou sem permissão.',
     });
     expect(adminFactoryCalls).toBe(0);
   });
 
-  it("fase cega pendente falha antes de criar o admin client", async () => {
-    tableData.field_reviews = [finalReview({ blind_verdict: null })];
-    const submitFinalVerdicts = await loadSubmitFinal();
-    const result = await submitFinalVerdicts("p1", "doc1", [
-      { fieldReviewId: "fr1", fieldName: "q1", verdict: "humano" },
-    ]);
-
-    expect(result.success).toBe(false);
-    expect(result.error).toContain("fase cega ainda não decidida");
-    expect(adminFactoryCalls).toBe(0);
+  it.each(["humano", "llm"] as const)("traduz o lado para %s, sem exigir sugestão nem abrir nota", async (verdict) => {
+    tableData.field_reviews = [review()];
+    const submitArbitration = await loadSubmitArbitration();
+    expect(await submitArbitration("p1", "doc1", [vote(verdict)])).toEqual({ success: true });
+    expect(submittedRow()).toEqual({
+      field_review_id: "fr1",
+      field_name: "q1",
+      verdict,
+      question_improvement_suggestion: null,
+      arbitrator_comment: null,
+      comment_body: null,
+    });
+    expect(adminFactoryCalls).toBe(1);
   });
 
-  it("decisão humana válida usa a RPC atômica após os gates", async () => {
-    tableData.field_reviews = [finalReview()];
-    const submitFinalVerdicts = await loadSubmitFinal();
-    const result = await submitFinalVerdicts("p1", "doc1", [
-      { fieldReviewId: "fr1", fieldName: "q1", verdict: "humano" },
+  it.each([
+    ["humano", "Árbitro manteve humano."],
+    ["llm", "Árbitro manteve LLM."],
+  ] as const)("com sugestão, a vitória do %s abre a nota de discussão", async (verdict, line) => {
+    tableData.field_reviews = [review()];
+    const submitArbitration = await loadSubmitArbitration();
+    await submitArbitration("p1", "doc1", [
+      vote(verdict, { questionImprovementSuggestion: " Clarificar ", arbitratorComment: "obs" }),
     ]);
-
-    expect(result.success).toBe(true);
-    expect(adminFactoryCalls).toBe(1);
-    expect(rpcCalls.some((call) => call.fn === "submit_final_review_verdicts")).toBe(true);
+    const row = submittedRow();
+    expect(row.question_improvement_suggestion).toBe("Clarificar");
+    expect(row.comment_body).toContain(line);
+    expect(row.comment_body).toContain("Sugestão de melhoria: Clarificar");
+    expect(row.comment_body).toContain("Comentário: obs");
   });
 
-  it("decisão LLM cria o admin client uma vez, depois dos gates", async () => {
-    tableData.field_reviews = [finalReview()];
-    const submitFinalVerdicts = await loadSubmitFinal();
-    const result = await submitFinalVerdicts("p1", "doc1", [
-      {
-        fieldReviewId: "fr1",
-        fieldName: "q1",
-        verdict: "llm",
-        questionImprovementSuggestion: "Clarificar a pergunta",
-      },
-    ]);
-
-    expect(result.success).toBe(true);
-    expect(adminFactoryCalls).toBe(1);
+  it("reenvio do mesmo voto passa; voto diferente do gravado é erro", async () => {
+    tableData.field_reviews = [review({ final_verdict: "llm" })];
+    const submitArbitration = await loadSubmitArbitration();
+    expect((await submitArbitration("p1", "doc1", [vote("llm")])).success).toBe(true);
+    expect(await submitArbitration("p1", "doc1", [vote("humano")])).toEqual({
+      success: false,
+      error: 'Campo "q1": a arbitragem já foi registrada com outro voto.',
+    });
   });
 });

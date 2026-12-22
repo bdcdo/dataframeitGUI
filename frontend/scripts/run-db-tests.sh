@@ -85,7 +85,6 @@ GATE_SUITES=(
   auto_review_assignment_concurrency
   responses_latest_human_concurrency
   response_round_serialization
-  unmark_equivalence_atomic
   auto_review_reconciliation_outbox
   auto_review_cycle_history_owner
   arbitration_reopen

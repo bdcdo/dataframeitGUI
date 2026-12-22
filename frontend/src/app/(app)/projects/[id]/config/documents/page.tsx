@@ -3,8 +3,8 @@ import { DocumentUpload } from "@/components/documents/DocumentUpload";
 import { DocumentsPageClient } from "@/components/documents/DocumentsPageClient";
 import { ExportCard } from "@/components/documents/ExportCard";
 import { AutoReviewVerdictsExportCard } from "@/components/documents/AutoReviewVerdictsExportCard";
-import { usesAutoReviewSource } from "@/lib/llm-error-metrics";
-import { fetchAllAfterId, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { usesAutoReview } from "@/lib/auto-review-computed";
+import { fetchAllAfterId, rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import { byUploadOrder } from "@/lib/document-order";
 
 export default async function ConfigDocumentsPage({
@@ -22,7 +22,7 @@ export default async function ConfigDocumentsPage({
   const showExcluded = show === "excluded";
 
   // O modo decide se o card dos vereditos da auto-revisão aparece.
-  const [documentsRead, { data: project }] = await Promise.all([
+  const [documentsRead, projectRead] = await Promise.all([
     fetchAllAfterId(() => {
       const query = supabase
         .from("documents")
@@ -34,10 +34,11 @@ export default async function ConfigDocumentsPage({
         ? query.not("excluded_at", "is", null)
         : query.is("excluded_at", null);
     }),
-    supabase.from("projects").select("automation_mode").eq("id", id).single(),
+    supabase.from("projects").select("automation_mode").eq("id", id).maybeSingle(),
   ]);
   const documents = rowsOrThrow("[config] documentos", documentsRead).toSorted(byUploadOrder);
-  const showAutoReviewExport = usesAutoReviewSource(project?.automation_mode ?? null);
+  const project = rowOrThrow("[config] projeto", projectRead);
+  const showAutoReviewExport = usesAutoReview(project?.automation_mode ?? null);
 
   // Resolve excluded_by ids para nomes (so quando mostrando excluidos)
   const excludedByIds = showExcluded
@@ -50,10 +51,12 @@ export default async function ConfigDocumentsPage({
 
   const profileById = new Map<string, string>();
   if (excludedByIds.length > 0) {
-    const { data: profiles } = await supabase
+    const { data: profiles, error } = await supabase
       .from("profiles")
       .select("id, first_name, email")
       .in("id", excludedByIds);
+    // Só o "excluído por" fica sem nome; a lista segue usável.
+    if (error) console.error("ConfigDocumentsPage: leitura de quem excluiu falhou", error.message);
     for (const p of profiles || []) {
       profileById.set(p.id, p.first_name || p.email || p.id);
     }

@@ -80,9 +80,7 @@ VALUES
   ('42000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', 'humano', '{"campo":"humano 1"}'),
   ('42000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', NULL, 'llm', '{"campo":"llm 1"}'),
   ('42000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000008', 'humano', '{"campo":"humano 2"}'),
-  ('42000000-0000-0000-0000-000000000004', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002', NULL, 'llm', '{"campo":"llm 2"}'),
-  ('42000000-0000-0000-0000-000000000005', '20000000-0000-0000-0000-000000000002', '40000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000009', 'humano', '{"campo":"humano 3"}'),
-  ('42000000-0000-0000-0000-000000000006', '20000000-0000-0000-0000-000000000002', '40000000-0000-0000-0000-000000000003', NULL, 'llm', '{"campo":"llm 3"}');
+  ('42000000-0000-0000-0000-000000000004', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002', NULL, 'llm', '{"campo":"llm 2"}');
 
 INSERT INTO public.field_reviews
   (id, project_id, document_id, field_name, human_response_id,
@@ -109,12 +107,6 @@ INSERT INTO public.verdict_acknowledgments
   (id, review_id, respondent_id, status, acknowledged_verdict)
 VALUES
   ('45000000-0000-0000-0000-000000000002', '44000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000009', 'pending', 'humano');
-
-INSERT INTO public.response_equivalences
-  (id, project_id, document_id, field_name, response_a_id, response_b_id,
-   reviewer_id)
-VALUES
-  ('46000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000002', '40000000-0000-0000-0000-000000000003', 'campo', '42000000-0000-0000-0000-000000000005', '42000000-0000-0000-0000-000000000006', '10000000-0000-0000-0000-000000000009');
 
 INSERT INTO public.project_comments
   (id, project_id, document_id, field_name, author_id, body, resolved_at,
@@ -168,13 +160,11 @@ GRANT SELECT ON public.profiles, public.projects, public.project_members,
   public.reviews, public.project_comments, public.schema_suggestions
   TO authenticated;
 GRANT UPDATE (role) ON public.project_members TO authenticated;
-GRANT UPDATE ON public.field_reviews TO authenticated;
 -- INSERT em responses exercita o WITH CHECK (braço próprio do master); no
 -- remoto o DML vem dos default privileges, aqui precisa ser concedido.
 GRANT SELECT, INSERT ON public.responses TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE
-  ON public.verdict_acknowledgments, public.response_equivalences,
-  public.researcher_field_orders
+  ON public.verdict_acknowledgments, public.researcher_field_orders
   TO authenticated;
 GRANT INSERT, UPDATE
   ON public.project_comments, public.schema_suggestions
@@ -312,51 +302,6 @@ BEGIN
       AND status = 'acknowledged'
   ) THEN
     RAISE EXCEPTION 'FALHOU acknowledgment: leitura/escrita canônica ou isolamento';
-  END IF;
-
-  INSERT INTO public.response_equivalences
-    (id, project_id, document_id, field_name, response_a_id,
-     response_b_id, reviewer_id)
-  VALUES
-    ('46000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 'campo', '42000000-0000-0000-0000-000000000001', '42000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000002');
-
-  DELETE FROM public.response_equivalences
-  WHERE id = '46000000-0000-0000-0000-000000000001';
-  GET DIAGNOSTICS n = ROW_COUNT;
-  IF n <> 1 THEN
-    RAISE EXCEPTION 'FALHOU equivalência: DELETE canônico alterou % linhas', n;
-  END IF;
-
-  INSERT INTO public.response_equivalences
-    (id, project_id, document_id, field_name, response_a_id,
-     response_b_id, reviewer_id)
-  VALUES
-    ('46000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 'campo', '42000000-0000-0000-0000-000000000001', '42000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000002');
-
-  BEGIN
-    INSERT INTO public.response_equivalences
-      (project_id, document_id, field_name, response_a_id, response_b_id,
-       reviewer_id)
-    VALUES
-      ('20000000-0000-0000-0000-000000000002', '40000000-0000-0000-0000-000000000003', 'campo-cross', '42000000-0000-0000-0000-000000000005', '42000000-0000-0000-0000-000000000006', '10000000-0000-0000-0000-000000000009');
-    RAISE EXCEPTION 'TESTE FALHOU: equivalência cross-project foi aceita';
-  EXCEPTION
-    WHEN insufficient_privilege THEN
-      NULL;
-  END;
-
-  SELECT count(*) INTO n
-  FROM public.response_equivalences
-  WHERE id IN (
-    '46000000-0000-0000-0000-000000000001',
-    '46000000-0000-0000-0000-000000000002'
-  );
-  IF n <> 1 OR NOT EXISTS (
-    SELECT 1 FROM public.response_equivalences
-    WHERE id = '46000000-0000-0000-0000-000000000001'
-      AND reviewer_id = '10000000-0000-0000-0000-000000000002'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU equivalência: escrita canônica ou isolamento';
   END IF;
 
   INSERT INTO public.researcher_field_orders
@@ -569,14 +514,6 @@ BEGIN
     RAISE EXCEPTION 'FALHOU coordenador alias: acknowledgment não atualizável';
   END IF;
 
-  UPDATE public.response_equivalences
-  SET field_name = 'campo-coordenado'
-  WHERE id = '46000000-0000-0000-0000-000000000001';
-  GET DIAGNOSTICS n = ROW_COUNT;
-  IF n <> 1 THEN
-    RAISE EXCEPTION 'FALHOU coordenador alias: equivalência não atualizável';
-  END IF;
-
   UPDATE public.project_comments
   SET body = 'Comentário atualizado pelo coordenador alias'
   WHERE id = '47000000-0000-0000-0000-000000000001';
@@ -697,18 +634,6 @@ BEGIN
     WHERE id = '45000000-0000-0000-0000-000000000002'
   ) THEN
     RAISE EXCEPTION 'FALHOU isolamento de acknowledgments';
-  END IF;
-
-  SELECT count(*) INTO n FROM public.response_equivalences
-  WHERE id IN (
-    '46000000-0000-0000-0000-000000000001',
-    '46000000-0000-0000-0000-000000000002'
-  );
-  IF n <> 1 OR NOT EXISTS (
-    SELECT 1 FROM public.response_equivalences
-    WHERE id = '46000000-0000-0000-0000-000000000002'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU isolamento de response_equivalences';
   END IF;
 
   RAISE NOTICE 'OK: alias permanece isolado ao projeto do vínculo';
@@ -837,15 +762,6 @@ BEGIN
     RAISE EXCEPTION 'FALHOU master: esperava 2 acknowledgments, viu %', n;
   END IF;
 
-  SELECT count(*) INTO n FROM public.response_equivalences
-  WHERE id IN (
-    '46000000-0000-0000-0000-000000000001',
-    '46000000-0000-0000-0000-000000000002'
-  );
-  IF n <> 2 THEN
-    RAISE EXCEPTION 'FALHOU master: esperava 2 equivalências, viu %', n;
-  END IF;
-
   IF NOT EXISTS (
     SELECT 1 FROM public.profiles
     WHERE id = '10000000-0000-0000-0000-000000000009'
@@ -936,7 +852,7 @@ $$;
 
 RESET ROLE;
 
--- ========== Transições de field_reviews são fases fechadas ==========
+-- ========== field_reviews: fases válidas e nenhuma escrita direta ==========
 SELECT set_config('request.jwt.claims', '{}', true);
 
 UPDATE public.field_reviews
@@ -948,8 +864,7 @@ SET self_verdict = NULL,
     blind_decided_at = NULL
 WHERE id = '43000000-0000-0000-0000-000000000002';
 
--- Estados de fase malformados são irrepresentáveis mesmo em escrita interna,
--- onde o trigger de autorização é deliberadamente bypassado.
+-- Estados de fase malformados são irrepresentáveis mesmo em escrita interna.
 DO $$
 BEGIN
   BEGIN
@@ -1028,33 +943,9 @@ BEGIN
       '42000000-0000-0000-0000-000000000002',
       '10000000-0000-0000-0000-000000000002',
       'contesta_llm', now(),
-      '10000000-0000-0000-0000-000000000006', 'humano', now()
+      NULL, 'humano', now()
     );
-    RAISE EXCEPTION 'TESTE FALHOU: final sem blind foi aceito';
-  EXCEPTION
-    WHEN check_violation THEN
-      NULL;
-  END;
-
-  BEGIN
-    INSERT INTO public.field_reviews (
-      id, project_id, document_id, field_name, human_response_id,
-      llm_response_id, self_reviewer_id, self_verdict, self_reviewed_at,
-      arbitrator_id, blind_verdict, blind_decided_at, final_verdict,
-      final_decided_at, question_improvement_suggestion
-    ) VALUES (
-      '43100000-0000-0000-0000-000000000005',
-      '20000000-0000-0000-0000-000000000001',
-      '40000000-0000-0000-0000-000000000001',
-      'invalid-llm-suggestion',
-      '42000000-0000-0000-0000-000000000001',
-      '42000000-0000-0000-0000-000000000002',
-      '10000000-0000-0000-0000-000000000002',
-      'contesta_llm', now(),
-      '10000000-0000-0000-0000-000000000006', 'humano', now(),
-      'llm', now(), '  '
-    );
-    RAISE EXCEPTION 'TESTE FALHOU: final LLM sem sugestão foi aceito';
+    RAISE EXCEPTION 'TESTE FALHOU: final sem árbitro foi aceito';
   EXCEPTION
     WHEN check_violation THEN
       NULL;
@@ -1064,184 +955,56 @@ BEGIN
 END;
 $$;
 
-CREATE TEMP TABLE phase_timestamp_bounds (
-  phase text PRIMARY KEY,
-  lower_at timestamptz NOT NULL,
-  upper_at timestamptz
-);
-GRANT SELECT, INSERT, UPDATE ON phase_timestamp_bounds TO authenticated;
-
--- A conta-alias exerce a fase self do membro canônico, mas não consegue tocar
--- colunas de arbitragem. O banco, e não o payload, define o timestamp.
-SELECT set_config(
-  'request.jwt.claims',
-  '{"sub":"10000000-0000-0000-0000-000000000003","supabase_uid":"10000000-0000-0000-0000-000000000003"}',
-  true
-);
-SET LOCAL ROLE authenticated;
-
-DO $$
-BEGIN
-  BEGIN
-    UPDATE public.field_reviews
-    SET final_verdict = 'humano'
-    WHERE id = '43000000-0000-0000-0000-000000000001';
-    RAISE EXCEPTION
-      'TESTE FALHOU: self-reviewer escreveu fase final';
-  EXCEPTION
-    WHEN insufficient_privilege THEN
-      NULL;
-  END;
-
-END;
-$$;
-
-INSERT INTO phase_timestamp_bounds (phase, lower_at)
-VALUES ('self', clock_timestamp());
+-- Contestação arbitrada: estado de que os cenários adiante dependem.
 UPDATE public.field_reviews
 SET self_verdict = 'contesta_llm',
     self_justification = 'discordância fundamentada',
-    self_reviewed_at = '2000-01-01T00:00:00Z'
+    self_reviewed_at = now(),
+    arbitrator_id = '10000000-0000-0000-0000-000000000006',
+    final_verdict = 'llm',
+    final_decided_at = now()
 WHERE id = '43000000-0000-0000-0000-000000000001';
-UPDATE phase_timestamp_bounds
-SET upper_at = clock_timestamp()
-WHERE phase = 'self';
 
+-- Nem o auto-revisor (aqui a conta-alias dele), nem o árbitro, nem a
+-- coordenação escrevem a linha que leem: só as RPCs escrevem.
 DO $$
 DECLARE
-  v_persisted_at timestamptz;
-  v_lower_at timestamptz;
-  v_upper_at timestamptz;
+  actor RECORD;
+  n integer;
+  blocked boolean;
 BEGIN
-  SELECT review.self_reviewed_at, bounds.lower_at, bounds.upper_at
-  INTO v_persisted_at, v_lower_at, v_upper_at
-  FROM public.field_reviews review
-  CROSS JOIN phase_timestamp_bounds bounds
-  WHERE review.id = '43000000-0000-0000-0000-000000000001'
-    AND bounds.phase = 'self';
-  IF v_persisted_at IS NULL
-     OR v_persisted_at < v_lower_at
-     OR v_persisted_at > v_upper_at
-     OR v_persisted_at = '2000-01-01T00:00:00Z'::timestamptz
-  THEN
-    RAISE EXCEPTION
-      'FALHOU timestamp self: persisted=%, intervalo=[%,%]',
-      v_persisted_at, v_lower_at, v_upper_at;
-  END IF;
-
-  BEGIN
-    UPDATE public.field_reviews
-    SET arbitrator_id = '10000000-0000-0000-0000-000000000006'
+  FOR actor IN
+    SELECT * FROM (VALUES
+      ('auto-revisor', '10000000-0000-0000-0000-000000000003'),
+      ('árbitro', '10000000-0000-0000-0000-000000000006'),
+      ('coordenação', '10000000-0000-0000-0000-000000000005')
+    ) AS actors(label, user_id)
+  LOOP
+    PERFORM set_config(
+      'request.jwt.claims',
+      jsonb_build_object('sub', actor.user_id, 'supabase_uid', actor.user_id)::text,
+      true
+    );
+    SET LOCAL ROLE authenticated;
+    SELECT count(*) INTO n FROM public.field_reviews
     WHERE id = '43000000-0000-0000-0000-000000000001';
-    RAISE EXCEPTION
-      'TESTE FALHOU: self-reviewer escolheu o próprio árbitro';
-  EXCEPTION
-    WHEN insufficient_privilege THEN
-      NULL;
-  END;
+    blocked := false;
+    BEGIN
+      UPDATE public.field_reviews SET arbitrator_comment = 'escrita direta'
+      WHERE id = '43000000-0000-0000-0000-000000000001';
+    EXCEPTION
+      WHEN insufficient_privilege THEN
+        blocked := true;
+    END;
+    RESET ROLE;
+    IF n <> 1 OR NOT blocked THEN
+      RAISE EXCEPTION 'FALHOU field_reviews: % (lê % linha, escrita barrada: %)',
+        actor.label, n, blocked;
+    END IF;
+  END LOOP;
+  RAISE NOTICE 'OK: field_reviews só é escrita pelas RPCs';
 END;
 $$;
-
-RESET ROLE;
-SELECT set_config('request.jwt.claims', '{}', true);
-
-UPDATE public.field_reviews
-SET arbitrator_id = '10000000-0000-0000-0000-000000000006'
-WHERE id = '43000000-0000-0000-0000-000000000001';
-
-SELECT set_config(
-  'request.jwt.claims',
-  '{"sub":"10000000-0000-0000-0000-000000000006","supabase_uid":"10000000-0000-0000-0000-000000000006"}',
-  true
-);
-SET LOCAL ROLE authenticated;
-
-DO $$
-BEGIN
-  BEGIN
-    UPDATE public.field_reviews
-    SET self_justification = 'árbitro adulterou a justificativa'
-    WHERE id = '43000000-0000-0000-0000-000000000001';
-    RAISE EXCEPTION
-      'TESTE FALHOU: árbitro alterou fase self';
-  EXCEPTION
-    WHEN insufficient_privilege THEN
-      NULL;
-  END;
-END;
-$$;
-
-INSERT INTO phase_timestamp_bounds (phase, lower_at)
-VALUES ('blind', clock_timestamp());
-UPDATE public.field_reviews
-SET blind_verdict = 'humano',
-    blind_decided_at = '2000-01-01T00:00:00Z'
-WHERE id = '43000000-0000-0000-0000-000000000001';
-UPDATE phase_timestamp_bounds
-SET upper_at = clock_timestamp()
-WHERE phase = 'blind';
-
-DO $$
-DECLARE
-  v_persisted_at timestamptz;
-  v_lower_at timestamptz;
-  v_upper_at timestamptz;
-BEGIN
-  SELECT review.blind_decided_at, bounds.lower_at, bounds.upper_at
-  INTO v_persisted_at, v_lower_at, v_upper_at
-  FROM public.field_reviews review
-  CROSS JOIN phase_timestamp_bounds bounds
-  WHERE review.id = '43000000-0000-0000-0000-000000000001'
-    AND bounds.phase = 'blind';
-  IF v_persisted_at IS NULL
-     OR v_persisted_at < v_lower_at
-     OR v_persisted_at > v_upper_at
-     OR v_persisted_at = '2000-01-01T00:00:00Z'::timestamptz
-  THEN
-    RAISE EXCEPTION
-      'FALHOU timestamp blind: persisted=%, intervalo=[%,%]',
-      v_persisted_at, v_lower_at, v_upper_at;
-  END IF;
-END;
-$$;
-
-INSERT INTO phase_timestamp_bounds (phase, lower_at)
-VALUES ('final', clock_timestamp());
-UPDATE public.field_reviews
-SET final_verdict = 'llm',
-    final_decided_at = '2000-01-01T00:00:00Z',
-    question_improvement_suggestion = 'Tornar a pergunta mais precisa.'
-WHERE id = '43000000-0000-0000-0000-000000000001';
-UPDATE phase_timestamp_bounds
-SET upper_at = clock_timestamp()
-WHERE phase = 'final';
-
-DO $$
-DECLARE
-  v_persisted_at timestamptz;
-  v_lower_at timestamptz;
-  v_upper_at timestamptz;
-BEGIN
-  SELECT review.final_decided_at, bounds.lower_at, bounds.upper_at
-  INTO v_persisted_at, v_lower_at, v_upper_at
-  FROM public.field_reviews review
-  CROSS JOIN phase_timestamp_bounds bounds
-  WHERE review.id = '43000000-0000-0000-0000-000000000001'
-    AND bounds.phase = 'final';
-  IF v_persisted_at IS NULL
-     OR v_persisted_at < v_lower_at
-     OR v_persisted_at > v_upper_at
-     OR v_persisted_at = '2000-01-01T00:00:00Z'::timestamptz
-  THEN
-    RAISE EXCEPTION
-      'FALHOU timestamp final: persisted=%, intervalo=[%,%]',
-      v_persisted_at, v_lower_at, v_upper_at;
-  END IF;
-  RAISE NOTICE 'OK: fases e timestamps de field_reviews são invariantes do banco';
-END;
-$$;
-
-RESET ROLE;
 SELECT set_config('request.jwt.claims', '{}', true);
 
 -- A origem e o comentário precisam pertencer ao mesmo projeto. A FK composta
@@ -2208,11 +1971,10 @@ VALUES
   ('45000000-0000-0000-0000-000000000003', '44000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-00000000000e', 'accepted', 'humano'),
   ('45000000-0000-0000-0000-000000000004', '44000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000004', 'pending', 'humano');
 
-INSERT INTO public.response_equivalences
-  (id, project_id, document_id, field_name, response_a_id, response_b_id,
-   reviewer_id)
+INSERT INTO public.value_equivalences
+  (id, project_id, field_name, field_hash, value_a, value_b, reviewer_id, source)
 VALUES
-  ('46000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002', 'unification', '42000000-0000-0000-0000-000000000003', '42000000-0000-0000-0000-000000000004', '10000000-0000-0000-0000-00000000000e');
+  ('46000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000001', 'unification', 'unification-h1', '"a"', '"b"', '10000000-0000-0000-0000-00000000000e', 'comparacao');
 
 INSERT INTO public.researcher_field_orders
   (project_id, user_id, field_order)
@@ -2382,7 +2144,7 @@ BEGIN
     WHERE id = '43000000-0000-0000-0000-000000000002'
       AND self_reviewer_id = '10000000-0000-0000-0000-000000000004'
   ) OR NOT EXISTS (
-    SELECT 1 FROM public.response_equivalences
+    SELECT 1 FROM public.value_equivalences
     WHERE id = '46000000-0000-0000-0000-000000000003'
       AND reviewer_id = '10000000-0000-0000-0000-000000000004'
   ) OR EXISTS (
@@ -2409,7 +2171,7 @@ BEGIN
         OR arbitrator_id = '10000000-0000-0000-0000-00000000000e'
       )
     UNION ALL
-    SELECT 1 FROM public.response_equivalences
+    SELECT 1 FROM public.value_equivalences
     WHERE project_id = '20000000-0000-0000-0000-000000000001'
       AND reviewer_id = '10000000-0000-0000-0000-00000000000e'
   ) THEN

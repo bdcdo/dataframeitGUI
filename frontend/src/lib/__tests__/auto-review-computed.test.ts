@@ -23,7 +23,15 @@ function response(
   answers: Record<string, unknown>,
   hashes: Record<string, string> = { q1: HASH, q2: HASH },
 ): AutoReviewResponse {
-  return { id, document_id: DOC, respondent_id: respondent, answers, answer_field_hashes: hashes };
+  return {
+    id,
+    document_id: DOC,
+    respondent_type: respondent === null ? "llm" : "humano",
+    respondent_id: respondent,
+    answers,
+    answer_field_hashes: hashes,
+    is_partial: false,
+  };
 }
 
 function decision(overrides: Partial<AutoReviewDecision> = {}): AutoReviewDecision {
@@ -33,11 +41,15 @@ function decision(overrides: Partial<AutoReviewDecision> = {}): AutoReviewDecisi
     field_name: "q1",
     field_hash: HASH,
     self_reviewer_id: "ana",
+    human_response_id: "r1",
+    llm_response_id: "llm",
     human_answer_snapshot: "sim",
     llm_answer_snapshot: "não",
     self_verdict: "admite_erro",
     self_reviewed_at: "2026-12-01T00:00:00Z",
     final_verdict: null,
+    final_decided_at: null,
+    arbitrator_comment: null,
     ...overrides,
   };
 }
@@ -46,22 +58,30 @@ function equal(a: string, b: string, hash = HASH): ValueEquivalence {
   return { id: `${a}=${b}`, field_name: "q1", field_hash: hash, value_a: a, value_b: b, reviewer_id: null };
 }
 
-interface Scenario extends Partial<Omit<AutoReviewInput, "equivalencesByField">> {
+interface Scenario extends Partial<Omit<AutoReviewInput, "equivalencesByField" | "responses">> {
+  humans?: AutoReviewResponse[];
+  llms?: AutoReviewResponse[];
   equivalences?: ValueEquivalence[];
 }
 
 // Ana respondeu "sim" e o LLM "não", salvo o que o cenário trocar.
-function cells({ equivalences, ...overrides }: Scenario = {}): AutoReviewCell[] {
+function cells({
+  equivalences,
+  humans = [response("r1", "ana", { q1: "sim" })],
+  llms = [response("llm", null, { q1: "não" })],
+  ...overrides
+}: Scenario = {}): AutoReviewCell[] {
   return computeAutoReviewCells({
+    automationMode: "auto_review_llm",
     fields: [field()],
-    humans: [response("r1", "ana", { q1: "sim" })],
-    llms: [response("llm", null, { q1: "não" })],
+    responses: [...humans, ...llms],
     decisions: [],
     ...overrides,
     equivalencesByField: groupValueEquivalencesByField(equivalences),
   });
 }
 
+const draft = (r: AutoReviewResponse): AutoReviewResponse => ({ ...r, is_partial: true });
 const only = (scenario?: Scenario) => cells(scenario)[0];
 
 const MEMBERS = new Set(["ana", "bia"]);
@@ -88,6 +108,17 @@ describe("os dois erros da lista de pendências gravada", () => {
   });
 });
 
+describe("o que entra na conta", () => {
+  it.each(["compare_llm", "compare_humans", "none", null])("fora da auto-revisão (%s) não há célula", (automationMode) => {
+    expect(cells({ automationMode, decisions: [decision()] })).toEqual([]);
+  });
+
+  it("rascunho não abre pendência nem consenso, nem o humano nem o do LLM", () => {
+    expect(only({ humans: [draft(response("r1", "ana", { q1: "sim" }))] }).provenance).toBe("sem_comparacao");
+    expect(cells({ llms: [draft(response("llm", null, { q1: "não" }))] })).toEqual([]);
+  });
+});
+
 describe("consenso exige comparação", () => {
   it("respostas iguais a menos de caixa e acento são consenso, com a redação do LLM", () => {
     expect(only({ humans: [response("r1", "ana", { q1: "NAO" })] })).toMatchObject({
@@ -104,6 +135,11 @@ describe("consenso exige comparação", () => {
       llms: [response("llm", null, { q1: "não", q2: "x" })],
     }],
     ["campo que o humano não revisa", { fields: [field({ target: "llm_only" })] }],
+    ["campo que o LLM não responde", { fields: [field({ target: "human_only" })] }],
+    ["campo que o LLM não responde, criado depois da rodada dele", {
+      fields: [field({ target: "human_only" })],
+      llms: [response("llm", null, {}, { q2: HASH })],
+    }],
     ["campo criado depois da codificação", { humans: [response("r1", "ana", {}, { q2: HASH })] }],
   ])("%s: sem comparação, sem gabarito", (_, scenario) => {
     expect(only(scenario)).toMatchObject({ provenance: "sem_comparacao", answer: null });
@@ -142,6 +178,18 @@ describe("a decisão e o que ela produz", () => {
     ["o LLM trocou a resposta", { llms: [response("llm", null, { q1: "talvez" })], decisions: [decision()] }],
   ])("deixa de valer quando %s", (_, scenario) => {
     expect(only(scenario)).toMatchObject({ provenance: "aguarda_auto_revisao", decision: null });
+  });
+
+  it.each<[string, Scenario]>([
+    ["a codificação é reaberta como rascunho", { humans: [draft(response("r1", "ana", { q1: "sim" }))] }],
+    ["outra pergunta vira obrigatória e está em branco", {
+      fields: [field(), field({ name: "q2" })],
+      llms: [response("llm", null, { q1: "não", q2: "x" })],
+    }],
+  ])("continua valendo quando %s", (_, scenario) => {
+    expect(only({ ...scenario, decisions: [decision()] })).toMatchObject({ provenance: "auto_corrigido", answer: "não" });
+    const changed = decision({ human_answer_snapshot: "talvez" });
+    expect(only({ ...scenario, decisions: [changed] }).provenance).toBe("sem_comparacao");
   });
 
   it("sobrevive a uma execução nova do LLM que repete a resposta", () => {

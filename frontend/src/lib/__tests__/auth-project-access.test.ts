@@ -11,17 +11,10 @@ interface AccessScenario {
 let authenticated: boolean;
 let authThrows: boolean;
 let isMaster: boolean;
-let aliasByIdentity: Record<string, { member_user_id: string } | null>;
-let aliasErrorByIdentity: Record<string, { message: string } | null>;
 let accessByProject: Record<string, AccessScenario>;
-let memberEmailLinkQueries: number;
 let membershipUserIds: string[];
-let queryLimits: number[];
 let serverQueries: number;
-
-function aliasKey(projectId: string, accountUserId: string) {
-  return `${projectId}:${accountUserId}`;
-}
+let serverClientError: Error | null;
 
 type QueryFilters = Map<string, string>;
 type QueryResult = { data: unknown; error: { message: string } | null };
@@ -30,7 +23,6 @@ type QueryResolver = (table: string, filters: QueryFilters) => QueryResult;
 interface QueryBuilder {
   select(): QueryBuilder;
   eq(column: string, value: string): QueryBuilder;
-  limit(value: number): QueryBuilder;
   maybeSingle(): Promise<QueryResult>;
 }
 
@@ -40,10 +32,6 @@ function makeQueryBuilder(table: string, resolve: QueryResolver): QueryBuilder {
     select: () => builder,
     eq: (column, value) => {
       filters.set(column, value);
-      return builder;
-    },
-    limit: (value) => {
-      queryLimits.push(value);
       return builder;
     },
     maybeSingle: () => Promise.resolve(resolve(table, filters)),
@@ -78,9 +66,6 @@ function resolveAdminQuery(table: string, filters: QueryFilters): QueryResult {
       error: null,
     };
   }
-  if (table === "member_email_links") {
-    throw new Error("member_email_links deve usar o client da sessão");
-  }
   return { data: null, error: null };
 }
 
@@ -111,17 +96,6 @@ function resolveMembershipQuery(filters: QueryFilters): QueryResult {
 }
 
 function resolveServerQuery(table: string, filters: QueryFilters): QueryResult {
-  if (table === "member_email_links") {
-    memberEmailLinkQueries += 1;
-    const key = aliasKey(
-      filterValue(filters, "project_id"),
-      filterValue(filters, "linked_user_id"),
-    );
-    return {
-      data: aliasByIdentity[key] ?? null,
-      error: aliasErrorByIdentity[key] ?? null,
-    };
-  }
   serverQueries += 1;
   return table === "projects"
     ? resolveProjectQuery(filters)
@@ -144,7 +118,7 @@ vi.mock("@clerk/nextjs/server", () => ({
         },
       ],
       firstName: "Conta",
-      lastName: "Vinculada",
+      lastName: "Souza",
     };
   },
 }));
@@ -154,7 +128,10 @@ vi.mock("@/lib/supabase/admin", () => ({
 }));
 
 vi.mock("@/lib/supabase/server", () => ({
-  createSupabaseServer: async () => makeQueryClient(resolveServerQuery),
+  createSupabaseServer: async () => {
+    if (serverClientError) throw serverClientError;
+    return makeQueryClient(resolveServerQuery);
+  },
 }));
 
 beforeEach(() => {
@@ -162,13 +139,10 @@ beforeEach(() => {
   authenticated = true;
   authThrows = false;
   isMaster = false;
-  aliasByIdentity = {};
-  aliasErrorByIdentity = {};
   accessByProject = {};
-  memberEmailLinkQueries = 0;
   membershipUserIds = [];
-  queryLimits = [];
   serverQueries = 0;
+  serverClientError = null;
 });
 
 // Carga a frio fora do primeiro teste (eslint-rules/test-cold-imports.mjs).
@@ -176,70 +150,36 @@ beforeAll(async () => {
   await import("@/lib/auth");
 }, 30_000);
 
-describe("resolveProjectMemberActor — membro canônico", () => {
-  it("retorna o membro canônico sem consultar projeto ou membership", async () => {
-    aliasByIdentity[aliasKey("p-alias", "acc1")] = {
-      member_user_id: "canonical-1",
-    };
+describe("resolveActor", () => {
+  it("devolve a conta autenticada sem consultar projeto ou membership", async () => {
+    const { resolveActor } = await import("@/lib/auth");
 
-    const { resolveProjectMemberActor } = await import("@/lib/auth");
-
-    await expect(resolveProjectMemberActor("p-alias")).resolves.toMatchObject({
+    await expect(resolveActor()).resolves.toMatchObject({
       ok: true,
       user: { id: "acc1" },
-      memberUserId: "canonical-1",
     });
-    expect(membershipUserIds).toEqual([]);
-    expect(queryLimits).toEqual([1]);
+    expect(serverQueries).toBe(0);
   });
 
-  it("sem alias retorna a própria conta", async () => {
-    const { resolveProjectMemberActor } = await import("@/lib/auth");
+  it("token recusado vira identidade indisponível, e não exceção", async () => {
+    serverClientError = new Error("Session token do Clerk sem supabase_uid");
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { resolveActor } = await import("@/lib/auth");
 
-    await expect(resolveProjectMemberActor("p-direct")).resolves.toMatchObject({
-      ok: true,
-      memberUserId: "acc1",
-    });
-    expect(membershipUserIds).toEqual([]);
-  });
-
-  it("alias de outro projeto não muda a identidade deste projeto", async () => {
-    aliasByIdentity[aliasKey("p-other", "acc1")] = {
-      member_user_id: "canonical-other",
-    };
-
-    const { resolveProjectMemberActor } = await import("@/lib/auth");
-
-    await expect(resolveProjectMemberActor("p-current")).resolves.toMatchObject(
-      {
-        ok: true,
-        memberUserId: "acc1",
-      },
-    );
-  });
-
-  it("falha técnica não degrada para o id bruto", async () => {
-    aliasErrorByIdentity[aliasKey("p-error", "acc1")] = {
-      message: "timeout",
-    };
-
-    const { resolveProjectMemberActor } = await import("@/lib/auth");
-
-    await expect(resolveProjectMemberActor("p-error")).resolves.toEqual({
+    await expect(resolveActor()).resolves.toEqual({
       ok: false,
       code: "identity_unavailable",
       error: "Não foi possível verificar sua identidade no projeto.",
     });
-    expect(membershipUserIds).toEqual([]);
+    expect(consoleError).toHaveBeenCalledOnce();
+    consoleError.mockRestore();
   });
-});
 
-describe("resolveProjectMemberActor", () => {
   it("distingue ausência de sessão de indisponibilidade técnica", async () => {
     authenticated = false;
-    const { resolveProjectMemberActor } = await import("@/lib/auth");
+    const { resolveActor } = await import("@/lib/auth");
 
-    await expect(resolveProjectMemberActor("p-signed-out")).resolves.toEqual({
+    await expect(resolveActor()).resolves.toEqual({
       ok: false,
       code: "unauthenticated",
       error: "Não autenticado",
@@ -248,10 +188,10 @@ describe("resolveProjectMemberActor", () => {
     vi.resetModules();
     authenticated = true;
     authThrows = true;
-    const { resolveProjectMemberActor: resolveAfterFailure } =
+    const { resolveActor: resolveAfterFailure } =
       await import("@/lib/auth");
 
-    await expect(resolveAfterFailure("p-failure")).resolves.toEqual({
+    await expect(resolveAfterFailure()).resolves.toEqual({
       ok: false,
       code: "identity_unavailable",
       error: "Não foi possível verificar sua identidade no projeto.",
@@ -269,57 +209,20 @@ async function resolveProjectAccess(
 }
 
 describe("getProjectAccessContext", () => {
-  it.each([false, true])("can_resolve=%s vem do membro canônico sem conceder coordenação", async (canResolve) => {
-    aliasByIdentity[aliasKey("p1", projectUser.id)] = { member_user_id: "canonical-1" };
+  it.each([false, true])("can_resolve=%s vem da membership sem conceder coordenação", async (canResolve) => {
     accessByProject.p1 = { project: { id: "p1", name: "Projeto", created_by: "owner" }, membershipRole: "pesquisador", canResolve };
-    expect(await resolveProjectAccess()).toMatchObject({ memberUserId: "canonical-1", isCoordinator: false, canResolve });
-    expect(membershipUserIds).toContain("canonical-1");
-  });
-
-  it("resolve conta direta e papel pesquisador", async () => {
-    accessByProject.p1 = {
-      project: { id: "p1", name: "Projeto", created_by: "owner" },
-      membershipRole: "pesquisador",
-    };
-
-    const access = await resolveProjectAccess();
-
-    expect(access).toMatchObject({
+    expect(await resolveProjectAccess()).toMatchObject({
       status: "resolved",
-      accountUserId: "account-1",
-      memberUserId: "account-1",
+      userId: "account-1",
       membershipRole: "pesquisador",
       isMaster: false,
       isCoordinator: false,
+      canResolve,
     });
     expect(membershipUserIds).toEqual(["account-1"]);
   });
 
-  it("consulta papel somente do membro canônico da conta-alias", async () => {
-    aliasByIdentity[aliasKey("p1", "account-1")] = {
-      member_user_id: "canonical-coordinator",
-    };
-    accessByProject.p1 = {
-      project: { id: "p1", name: "Projeto", created_by: "owner" },
-      membershipRole: "coordenador",
-    };
-
-    const access = await resolveProjectAccess();
-
-    expect(access).toMatchObject({
-      status: "resolved",
-      accountUserId: "account-1",
-      memberUserId: "canonical-coordinator",
-      membershipRole: "coordenador",
-      isCoordinator: true,
-    });
-    expect(membershipUserIds).toEqual(["canonical-coordinator"]);
-  });
-
-  it("preserva ownership pela conta bruta", async () => {
-    aliasByIdentity[aliasKey("p1", "account-1")] = {
-      member_user_id: "canonical-researcher",
-    };
+  it("quem criou o projeto é coordenador mesmo com papel de pesquisador", async () => {
     accessByProject.p1 = {
       project: { id: "p1", name: "Projeto", created_by: "account-1" },
       membershipRole: "pesquisador",
@@ -329,7 +232,7 @@ describe("getProjectAccessContext", () => {
 
     expect(access).toMatchObject({
       status: "resolved",
-      memberUserId: "canonical-researcher",
+      userId: "account-1",
       isCoordinator: true,
     });
   });
@@ -357,17 +260,6 @@ describe("getProjectAccessContext", () => {
       project: null,
       isCoordinator: false,
     });
-  });
-
-  it("falha da identidade interrompe antes das queries de acesso", async () => {
-    aliasErrorByIdentity[aliasKey("p1", "account-1")] = {
-      message: "timeout",
-    };
-
-    await expect(resolveProjectAccess()).resolves.toEqual({
-      status: "unavailable",
-    });
-    expect(serverQueries).toBe(0);
   });
 
   it("classifica falha técnica do projeto", async () => {
@@ -409,10 +301,9 @@ describe("getProjectAccessContext", () => {
 });
 
 describe("resolveProjectQueueIdentity", () => {
-  const aliasAccess = {
+  const ownAccess = {
     status: "resolved" as const,
-    accountUserId: "acc1",
-    memberUserId: "canonical-1",
+    userId: "acc1",
     project: { id: "p1", name: "Projeto", created_by: "owner" },
     membershipRole: "pesquisador" as const,
     isMaster: false,
@@ -420,12 +311,12 @@ describe("resolveProjectQueueIdentity", () => {
     canResolve: false,
   };
 
-  it("usa o membro canônico como dono e fila próprios", async () => {
+  it("usa a própria conta como dona e fila", async () => {
     const { resolveProjectQueueIdentity } = await import("@/lib/auth");
 
-    expect(resolveProjectQueueIdentity(aliasAccess, undefined)).toEqual({
-      ownMemberUserId: "canonical-1",
-      queueUserId: "canonical-1",
+    expect(resolveProjectQueueIdentity(ownAccess, undefined)).toEqual({
+      ownMemberUserId: "acc1",
+      queueUserId: "acc1",
       isImpersonating: false,
     });
   });
@@ -433,9 +324,9 @@ describe("resolveProjectQueueIdentity", () => {
   it("não-master ignora viewAsUser global", async () => {
     const { resolveProjectQueueIdentity } = await import("@/lib/auth");
 
-    expect(resolveProjectQueueIdentity(aliasAccess, "member-9")).toEqual({
-      ownMemberUserId: "canonical-1",
-      queueUserId: "canonical-1",
+    expect(resolveProjectQueueIdentity(ownAccess, "member-9")).toEqual({
+      ownMemberUserId: "acc1",
+      queueUserId: "acc1",
       isImpersonating: false,
     });
   });
@@ -445,11 +336,11 @@ describe("resolveProjectQueueIdentity", () => {
 
     expect(
       resolveProjectQueueIdentity(
-        { ...aliasAccess, isMaster: true, isCoordinator: true },
+        { ...ownAccess, isMaster: true, isCoordinator: true },
         "member-9",
       ),
     ).toEqual({
-      ownMemberUserId: "canonical-1",
+      ownMemberUserId: "acc1",
       queueUserId: "member-9",
       isImpersonating: true,
     });
@@ -483,7 +374,11 @@ describe("requireCoordinator", () => {
   });
 
   it("classifica indisponibilidade sem rejeitar", async () => {
-    aliasErrorByIdentity[aliasKey("p1", "acc1")] = { message: "timeout" };
+    accessByProject.p1 = {
+      project: null,
+      membershipRole: null,
+      projectError: "timeout",
+    };
     const { requireCoordinator } = await import("@/lib/auth");
 
     await expect(requireCoordinator("p1", "Acesso negado")).resolves.toEqual({
@@ -504,10 +399,7 @@ describe("requireCoordinator", () => {
     });
   });
 
-  it("autoriza pelo papel do membro canônico", async () => {
-    aliasByIdentity[aliasKey("p1", "acc1")] = {
-      member_user_id: "canonical-coordinator",
-    };
+  it("autoriza pelo papel de coordenador", async () => {
     accessByProject.p1 = {
       project: { id: "p1", name: "Projeto", created_by: "owner" },
       membershipRole: "coordenador",
@@ -516,17 +408,15 @@ describe("requireCoordinator", () => {
 
     const result = await requireCoordinator("p1", "Acesso negado");
     expect(result.ok).toBe(true);
-    expect(membershipUserIds).toEqual(["canonical-coordinator"]);
+    expect(membershipUserIds).toEqual(["acc1"]);
   });
 
-  it("master retorna antes da resolução de alias e projeto", async () => {
+  it("master retorna antes da leitura do projeto", async () => {
     isMaster = true;
-    aliasErrorByIdentity[aliasKey("p1", "acc1")] = { message: "timeout" };
     const { requireCoordinator } = await import("@/lib/auth");
 
     const result = await requireCoordinator("p1", "Acesso negado");
     expect(result.ok).toBe(true);
-    expect(memberEmailLinkQueries).toBe(0);
-    expect(membershipUserIds).toEqual([]);
+    expect(serverQueries).toBe(0);
   });
 });

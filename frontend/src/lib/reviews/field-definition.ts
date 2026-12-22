@@ -1,4 +1,5 @@
 import type { SupabaseServerClient } from "@/lib/supabase/server";
+import { rowOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type { PydanticField } from "@/lib/types";
 
 /**
@@ -11,7 +12,8 @@ export async function fetchFieldDefinition(
   projectId: string,
   fieldName: string,
 ): Promise<PydanticField | undefined> {
-  const { data: project } = await supabase
-    .from("projects").select("pydantic_fields").eq("id", projectId).single();
+  const read = await supabase
+    .from("projects").select("pydantic_fields").eq("id", projectId).maybeSingle();
+  const project = rowOrThrow("projects", read);
   return ((project?.pydantic_fields ?? []) as PydanticField[]).find((f) => f.name === fieldName);
 }

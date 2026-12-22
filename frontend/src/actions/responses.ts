@@ -1,7 +1,7 @@
 "use server";
 
 import { createSupabaseServer, type SupabaseServerClient } from "@/lib/supabase/server";
-import { resolveProjectMemberActor } from "@/lib/auth";
+import { resolveActor } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import {
   parseAnswerProvenance,
@@ -53,6 +53,8 @@ interface ExistingResponseRow {
   answer_field_hashes: AnswerFieldHashes;
 }
 
+type SaveReadErrors = Array<[step: string, error: ServerError | null]>;
+
 // Fetch profile, existing response, and project config in parallel.
 // O lookup de existing filtra is_latest: após uma unificação de membros o
 // conjunto fundido pode ter respostas antigas (is_latest=false) no mesmo
@@ -60,16 +62,13 @@ interface ExistingResponseRow {
 // migration 20260727120000 quem garante a linha única é o índice
 // responses_one_latest_human_per_document, não este filtro.
 //
-// O erro DESTA leitura é propagado (existingErr), e não descartado como era
-// até a #609: `existing` ausente por falha de rede/RLS levava o save a
-// construir o snapshot com storedAnswers indefinido, apagando os valores
-// brutos que buildPersistedResponseSnapshot preserva (#484) — e, antes do
-// índice, a criar uma linha duplicada por cima.
+// O erro de cada leitura volta em `readErrors`, e `rejectedSaveContext` aborta o
+// save no primeiro.
 async function fetchSaveContext(
   supabase: SupabaseServerClient,
   projectId: string,
   documentId: string,
-  effectiveId: string,
+  userId: string,
   expectedRoundId: string,
 ) {
   const existingQuery = supabase
@@ -77,21 +76,21 @@ async function fetchSaveContext(
     .select("id, is_partial, answers, answer_field_hashes")
     .eq("project_id", projectId)
     .eq("document_id", documentId)
-    .eq("respondent_id", effectiveId)
+    .eq("respondent_id", userId)
     .eq("respondent_type", "humano")
     .eq("round_id", expectedRoundId);
 
   const [
-    { data: profile },
+    { data: profile, error: profileErr },
     { data: existing, error: existingErr },
     { data: project, error: projErr },
-    { data: doc },
+    { data: doc, error: docErr },
   ] = await Promise.all([
     supabase
       .from("profiles")
       .select("first_name, last_name, email")
-      .eq("id", effectiveId)
-      .single(),
+      .eq("id", userId)
+      .maybeSingle(),
     existingQuery
       .eq("is_latest", true)
       .maybeSingle<ExistingResponseRow>(),
@@ -109,7 +108,20 @@ async function fetchSaveContext(
       .eq("project_id", projectId)
       .maybeSingle(),
   ]);
-  return { profile, existing, existingErr, project, projErr, doc };
+  return {
+    profile,
+    existing,
+    project,
+    doc,
+    readErrors: [
+      ["leitura do projeto", projErr],
+      ["leitura da resposta corrente", existingErr],
+      // Sem o perfil, a autoria sairia com o e-mail da conta logada; sem o
+      // documento, a resposta entraria num documento já excluído.
+      ["leitura do perfil", profileErr],
+      ["leitura do documento", docErr],
+    ] satisfies SaveReadErrors,
+  };
 }
 
 interface SaveResponseProjectFields {
@@ -250,7 +262,7 @@ interface PersistResponseRowParams {
   supabase: SupabaseServerClient;
   projectId: string;
   documentId: string;
-  effectiveId: string;
+  userId: string;
   /** Nome do perfil; `null` enquanto o perfil não tem nome. */
   profileName: string | null;
   /** Autoria de quem ainda não tem nome no perfil. Só vale para o INSERT. */
@@ -297,7 +309,7 @@ async function persistResponseRow({
   supabase,
   projectId,
   documentId,
-  effectiveId,
+  userId,
   profileName,
   fallbackName,
   payload,
@@ -315,7 +327,7 @@ async function persistResponseRow({
     .update(updatePayload)
     .eq("project_id", projectId)
     .eq("document_id", documentId)
-    .eq("respondent_id", effectiveId)
+    .eq("respondent_id", userId)
     .eq("respondent_type", "humano")
     .eq("round_id", roundId)
     .eq("is_latest", true)
@@ -326,7 +338,7 @@ async function persistResponseRow({
   const { error: insErr } = await supabase.from("responses").insert({
     project_id: projectId,
     document_id: documentId,
-    respondent_id: effectiveId,
+    respondent_id: userId,
     respondent_type: "humano",
     respondent_name: profileName ?? fallbackName,
     is_latest: true,
@@ -438,21 +450,19 @@ function isComparisonReviewerRefusal(error: ServerError): boolean {
 // Nenhum deles depende do que foi digitado — só do estado do projeto, da
 // leitura da resposta corrente e do documento.
 function rejectedSaveContext({
-  projErr,
-  existingErr,
+  readErrors,
   doc,
 }: {
-  projErr: ServerError | null;
-  existingErr: ServerError | null;
+  readErrors: SaveReadErrors;
   doc: { excluded_at: string | null } | null;
 }): SaveResponseResult | null {
-  if (projErr) return { success: false, error: serverErrorCopy("[responses] leitura do projeto falhou", projErr, { generic: SAVE_READ_FAILED }) };
-
-  // Falha ao LER a resposta corrente aborta o save. Seguir como se não
-  // existisse gravaria por cima dela um snapshot construído sem os valores
+  // Falha em qualquer leitura aborta o save. Na da resposta corrente, seguir como
+  // se não existisse gravaria por cima dela um snapshot construído sem os valores
   // preservados (#484) — perda silenciosa, sem rastro. Falhar fechado aqui é
   // o que a #609 corrige junto com o índice.
-  if (existingErr) return { success: false, error: serverErrorCopy("[responses] leitura da resposta corrente falhou", existingErr, { generic: SAVE_READ_FAILED }) };
+  for (const [step, error] of readErrors) {
+    if (error) return { success: false, error: serverErrorCopy(`[responses] ${step} falhou`, error, { generic: SAVE_READ_FAILED }) };
+  }
 
   // Doc já excluído (soft delete) não aceita mais respostas. Pedido de
   // exclusão apenas PENDENTE não bloqueia: é reversível e o dado humano
@@ -468,7 +478,7 @@ interface SaveAttemptParams {
   supabase: SupabaseServerClient;
   projectId: string;
   documentId: string;
-  effectiveId: string;
+  userId: string;
   userEmail: string;
   answers: Record<string, unknown>;
   notes?: string;
@@ -490,22 +500,22 @@ async function runSaveAttempt({
   supabase,
   projectId,
   documentId,
-  effectiveId,
+  userId,
   userEmail,
   answers,
   notes,
   expectedRoundId,
 }: SaveAttemptParams): Promise<SaveResponseResult | { conflict: true }> {
-  const { profile, existing, existingErr, project, projErr, doc } =
+  const { profile, existing, project, doc, readErrors } =
     await fetchSaveContext(
       supabase,
       projectId,
       documentId,
-      effectiveId,
+      userId,
       expectedRoundId,
     );
 
-  const rejection = rejectedSaveContext({ projErr, existingErr, doc });
+  const rejection = rejectedSaveContext({ readErrors, doc });
   if (rejection) return rejection;
 
   if (!project?.current_round_id) {
@@ -532,10 +542,8 @@ async function runSaveAttempt({
     supabase,
     projectId,
     documentId,
-    effectiveId,
+    userId,
     profileName: profileFullName(profile),
-    // O e-mail é o do membro por quem a resposta é gravada: com conta
-    // vinculada, o da conta logada poria a autoria sob outro endereço.
     fallbackName: profile?.email || userEmail,
     payload,
     roundId: expectedRoundId,
@@ -564,7 +572,7 @@ async function runSaveAttempt({
     supabase,
     projectId,
     documentId,
-    effectiveId,
+    userId,
     fields,
     project,
     existing,
@@ -584,7 +592,7 @@ async function syncAssignmentAfterSave({
   supabase,
   projectId,
   documentId,
-  effectiveId,
+  userId,
   fields,
   project,
   existing,
@@ -594,7 +602,7 @@ async function syncAssignmentAfterSave({
   supabase: SupabaseServerClient;
   projectId: string;
   documentId: string;
-  effectiveId: string;
+  userId: string;
   fields: PydanticField[];
   project: { automation_mode?: string | null } | null | undefined;
   existing: { is_partial: boolean | null } | null | undefined;
@@ -605,7 +613,7 @@ async function syncAssignmentAfterSave({
   const { error } = await syncCodingAssignmentStatus(supabase, {
     projectId,
     documentId,
-    userId: effectiveId,
+    userId,
     fields,
     sanitizedAnswers: snapshot.submittedAnswers,
     automationMode: project?.automation_mode,
@@ -634,9 +642,9 @@ export async function saveResponse(
   const { notes, expectedRoundId } = opts;
 
   try {
-    const actor = await resolveProjectMemberActor(projectId);
+    const actor = await resolveActor();
     if (!actor.ok) return { success: false, error: actor.error };
-    const { user, memberUserId: effectiveId } = actor;
+    const { id: userId, email: userEmail } = actor.user;
 
     const supabase = await createSupabaseServer();
 
@@ -645,8 +653,8 @@ export async function saveResponse(
         supabase,
         projectId,
         documentId,
-        effectiveId,
-        userEmail: user.email,
+        userId,
+        userEmail,
         answers,
         notes,
         expectedRoundId,
@@ -660,7 +668,7 @@ export async function saveResponse(
       // react-doctor-disable-next-line react-doctor/server-after-nonblocking
       console.warn(
         `[saveResponse] conflito de resposta corrente (tentativa ${attempt}/${SAVE_ATTEMPTS})`,
-        { projectId, documentId, respondentId: effectiveId },
+        { projectId, documentId, respondentId: userId },
       );
     }
 
