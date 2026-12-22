@@ -8,6 +8,7 @@ import type {
   RespondentAnswer,
 } from "./types";
 import { buildReviewLookupMaps } from "./lookup-maps";
+import { fetchActiveDocuments } from "@/lib/supabase/fetch-active-documents";
 import { fetchAllAfterId, rowsOrThrow, type PagedRead } from "@/lib/supabase/fetch-all-paged";
 import { fetchLatestResponses } from "@/lib/supabase/fetch-latest-responses";
 import { effectiveErrorResolution, errorResolutionComment, ERROR_DECISION_LABELS, isBlankAnswer, type ErrorResolutionRow, type EffectiveErrorResolution } from "@/lib/error-resolution";
@@ -219,17 +220,7 @@ export async function fetchReviewBaseData(
       "as respostas",
     ),
     reviewsRead,
-    readAllOrThrow(
-      fetchAllAfterId<{ id: string; title: string | null; external_id: string | null }>(() =>
-        supabase
-          .from("documents")
-          .select("id, title, external_id")
-          .eq("project_id", projectId)
-          .is("excluded_at", null)
-          .is("exclusion_pending_at", null),
-      ),
-      "os documentos",
-    ),
+    readAllOrThrow(fetchActiveDocuments(supabase, projectId), "os documentos"),
     readAllOrThrow(
       fetchAllAfterId<ErrorResolutionRow>(() => supabase.rpc("read_error_resolutions", { p_project_id: projectId })),
       "as decisões",

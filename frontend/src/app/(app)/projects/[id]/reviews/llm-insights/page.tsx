@@ -3,6 +3,7 @@ import { getProjectAccessContext } from "@/lib/auth";
 import { requirePageAuthUser } from "@/lib/page-auth";
 import { coordinatorGate } from "@/lib/project-access";
 import { LlmInsightsView } from "@/components/stats/LlmInsightsView";
+import { fetchActiveDocuments } from "@/lib/supabase/fetch-active-documents";
 import { fetchAllAfterId, fetchAllAfterDocumentField } from "@/lib/supabase/fetch-all-paged";
 import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
 import {
@@ -15,12 +16,6 @@ import {
 } from "@/lib/llm-error-metrics";
 import { fetchProfileNames, withProfileNames } from "@/lib/respondent-names";
 import type { PydanticField } from "@/lib/types";
-
-interface DocumentRow {
-  id: string;
-  title: string | null;
-  external_id: string | null;
-}
 
 import type { ErrorResolutionRow } from "@/lib/error-resolution";
 
@@ -75,15 +70,7 @@ function fetchMetricsSources(
     // decidir o que medir, então um documento excluído some da taxa junto com
     // o título. Paginado pelo mesmo motivo das responses — sem isso, acima de
     // 1000 documentos o excedente sairia da métrica sem erro nenhum.
-    fetchAllAfterId<DocumentRow>(
-      () =>
-        supabase
-          .from("documents")
-          .select("id, title, external_id")
-          .eq("project_id", id)
-          .is("excluded_at", null)
-          .is("exclusion_pending_at", null),
-    ),
+    fetchActiveDocuments(supabase, id),
     fetchAllAfterId<ErrorResolutionRow>(
       () =>
         supabase.rpc("read_error_resolutions", { p_project_id: id }),

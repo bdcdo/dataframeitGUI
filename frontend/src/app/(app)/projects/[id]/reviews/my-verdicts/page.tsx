@@ -7,6 +7,7 @@ import { MyVerdictsView } from "@/components/reviews/MyVerdictsView";
 import { resolveViewedRespondentId } from "@/lib/reviews/queries";
 import { buildMyVerdictItems, type MyVerdictReviewRow } from "@/lib/reviews/my-verdicts";
 import { fetchProfileNames, withProfileNames } from "@/lib/respondent-names";
+import { fetchActiveDocuments } from "@/lib/supabase/fetch-active-documents";
 import { fetchAllAfterId, fetchByDocumentChunks, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type { PydanticField } from "@/lib/types";
 
@@ -79,14 +80,7 @@ export default async function MyVerdictsPage({
         .eq("respondent_id", viewedRespondentId)
         .eq("respondent_type", "humano"),
     ),
-    fetchAllAfterId<{ id: string; title: string | null; external_id: string | null }>(() =>
-      supabase
-        .from("documents")
-        .select("id, title, external_id")
-        .eq("project_id", id)
-        .is("excluded_at", null)
-        .is("exclusion_pending_at", null),
-    ),
+    fetchActiveDocuments(supabase, id),
     fetchAllAfterId<{ id: string; review_id: string; status: string; comment: string | null; acknowledged_verdict: string | null }>(() =>
       supabase
         .from("verdict_acknowledgments")

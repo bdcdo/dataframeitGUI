@@ -258,8 +258,8 @@ function buildVerdictsByDoc(
   reviews: ExportReview[],
   fieldByName: ReadonlyMap<string, PydanticField>,
   coderIdsByDoc: ReadonlyMap<string, ReadonlySet<string>>,
-  equivalences: readonly ValueEquivalence[],
-  reviewerNames: ReadonlyMap<string, string>,
+  equivalences: readonly ValueEquivalence[] = [],
+  reviewerNames: ReadonlyMap<string, string> = new Map(),
 ): Map<string, VerdictEntry> {
   const byDoc = new Map<string, VerdictEntry>();
   const entryOf = (documentId: string) => {
@@ -325,9 +325,12 @@ function applyExportResolutions(
     // documento só com o comentário sairia no arquivo com todos os campos em
     // branco, e a tela do Gabarito não o mostra.
     if (value === undefined && !existing) continue;
-    if (value !== undefined) entry.fields.set(row.field_name, value);
-    // "Ambos corretos" mantém o veredito, e a divergência sobre ele.
-    if (resolution.status !== "upheld") entry.divergences.delete(row.field_name);
+    // O valor da decisão substitui os vereditos. "Ambos corretos" sobre um
+    // veredito não escreve valor, e a divergência sobre ele continua.
+    if (value !== undefined) {
+      entry.fields.set(row.field_name, value);
+      entry.divergences.delete(row.field_name);
+    }
     entry.comments.push(errorResolutionComment(row));
     verdicts.set(row.document_id, entry);
   }
@@ -878,7 +881,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
   const fieldByName = new Map<string, PydanticField>();
   for (const f of fields) if (!fieldByName.has(f.name)) fieldByName.set(f.name, f);
   const verdictsByDoc = buildVerdictsByDoc(
-    baseReviews, fieldByName, coderIdsByDocument(baseResponses), input.equivalences ?? [], input.reviewerNames ?? new Map(),
+    baseReviews, fieldByName, coderIdsByDocument(baseResponses), input.equivalences, input.reviewerNames,
   );
   applyExportResolutions(verdictsByDoc, input.errorResolutions ?? [], identity, fieldNameSet);
   const { filledByDoc, notApplicableByDoc, pendingRows, llmOnlyRows } = resolveOpenCells({
