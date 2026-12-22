@@ -19,6 +19,7 @@ import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
 import type { ValueEquivalence } from "@/lib/equivalence";
 import { stableStringify } from "@/lib/schema-utils";
 import { isComparedField } from "@/lib/compare-divergence";
+import { comparisonResponseVersion, projectSchemaVersion, type SchemaVersion } from "@/lib/compare-version";
 import { fetchProfileNames, respondentDisplayName } from "@/lib/respondent-names";
 
 /* ── Raw row shapes ── */
@@ -31,7 +32,9 @@ interface ResponseRow {
   respondent_name: string | null;
   answers: Record<string, unknown>;
   justifications: Record<string, string> | null;
-  pydantic_hash: string | null;
+  schema_version_major: number | null;
+  schema_version_minor: number | null;
+  schema_version_patch: number | null;
   answer_field_hashes: AnswerFieldHashes;
   created_at: string;
 }
@@ -59,7 +62,7 @@ export interface ReviewRow {
 export interface ReviewComputationContext {
   fields: PydanticField[];
   comparableFields: PydanticField[];
-  projectPydanticHash: string | null;
+  projectVersion: SchemaVersion;
   currentFieldHashes: Record<string, string | null>;
   fieldMap: Map<string, PydanticField>;
   docMap: Map<string, string>;
@@ -206,14 +209,14 @@ export async function fetchReviewBaseData(
   ] = await Promise.all([
     supabase
       .from("projects")
-      .select("pydantic_fields, pydantic_hash, created_by")
+      .select("pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, created_by")
       .eq("id", projectId)
       .single(),
     gabaritoRows(
       fetchLatestResponses<ResponseRow>(
         supabase,
         projectId,
-        "respondent_name, answers, justifications, pydantic_hash, answer_field_hashes, created_at",
+        "respondent_name, answers, justifications, schema_version_major, schema_version_minor, schema_version_patch, answer_field_hashes, created_at",
       ),
       "as respostas",
     ),
@@ -228,7 +231,7 @@ export async function fetchReviewBaseData(
     reviewsRead.then((rows) => loadReviewerNames(supabase, rows.map((row) => row.reviewer_id))),
   ]);
   const fields = (project?.pydantic_fields || []) as PydanticField[];
-  const projectPydanticHash = project?.pydantic_hash || null;
+  const projectVersion = projectSchemaVersion(project ?? {});
 
   const { fieldMap, docMap } = buildReviewLookupMaps(fields, documents);
   const currentFieldHashes = buildFieldHashMap(fields);
@@ -256,7 +259,7 @@ export async function fetchReviewBaseData(
   return {
     fields,
     comparableFields,
-    projectPydanticHash,
+    projectVersion,
     currentFieldHashes,
     fieldMap,
     docMap,
@@ -375,10 +378,10 @@ export function computeReviewedDocuments(ctx: ReviewComputationContext): Reviewe
         const answer = r.answers[review.field_name];
         const stale = isFieldStale({
           provenance: parseAnswerProvenance(r.answer_field_hashes),
-          pydanticHash: r.pydantic_hash,
+          responseVersion: comparisonResponseVersion(r),
           fieldName: review.field_name,
           currentFieldHashes: ctx.currentFieldHashes,
-          projectPydanticHash: ctx.projectPydanticHash,
+          projectVersion: ctx.projectVersion,
         });
         const correct = isReviewedAnswerCorrect(answer, review, field.type);
         return {

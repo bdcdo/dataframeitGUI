@@ -18,7 +18,11 @@ import type {
   CompareResponse,
   FieldResponse,
 } from "./compare-types";
-import { comparisonResponseVersionLabel } from "@/lib/compare-version";
+import {
+  comparisonResponseVersion,
+  comparisonResponseVersionLabel,
+  type SchemaVersion,
+} from "@/lib/compare-version";
 
 interface UseCompareFieldDataParams {
   currentDoc: CompareDocument | undefined;
@@ -26,7 +30,7 @@ interface UseCompareFieldDataParams {
   currentField: PydanticField | undefined;
   responses: Record<string, CompareResponse[]>;
   fields: PydanticField[];
-  projectPydanticHash: string | null;
+  projectVersion: SchemaVersion;
   /** Equivalências de valor do projeto, por campo. */
   equivalencesByField: Record<string, ValueEquivalence[]>;
 }
@@ -50,7 +54,7 @@ export function useCompareFieldData({
   currentField,
   responses,
   fields,
-  projectPydanticHash,
+  projectVersion,
   equivalencesByField,
 }: UseCompareFieldDataParams): CompareFieldData {
   const docResponses = useMemo(
@@ -70,10 +74,10 @@ export function useCompareFieldData({
         const provenance = parseAnswerProvenance(r.answer_field_hashes);
         const stale = isFieldStale({
           provenance,
-          pydanticHash: r.pydantic_hash,
+          responseVersion: comparisonResponseVersion(r),
           fieldName: currentFieldName,
           currentFieldHashes,
-          projectPydanticHash,
+          projectVersion,
         });
         return {
           id: r.id,
@@ -93,7 +97,7 @@ export function useCompareFieldData({
           schemaVersion: comparisonResponseVersionLabel(r),
         };
       }),
-    [docResponses, currentFieldName, currentField, currentFieldHashes, projectPydanticHash],
+    [docResponses, currentFieldName, currentField, currentFieldHashes, projectVersion],
   );
 
   // Só as da versão atual da pergunta: equivalência de outra versão não funde

@@ -7,7 +7,7 @@ import {
   type WriteCall,
 } from "@/test-utils/supabase-mock";
 import {
-  CURRENT_HASH,
+  CURRENT_VERSION,
   makeEmptyComparisonTableData,
   makeEquivalenceRow,
   makeHumanResponse,
@@ -57,10 +57,7 @@ const llm = (q1: string, extra: Record<string, unknown> = {}) => ({
   is_partial: false,
   answers: { q1 },
   answer_field_hashes: null,
-  pydantic_hash: CURRENT_HASH,
-  schema_version_major: null,
-  schema_version_minor: null,
-  schema_version_patch: null,
+  ...CURRENT_VERSION,
   ...extra,
 });
 
@@ -437,25 +434,20 @@ describe("createAutoComparisonIfDiverges — compare_llm", () => {
 // #286 e restaura o acoplamento gatilho==fila==fecho. Divergência que só existe
 // entre rodadas antigas NÃO materializa assignment (era o "fantasma" da NOTA).
 describe("createAutoComparisonIfDiverges — piso de versão latest_major (#247)", () => {
-  it("divergência só entre codificações de versão ANTIGA (hash) não materializa", async () => {
+  it("divergência só entre codificações de MINOR anterior em 0.x não materializa", async () => {
     // Dois humanos completos que DIVERGEM, mas ambos de um schema anterior
-    // (pydantic_hash != atual, semver NULL) → descartados pelo piso → 0 < 2.
+    // (0.0.0, com o projeto em 0.1.0) → descartados pelo piso → 0 < 2.
     await expectAutoComparisonOutcome(
       [
-        makeHumanResponse("userA", "A", { pydantic_hash: "hash-antigo" }),
-        makeHumanResponse("userB", "B", { pydantic_hash: "hash-antigo" }),
+        makeHumanResponse("userA", "A", { schema_version_minor: 0 }),
+        makeHumanResponse("userB", "B", { schema_version_minor: 0 }),
       ],
       false,
     );
   });
 
-  it("divergência só entre codificações de MAJOR anterior (semver) não materializa", async () => {
+  it("divergência só entre codificações de MAJOR anterior não materializa", async () => {
     // Projeto na major 2; respostas divergentes da major 1 → abaixo do piso.
-    // `pydantic_hash` antigo junto do semver antigo: é o que o Postgres devolve
-    // de verdade (uma resposta de major anterior carrega o hash daquele schema,
-    // não o atual). Assim o descarte acontece pelo branch semver (major 1 < 2) E
-    // o fallback por hash também recusaria (hash != atual) — não depende da ordem
-    // dos branches em responseQualifiesForVersion.
     tableData.projects = [
       makeProjectRow({
         schema_version_major: 2,
@@ -466,13 +458,11 @@ describe("createAutoComparisonIfDiverges — piso de versão latest_major (#247)
     await expectAutoComparisonOutcome(
       [
         makeHumanResponse("userA", "A", {
-          pydantic_hash: "hash-antigo",
           schema_version_major: 1,
           schema_version_minor: 0,
           schema_version_patch: 0,
         }),
         makeHumanResponse("userB", "B", {
-          pydantic_hash: "hash-antigo",
           schema_version_major: 1,
           schema_version_minor: 0,
           schema_version_patch: 0,
@@ -482,7 +472,7 @@ describe("createAutoComparisonIfDiverges — piso de versão latest_major (#247)
     );
   });
 
-  it("divergência na MAJOR corrente ainda materializa (semver)", async () => {
+  it("divergência na MAJOR corrente ainda materializa", async () => {
     tableData.projects = [
       makeProjectRow({
         schema_version_major: 2,
@@ -510,8 +500,8 @@ describe("createAutoComparisonIfDiverges — piso de versão latest_major (#247)
   it("mistura: 1 corrente + 1 antiga divergem → antiga descartada, sobra 1 < mínimo", async () => {
     await expectAutoComparisonOutcome(
       [
-        makeHumanResponse("userA", "A"), // corrente (hash atual)
-        makeHumanResponse("userB", "B", { pydantic_hash: "hash-antigo" }), // antiga
+        makeHumanResponse("userA", "A"), // corrente
+        makeHumanResponse("userB", "B", { schema_version_minor: 0 }), // antiga
       ],
       false,
     );
@@ -521,7 +511,7 @@ describe("createAutoComparisonIfDiverges — piso de versão latest_major (#247)
     tableData.projects = [makeProjectRow({ automation_mode: "compare_llm" })];
     tableData.responses = [
       makeHumanResponse("userA", "A"),
-      llm("B", { pydantic_hash: "hash-antigo" }),
+      llm("B", { schema_version_minor: 0 }),
     ];
     tableData.project_members = [makeProjectMember("userC")];
     const r = await runAutoComparison("compare_llm");
@@ -559,8 +549,8 @@ describe("scanComparisonBacklog — piso de versão latest_major (#247)", () => 
   it("doc cuja divergência só existe em versão antiga fica fora do backlog", async () => {
     const { scanComparisonBacklog } = await loadLib();
     tableData.responses = [
-      makeHumanResponse("userA", "A", { pydantic_hash: "hash-antigo" }),
-      makeHumanResponse("userB", "B", { pydantic_hash: "hash-antigo" }),
+      makeHumanResponse("userA", "A", { schema_version_minor: 0 }),
+      makeHumanResponse("userB", "B", { schema_version_minor: 0 }),
     ];
     const backlog = await scanComparisonBacklog(
       makeClient() as never,

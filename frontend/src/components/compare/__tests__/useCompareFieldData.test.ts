@@ -36,7 +36,6 @@ function response(id: string, answer: string, hash: string): CompareResponse {
     justifications: null,
     is_latest: true,
     is_partial: false,
-    pydantic_hash: null,
     answer_field_hashes: { q: hash },
     schema_version_major: 1,
     schema_version_minor: 0,
@@ -62,7 +61,7 @@ function render(hashB: string, equivalences: ValueEquivalence[] = [pair], idB = 
       currentField: field,
       responses: { doc1: [response("r1", "alpha", HASH), response(idB, "beta", hashB)] },
       fields: [field],
-      projectPydanticHash: null,
+      projectVersion: { major: 1, minor: 0, patch: 0 },
       equivalencesByField: { q: equivalences },
     }),
   ).result.current;
@@ -109,7 +108,7 @@ describe("useCompareFieldData: equivalência de valor e versão da pergunta", ()
           ],
         },
         fields: [field],
-        projectPydanticHash: null,
+        projectVersion: { major: 1, minor: 0, patch: 0 },
         equivalencesByField: {},
       }),
     ).result.current.fieldResponses.map((r) => r.schemaVersion);
@@ -133,7 +132,7 @@ describe("useCompareFieldData: equivalência de valor e versão da pergunta", ()
             ],
           },
           fields: [field],
-          projectPydanticHash: null,
+          projectVersion: { major: 1, minor: 0, patch: 0 },
           equivalencesByField: {},
         }),
       ).result.current.fieldResponses.map((r) => r.answersCurrentQuestion);

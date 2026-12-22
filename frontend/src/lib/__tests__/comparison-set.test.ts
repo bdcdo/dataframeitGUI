@@ -6,17 +6,15 @@ import {
   type TriggerRule,
 } from "@/lib/comparison-set";
 import { groupValueEquivalencesByField, type ValueEquivalence } from "@/lib/equivalence";
-import { versionGate } from "@/lib/compare-version";
+import { defaultMinVersion } from "@/lib/compare-version";
 import type { PydanticField } from "@/lib/types";
 
-const HASH = "hash-atual";
 const project = {
-  pydantic_hash: HASH,
   schema_version_major: 1,
   schema_version_minor: 0,
   schema_version_patch: 0,
 };
-const { minVersion, ctx: versionCtx } = versionGate(project);
+const minVersion = defaultMinVersion(project);
 
 const q1: PydanticField = { id: "00000000-0000-4000-8000-000000000001", name: "q1", type: "text", options: null, description: "", required: true, hash: "q1-hash" };
 const q2: PydanticField = { id: "00000000-0000-4000-8000-000000000002", name: "q2", type: "text", options: null, description: "", required: true };
@@ -30,7 +28,6 @@ function human(id: string, answers: Record<string, unknown>, over: Partial<Compa
     is_partial: false,
     answers,
     answer_field_hashes: null,
-    pydantic_hash: HASH,
     schema_version_major: 1,
     schema_version_minor: 0,
     schema_version_patch: 0,
@@ -47,7 +44,6 @@ function setOf(responses: ComparisonCandidate[], fields: PydanticField[] = [q1],
     fields,
     responses,
     minVersion,
-    versionCtx,
     equivalencesByField: equivalences ? groupValueEquivalencesByField(equivalences) : undefined,
   });
 }

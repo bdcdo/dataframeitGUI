@@ -12,7 +12,7 @@ const responses = [
   { id: "rllm", respondent_type: "llm" as const, respondent_id: null, answers: { x: "LLM" } },
   { id: "rh", respondent_type: "humano" as const, respondent_id: "person", answers: { x: "Humano" } },
 ].map((r) => ({ ...r, document_id: "doc1", respondent_name: r.respondent_type,
-  is_latest: true, is_partial: false, justifications: null, created_at: "2026-09-01T00:00:00Z", pydantic_hash: null,
+  is_latest: true, is_partial: false, justifications: null, created_at: "2026-09-01T00:00:00Z",
   answer_field_hashes: {}, schema_version_major: null, schema_version_minor: null, schema_version_patch: null }));
 const review = { id: "review1", document_id: "doc1", field_name: "x", verdict: "Humano",
   chosen_response_id: "rh", comment: "Revisão original", reviewer_id: "person", reviewer_role: null, decided_at: "2026-09-02T00:00:00Z",
@@ -41,7 +41,7 @@ function results(resolutions: ErrorResolutionRow[], autoReview = false, llmValue
     documents: [{ id: "doc1", external_id: "EXT-1", title: "Documento", created_at: "2026-09-01", metadata: null }],
     responses: currentResponses, reviews, errorResolutions: resolutions });
   const ctx: ReviewComputationContext = { fields: [field], comparableFields: [field],
-    projectPydanticHash: null, currentFieldHashes: {}, fieldMap: new Map([["x", field]]),
+    projectVersion: { major: 0, minor: 1, patch: 0 }, currentFieldHashes: {}, fieldMap: new Map([["x", field]]),
     docMap: new Map([["doc1", "Documento"]]), responsesByDoc: new Map([["doc1", currentResponses]]),
     uniqueReviews: gabaritoReviews(reviews, new Map([["x", field]]), [], new Map()),
     errorResolutions: resolutions };

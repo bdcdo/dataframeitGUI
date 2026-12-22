@@ -110,10 +110,10 @@ describe("fetchReviewBaseData: decisão ancorada em veredito válido que não é
       resolution.current_context = structuredClone(resolution.context);
       const client = makeFilterAwareSupabaseMock({
         tableData: {
-          projects: [{ id: "p1", pydantic_fields: [x], pydantic_hash: null, created_by: "owner" }],
+          projects: [{ id: "p1", pydantic_fields: [x], created_by: "owner" }],
           responses: [
-            { id: "rllm", project_id: "p1", document_id: "doc1", respondent_id: null, respondent_type: "llm", respondent_name: "LLM", answers: { x: "LLM" }, justifications: null, is_latest: true, pydantic_hash: null, answer_field_hashes: { x: HASH }, created_at: "2026-09-01T00:00:00Z" },
-            { id: "rh", project_id: "p1", document_id: "doc1", respondent_id: "ana", respondent_type: "humano", respondent_name: "Ana", answers: { x: "Humano" }, justifications: null, is_latest: true, pydantic_hash: null, answer_field_hashes: { x: HASH }, created_at: "2026-09-01T00:00:00Z" },
+            { id: "rllm", project_id: "p1", document_id: "doc1", respondent_id: null, respondent_type: "llm", respondent_name: "LLM", answers: { x: "LLM" }, justifications: null, is_latest: true, answer_field_hashes: { x: HASH }, created_at: "2026-09-01T00:00:00Z" },
+            { id: "rh", project_id: "p1", document_id: "doc1", respondent_id: "ana", respondent_type: "humano", respondent_name: "Ana", answers: { x: "Humano" }, justifications: null, is_latest: true, answer_field_hashes: { x: HASH }, created_at: "2026-09-01T00:00:00Z" },
           ],
           reviews: [reviewRow("nova", "bia", "2026-09-03T00:00:00Z"), reviewRow("antiga", "caio", "2026-09-02T00:00:00Z")],
           documents: [{ id: "doc1", project_id: "p1", title: "Documento", external_id: null, excluded_at: null, exclusion_pending_at: null }],
@@ -140,13 +140,13 @@ describe("fetchReviewBaseData: autoria vem do perfil", () => {
   const x = { id: "00000000-0000-4000-8000-000000000001", name: "x", type: "text", description: "Pergunta", options: null, hash: HASH } as PydanticField;
   const human = (id: string, respondent: string, recorded: string) => ({
     id, project_id: "p1", document_id: "doc1", respondent_id: respondent, respondent_type: "humano", respondent_name: recorded,
-    answers: { x: "A" }, justifications: null, is_latest: true, pydantic_hash: null, answer_field_hashes: { x: HASH }, created_at: "2026-09-01T00:00:00Z",
+    answers: { x: "A" }, justifications: null, is_latest: true, answer_field_hashes: { x: HASH }, created_at: "2026-09-01T00:00:00Z",
   });
 
   it("mostra o nome do perfil, e o nome gravado para quem não tem nome no perfil", async () => {
     const client = makeFilterAwareSupabaseMock({
       tableData: {
-        projects: [{ id: "p1", pydantic_fields: [x], pydantic_hash: null, created_by: "owner" }],
+        projects: [{ id: "p1", pydantic_fields: [x], created_by: "owner" }],
         responses: [human("r1", "ana", "ana@example.com"), human("r2", "bia", "bia@example.com")],
         reviews: [{ id: "rv", project_id: "p1", document_id: "doc1", field_name: "x", verdict: "A", chosen_response_id: "r1", comment: null, reviewer_id: "caio", reviewer_role: "pesquisador", decided_at: "2026-09-02T00:00:00Z", field_hash: HASH }],
         documents: [{ id: "doc1", project_id: "p1", title: "Documento", external_id: null, excluded_at: null, exclusion_pending_at: null }],
@@ -172,6 +172,37 @@ describe("fetchReviewBaseData: autoria vem do perfil", () => {
   });
 });
 
+// Sem hash por campo, "desatualizada" sai da versão gravada na resposta (#657).
+// `projectColumns` faz o mock devolver só as colunas pedidas: `schema_version_*`
+// esquecida no select marcaria toda resposta legada como desatualizada.
+describe("computeReviewedDocuments: resposta sem hash por campo", () => {
+  const x = { id: "00000000-0000-4000-8000-000000000001", name: "x", type: "text", description: "Pergunta", options: null, hash: "aaaaaaaaaaaa" } as PydanticField;
+  const legacy = (id: string, respondent: string, minor: number) => ({
+    id, project_id: "p1", document_id: "doc1", respondent_id: respondent, respondent_type: "humano", respondent_name: respondent,
+    answers: { x: "A" }, justifications: null, is_latest: true, answer_field_hashes: null, created_at: "2026-09-01T00:00:00Z",
+    schema_version_major: 0, schema_version_minor: minor, schema_version_patch: 0,
+  });
+
+  it("só a de versão anterior à do projeto aparece desatualizada", async () => {
+    const client = makeFilterAwareSupabaseMock({
+      tableData: {
+        projects: [{ id: "p1", pydantic_fields: [x], created_by: "owner", schema_version_major: 0, schema_version_minor: 3, schema_version_patch: 0 }],
+        responses: [legacy("r1", "ana", 3), legacy("r2", "bia", 2)],
+        reviews: [{ id: "rv", project_id: "p1", document_id: "doc1", field_name: "x", verdict: "A", chosen_response_id: "r1", comment: null, reviewer_id: "caio", created_at: "2026-09-02T00:00:00Z", field_hash: x.hash }],
+        documents: [{ id: "doc1", project_id: "p1", title: "Documento", external_id: null, excluded_at: null, exclusion_pending_at: null }],
+        profiles: [],
+      },
+      writeCalls: [],
+      rpcResults: { read_error_resolutions: { data: [] } },
+      projectColumns: true,
+    });
+
+    const [doc] = computeReviewedDocuments(await fetchReviewBaseData(client as never, "p1"));
+
+    expect(doc.fields[0].respondentAnswers.map((a) => [a.respondentName, a.isStale])).toEqual([["ana", false], ["bia", true]]);
+  });
+});
+
 // As leituras tinham `.limit(50000)`, mas o PostgREST corta em `max_rows`
 // (1000) sem erro: o Gabarito de um projeto maior saía com as primeiras 1000
 // linhas de cada tabela como se fossem todas.
@@ -183,10 +214,10 @@ describe("fetchReviewBaseData: lê as tabelas inteiras, página a página", () =
   const docId = (i: number) => `doc-${String(i).padStart(5, "0")}`;
   const docs = Array.from({ length: TOTAL }, (_, i) => docId(i));
   const tableData = () => ({
-    projects: [{ id: "p1", pydantic_fields: [x], pydantic_hash: null, created_by: "owner" }],
+    projects: [{ id: "p1", pydantic_fields: [x], created_by: "owner" }],
     responses: docs.map((doc) => ({
       id: `r-${doc}`, project_id: "p1", round_id: "round-1", document_id: doc, respondent_id: "ana", respondent_type: "humano", respondent_name: "Ana",
-      answers: { x: "A" } as Record<string, string>, justifications: null, is_latest: true, pydantic_hash: null,
+      answers: { x: "A" } as Record<string, string>, justifications: null, is_latest: true,
       answer_field_hashes: { x: HASH } as Record<string, string>, created_at: "2026-09-01T00:00:00Z",
     })),
     reviews: docs.map((doc) => ({
