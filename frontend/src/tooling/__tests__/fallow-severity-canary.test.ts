@@ -37,19 +37,19 @@ const FIXTURE: Record<string, string> = {
   }),
   "src/app/page.tsx": [
     'import { Widget, usedAction } from "../lib";',
-    'import { ClientMeta, metadata } from "./client-meta";',
     'import { Late } from "./late";',
     "export default function Page() {",
-    "  void metadata;",
-    "  return <form action={usedAction}><Widget /><ClientMeta /><Late /></form>;",
+    "  return <form action={usedAction}><Widget /><Late /></form>;",
     "}",
     "",
   ].join("\n"),
-  // invalid-client-export: arquivo "use client" exporta nome de servidor.
-  "src/app/client-meta.tsx": [
+  // invalid-client-export: page "use client" exporta nome de servidor. Tem de
+  // ser `page`, `layout` ou `route`: desde a 3.51.0 o fallow só olha esses
+  // arquivos, como faz o Next.
+  "src/app/sobre/page.tsx": [
     '"use client";',
     'export const metadata = { title: "x" };',
-    "export function ClientMeta() { return <span />; }",
+    "export default function Sobre() { return <span />; }",
     "",
   ].join("\n"),
   // misplaced-directive: a diretiva depois de um import é ignorada.
