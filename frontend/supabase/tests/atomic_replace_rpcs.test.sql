@@ -42,8 +42,8 @@ VALUES
 INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers) VALUES
   ('44444444-4444-4444-4444-444444444444', '11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', '77777777-7777-7777-7777-777777777777', 'humano', '{"campo":"x"}');
 
-INSERT INTO public.reviews (id, project_id, document_id, field_name, verdict) VALUES
-  ('55555555-5555-5555-5555-555555555555', '11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', 'campo', 'concordo');
+INSERT INTO public.reviews (id, project_id, document_id, field_name, reviewer_id, verdict) VALUES
+  ('55555555-5555-5555-5555-555555555555', '11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', 'campo', '77777777-7777-7777-7777-777777777777', 'concordo');
 
 INSERT INTO public.assignments (id, project_id, document_id, status, type, completed_at) VALUES
   ('66666666-6666-6666-6666-666666666666', '11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', 'concluido', 'codificacao', '2026-01-01T00:00:00Z');

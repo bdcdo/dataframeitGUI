@@ -61,6 +61,7 @@ GATE_SUITES=(
   explicit_assignment_rounds
   projects_current_round
   assignments_completed_at
+  project_scoped_fks
   projects_pydantic_fields_shape
   round_write_maintenance
   llm_rate_limit
