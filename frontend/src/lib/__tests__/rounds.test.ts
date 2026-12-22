@@ -200,8 +200,8 @@ describe("classifyDocStatus — manual", () => {
   });
 
   it("resposta com round_id inexistente cai em 'Rodada removida'", () => {
-    // Caso de borda; com FK ON DELETE SET NULL deveria virar null antes de
-    // chegar aqui. Mantido como guardrail.
+    // Caso de borda: a FK recusa excluir rodada com respostas. Mantido como
+    // guardrail.
     const r: ResponseRoundFields = { round_id: "fantasma" };
     expect(classifyDocStatus(ctx, r, mapRounds([piloto, r2]))).toEqual({
       kind: "previous",
@@ -209,7 +209,7 @@ describe("classifyDocStatus — manual", () => {
     });
   });
 
-  it("resposta sem round_id (FK setou null apos delete) -> 'Sem rodada'", () => {
+  it("resposta sem round_id -> 'Sem rodada'", () => {
     const r: ResponseRoundFields = { round_id: null };
     expect(classifyDocStatus(ctx, r, mapRounds([piloto, r2]))).toEqual({
       kind: "previous",
