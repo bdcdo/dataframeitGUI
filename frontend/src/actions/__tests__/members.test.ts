@@ -16,6 +16,7 @@ let serverRows: Record<string, unknown[]>;
 let adminRows: Record<string, unknown[]>;
 let serverQueryErrors: Record<string, QueryError>;
 let adminQueryErrors: Record<string, QueryError>;
+let adminQueryErrorForCall: Parameters<typeof makeFilterAwareSupabaseMock>[0]["queryErrorForCall"];
 let readCalls: ReadCall[];
 const updateAuthUserById = vi.fn<
   (
@@ -31,6 +32,7 @@ function makeClient(kind: "server" | "admin") {
   const client = makeFilterAwareSupabaseMock({
     tableData: kind === "server" ? serverRows : adminRows,
     queryErrors: kind === "server" ? serverQueryErrors : adminQueryErrors,
+    queryErrorForCall: kind === "admin" ? adminQueryErrorForCall : undefined,
     writeCalls,
     readCalls,
     rpcCalls,
@@ -149,6 +151,7 @@ beforeEach(() => {
   adminRows = {};
   serverQueryErrors = {};
   adminQueryErrors = {};
+  adminQueryErrorForCall = undefined;
   rpcCalls = [];
   serverRpcResults = {
     remove_project_member: {
