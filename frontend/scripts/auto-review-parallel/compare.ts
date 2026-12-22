@@ -18,6 +18,7 @@ import {
   type AutoReviewDecision,
   type AutoReviewResponse,
 } from "@/lib/auto-review-computed";
+import { coverageKey } from "@/lib/auto-review-coverage";
 import { groupValueEquivalencesByField, type ValueEquivalence } from "@/lib/equivalence";
 import {
   assembleExport,
@@ -28,10 +29,10 @@ import {
 } from "@/lib/export/assemble";
 import { usesAutoReviewSource } from "@/lib/llm-error-metrics";
 import { stableStringify } from "@/lib/schema-utils";
-import type { PydanticField } from "@/lib/types";
+import type { PydanticField, SelfVerdict } from "@/lib/types";
 
-type Cycle = AutoReviewDecision & { superseded_at: string | null };
-type SnapshotResponse = AutoReviewResponse & ExportResponse & { answers: Record<string, unknown> };
+/** Linha de `field_reviews`; sem veredito ela é a pendência gravada. */
+type Cycle = Omit<AutoReviewDecision, "self_verdict"> & { self_verdict: SelfVerdict | null };
 
 interface ProjectSnapshot {
   name: string;
@@ -39,17 +40,17 @@ interface ProjectSnapshot {
   min_responses: number | null;
   fields: PydanticField[];
   /** `exported`: o export só deixa de fora a exclusão confirmada. */
-  documents: { id: string; active: boolean; exported: boolean }[] | null;
-  members: string[] | null;
-  responses: SnapshotResponse[] | null;
-  equivalences: ValueEquivalence[] | null;
-  reviews: ExportReview[] | null;
-  cycles: Cycle[] | null;
-  history: Cycle[] | null;
-  view_rows: ExportFinalAnswer[] | null;
+  documents: { id: string; active: boolean; exported: boolean }[];
+  members: string[];
+  responses: (AutoReviewResponse & ExportResponse)[];
+  equivalences: ValueEquivalence[];
+  reviews: ExportReview[];
+  cycles: Cycle[];
+  history: Cycle[];
+  view_rows: ExportFinalAnswer[];
 }
 
-const cellKey = (documentId: string, fieldName: string) => `${documentId}|${fieldName}`;
+const isDecision = (cycle: Cycle): cycle is AutoReviewDecision => cycle.self_verdict !== null;
 
 function tally(keys: Iterable<string>): [string, number][] {
   const counts = new Map<string, number>();
@@ -57,23 +58,22 @@ function tally(keys: Iterable<string>): [string, number][] {
   return [...counts].sort(([a], [b]) => a.localeCompare(b));
 }
 
-function computeCells(project: ProjectSnapshot, decisions: Cycle[]): AutoReviewCell<Cycle>[] {
-  const submitted = (project.responses ?? []).filter((response) => !response.is_partial);
+function computeCells(project: ProjectSnapshot, decisions: AutoReviewDecision[]): AutoReviewCell[] {
+  const submitted = project.responses.filter((response) => !response.is_partial);
   return computeAutoReviewCells({
     fields: project.fields,
     humans: submitted.filter((response) => response.respondent_type === "humano"),
     llms: submitted.filter((response) => response.respondent_type === "llm"),
-    memberIds: new Set(project.members),
     equivalencesByField: groupValueEquivalencesByField(project.equivalences),
     decisions,
   });
 }
 
 /** "hoje -> calculado", com o que mais mudou na célula. */
-function transition(view: ExportFinalAnswer | undefined, cycle: Cycle | undefined, cell: AutoReviewCell): string {
+function transition(view: ExportFinalAnswer | undefined, ownerChanged: boolean, cell: AutoReviewCell): string {
   const notes: string[] = [];
   if (stableStringify(view?.answer ?? null) !== stableStringify(cell.answer)) notes.push("valor diferente");
-  if (cycle && cell.reviewerId && cycle.self_reviewer_id !== cell.reviewerId) notes.push("outro responsável");
+  if (ownerChanged) notes.push("outro responsável");
   return [`${view?.provenance ?? "sem linha"} -> ${cell.provenance}`, ...notes].join(", ");
 }
 
@@ -93,12 +93,12 @@ function exportWith(project: ProjectSnapshot, finalAnswers: ExportFinalAnswer[])
     projectName: project.name,
     fields: project.fields,
     minResponses: project.min_responses ?? 2,
-    documents: (project.documents ?? []).filter((d) => d.exported).map(({ id }) => ({
+    documents: project.documents.filter((d) => d.exported).map(({ id }) => ({
       id, external_id: id, title: null, created_at: "", metadata: null,
     })),
-    responses: project.responses ?? [],
-    reviews: project.reviews ?? [],
-    equivalences: project.equivalences ?? [],
+    responses: project.responses,
+    reviews: project.reviews,
+    equivalences: project.equivalences,
     finalAnswers,
   });
 }
@@ -114,17 +114,21 @@ function sheetDiff(today: ExportSheet, computed: ExportSheet): string {
 }
 
 function report(project: ProjectSnapshot): void {
-  const cycles = project.cycles ?? [];
-  const active = new Set((project.documents ?? []).filter((d) => d.active).map((d) => d.id));
-  const viewByCell = new Map((project.view_rows ?? []).map((v) => [cellKey(v.document_id, v.field_name), v]));
-  const cycleByCell = new Map(cycles.map((c) => [cellKey(c.document_id, c.field_name), c]));
+  const { cycles } = project;
+  const decisions = cycles.filter(isDecision);
+  const active = new Set(project.documents.filter((d) => d.active).map((d) => d.id));
+  const viewByCell = new Map(project.view_rows.map((v) => [coverageKey(v.document_id, v.field_name), v]));
+  const cycleByCell = new Map(cycles.map((c) => [coverageKey(c.document_id, c.field_name), c]));
 
   const start = performance.now();
-  const cells = computeCells(project, cycles);
+  const cells = computeCells(project, decisions);
+  const pending = pendingSelfReviews(cells, new Set(project.members));
   const elapsed = performance.now() - start;
 
+  const ownerByCell = new Map(pending.map((p) => [coverageKey(p.documentId, p.fieldName), p.human?.respondent_id]));
+
   console.log(`\n## ${project.name} (${project.automation_mode}), ${cells.length} células em ${elapsed.toFixed(0)} ms`);
-  const computedKeys = new Set(cells.map((c) => cellKey(c.documentId, c.fieldName)));
+  const computedKeys = new Set(cells.map((c) => coverageKey(c.documentId, c.fieldName)));
   const viewOnly = [...viewByCell].filter(([key]) => !computedKeys.has(key)).map(([, row]) => `${row.provenance} -> sem linha`);
   for (const [key, count] of tally(viewOnly)) console.log(`  ${count}\t${key}`);
   for (const [scope, subset] of [
@@ -133,24 +137,27 @@ function report(project: ProjectSnapshot): void {
   ] as const) {
     console.log(`\n${scope}:`);
     const keys = subset.map((cell) => {
-      const key = cellKey(cell.documentId, cell.fieldName);
-      return transition(viewByCell.get(key), cycleByCell.get(key), cell);
+      const key = coverageKey(cell.documentId, cell.fieldName);
+      const today = cycleByCell.get(key)?.self_reviewer_id;
+      const owner = cell.decision?.self_reviewer_id ?? ownerByCell.get(key);
+      return transition(viewByCell.get(key), Boolean(today && owner && today !== owner), cell);
     });
     for (const [key, count] of tally(keys)) console.log(`  ${count}\t${key}`);
   }
 
-  const queue = pendingSelfReviews(cells).filter((c) => active.has(c.documentId));
+  const queue = pending.filter((c) => active.has(c.documentId));
   const queueToday = cycles.filter((c) => c.self_verdict === null && active.has(c.document_id));
-  console.log(`\nfila: hoje ${queueToday.length}, calculada ${queue.length}, sem dono ${queue.filter((c) => !c.reviewerId).length}`);
+  console.log(`\nfila: hoje ${queueToday.length}, calculada ${queue.length}, sem dono ${queue.filter((c) => !c.human).length}`);
 
-  const revived = computeCells(project, [...cycles, ...(project.history ?? [])]).filter((c) => c.decision?.superseded_at);
+  const archived = new Set(project.history.filter(isDecision));
+  const revived = computeCells(project, [...decisions, ...archived]).filter((c) => c.decision && archived.has(c.decision));
   console.log(`decisões do histórico que voltariam a valer: ${revived.length}`);
 
   if (!usesAutoReviewSource(project.automation_mode)) {
     console.log("export: não lê a auto-revisão neste modo");
     return;
   }
-  const today = exportWith(project, project.view_rows ?? []);
+  const today = exportWith(project, project.view_rows);
   const computed = exportWith(project, cells.map(asFinalAnswer));
   console.log(`export, Gabarito: ${sheetDiff(today.verdicts, computed.verdicts)}`);
   console.log(`export, Pendências: ${sheetDiff(today.pending, computed.pending)}`);

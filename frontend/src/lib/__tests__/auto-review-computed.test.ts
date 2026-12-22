@@ -35,7 +35,6 @@ function decision(overrides: Partial<AutoReviewDecision> = {}): AutoReviewDecisi
     self_reviewer_id: "ana",
     human_answer_snapshot: "sim",
     llm_answer_snapshot: "não",
-    snapshot_reliable: true,
     self_verdict: "admite_erro",
     self_reviewed_at: "2026-12-01T00:00:00Z",
     final_verdict: null,
@@ -47,7 +46,7 @@ function equal(a: string, b: string, hash = HASH): ValueEquivalence {
   return { id: `${a}=${b}`, field_name: "q1", field_hash: hash, value_a: a, value_b: b, reviewer_id: null };
 }
 
-interface Scenario extends Partial<Omit<AutoReviewInput<AutoReviewDecision>, "equivalencesByField">> {
+interface Scenario extends Partial<Omit<AutoReviewInput, "equivalencesByField">> {
   equivalences?: ValueEquivalence[];
 }
 
@@ -57,7 +56,6 @@ function cells({ equivalences, ...overrides }: Scenario = {}): AutoReviewCell[] 
     fields: [field()],
     humans: [response("r1", "ana", { q1: "sim" })],
     llms: [response("llm", null, { q1: "não" })],
-    memberIds: new Set(["ana", "bia"]),
     decisions: [],
     ...overrides,
     equivalencesByField: groupValueEquivalencesByField(equivalences),
@@ -66,19 +64,23 @@ function cells({ equivalences, ...overrides }: Scenario = {}): AutoReviewCell[] 
 
 const only = (scenario?: Scenario) => cells(scenario)[0];
 
+const MEMBERS = new Set(["ana", "bia"]);
+/** De quem é a pendência; `undefined` quando o campo não está na fila. */
+function owner(scenario?: Scenario, memberIds = MEMBERS): string | null | undefined {
+  const [pending] = pendingSelfReviews(cells(scenario), memberIds);
+  return pending && (pending.human?.respondent_id ?? null);
+}
+
 describe("os dois erros da lista de pendências gravada", () => {
   it("divergência sem linha gravada é pendência, e não consenso", () => {
-    const cell = only({ decisions: [] });
-    expect(cell).toMatchObject({ provenance: "aguarda_auto_revisao", answer: null, reviewerId: "ana" });
-    expect(pendingSelfReviews([cell])).toHaveLength(1);
+    expect(only()).toMatchObject({ provenance: "aguarda_auto_revisao", answer: null });
+    expect(owner()).toBe("ana");
   });
 
-  it('"=" criado depois da pendência a tira da fila', () => {
-    const pendingRow = decision({ self_verdict: null, self_reviewed_at: null });
-    expect(only({ decisions: [pendingRow] }).provenance).toBe("aguarda_auto_revisao");
-    const cell = only({ decisions: [pendingRow], equivalences: [equal("sim", "não")] });
-    expect(cell).toMatchObject({ provenance: "consenso", answer: "não", reviewerId: null });
-    expect(pendingSelfReviews([cell])).toEqual([]);
+  it('"=" criado depois a tira da fila', () => {
+    const equivalences = [equal("sim", "não")];
+    expect(only({ equivalences })).toMatchObject({ provenance: "consenso", answer: "não" });
+    expect(owner({ equivalences })).toBeUndefined();
   });
 
   it('"=" de outra versão da pergunta não tira', () => {
@@ -104,7 +106,7 @@ describe("consenso exige comparação", () => {
     ["campo que o humano não revisa", { fields: [field({ target: "llm_only" })] }],
     ["campo criado depois da codificação", { humans: [response("r1", "ana", {}, { q2: HASH })] }],
   ])("%s: sem comparação, sem gabarito", (_, scenario) => {
-    expect(only(scenario)).toMatchObject({ provenance: "sem_comparacao", answer: null, reviewerId: null });
+    expect(only(scenario)).toMatchObject({ provenance: "sem_comparacao", answer: null });
   });
 
   it("campo que a condição esconde do LLM não se compara", () => {
@@ -130,13 +132,12 @@ describe("a decisão e o que ela produz", () => {
     [{ self_verdict: "contesta_llm", final_verdict: "humano" }, "arbitrado", "sim"],
     [{ self_verdict: "contesta_llm", final_verdict: "llm" }, "arbitrado", "não"],
   ] as const)("%o vira %s", (verdict, provenance, answer) => {
-    expect(only({ decisions: [decision(verdict)] })).toMatchObject({ provenance, answer, reviewerId: "ana" });
+    expect(only({ decisions: [decision(verdict)] })).toMatchObject({ provenance, answer });
   });
 
   it.each<[string, Scenario]>([
     ["a pergunta mudou", { decisions: [decision({ field_hash: "h0" })] }],
     ["a decisão não prova a pergunta", { decisions: [decision({ field_hash: null })] }],
-    ["o snapshot não é confiável", { decisions: [decision({ snapshot_reliable: false })] }],
     ["o pesquisador trocou a resposta", { humans: [response("r1", "ana", { q1: "talvez" })], decisions: [decision()] }],
     ["o LLM trocou a resposta", { llms: [response("llm", null, { q1: "talvez" })], decisions: [decision()] }],
   ])("deixa de valer quando %s", (_, scenario) => {
@@ -187,37 +188,31 @@ describe("um responsável por documento e campo", () => {
   const bia = response("r1", "bia", { q1: "talvez" });
 
   it("é o do menor id de resposta, seja qual for a ordem de leitura", () => {
-    expect(only({ humans: [ana, bia] })).toMatchObject({ reviewerId: "bia", humanResponseId: "r1" });
-    expect(only({ humans: [bia, ana] }).reviewerId).toBe("bia");
+    expect(owner({ humans: [ana, bia] })).toBe("bia");
+    expect(owner({ humans: [bia, ana] })).toBe("bia");
   });
 
   it("passa a quem ainda diverge quando o primeiro concorda com o LLM", () => {
-    expect(only({ humans: [ana, response("r1", "bia", { q1: "não" })] }).reviewerId).toBe("ana");
+    expect(owner({ humans: [ana, response("r1", "bia", { q1: "não" })] })).toBe("ana");
   });
 
   it("campo já decidido não volta à fila porque outro codificador também diverge", () => {
-    expect(only({ humans: [ana, bia], decisions: [decision()] })).toMatchObject({
-      provenance: "auto_corrigido",
-      reviewerId: "ana",
-    });
+    const scenario = { humans: [ana, bia], decisions: [decision()] };
+    expect(only(scenario).provenance).toBe("auto_corrigido");
+    expect(owner(scenario)).toBeUndefined();
   });
 
   it('nem quando a decisão foi "equivalente" e o "=" já fundiu os valores de quem decidiu', () => {
     const judged = decision({ self_verdict: "equivalente" });
-    expect(only({ humans: [ana, bia], decisions: [judged], equivalences: [equal("sim", "não")] })).toMatchObject({
-      provenance: "equivalente",
-      reviewerId: "ana",
-    });
+    expect(only({ humans: [ana, bia], decisions: [judged], equivalences: [equal("sim", "não")] }).provenance)
+      .toBe("equivalente");
   });
 
   it("quem saiu do projeto não recebe pendência, e a decisão dele continua valendo", () => {
-    const memberIds = new Set(["ana"]);
-    expect(only({ humans: [ana, bia], memberIds }).reviewerId).toBe("ana");
-    expect(only({ humans: [bia], memberIds })).toMatchObject({ provenance: "aguarda_auto_revisao", reviewerId: null });
+    const members = new Set(["ana"]);
+    expect(owner({ humans: [ana, bia] }, members)).toBe("ana");
+    expect(owner({ humans: [bia] }, members)).toBeNull();
     const judged = decision({ self_reviewer_id: "bia", human_answer_snapshot: "talvez" });
-    expect(only({ humans: [bia], memberIds, decisions: [judged] })).toMatchObject({
-      provenance: "auto_corrigido",
-      reviewerId: "bia",
-    });
+    expect(only({ humans: [bia], decisions: [judged] }).provenance).toBe("auto_corrigido");
   });
 });

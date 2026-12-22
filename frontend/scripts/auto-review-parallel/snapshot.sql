@@ -15,7 +15,6 @@ WITH target AS (
     r_llm.project_id,
     r_llm.document_id,
     fld.field_name,
-    fr.id AS field_review_id,
     CASE
       WHEN reconciliation.pending OR question.changed THEN NULL
       WHEN fr.id IS NULL THEN r_llm.answers -> fld.field_name
@@ -63,34 +62,37 @@ WITH target AS (
   WHERE r_llm.respondent_type = 'llm' AND r_llm.is_latest = true
 )
 SELECT
-  project.id,
   project.name,
   project.automation_mode,
   project.min_responses_for_comparison AS min_responses,
   COALESCE(project.pydantic_fields, '[]'::JSONB) AS fields,
-  (SELECT jsonb_agg(jsonb_build_object(
+  COALESCE((SELECT jsonb_agg(jsonb_build_object(
       'id', d.id, 'active', d.excluded_at IS NULL AND d.exclusion_pending_at IS NULL,
       'exported', d.excluded_at IS NULL))
-   FROM public.documents AS d WHERE d.project_id = project.id) AS documents,
-  (SELECT jsonb_agg(m.user_id) FROM public.project_members AS m WHERE m.project_id = project.id) AS members,
-  (SELECT jsonb_agg(jsonb_build_object(
+   FROM public.documents AS d WHERE d.project_id = project.id), '[]'::JSONB) AS documents,
+  COALESCE((SELECT jsonb_agg(m.user_id) FROM public.project_members AS m WHERE m.project_id = project.id), '[]'::JSONB) AS members,
+  COALESCE((SELECT jsonb_agg(jsonb_build_object(
       'id', r.id, 'document_id', r.document_id, 'respondent_id', r.respondent_id,
       'respondent_type', r.respondent_type, 'is_partial', r.is_partial, 'answers', r.answers,
       'answer_field_hashes', r.answer_field_hashes, 'created_at', r.created_at))
-   FROM public.responses AS r WHERE r.project_id = project.id AND r.is_latest) AS responses,
-  (SELECT jsonb_agg(to_jsonb(e)) FROM (
+   FROM public.responses AS r WHERE r.project_id = project.id AND r.is_latest), '[]'::JSONB) AS responses,
+  COALESCE((SELECT jsonb_agg(to_jsonb(e)) FROM (
       SELECT v.id, v.field_name, v.field_hash, v.value_a, v.value_b, v.reviewer_id
-      FROM public.value_equivalences AS v WHERE v.project_id = project.id) AS e) AS equivalences,
-  (SELECT jsonb_agg(to_jsonb(rv)) FROM (
+      FROM public.value_equivalences AS v WHERE v.project_id = project.id) AS e), '[]'::JSONB) AS equivalences,
+  COALESCE((SELECT jsonb_agg(to_jsonb(rv)) FROM (
       SELECT v.id, v.document_id, v.field_name, v.verdict, v.comment, v.created_at, v.field_hash,
         v.chosen_response_id, v.reviewer_id
-      FROM public.reviews AS v WHERE v.project_id = project.id) AS rv) AS reviews,
+      FROM public.reviews AS v WHERE v.project_id = project.id) AS rv), '[]'::JSONB) AS reviews,
   -- Só o ciclo vigente, como a view e a fila do app: o encerrado que ainda não
   -- foi para o histórico não é pendência.
-  (SELECT jsonb_agg(to_jsonb(fr)) FROM public.field_reviews AS fr
-   WHERE fr.project_id = project.id AND fr.superseded_at IS NULL) AS cycles,
-  (SELECT jsonb_agg(to_jsonb(h)) FROM public.field_review_cycle_history_entries AS h
-   WHERE h.project_id = project.id) AS history,
-  (SELECT jsonb_agg(to_jsonb(v)) FROM view_rows AS v WHERE v.project_id = project.id) AS view_rows
+  COALESCE((SELECT jsonb_agg(to_jsonb(fr)) FROM (
+      SELECT x.id, x.document_id, x.field_name, x.field_hash, x.self_reviewer_id, x.human_answer_snapshot,
+        x.llm_answer_snapshot, x.self_verdict, x.self_reviewed_at, x.final_verdict
+      FROM public.field_reviews AS x WHERE x.project_id = project.id AND x.superseded_at IS NULL) AS fr), '[]'::JSONB) AS cycles,
+  COALESCE((SELECT jsonb_agg(to_jsonb(h)) FROM (
+      SELECT x.id, x.document_id, x.field_name, x.field_hash, x.self_reviewer_id, x.human_answer_snapshot,
+        x.llm_answer_snapshot, x.self_verdict, x.self_reviewed_at, x.final_verdict
+      FROM public.field_review_cycle_history_entries AS x WHERE x.project_id = project.id) AS h), '[]'::JSONB) AS history,
+  COALESCE((SELECT jsonb_agg(to_jsonb(v)) FROM view_rows AS v WHERE v.project_id = project.id), '[]'::JSONB) AS view_rows
 FROM target AS project
 ORDER BY project.name;
