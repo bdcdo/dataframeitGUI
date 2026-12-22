@@ -340,7 +340,7 @@ describe("recuperação — oferecer, nunca aplicar em silêncio", () => {
     });
     expect(stored()?.draft.answers.removida).toBe("trabalho");
 
-    act(() => result.current.discardDraft(DOC));
+    act(() => { result.current.discardDraft(DOC); });
     expect(stored()).toBeNull();
     expect(result.current.recovery.kind).toBe("none");
   });
@@ -393,7 +393,7 @@ describe("recuperação — oferecer, nunca aplicar em silêncio", () => {
     plant();
     const { result } = render();
     expect(result.current.recovery.kind).toBe("resumable");
-    act(() => result.current.discardDraft(DOC));
+    act(() => { result.current.discardDraft(DOC); });
     expect(stored()).toBeNull();
     expect(result.current.recovery.kind).toBe("none");
   });
@@ -716,7 +716,7 @@ describe("indisponibilidade do storage", () => {
     });
     act(() => result.current.recordDraft(DOC, snap({ q1: "a" })));
     // Duas voltas: na segunda não houve edição nova, e o conteúdo segue só na memória.
-    for (const _visit of [1, 2]) {
+    for (let visit = 1; visit <= 2; visit += 1) {
       act(() => result.current.openDocument(null, null, false));
       act(() => result.current.openDocument(DOC, EMPTY, false));
       expect(result.current.recovery).toMatchObject({ kind: "resumable", changedFields: ["q1"] });
@@ -829,7 +829,7 @@ describe("oferta pendente — ignorar a faixa não pode desligar a rede local", 
     plant({ draft: snap({ q1: "de ontem" }) });
     const { result } = render();
     act(() => result.current.recordDraft(DOC, snap({ q2: "de agora" })));
-    act(() => result.current.discardDraft(DOC));
+    act(() => { result.current.discardDraft(DOC); });
     flushDebounce();
     expect(result.current.recovery.kind).toBe("none");
     expect(stored()?.draft.answers).toEqual({ q2: "de agora" });
@@ -924,7 +924,7 @@ describe("hasStoredDraft — o que sustenta a frase do aviso de saída", () => {
     plant();
     const { result } = render();
     expect(result.current.hasStoredDraft(DOC)).toBe(true);
-    act(() => result.current.discardDraft(DOC));
+    act(() => { result.current.discardDraft(DOC); });
     expect(result.current.hasStoredDraft(DOC)).toBe(false);
   });
 

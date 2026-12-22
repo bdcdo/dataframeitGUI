@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isFieldVisible } from "@/lib/conditional";
 import { isBlankAnswer } from "@/lib/error-resolution";
 import { sanitizeStoredAnswers } from "@/lib/response-snapshot";
 import { stableStringify } from "@/lib/schema-utils";
@@ -261,7 +262,9 @@ export function withHeldDraft(
 
 // O que "Retomar" põe no formulário. Onde a resposta do rascunho não cabe, vale a
 // que já está na tela: deixar a pergunta em branco faria o próximo envio apagar do
-// servidor uma resposta que ninguém quis apagar.
+// servidor uma resposta que ninguém quis apagar. O mesmo vale para a condicional que
+// o rascunho escondia: se o gatilho volta ao do servidor, ela volta junto (e, se
+// continuar escondida, o saneamento a tira de novo).
 function restorableDraft(
   draft: CodingSnapshot,
   unplaced: UnplacedAnswer[],
@@ -272,6 +275,9 @@ function restorableDraft(
   const answers = { ...draft.answers };
   for (const { name } of unplaced) {
     if (isBlankAnswer(placed[name])) answers[name] = onScreen.answers[name];
+  }
+  for (const field of fields) {
+    if (!isFieldVisible(field, draft.answers)) answers[field.name] = onScreen.answers[field.name];
   }
   return sanitizeCodingSnapshot({ ...draft, answers }, fields);
 }

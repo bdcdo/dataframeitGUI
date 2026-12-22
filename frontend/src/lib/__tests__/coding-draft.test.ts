@@ -311,10 +311,20 @@ describe("classifyCodingDraft — o que a faixa oferece", () => {
     ];
     const server = snapshot({ q1: "sim", filha: "do servidor" });
     const draft = snapshot({ q1: "talvez", filha: null }, "nota");
-    expect(classifyCodingDraft(envelope({ base: server, draft }), server, fields)).toMatchObject({
+    const classify = (d: CodingSnapshot) =>
+      classifyCodingDraft(envelope({ base: server, draft: d }), server, fields);
+    // Mutação vermelha: repor só o gatilho. `filha` ficaria em branco na tela, e o
+    // envio a apagaria do servidor.
+    expect(classify(draft)).toEqual({
       kind: "resumable",
-      draft: { answers: { q1: "sim" }, notes: "nota" },
+      draft: { ...server, notes: "nota" },
+      updatedAt: envelope().updatedAt,
+      changedFields: [CODING_DRAFT_NOTES_KEY],
       unplaced: [{ name: "q1", value: "talvez" }],
+    });
+    // Gatilho que cabe e esconde a filha de propósito: ela não volta.
+    expect(classify(snapshot({ q1: "nao", filha: null }))).toMatchObject({
+      draft: snapshot({ q1: "nao" }),
     });
   });
 
