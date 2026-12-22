@@ -13,14 +13,14 @@
 --   (d) escrita direta pela API recusada, leitura isolada por projeto;
 --   (e) a equivalencia sobrevive a execucao nova do LLM e a recodificacao
 --       (o defeito que motivou a tabela: o par de resposta caia);
---   (f) remove_value_equivalence: autoridade (dono, coordenacao), historico
---       'manually_removed' e NENHUM veredito apagado;
+--   (f) remove_value_equivalence: autoridade (dono, coordenacao, criadora e
+--       master sem membership), historico 'manually_removed' e NENHUM veredito
+--       apagado;
 --   (g) veredito 'equivalente' da auto-revisao grava a equivalencia de valor
 --       com o carimbo do ciclo;
 --   (h) enqueue_auto_review_reconciliation_for_documents: so os documentos
 --       pedidos, so membro;
---   (i) backfill dos pares de resposta: agrupa por valor, pula outra versao
---       da pergunta e valores identicos, idempotente;
+--   (i) campo que volta ao schema e ciclo carimbado em outra versao;
 --   (j) apagar o projeto nao falha no arquivamento (guarda do cascade).
 --
 -- Quem age como usuario troca tambem a autorizacao da sessao para
@@ -71,7 +71,6 @@ BEGIN
   END IF;
   IF has_function_privilege('anon', 'public.record_value_equivalences(jsonb)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.remove_value_equivalence(uuid, uuid)', 'EXECUTE')
-     OR has_function_privilege('authenticated', 'public.backfill_value_equivalences_from_response_pairs()', 'EXECUTE')
      OR NOT has_function_privilege('authenticated', 'public.record_value_equivalences(jsonb)', 'EXECUTE')
      OR NOT has_function_privilege('authenticated', 'public.remove_value_equivalence(uuid, uuid)', 'EXECUTE')
      OR NOT has_function_privilege('authenticated', 'public.enqueue_auto_review_reconciliation_for_documents(uuid, uuid[])', 'EXECUTE') THEN
@@ -110,8 +109,7 @@ INSERT INTO public.project_members (project_id, user_id, role) VALUES
 
 INSERT INTO public.documents (id, project_id, title, text) VALUES
   ('5e200000-0000-0000-0000-000000000001', '5e100000-0000-0000-0000-000000000001', 'Doc 1', 'Texto'),
-  ('5e200000-0000-0000-0000-000000000002', '5e100000-0000-0000-0000-000000000001', 'Doc 2', 'Texto'),
-  ('5e200000-0000-0000-0000-000000000009', '5e100000-0000-0000-0000-000000000002', 'Doc 9', 'Texto');
+  ('5e200000-0000-0000-0000-000000000002', '5e100000-0000-0000-0000-000000000001', 'Doc 2', 'Texto');
 
 -- LLM …0n, humano …1n. Nos dois documentos o LLM diz "Não informado" e o
 -- humano "nao identificavel" em `f`; em `g` os dois dizem o mesmo.
@@ -126,11 +124,7 @@ INSERT INTO public.responses (id, project_id, document_id, respondent_id, respon
    '5e000000-0000-0000-0000-000000000004', 'humano', '{"f":"nao identificavel","g":"x"}', '{"f":"f00000000001","g":"g00000000001"}', false),
   -- Resposta do documento 1 dada a outra versao de `f`.
   ('5e300000-0000-0000-0000-000000000021', '5e100000-0000-0000-0000-000000000001', '5e200000-0000-0000-0000-000000000001',
-   '5e000000-0000-0000-0000-000000000004', 'humano', '{"f":"outra versao"}', '{"f":"f0000000000f"}', false),
-  ('5e300000-0000-0000-0000-000000000009', '5e100000-0000-0000-0000-000000000002', '5e200000-0000-0000-0000-000000000009',
-   NULL, 'llm', '{"f":"a"}', '{"f":"f00000000001"}', false),
-  ('5e300000-0000-0000-0000-000000000019', '5e100000-0000-0000-0000-000000000002', '5e200000-0000-0000-0000-000000000009',
-   '5e000000-0000-0000-0000-000000000005', 'humano', '{"f":"b"}', '{"f":"f00000000001"}', false);
+   '5e000000-0000-0000-0000-000000000004', 'humano', '{"f":"outra versao"}', '{"f":"f0000000000f"}', false);
 
 DELETE FROM public.auto_review_reconciliation_requests
 WHERE project_id IN ('5e100000-0000-0000-0000-000000000001', '5e100000-0000-0000-0000-000000000002');
@@ -398,6 +392,44 @@ $$;
 RESET ROLE;
 SET LOCAL SESSION AUTHORIZATION postgres;
 
+-- Criadora (e1) e master (e5, de fora do projeto) nao sao membros: cada uma so
+-- passa pelo proprio braco da checagem. Bastam os claims, sem trocar a sessao:
+-- `remove_value_equivalence` nao libera `SESSION_USER = 'postgres'`.
+DO $$
+DECLARE
+  v_case record;
+  v_id UUID;
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.project_members
+             WHERE project_id = '5e100000-0000-0000-0000-000000000001'
+               AND user_id IN ('5e000000-0000-0000-0000-000000000001', '5e000000-0000-0000-0000-000000000005')) THEN
+    RAISE EXCEPTION 'FALHOU fixture: criadora e master nao podem ser membros do projeto';
+  END IF;
+  FOR v_case IN SELECT * FROM (VALUES
+    ('quem e de fora', '5e000000-0000-0000-0000-000000000005', false, false),
+    ('criadora', '5e000000-0000-0000-0000-000000000001', false, true),
+    ('master', '5e000000-0000-0000-0000-000000000005', true, true)
+  ) AS cases(label, user_id, is_master, can_undo) LOOP
+    IF v_case.is_master THEN
+      INSERT INTO public.master_users (user_id) VALUES (v_case.user_id::UUID);
+    END IF;
+    INSERT INTO public.value_equivalences (project_id, field_name, field_hash, value_a, value_b, reviewer_id, source)
+    VALUES ('5e100000-0000-0000-0000-000000000001', 'f', 'f00000000001', '"p"', '"q"',
+            '5e000000-0000-0000-0000-000000000003', 'comparacao')
+    RETURNING id INTO v_id;
+    PERFORM set_config('request.jwt.claims', jsonb_build_object(
+      'sub', v_case.user_id, 'supabase_uid', v_case.user_id, 'role', 'authenticated')::TEXT, true);
+    PERFORM public.remove_value_equivalence('5e100000-0000-0000-0000-000000000001', v_id);
+    IF EXISTS (SELECT 1 FROM public.value_equivalences WHERE id = v_id) = v_case.can_undo THEN
+      RAISE EXCEPTION 'FALHOU: autoridade de % para desfazer a equivalencia', v_case.label;
+    END IF;
+    DELETE FROM public.value_equivalences WHERE id = v_id;
+  END LOOP;
+  DELETE FROM public.master_users WHERE user_id = '5e000000-0000-0000-0000-000000000005';
+  RAISE NOTICE 'OK: criadora e master desfazem sem ser membros; quem e de fora, nao';
+END;
+$$;
+
 -- (g) Auto-revisao do documento 2: o veredito 'equivalente' grava a
 -- equivalencia de valor com o carimbo do ciclo. A action chama a RPC pelo
 -- service role.
@@ -491,56 +523,7 @@ BEGIN
 END;
 $$;
 
--- (i) Backfill dos pares de resposta. Dois pares no projeto com os mesmos
--- valores (viram uma equivalencia, a do par mais antigo), um com resposta de
--- outra versao da pergunta (fica de fora), um com valores identicos (fica de
--- fora), um do projeto 2.
-DELETE FROM public.value_equivalences;
-INSERT INTO public.response_equivalences (project_id, document_id, field_name, response_a_id, response_b_id, reviewer_id, created_at) VALUES
-  ('5e100000-0000-0000-0000-000000000001', '5e200000-0000-0000-0000-000000000002', 'f',
-   '5e300000-0000-0000-0000-000000000002', '5e300000-0000-0000-0000-000000000012', '5e000000-0000-0000-0000-000000000004', now()),
-  ('5e100000-0000-0000-0000-000000000001', '5e200000-0000-0000-0000-000000000001', 'f',
-   '5e300000-0000-0000-0000-000000000011', '5e300000-0000-0000-0000-000000000031', '5e000000-0000-0000-0000-000000000003', now() - interval '1 day'),
-  ('5e100000-0000-0000-0000-000000000001', '5e200000-0000-0000-0000-000000000001', 'f',
-   '5e300000-0000-0000-0000-000000000011', '5e300000-0000-0000-0000-000000000021', '5e000000-0000-0000-0000-000000000003', now()),
-  ('5e100000-0000-0000-0000-000000000001', '5e200000-0000-0000-0000-000000000002', 'g',
-   '5e300000-0000-0000-0000-000000000002', '5e300000-0000-0000-0000-000000000012', '5e000000-0000-0000-0000-000000000004', now()),
-  ('5e100000-0000-0000-0000-000000000002', '5e200000-0000-0000-0000-000000000009', 'f',
-   '5e300000-0000-0000-0000-000000000009', '5e300000-0000-0000-0000-000000000019', '5e000000-0000-0000-0000-000000000005', now());
--- O par de `g` do documento 2 so tem valores identicos se o humano disser o
--- mesmo que o LLM: o humano disse "z" em (e), entao o snapshot e ajustado aqui.
-UPDATE public.response_equivalences
-SET response_b_answer_snapshot = response_a_answer_snapshot
-WHERE document_id = '5e200000-0000-0000-0000-000000000002' AND field_name = 'g';
-
-DO $$
-DECLARE
-  v_row public.value_equivalences%ROWTYPE;
-BEGIN
-  IF public.backfill_value_equivalences_from_response_pairs() <> 2 THEN
-    RAISE EXCEPTION 'FALHOU: backfill deveria gravar 2 equivalencias (uma por projeto)';
-  END IF;
-  SELECT * INTO v_row FROM public.value_equivalences WHERE project_id = '5e100000-0000-0000-0000-000000000001';
-  IF v_row.source <> 'migracao' OR v_row.field_hash <> 'f00000000001'
-     OR v_row.reviewer_id <> '5e000000-0000-0000-0000-000000000003'
-     OR v_row.origin_document_id <> '5e200000-0000-0000-0000-000000000001' THEN
-    RAISE EXCEPTION 'FALHOU: backfill deveria ficar com o par mais antigo: %', row_to_json(v_row);
-  END IF;
-  IF EXISTS (SELECT 1 FROM public.response_equivalences WHERE superseded_at IS NULL) THEN
-    RAISE EXCEPTION 'FALHOU: o backfill deveria tirar de cena todo par avaliado';
-  END IF;
-  -- A equivalência migrada e desfeita depois do deploy não volta na nova
-  -- chamada (a da migration que remove a tabela antiga).
-  DELETE FROM public.value_equivalences WHERE project_id = '5e100000-0000-0000-0000-000000000001';
-  IF public.backfill_value_equivalences_from_response_pairs() <> 0
-     OR EXISTS (SELECT 1 FROM public.value_equivalences WHERE project_id = '5e100000-0000-0000-0000-000000000001') THEN
-    RAISE EXCEPTION 'FALHOU: a nova chamada do backfill ressuscitou a equivalência desfeita';
-  END IF;
-  RAISE NOTICE 'OK: backfill por valor, sem ressuscitar o que foi desfeito';
-END;
-$$;
-
--- (i2) Campo que volta ao schema: só os documentos com resposta igual a um
+-- (i) Campo que volta ao schema: só os documentos com resposta igual a um
 -- valor de equivalência do histórico daquele nome, e não o projeto inteiro.
 INSERT INTO public.value_equivalences (project_id, field_name, field_hash, value_a, value_b, source)
 VALUES ('5e100000-0000-0000-0000-000000000001', 'g', 'g00000000001', '"w"', '"x"', 'comparacao');
@@ -570,7 +553,7 @@ BEGIN
 END;
 $$;
 
--- (i3) Auto-revisão com ciclo carimbado em outra versão da pergunta (o save
+-- (i2) Auto-revisão com ciclo carimbado em outra versão da pergunta (o save
 -- "por fora" escapou do gatilho): o veredito 'equivalente' não grava a
 -- equivalência, que nasceria já morta.
 SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
@@ -598,7 +581,13 @@ BEGIN
 END;
 $$;
 
--- (j) Apagar o projeto com equivalencia nao falha no arquivamento.
+-- (j) Apagar o projeto com equivalencia nao falha no arquivamento. O documento
+-- de origem sai no mesmo cascade, que tambem anula `origin_document_id`.
+INSERT INTO public.documents (id, project_id, title, text)
+VALUES ('5e200000-0000-0000-0000-000000000009', '5e100000-0000-0000-0000-000000000002', 'Doc 9', 'Texto');
+INSERT INTO public.value_equivalences (project_id, field_name, field_hash, value_a, value_b, source, origin_document_id)
+VALUES ('5e100000-0000-0000-0000-000000000002', 'f', 'f00000000001', '"a"', '"b"', 'comparacao',
+        '5e200000-0000-0000-0000-000000000009');
 DELETE FROM public.projects WHERE id = '5e100000-0000-0000-0000-000000000002';
 DO $$
 BEGIN
