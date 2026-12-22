@@ -29,10 +29,10 @@ describe("leitura do Supabase com teto visível", () => {
     expect(await messageIdsFor(inFunction(body))).toEqual(["unbounded"]);
   });
 
-  it("reprova o .limit() que o servidor não cumpre", async () => {
+  it.each([".limit(50000)", ".range(0, 4999)", ".range(1000, 2000)"])("reprova o %s, que o servidor não cumpre", async (ceiling) => {
     expect(
-      await messageIdsFor(inFunction(`await supabase.from("documents").select("id").limit(50000);`)),
-    ).toEqual(["limitAboveMaxRows"]);
+      await messageIdsFor(inFunction(`await supabase.from("documents").select("id")${ceiling};`)),
+    ).toEqual(["ceilingAboveMaxRows"]);
   });
 
   it.each([
@@ -41,6 +41,7 @@ describe("leitura do Supabase com teto visível", () => {
     ["RPC paginada", `await fetchAllAfterId(() => supabase.rpc("read_error_resolutions", {}));`],
     ["de uma linha", `await supabase.from("documents").select("id").eq("external_id", id).maybeSingle();`],
     ["com limite", `await supabase.from("llm_runs").select("id").eq("project_id", id).limit(50);`],
+    ["com faixa", `await supabase.from("llm_runs").select("id").eq("project_id", id).range(0, 999);`],
     ["só de contagem", `await supabase.from("responses").select("id", { count: "exact", head: true }).eq("project_id", id);`],
     ["de um documento", `await supabase.from("responses").select("id").eq("document_id", id);`],
     ["de membros", `await supabase.from("project_members").select("user_id").eq("project_id", id);`],

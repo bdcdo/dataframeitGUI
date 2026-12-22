@@ -12,7 +12,7 @@ import { createHash } from "crypto";
 import { sanitizeStoredAnswers } from "@/lib/response-snapshot";
 import type { DocumentMetadata, PydanticField } from "@/lib/types";
 import { serverErrorScope, type ServerError } from "@/lib/server-error";
-import { fetchAllAfterId, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, fetchByDocumentChunks, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import { byUploadOrder } from "@/lib/document-order";
 
 // Erro do Postgres ou PostgREST: o texto vai para o log, e o toast recebe a
@@ -81,15 +81,16 @@ export async function checkDuplicates(
   // 1. Match by external_id (excluidos sao ignorados — re-upload de doc
   //    excluido por engano cria um novo registro normal)
   if (externalIds.length > 0) {
-    const { data: byExtId, error: byExtIdErr } = await fetchAllAfterId(() =>
-      supabase
-        .from("documents")
-        .select("id, external_id, text_hash")
-        .eq("project_id", projectId)
-        .is("excluded_at", null)
-        .in(
-          "external_id",
-          externalIds.map((e) => e.id!)
+    const { data: byExtId, error: byExtIdErr } = await fetchByDocumentChunks(
+      [...new Set(externalIds.map((e) => e.id))],
+      (ids) =>
+        fetchAllAfterId(() =>
+          supabase
+            .from("documents")
+            .select("id, external_id, text_hash")
+            .eq("project_id", projectId)
+            .is("excluded_at", null)
+            .in("external_id", ids),
         ),
     );
     if (byExtIdErr)
@@ -123,13 +124,17 @@ export async function checkDuplicates(
 
   if (unmatchedHashes.length > 0) {
     const uniqueHashes = [...new Set(unmatchedHashes.map((h) => h.hash))];
-    const { data: byHash, error: byHashErr } = await fetchAllAfterId(() =>
-      supabase
-        .from("documents")
-        .select("id, text_hash")
-        .eq("project_id", projectId)
-        .is("excluded_at", null)
-        .in("text_hash", uniqueHashes),
+    const { data: byHash, error: byHashErr } = await fetchByDocumentChunks(
+      uniqueHashes,
+      (chunk) =>
+        fetchAllAfterId(() =>
+          supabase
+            .from("documents")
+            .select("id, text_hash")
+            .eq("project_id", projectId)
+            .is("excluded_at", null)
+            .in("text_hash", chunk),
+        ),
     );
     if (byHashErr)
       throw new Error(
@@ -158,12 +163,16 @@ export async function checkDuplicates(
   let respondedDuplicatesWithNewText = 0;
   if (duplicates.length > 0) {
     const docIds = duplicates.map((d) => d.existingDocId);
-    const { data: responses, error: responsesErr } = await fetchAllAfterId(() =>
-      supabase
-        .from("responses")
-        .select("id, document_id")
-        .eq("project_id", projectId)
-        .in("document_id", docIds),
+    const { data: responses, error: responsesErr } = await fetchByDocumentChunks(
+      [...new Set(docIds)],
+      (ids) =>
+        fetchAllAfterId(() =>
+          supabase
+            .from("responses")
+            .select("id, document_id")
+            .eq("project_id", projectId)
+            .in("document_id", ids),
+        ),
     );
     if (responsesErr)
       throw new Error(
@@ -213,15 +222,17 @@ async function filterActiveExternalIdConflicts<
 
   const existing = new Set<string>();
   if (ids.length > 0) {
-    const { data } = await fetchAllAfterId(() =>
-      supabase
-        .from("documents")
-        .select("id, external_id")
-        .eq("project_id", projectId)
-        .is("excluded_at", null)
-        .in("external_id", ids),
+    const read = await fetchByDocumentChunks(ids, (chunk) =>
+      fetchAllAfterId(() =>
+        supabase
+          .from("documents")
+          .select("id, external_id")
+          .eq("project_id", projectId)
+          .is("excluded_at", null)
+          .in("external_id", chunk),
+      ),
     );
-    for (const d of data) {
+    for (const d of rowsOrThrow("Falha ao verificar IDs externos já ativos", read)) {
       if (d.external_id) existing.add(d.external_id);
     }
   }

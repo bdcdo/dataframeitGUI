@@ -9,6 +9,7 @@ import { requireResolvedProjectAccess } from "@/lib/project-access";
 import { CodingPage } from "@/components/coding/CodingPage";
 import { sanitizeStoredAnswers } from "@/lib/response-snapshot";
 import { sortByAssignmentStatus } from "@/lib/coding-sort";
+import { byUploadOrder } from "@/lib/document-order";
 import { fetchAllAfterId, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type {
   Document,
@@ -42,7 +43,7 @@ async function loadCodingQueue(
         // `getDocumentText` (ver `AssignedCodingView`). Trazê-lo aqui serializava
         // o texto de TODOS os atribuídos no payload RSC e respondia por 126s dos
         // 214s de CPU de query medidos em produção em 2026-08-20.
-        .select("id, status, document_id, round_id, documents!inner(id, external_id, title)")
+        .select("id, status, document_id, round_id, documents!inner(id, external_id, title, created_at)")
         .eq("project_id", projectId)
         .eq("user_id", userId)
         .eq("type", "codificacao")
@@ -207,7 +208,8 @@ export default async function CodePage({
   );
 
   // A ordem da fila é decidida aqui, não no `ORDER BY`: ver
-  // `sortByAssignmentStatus`. Esta é a ordem que o modo "Ordem de atribuição"
+  // `sortByAssignmentStatus`, que mantém a ordem do envio entre documentos do
+  // mesmo estado. Esta é a ordem que o modo "Ordem de atribuição"
   // preserva (`?sort=default`) e a base sobre a qual "Codificados recentemente"
   // reordena no cliente.
   const allDocuments = sortByAssignmentStatus(
@@ -216,6 +218,7 @@ export default async function CodePage({
         ...(a.documents as unknown as Document),
         assignment: { id: a.id, status: a.status } as Pick<Assignment, "id" | "status">,
       }))
+      .toSorted(byUploadOrder)
       // Doc em revisão de escopo por OUTRO pesquisador sai da fila; com pedido
       // do próprio usuário permanece (o formulário fica bloqueado).
       .filter(

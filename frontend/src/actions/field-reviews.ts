@@ -18,7 +18,7 @@ import { after } from "next/server";
 import { propagateValueEquivalenceChange } from "@/lib/value-equivalence-effects";
 import { caughtErrorCopy, serverErrorScope } from "@/lib/server-error";
 import { PostgrestWriteError } from "@/lib/supabase/rls-guard";
-import { fetchAllAfterId, fetchByDocumentChunks } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, fetchByDocumentChunks, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type {
   SelfVerdict,
   ArbitrationVerdict,
@@ -283,7 +283,7 @@ async function assignArbitrator(
   if (members.length === 0) return { count: 0, noPool: true };
 
   // Conta arbitragens abertas por candidato (balanceamento)
-  const { data: openCounts } = await fetchAllAfterId(() =>
+  const openCounts = await fetchAllAfterId(() =>
     admin
       .from("assignments")
       .select("id, user_id")
@@ -292,7 +292,7 @@ async function assignArbitrator(
       .neq("status", "concluido"),
   );
 
-  const loadByUser = buildLoadMap(openCounts);
+  const loadByUser = buildLoadMap(rowsOrThrow("arbitragens abertas", openCounts));
 
   // Carga minima entre candidatos
   let minLoad = Infinity;
@@ -387,7 +387,7 @@ export async function submitBlindVerdicts(
 
     if (failedIndices.length > 0) {
       const failedIds = failedIndices.map((i) => choices[i].fieldReviewId);
-      const { data: existing } = await fetchAllAfterId(() =>
+      const existing = await fetchAllAfterId(() =>
         supabase
           .from("field_reviews")
           .select("id, blind_verdict")
@@ -396,7 +396,7 @@ export async function submitBlindVerdicts(
           .is("superseded_at", null),
       );
       const existingById = new Map(
-        existing.map((r) => [
+        rowsOrThrow("vereditos cegos já gravados", existing).map((r) => [
           r.id as string,
           r.blind_verdict as ArbitrationVerdict | null,
         ]),

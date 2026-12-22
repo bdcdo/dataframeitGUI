@@ -1,6 +1,16 @@
 import { isValidElement, type ComponentType, type ReactNode } from "react";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { makeFilterAwareSupabaseMock } from "@/test-utils/supabase-mock";
+import { AssignmentTable } from "@/components/assignments/AssignmentTable";
+import { CodingPage } from "@/components/coding/CodingPage";
+import { DocumentsPageClient } from "@/components/documents/DocumentsPageClient";
+import { MyVerdictsView } from "@/components/reviews/MyVerdictsView";
+import { ReviewCommentsView } from "@/components/stats/ReviewCommentsView";
+import AssignmentsRoute from "../analyze/assignments/page";
+import CodeRoute from "../analyze/code/page";
+import DocumentsRoute from "../config/documents/page";
+import CommentsRoute from "../reviews/comments/page";
+import MyVerdictsRoute from "../reviews/my-verdicts/page";
 
 // Projeto com mais linhas que o `max_rows` do PostgREST (1000), que o mock corta
 // sem erro, como o servidor: cada tela tem de ler a linha que passa do corte.
@@ -36,23 +46,6 @@ vi.mock("@/components/documents/DocumentsPageClient", () => ({ DocumentsPageClie
 vi.mock("@/components/documents/DocumentUpload", () => ({ DocumentUpload: () => null }));
 vi.mock("@/components/documents/ExportCard", () => ({ ExportCard: () => null }));
 vi.mock("@/components/documents/AutoReviewVerdictsExportCard", () => ({ AutoReviewVerdictsExportCard: () => null }));
-
-async function loadModules() {
-  return {
-    comments: (await import("../reviews/comments/page")).default,
-    ReviewCommentsView: (await import("@/components/stats/ReviewCommentsView")).ReviewCommentsView,
-    code: (await import("../analyze/code/page")).default,
-    CodingPage: (await import("@/components/coding/CodingPage")).CodingPage,
-    myVerdicts: (await import("../reviews/my-verdicts/page")).default,
-    MyVerdictsView: (await import("@/components/reviews/MyVerdictsView")).MyVerdictsView,
-    assignments: (await import("../analyze/assignments/page")).default,
-    AssignmentTable: (await import("@/components/assignments/AssignmentTable")).AssignmentTable,
-    documents: (await import("../config/documents/page")).default,
-    DocumentsPageClient: (await import("@/components/documents/DocumentsPageClient")).DocumentsPageClient,
-  };
-}
-let m: Awaited<ReturnType<typeof loadModules>>;
-beforeAll(async () => { m = await loadModules(); }, 60_000);
 
 const params = Promise.resolve({ id: PROJECT });
 const searchParams = Promise.resolve({});
@@ -98,7 +91,7 @@ beforeEach(() => {
 });
 
 describe("aba Comentários", () => {
-  const view = async () => propsOf(await m.comments({ params }), m.ReviewCommentsView);
+  const view = async () => propsOf(await CommentsRoute({ params }), ReviewCommentsView);
 
   it("mostra todos os itens de cada fonte", async () => {
     tableData.reviews = many((n, i) => ({
@@ -167,15 +160,15 @@ describe("aba Comentários", () => {
 
   it("fonte que falha derruba a aba em vez de mostrar uma lista incompleta", async () => {
     queryErrors = { "note_resolutions:select": { message: "timeout" } };
-    await expect(m.comments({ params })).rejects.toThrow(/notas resolvidas.*timeout/);
+    await expect(CommentsRoute({ params })).rejects.toThrow(/notas resolvidas.*timeout/);
   });
 });
 
 describe("Codificar", () => {
-  const view = async () => propsOf(await m.code({ params, searchParams }), m.CodingPage);
+  const view = async () => propsOf(await CodeRoute({ params, searchParams }), CodingPage);
   const assignment = (n: string) => ({
     id: `a${n}`, project_id: PROJECT, user_id: MEMBER, type: "codificacao", round_id: ROUND, status: "pendente",
-    document_id: `d${n}`, "documents.excluded_at": null, documents: { id: `d${n}`, external_id: `EXT-${n}`, title: null },
+    document_id: `d${n}`, "documents.excluded_at": null, documents: { id: `d${n}`, external_id: `EXT-${n}`, title: null, created_at: at(0) },
   });
 
   it("a fila traz todos os documentos, menos os sinalizados por outros", async () => {
@@ -186,6 +179,15 @@ describe("Codificar", () => {
       document_id: `d${n}`, author_id: "outro", body: "fora",
     }));
     expect((await view()).documents.map((d) => d.id)).toEqual([`d${pad(OVER)}`]);
+  });
+
+  it("no mesmo estado, a fila segue a ordem do envio, e não a do id", async () => {
+    // Um envio só, com o mesmo `created_at`: desempata o identificador do CSV.
+    tableData.assignments = ["10", "9", "2"].map((external_id, i) => ({
+      ...assignment(pad(i)),
+      documents: { id: `d${pad(i)}`, external_id, title: null, created_at: at(0) },
+    }));
+    expect((await view()).documents.map((d) => d.external_id)).toEqual(["2", "9", "10"]);
   });
 
   it("documento já codificado não volta à fila", async () => {
@@ -219,7 +221,7 @@ describe("Meus vereditos", () => {
       id: `k${n}`, review_id: `v${n}`, respondent_id: MEMBER, status: "accepted", comment: null, acknowledged_verdict: "a",
     }));
 
-    const props = propsOf(await m.myVerdicts({ params, searchParams }), m.MyVerdictsView);
+    const props = propsOf(await MyVerdictsRoute({ params, searchParams }), MyVerdictsView);
 
     expect(props.items).toHaveLength(OVER);
     expect(props.items.every((item) => item.documentTitle.startsWith("EXT-"))).toBe(true);
@@ -233,7 +235,7 @@ describe("Atribuições", () => {
     tableData.assignments = many((n) => ({
       id: `a${n}`, project_id: PROJECT, document_id: `d${n}`, user_id: MEMBER, status: "pendente", type: "codificacao", round_id: ROUND,
     }));
-    const props = propsOf(await m.assignments({ params }), m.AssignmentTable);
+    const props = propsOf(await AssignmentsRoute({ params }), AssignmentTable);
     expect(props.assignments).toHaveLength(OVER);
     expect(props.documents.map((d) => d.id)).toEqual(many((n) => `d${n}`).sort(byId));
   });
@@ -241,7 +243,7 @@ describe("Atribuições", () => {
 
 describe("Configurações, Documentos", () => {
   it("lista todos os documentos, na ordem do envio", async () => {
-    const props = propsOf(await m.documents({ params, searchParams }), m.DocumentsPageClient);
+    const props = propsOf(await DocumentsRoute({ params, searchParams }), DocumentsPageClient);
     expect(props.documents.map((d) => d.id)).toEqual(many((n) => `d${n}`).sort(byId));
   });
 });

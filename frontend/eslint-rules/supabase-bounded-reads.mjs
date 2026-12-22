@@ -12,8 +12,8 @@
 // - dentro do argumento de fetchAllAfterId, fetchAllPaged ou
 //   fetchAllAfterDocumentField (lib/supabase/fetch-all-paged.ts);
 // - `.single()`, `.maybeSingle()`, `.limit()` ou `.range()` no encadeamento, ou
-//   `head: true` no select. `.limit(n)` literal acima de 1000 é reprovado: o
-//   servidor corta antes dele;
+//   `head: true` no select. `.limit(n)` ou `.range(a, b)` literal acima de 1000
+//   linhas é reprovado: o servidor corta antes dele;
 // - escrita (insert, update, upsert, delete), com ou sem `.select()`;
 // - um registro ou um documento só: `.eq("id", ...)` ou `.eq("document_id", ...)`;
 // - tabela de ROWS_PER_PERSON_OR_ROUND, em que a linha é uma pessoa, um projeto,
@@ -97,6 +97,14 @@ function hasHeadOption(options) {
   );
 }
 
+// Quantas linhas um `.limit(n)` ou `.range(a, b)` literal pede. Em qualquer
+// outro caso é NaN, que não passa de MAX_ROWS.
+function literalCeiling({ method, args }) {
+  if (method === "limit") return Number(literalOf(args[0]));
+  if (method === "range") return Number(literalOf(args[1])) - Number(literalOf(args[0])) + 1;
+  return NaN;
+}
+
 const isFunction = (node) =>
   node.type === "ArrowFunctionExpression" ||
   node.type === "FunctionExpression" ||
@@ -154,8 +162,8 @@ const requireBoundedRead = {
     messages: {
       unbounded:
         "Leitura sem teto: o PostgREST corta em 1000 linhas, sem erro. Leia com fetchAllAfterId(() => supabase.from(...)...) de @/lib/supabase/fetch-all-paged (o select precisa de `id`), ou ponha o teto na própria expressão. Ver docs/DATABASE.md, \"Leitura acima de 1.000 linhas\".",
-      limitAboveMaxRows:
-        "`.limit()` acima de 1000 não adianta: o PostgREST corta em 1000 linhas, sem erro. Use fetchAllAfterId de @/lib/supabase/fetch-all-paged.",
+      ceilingAboveMaxRows:
+        "`.limit()` ou `.range()` acima de 1000 linhas não adianta: o PostgREST corta em 1000 linhas, sem erro. Use fetchAllAfterId de @/lib/supabase/fetch-all-paged.",
     },
   },
   create(context) {
@@ -164,18 +172,17 @@ const requireBoundedRead = {
       if (calls.some(({ method }) => WRITES.has(method))) return;
       if (isInsidePagedHelper(node)) return;
 
-      const limit = calls.find(({ method }) => method === "limit");
-      if (typeof literalOf(limit?.args[0]) === "number" && literalOf(limit.args[0]) > MAX_ROWS) {
-        context.report({ node, messageId: "limitAboveMaxRows" });
+      if (calls.some((call) => literalCeiling(call) > MAX_ROWS)) {
+        context.report({ node, messageId: "ceilingAboveMaxRows" });
         return;
       }
       const bounded =
         alwaysSmall ||
-        limit !== undefined ||
         calls.some(
           ({ method, args }) =>
             method === "single" ||
             method === "maybeSingle" ||
+            method === "limit" ||
             method === "range" ||
             (method === "select" && hasHeadOption(args[1])) ||
             (method === "eq" && SINGLE_ENTITY_COLUMNS.has(literalOf(args[0]))),

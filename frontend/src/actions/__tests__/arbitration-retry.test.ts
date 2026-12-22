@@ -309,6 +309,19 @@ describe("retryPendingArbitrations — erro na pré-busca de codificadores", () 
   });
 });
 
+describe("retryPendingArbitrations — erro na leitura da carga", () => {
+  it("não sorteia árbitro como se ninguém tivesse arbitragem aberta", async () => {
+    tableData.field_reviews = [pendingReview("fr1", "doc1", "userA")];
+    tableData.project_members = [arbiter("userB")];
+    queryErrors["assignments:select"] = { message: "timeout" };
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const retry = await loadRetry();
+    expect((await retry("p1")).success).toBe(false);
+    expect(arbitrationCalls()).toHaveLength(0);
+    consoleError.mockRestore();
+  });
+});
+
 describe("retryPendingArbitrations — erro na RPC de atribuição", () => {
   // assignArbitrator lança o erro do PostgREST, e o catch da action o converte:
   // o texto em inglês e o code vão ao log, o toast recebe a copy pt-BR.

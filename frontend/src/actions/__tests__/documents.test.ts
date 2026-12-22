@@ -244,6 +244,45 @@ describe("uploadDocuments — filtro do indice unico (add_all)", () => {
     expect(insertedExternalIds()).toEqual(["DOC-2", "DOC-3"]);
   });
 
+  it("envio grande: nenhuma leitura leva mais de 100 valores na URL, e nada escapa", async () => {
+    const rows = Array.from({ length: 250 }, (_, i) => i);
+    const document = (i: number, over: Record<string, unknown>) => ({
+      id: `d${i}`, project_id: "proj-1", excluded_at: null, external_id: null, text_hash: null, ...over,
+    });
+    tableData = {
+      documents: [
+        ...rows.map((i) => document(i, { external_id: `E${i}`, text_hash: "velho" })),
+        ...rows.map((i) => document(1000 + i, { text_hash: `h${1000 + i}` })),
+      ],
+      responses: [...rows, ...rows.map((i) => 1000 + i)].map((i) => ({
+        id: `r${i}`, project_id: "proj-1", document_id: `d${i}`,
+      })),
+    };
+    const [checkDuplicates, uploadDocuments] = [await loadCheck(), await loadUpload()];
+
+    const check = await checkDuplicates("proj-1", [
+      ...rows.map((i) => ({ external_id: `E${i}`, text_hash: `h${i}` })),
+      ...rows.map((i) => ({ text_hash: `h${1000 + i}` })),
+    ]);
+    const upload = await uploadDocuments("proj-1", rows.map((i) => ({ external_id: `E${i}`, text: "x" })), false);
+
+    expect(check.duplicates).toHaveLength(500);
+    expect(check).toMatchObject({ duplicatesWithResponses: 500, respondedDuplicatesWithNewText: 250 });
+    expect(upload).toMatchObject({ count: 0, skipped: 250 });
+    const listSizes = readCalls.flatMap((call) =>
+      call.filters.flatMap(([kind, , values]) => (kind === "in" ? [(values as unknown[]).length] : [])),
+    );
+    expect(Math.max(...listSizes)).toBeLessThanOrEqual(100);
+  });
+
+  it("falha na leitura dos IDs ativos interrompe o envio, sem INSERT", async () => {
+    queryErrors["documents:select"] = { message: "timeout" };
+    const uploadDocuments = await loadUpload();
+
+    await expect(uploadDocuments("proj-1", [{ external_id: "DOC-1", text: "x" }], false)).rejects.toThrow(/timeout/);
+    expect(insertedExternalIds()).toEqual([]);
+  });
+
   it("pula repeticao do mesmo external_id dentro do lote (mantem a 1a)", async () => {
     const uploadDocuments = await loadUpload();
 
