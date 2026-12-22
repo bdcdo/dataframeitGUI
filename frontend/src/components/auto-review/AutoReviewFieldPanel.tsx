@@ -13,8 +13,8 @@ import { AutoReviewJustificationInput } from "./AutoReviewJustificationInput";
 import { AutoReviewFooter } from "./AutoReviewFooter";
 
 export interface AutoReviewField {
-  fieldReviewId: string;
   fieldName: string;
+  fieldHash: string | null;
   fieldDescription: string | null;
   fieldHelpText: string | null;
   humanAnswer: unknown;
@@ -22,6 +22,8 @@ export interface AutoReviewField {
   llmJustification: string | null;
   alreadyAnswered: boolean;
   selfJustification: string | null;
+  /** A decisão gravada que já não vale, substituída pela nova. */
+  replaces: string | null;
 }
 
 interface AutoReviewFieldPanelProps {

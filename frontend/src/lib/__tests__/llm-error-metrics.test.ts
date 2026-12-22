@@ -77,6 +77,7 @@ function decision(overrides: Partial<AutoReviewDecision> = {}): AutoReviewDecisi
     final_verdict: "humano",
     final_decided_at: "2026-03-01T00:00:00Z",
     arbitrator_comment: null,
+    self_justification: null,
     ...overrides,
   };
 }
@@ -91,6 +92,7 @@ function cell(overrides: Partial<AutoReviewCell> = {}): AutoReviewCell {
     answer: null,
     llmResponseId: overrides.documentId === "doc2" ? "rllm2" : "rllm",
     decision: null,
+    lapsedDecisionId: null,
     awaiting: [],
     ...overrides,
   };

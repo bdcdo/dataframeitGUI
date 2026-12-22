@@ -60,6 +60,7 @@ GATE_SUITES=(
   canonical_project_identity_rls
   clerk_mapping_completion
   auto_review_assignment_sync
+  auto_review_decision
   atomic_replace_rpcs
   explicit_assignment_rounds
   projects_current_round

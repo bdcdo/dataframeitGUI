@@ -7,10 +7,11 @@ import {
   type RpcResult,
   type WriteCall,
 } from "@/test-utils/supabase-mock";
+import type { SelfVerdictInput } from "@/actions/field-reviews";
 
 // Mock filter-aware: aplica os filtros da query às linhas de `tableData`, então
-// cada linha declara as colunas que submitAutoReview/submitArbitration filtram
-// (projeto, documento, revisor, árbitro, superseded_at). Uma linha de outro
+// cada linha declara as colunas que submitArbitration filtra (projeto,
+// documento, árbitro, superseded_at). Uma linha de outro
 // ciclo precisa ser descartada como o Postgres descartaria.
 let writeCalls: WriteCall[];
 let rpcCalls: RpcCall[];
@@ -22,27 +23,27 @@ let projectAccessible: boolean;
 let adminFactoryCalls: number;
 let actorUserId: string;
 
-const updateCallsOf = (table?: string) =>
-  writeCalls.filter((c) => c.op === "update" && (!table || c.table === table));
-const autoSubmitCall = () =>
-  rpcCalls.find((call) => call.fn === "submit_auto_review_verdicts");
+const autoSubmitCall = () => rpcCalls.find((call) => call.fn === "submit_auto_review");
 
 function makeClient() {
   return makeFilterAwareSupabaseMock({ tableData, writeCalls, rpcCalls, rpcResults });
 }
 
-// Linha de field_reviews do ciclo corrente da auto-revisão de user1 em doc1.
-const autoReview = (overrides: Record<string, unknown> = {}) => ({
-  id: "fr1",
-  project_id: "p1",
-  document_id: "doc1",
-  self_reviewer_id: "user1",
-  superseded_at: null,
-  field_name: "q1",
-  human_response_id: "hr1",
-  llm_response_id: "lr1",
+// O que a tela manda de um campo; cada teste varia só o que julga.
+const answered = (overrides: Partial<SelfVerdictInput> = {}): SelfVerdictInput => ({
+  fieldName: "q1",
+  verdict: "admite_erro",
+  fieldHash: "h1",
+  humanAnswer: "NI",
+  llmAnswer: "Não informado",
+  replaces: null,
   ...overrides,
 });
+
+async function submit(...verdicts: SelfVerdictInput[]) {
+  const { submitAutoReview } = await import("@/actions/field-reviews");
+  return submitAutoReview("p1", { documentId: "doc1", humanResponseId: "hr1", llmResponseId: "lr1", verdicts });
+}
 
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 // `after()` só existe dentro de uma request do Next: aqui ele guarda a tarefa
@@ -84,20 +85,9 @@ beforeEach(() => {
   actorUserId = "user1";
   adminFactoryCalls = 0;
   tableData = {
-    // O SELECT do ciclo lê os snapshots — testes de equivalente/ambíguo
-    // sobrescrevem a linha conforme o caso.
-    field_reviews: [
-      autoReview({
-        human_answer_snapshot: "Adalimumabe",
-        llm_answer_snapshot: "adalimumabé",
-      }),
-    ],
+    field_reviews: [],
   };
 });
-
-async function loadSubmit() {
-  return (await import("@/actions/field-reviews")).submitAutoReview;
-}
 
 async function loadSubmitArbitration() {
   return (await import("@/actions/field-reviews")).submitArbitration;
@@ -108,322 +98,112 @@ beforeAll(async () => {
   await import("@/actions/field-reviews");
 }, 30_000);
 
-describe("submitAutoReview — justificativa obrigatoria ao contestar o LLM", () => {
+describe("submitAutoReview", () => {
   it("sem acesso atual ao projeto → falha antes de usar o admin client", async () => {
     projectAccessible = false;
-    const submitAutoReview = await loadSubmit();
-    const r = await submitAutoReview("p1", "doc1", [
-      { fieldReviewId: "fr1", fieldName: "q1", verdict: "admite_erro" },
-    ]);
-    expect(r).toEqual({
+    expect(await submit(answered())).toEqual({
       success: false,
       error: "Projeto não encontrado ou inacessível.",
     });
     expect(adminFactoryCalls).toBe(0);
+  });
+
+  it("envia o que a pessoa viu, na identidade da conta logada", async () => {
+    actorUserId = "reviewer-1";
+    expect((await submit(answered({ humanAnswer: undefined, replaces: "fr-antiga" }))).success).toBe(true);
+    expect(autoSubmitCall()?.args).toEqual({
+      p_project_id: "p1",
+      p_document_id: "doc1",
+      p_reviewer_id: "reviewer-1",
+      p_human_response_id: "hr1",
+      p_llm_response_id: "lr1",
+      p_rows: [{
+        field_name: "q1",
+        field_hash: "h1",
+        human_answer: null,
+        llm_answer: "Não informado",
+        replaces: "fr-antiga",
+        verdict: "admite_erro",
+        justification: null,
+        comment_body: null,
+      }],
+    });
+    // Tudo é gravado pela RPC, numa transação só.
     expect(writeCalls).toHaveLength(0);
   });
 
-  it("usa a identidade da conta logada na RPC", async () => {
-    actorUserId = "reviewer-1";
-    tableData.field_reviews = [autoReview({ self_reviewer_id: "reviewer-1" })];
-    const submitAutoReview = await loadSubmit();
-
-    const result = await submitAutoReview("p1", "doc1", [
-      { fieldReviewId: "fr1", fieldName: "q1", verdict: "admite_erro" },
-    ]);
-
-    expect(result.success).toBe(true);
-    expect(autoSubmitCall()?.args).toMatchObject({
-      p_reviewer_id: "reviewer-1",
-    });
-  });
-
-  // Cada filtro do SELECT do ciclo descarta uma linha que o Postgres também
-  // descartaria: sem ele, o veredito seria gravado no ciclo errado.
   it.each([
-    ["de outro projeto", { project_id: "p2" }],
-    ["de outro documento", { document_id: "doc2" }],
-    ["de outro auto-revisor", { self_reviewer_id: "user2" }],
-    ["de ciclo substituído", { superseded_at: "2026-11-01T00:00:00Z" }],
-  ])("linha %s não vale como ciclo corrente → nenhuma RPC", async (_, overrides) => {
-    tableData.field_reviews = [autoReview(overrides)];
-    const submitAutoReview = await loadSubmit();
-
-    const result = await submitAutoReview("p1", "doc1", [
-      { fieldReviewId: "fr1", fieldName: "q1", verdict: "admite_erro" },
-    ]);
-
-    expect(result).toEqual({
-      success: false,
-      error: 'Campo "q1": ciclo de revisão incompatível.',
-    });
-    expect(autoSubmitCall()).toBeUndefined();
+    ["contesta_llm", undefined],
+    ["contesta_llm", "   \n\t"],
+    ["ambiguo", undefined],
+    ["ambiguo", "   \n\t"],
+  ] as const)("%s com justificativa %j → erro e nenhuma gravação", async (verdict, justification) => {
+    const result = await submit(answered({ verdict, justification }));
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("justificativa obrigatória");
+    expect(rpcCalls).toHaveLength(0);
   });
 
-  it("contesta_llm sem justificativa → erro e nenhum UPDATE", async () => {
-    const submitAutoReview = await loadSubmit();
-    const r = await submitAutoReview("p1", "doc1", [
-      { fieldReviewId: "fr1", fieldName: "q1", verdict: "contesta_llm" },
-    ]);
-    expect(r.success).toBe(false);
-    expect(r.error).toContain("justificativa obrigatória");
-    expect(updateCallsOf()).toHaveLength(0);
-  });
-
-  it("contesta_llm com justificativa só de espaços → erro e nenhum UPDATE", async () => {
-    const submitAutoReview = await loadSubmit();
-    const r = await submitAutoReview("p1", "doc1", [
-      { fieldReviewId: "fr1", fieldName: "q1", verdict: "contesta_llm", justification: "   \n\t" },
-    ]);
-    expect(r.success).toBe(false);
-    expect(r.error).toContain("justificativa obrigatória");
-    expect(updateCallsOf()).toHaveLength(0);
-  });
-
-  it("admite_erro → passa na validacao e grava self_justification: null", async () => {
-    const submitAutoReview = await loadSubmit();
-    const r = await submitAutoReview("p1", "doc1", [
-      { fieldReviewId: "fr1", fieldName: "q1", verdict: "admite_erro" },
-    ]);
-    expect(r.success).toBe(true);
+  it("contesta_llm com justificativa → envia o texto trimado", async () => {
+    expect((await submit(answered({ verdict: "contesta_llm", justification: "  confere  " }))).success).toBe(true);
     expect(autoSubmitCall()?.args).toMatchObject({
-      p_rows: [{ verdict: "admite_erro", justification: null }],
+      p_rows: [{ verdict: "contesta_llm", justification: "confere", comment_body: null }],
     });
   });
 
-  it("rejeita fieldReviewId de outro campo", async () => {
-    const submitAutoReview = await loadSubmit();
-    const result = await submitAutoReview("p1", "doc1", [
-      { fieldReviewId: "fr1", fieldName: "q2", verdict: "admite_erro" },
-    ]);
+  it("contestação sem árbitro elegível vira aviso; com árbitro, a contagem", async () => {
+    rpcResults.submit_auto_review = { data: { arbitrated: 0, no_pool: true } };
+    const contest = answered({ verdict: "contesta_llm", justification: "discordo" });
+    expect((await submit(contest)).warning).toContain("1 campo(s) contestado(s)");
 
-    expect(result).toEqual({
-      success: false,
-      error: 'Campo "q2": ciclo de revisão incompatível.',
-    });
+    rpcResults.submit_auto_review = { data: { arbitrated: 1, no_pool: false } };
+    expect(await submit(contest)).toEqual({ success: true, arbitrated: 1, warning: undefined });
   });
 
-  it("contesta_llm com justificativa → grava o texto trimado", async () => {
-    const submitAutoReview = await loadSubmit();
-    const r = await submitAutoReview("p1", "doc1", [
-      { fieldReviewId: "fr1", fieldName: "q1", verdict: "contesta_llm", justification: "  confere  " },
-    ]);
-    expect(r.success).toBe(true);
-    expect(autoSubmitCall()?.args).toMatchObject({
-      p_rows: [{ verdict: "contesta_llm", justification: "confere" }],
-    });
+  it("ambiguo → a nota leva o contraste das respostas e a justificativa", async () => {
+    await submit(answered({ verdict: "ambiguo", justification: "  o enunciado não define a unidade  " }));
+    const [row] = (autoSubmitCall()?.args as { p_rows: Array<Record<string, unknown>> }).p_rows;
+    expect(row.justification).toBe("o enunciado não define a unidade");
+    expect(row.comment_body).toContain("ambíguo");
+    expect(row.comment_body).toContain('Humano respondeu: "NI"');
+    expect(row.comment_body).toContain('LLM respondeu: "Não informado"');
+    expect(row.comment_body).toContain("Justificativa do pesquisador: o enunciado não define a unidade");
   });
 
-  it("retry de contesta_llm sem árbitro reenvia a linha à RPC, que é quem atribui", async () => {
-    const submitAutoReview = await loadSubmit();
-    tableData.field_reviews = [
-      autoReview({ self_verdict: "contesta_llm", arbitrator_id: null }),
-    ];
-
-    const result = await submitAutoReview("p1", "doc1", [
-      {
-        fieldReviewId: "fr1",
-        fieldName: "q1",
-        verdict: "contesta_llm",
-        justification: "discordo",
-      },
-    ]);
-
-    expect(result.success).toBe(true);
-    expect(autoSubmitCall()?.args).toMatchObject({
-      p_rows: [{ field_review_id: "fr1", verdict: "contesta_llm" }],
-    });
-  });
-});
-
-describe("submitAutoReview — vereditos equivalente e ambiguo", () => {
-  // A equivalência de valor vale no projeto inteiro: depois da resposta, os
-  // outros documentos com os mesmos valores são reconciliados. Só o
-  // 'equivalente' agenda, com o campo e os dois valores julgados.
-  it("equivalente agenda a propagação com o campo e os dois snapshots; os demais vereditos não", async () => {
-    const submitAutoReview = await loadSubmit();
-    tableData.field_reviews = [
-      autoReview({ id: "fr1", field_name: "q1",
-        human_answer_snapshot: "NI", llm_answer_snapshot: "Não informado" }),
-      autoReview({ id: "fr2", field_name: "q2",
-        human_answer_snapshot: "a", llm_answer_snapshot: "b" }),
-    ];
-    const r = await submitAutoReview("p1", "doc1", [
-      { fieldReviewId: "fr1", fieldName: "q1", verdict: "equivalente" },
-      { fieldReviewId: "fr2", fieldName: "q2", verdict: "admite_erro" },
-    ]);
-    expect(r.success).toBe(true);
+  // A equivalência de valor vale no projeto inteiro. Só o 'equivalente' agenda,
+  // e vários no mesmo envio viram uma propagação, com uma mudança por campo.
+  it("equivalente agenda uma propagação só, depois da resposta; os demais vereditos não", async () => {
+    await submit(
+      answered({ verdict: "equivalente" }),
+      answered({ fieldName: "q2" }),
+      answered({ fieldName: "q3", verdict: "equivalente", humanAnswer: "a", llmAnswer: "A." }),
+    );
     expect(propagateValueEquivalenceChange).not.toHaveBeenCalled();
-    expect(afterTasks).toHaveLength(1);
-    await afterTasks[0]();
-    expect(propagateValueEquivalenceChange).toHaveBeenCalledExactlyOnceWith({
-      projectId: "p1",
-      changes: [{ fieldName: "q1", values: ["NI", "Não informado"] }],
-    });
-  });
-
-  // Vários 'equivalente' no mesmo envio: uma propagação só, com uma mudança
-  // por campo — e não uma drenagem por campo concorrendo entre si.
-  it("vários equivalente no mesmo envio agendam uma propagação só", async () => {
-    const submitAutoReview = await loadSubmit();
-    tableData.field_reviews = [
-      autoReview({ id: "fr1", field_name: "q1",
-        human_answer_snapshot: "NI", llm_answer_snapshot: "Não informado" }),
-      autoReview({ id: "fr2", field_name: "q2",
-        human_answer_snapshot: "a", llm_answer_snapshot: "A." }),
-    ];
-    const r = await submitAutoReview("p1", "doc1", [
-      { fieldReviewId: "fr1", fieldName: "q1", verdict: "equivalente" },
-      { fieldReviewId: "fr2", fieldName: "q2", verdict: "equivalente" },
-    ]);
-    expect(r.success).toBe(true);
     expect(afterTasks).toHaveLength(1);
     await afterTasks[0]();
     expect(propagateValueEquivalenceChange).toHaveBeenCalledExactlyOnceWith({
       projectId: "p1",
       changes: [
         { fieldName: "q1", values: ["NI", "Não informado"] },
-        { fieldName: "q2", values: ["a", "A."] },
+        { fieldName: "q3", values: ["a", "A."] },
       ],
     });
   });
 
-  it("submit que falha na RPC não agenda propagação", async () => {
-    const submitAutoReview = await loadSubmit();
-    rpcResults.submit_auto_review_verdicts = { error: { message: "boom" } };
-    tableData.field_reviews = [
-      autoReview({ id: "fr1", field_name: "q1",
-        human_answer_snapshot: "NI", llm_answer_snapshot: "Não informado" }),
-    ];
-    const r = await submitAutoReview("p1", "doc1", [
-      { fieldReviewId: "fr1", fieldName: "q1", verdict: "equivalente" },
-    ]);
-    expect(r.success).toBe(false);
-    expect(afterTasks).toHaveLength(0);
-  });
-
-  it("equivalente → registra a equivalência pela RPC idempotente", async () => {
-    const submitAutoReview = await loadSubmit();
-    tableData.field_reviews = [
-      autoReview({
-        self_verdict: "equivalente",
-      }),
-    ];
-    const r = await submitAutoReview("p1", "doc1", [
-      { fieldReviewId: "fr1", fieldName: "q1", verdict: "equivalente" },
-    ]);
-    expect(r.success).toBe(true);
-
-    expect(autoSubmitCall()?.args).toMatchObject({
-      p_rows: [{ field_review_id: "fr1", verdict: "equivalente" }],
-    });
-  });
-
-  it("ambiguo sem justificativa → erro e nenhum UPDATE", async () => {
-    const submitAutoReview = await loadSubmit();
-    const r = await submitAutoReview("p1", "doc1", [
-      { fieldReviewId: "fr1", fieldName: "q1", verdict: "ambiguo" },
-    ]);
-    expect(r.success).toBe(false);
-    expect(r.error).toContain("justificativa obrigatória");
-    expect(r.error).toContain("ambíguo");
-    expect(updateCallsOf()).toHaveLength(0);
-  });
-
-  it("ambiguo com justificativa só de espaços → erro e nenhum UPDATE", async () => {
-    const submitAutoReview = await loadSubmit();
-    const r = await submitAutoReview("p1", "doc1", [
-      { fieldReviewId: "fr1", fieldName: "q1", verdict: "ambiguo", justification: "   \n\t" },
-    ]);
-    expect(r.success).toBe(false);
-    expect(r.error).toContain("justificativa obrigatória");
-    expect(updateCallsOf()).toHaveLength(0);
-  });
-
-  it("ambiguo → grava self_justification trimada e insere project_comments com o contraste e a justificativa", async () => {
-    const submitAutoReview = await loadSubmit();
-    tableData.field_reviews = [
-      autoReview({
-        human_answer_snapshot: "Adalimumabe",
-        llm_answer_snapshot: "adalimumabé",
-        self_verdict: "ambiguo",
-      }),
-    ];
-    const r = await submitAutoReview("p1", "doc1", [
-      {
-        fieldReviewId: "fr1",
-        fieldName: "q1",
-        verdict: "ambiguo",
-        justification: "  o enunciado não define a unidade  ",
-      },
-    ]);
-    expect(r.success).toBe(true);
-
-    const rows = (autoSubmitCall()?.args as { p_rows: Array<Record<string, unknown>> }).p_rows;
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      field_name: "q1", field_review_id: "fr1", verdict: "ambiguo",
-      justification: "o enunciado não define a unidade",
-    });
-    expect(String(rows[0].comment_body)).toContain("ambíguo");
-    expect(String(rows[0].comment_body)).toContain("Adalimumabe");
-    expect(String(rows[0].comment_body)).toContain(
-      "Justificativa do pesquisador: o enunciado não define a unidade",
-    );
-  });
-
-  it("equivalente em retry reenvia a linha à RPC, dona da idempotência", async () => {
-    const submitAutoReview = await loadSubmit();
-    // Cenario de retry: um call anterior ja gravou self_verdict='equivalente'.
-    // A idempotencia e da RPC; o TS reenvia a linha mesmo assim.
-    tableData.field_reviews = [
-      autoReview({
-        self_verdict: "equivalente",
-      }),
-    ];
-    const r = await submitAutoReview("p1", "doc1", [
-      { fieldReviewId: "fr1", fieldName: "q1", verdict: "equivalente" },
-    ]);
-    expect(r.success).toBe(true);
-
-    expect(autoSubmitCall()?.args).toMatchObject({ p_rows: [
-      { field_name: "q1", field_review_id: "fr1", verdict: "equivalente" },
-    ] });
-  });
-});
-
-describe("submitAutoReview — conclusão do assignment", () => {
-  // O fechamento da projeção temporária acontece na mesma RPC que persiste os
-  // vereditos. O TypeScript não mantém um segundo caminho de escrita.
-  it("delega o fechamento à RPC, sem escrever em assignments", async () => {
-    const submitAutoReview = await loadSubmit();
-    const r = await submitAutoReview("p1", "doc1", [
-      { fieldReviewId: "fr1", fieldName: "q1", verdict: "admite_erro" },
-    ]);
-    expect(r.success).toBe(true);
-
-    expect(autoSubmitCall()).toBeDefined();
-    expect(updateCallsOf("assignments")).toHaveLength(0);
-  });
-
-  // O texto do Postgres ia cru, em inglês, ao toast pt-BR: vai ao log (#502).
-  it("falha da RPC atômica é reportada sem escritas parciais no cliente", async () => {
+  // 40001: a resposta, a pergunta ou a geração do LLM mudou desde que a tela
+  // abriu. A pessoa precisa conferir de novo, e não só tentar outra vez. O texto
+  // do Postgres vai ao log (#502).
+  it.each([
+    ["40001", "As respostas ou a pergunta mudaram depois que a página abriu. A fila foi atualizada: confira e envie de novo."],
+    ["55P03", "Não foi possível enviar a auto-revisão. Tente novamente."],
+  ])("RPC que falha com %s vira copy pt-BR e não propaga nada", async (code, copy) => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    rpcResults.submit_auto_review_verdicts = { error: { message: "lock timeout" } };
-    const submitAutoReview = await loadSubmit();
-
-    const r = await submitAutoReview("p1", "doc1", [
-      { fieldReviewId: "fr1", fieldName: "q1", verdict: "contesta_llm", justification: "discordo" },
-    ]);
-
-    expect(r).toEqual({
-      success: false,
-      error: copyWithRef("Não foi possível enviar a auto-revisão. Tente novamente."),
-    });
-    expect(updateCallsOf()).toHaveLength(0);
+    rpcResults.submit_auto_review = { error: { message: "lock timeout", code } };
+    expect(await submit(answered({ verdict: "equivalente" }))).toEqual({ success: false, error: copyWithRef(copy) });
     expect(consoleError).toHaveBeenCalledWith(
-      loggedLine("[field-reviews] envio da auto-revisão falhou", { message: "lock timeout" }),
+      loggedLine("[field-reviews] envio da auto-revisão falhou", { code, message: "lock timeout" }),
     );
+    expect(afterTasks).toHaveLength(0);
     consoleError.mockRestore();
   });
 });

@@ -3,6 +3,7 @@ import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { getProjectAccessContext } from "@/lib/auth";
 import { requirePageAuthUser } from "@/lib/page-auth";
 import { scanComparisonBacklog } from "@/lib/auto-comparison";
+import { usesAutoReview } from "@/lib/auto-review-computed";
 import { fetchPendingAutoReviews } from "@/lib/auto-review-pending";
 import { MemberList } from "@/components/members/MemberList";
 import { AddMemberDialog } from "@/components/members/AddMemberDialog";
@@ -77,8 +78,6 @@ export default async function MembersPage({
   );
   if (!access.isCoordinator) notFound();
 
-  // Fora do Promise.all de propósito: ver PendingAutoReviewsBanner.
-  const pendingAutoReviews = fetchPendingAutoReviews(supabase, id);
   const [membersResult, reviewsResult, projectResult] =
     await Promise.all([
       supabase
@@ -130,13 +129,15 @@ export default async function MembersPage({
           abaixo para alocá-los.
         </div>
       ) : null}
-      <Suspense fallback={null}>
-        <PendingAutoReviewsBanner
-          projectId={id}
-          pending={pendingAutoReviews}
-          members={typedMembers}
-        />
-      </Suspense>
+      {usesAutoReview(project?.automation_mode ?? null) ? (
+        <Suspense fallback={null}>
+          <PendingAutoReviewsBanner
+            projectId={id}
+            pending={fetchPendingAutoReviews(supabase, id)}
+            members={typedMembers}
+          />
+        </Suspense>
+      ) : null}
       <MemberList
         projectId={id}
         members={typedMembers}

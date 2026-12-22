@@ -42,6 +42,7 @@ vi.mock("../AutoReviewFieldPanel", () => ({
 }));
 
 import { AutoReviewPageContent } from "../AutoReviewPageContent";
+import { choiceKey } from "@/lib/auto-review-decided";
 import type { AutoReviewDoc } from "../AutoReviewPage";
 import { maskedServerError } from "@/test-utils/masked-server-error";
 import { ACTION_TIMEOUT_MESSAGE, ACTION_TIMEOUT_MS } from "@/lib/action-timeout";
@@ -66,10 +67,12 @@ const doc: AutoReviewDoc = {
   title: "Doc",
   externalId: null,
   text: "texto",
+  humanResponseId: "rh",
+  llmResponseId: "rllm",
   fields: [
     {
-      fieldReviewId: "fr-1",
       fieldName: "q1",
+      fieldHash: "h1",
       fieldDescription: null,
       fieldHelpText: null,
       humanAnswer: "A",
@@ -77,6 +80,7 @@ const doc: AutoReviewDoc = {
       llmJustification: null,
       alreadyAnswered: false,
       selfJustification: null,
+      replaces: "fr-antiga",
     },
   ],
 };
@@ -88,7 +92,7 @@ function renderContent() {
       doc={doc}
       projectId="project-1"
       readOnly={false}
-      choices={{ "fr-1": "admite_erro" }}
+      choices={{ [choiceKey(doc.docId, doc.fields[0])]: "admite_erro" }}
       justifications={{}}
       setChoices={setChoices}
       setJustifications={vi.fn()}
@@ -105,15 +109,35 @@ describe("AutoReviewPageContent — envio", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Enviar" }));
 
     await waitFor(() => expect(mocks.refresh).toHaveBeenCalled());
-    expect(mocks.submitAutoReview).toHaveBeenCalledWith("project-1", "doc-1", [
-      {
-        fieldReviewId: "fr-1",
-        fieldName: "q1",
-        verdict: "admite_erro",
-        justification: undefined,
-      },
-    ]);
+    expect(mocks.submitAutoReview).toHaveBeenCalledWith("project-1", {
+      documentId: "doc-1",
+      humanResponseId: "rh",
+      llmResponseId: "rllm",
+      verdicts: [
+        {
+          fieldName: "q1",
+          fieldHash: "h1",
+          humanAnswer: "A",
+          llmAnswer: "B",
+          replaces: "fr-antiga",
+          verdict: "admite_erro",
+          justification: undefined,
+        },
+      ],
+    });
     expect(mocks.toastSuccess).toHaveBeenCalled();
+  });
+
+  // A resposta ou a pergunta pode ter mudado: a tela precisa mostrar as de agora.
+  it("recusa do servidor aparece e atualiza a fila, sem apagar as escolhas", async () => {
+    mocks.submitAutoReview.mockResolvedValue({ success: false, error: "Mudou." });
+    const { setChoices } = renderContent();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Enviar" }));
+
+    await waitFor(() => expect(mocks.refresh).toHaveBeenCalled());
+    expect(mocks.toastError).toHaveBeenCalledWith("Mudou.");
+    expect(setChoices).not.toHaveBeenCalled();
   });
 
   it("libera o botão e informa erro quando a action rejeita", async () => {

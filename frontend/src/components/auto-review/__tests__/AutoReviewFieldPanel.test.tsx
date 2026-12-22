@@ -14,8 +14,8 @@ beforeAll(() => warmUpJsdom(), 30_000);
 afterEach(cleanup);
 
 const field: AutoReviewField = {
-  fieldReviewId: "fr1",
   fieldName: "diagnostico",
+  fieldHash: "h1",
   fieldDescription: "Diagnóstico principal",
   fieldHelpText: null,
   humanAnswer: "Sim",
@@ -23,6 +23,7 @@ const field: AutoReviewField = {
   llmJustification: null,
   alreadyAnswered: false,
   selfJustification: null,
+  replaces: null,
 };
 
 function renderPanel(props: Partial<Parameters<typeof AutoReviewFieldPanel>[0]> = {}) {

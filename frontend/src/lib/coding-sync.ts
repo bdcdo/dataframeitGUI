@@ -2,7 +2,6 @@ import "server-only";
 
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import { isCodingComplete } from "@/lib/coding-completeness";
-import { drainAutoReviewReconciliationRequests } from "@/lib/auto-review-reconciler";
 import { createAutoComparisonIfDiverges } from "@/lib/auto-comparison";
 import type { PydanticField } from "@/lib/types";
 import { serverErrorScope, type ServerError } from "@/lib/server-error";
@@ -15,15 +14,6 @@ const codingSyncError = serverErrorScope("coding-sync");
 const syncError = (step: string, error: ServerError) =>
   codingSyncError(step, error, SYNC_FAILED);
 
-async function drainAutoReviewForProject(projectId: string): Promise<void> {
-  const result = await drainAutoReviewReconciliationRequests({ projectId });
-  if (result.failed > 0) {
-    throw new Error(
-      `${result.failed} pedido(s) de reconciliação permaneceram na fila`,
-    );
-  }
-}
-
 async function runCodingAutomation(
   mode: string | null | undefined,
   projectId: string,
@@ -35,22 +25,17 @@ async function runCodingAutomation(
 ): Promise<void> {
   // Dispara a automacao do projeto ao submeter, conforme automation_mode.
   // Falhas nao bloqueiam o submit do pesquisador — o coordenador pode
-  // regenerar o backlog manualmente (regenerateAutoReviewBacklog /
-  // retryPendingComparisons). "none" nao dispara nada.
+  // redistribuir as comparacoes (retryPendingComparisons). A auto-revisao e
+  // calculada na leitura e nao tem o que disparar, como "none".
   try {
-    if (mode === "auto_review_llm") {
-      await drainAutoReviewForProject(projectId);
-    } else if (mode === "compare_humans") {
+    if (mode === "compare_humans") {
       await createAutoComparisonIfDiverges(projectId, documentId, "compare_humans");
     } else if (mode === "compare_llm") {
       await createAutoComparisonIfDiverges(projectId, documentId, "compare_llm");
     }
   } catch (err) {
-    // Log estruturado JSON — mesmo formato dos demais eventos das libs de
-    // automacao, facilita grep "[auto-review]" / "[auto-compare]" nos logs.
-    const prefix = mode === "auto_review_llm" ? "[auto-review]" : "[auto-compare]";
     console.error(
-      `${prefix} ${JSON.stringify({
+      `[auto-compare] ${JSON.stringify({
         event: "inline_call_failed",
         mode,
         projectId,
@@ -71,28 +56,6 @@ export interface SyncCodingAssignmentParams {
   automationMode: string | null | undefined;
   hadCompletedResponse: boolean;
   roundId: string;
-}
-
-async function reconcileEditedResponse(
-  params: Pick<SyncCodingAssignmentParams, "projectId" | "documentId" | "userId">,
-): Promise<{ error?: string }> {
-  try {
-    await drainAutoReviewForProject(params.projectId);
-    return {};
-  } catch (error) {
-    console.error(
-      `[auto-review] ${JSON.stringify({
-        event: "edit_reconcile_failed",
-        projectId: params.projectId,
-        documentId: params.documentId,
-        userId: params.userId,
-        error: error instanceof Error ? error.message : String(error),
-      })}`,
-    );
-    return {
-      error: "Resposta salva e revisão anterior invalidada, mas a nova fila não pôde ser reconciliada. Tente salvar novamente.",
-    };
-  }
 }
 
 async function completeCodingAssignment(
@@ -174,16 +137,8 @@ export async function syncCodingAssignmentStatus(
   params: SyncCodingAssignmentParams,
 ): Promise<{ error?: string }> {
   // Definição única de "codificação completa" — ver lib/coding-completeness.
-  // O mesmo helper gateia o backlog de auto-revisão (issue #174).
+  // O mesmo helper gateia a fila de auto-revisão (issue #174).
   const allAnswered = isCodingComplete(params.fields, params.sanitizedAnswers);
-
-  // A response humana continua sendo a mesma row depois do primeiro submit.
-  // Portanto, qualquer save posterior precisa reconciliar imediatamente os
-  // ciclos que dependiam do valor anterior.
-  if (params.hadCompletedResponse) {
-    const reconciliation = await reconcileEditedResponse(params);
-    if (reconciliation.error) return reconciliation;
-  }
 
   // Até o #608 a promoção era gateada também pelo canal de escrita
   // (`allAnswered && !isAutoSave`): sair da página disparava

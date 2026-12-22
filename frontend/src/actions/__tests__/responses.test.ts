@@ -8,12 +8,6 @@ import type { VersionedResponse } from "@/lib/compare-version";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import type { SaveResponseOpts } from "@/actions/responses";
 
-const drainAutoReviewReconciliationRequests = vi.hoisted(() => vi.fn(async () => ({
-  processed: 1,
-  stale: 0,
-  failed: 0,
-  remaining: 0,
-})));
 const createAutoComparisonIfDiverges = vi.hoisted(() => vi.fn(async () => {}));
 
 // Mocks precisam ser declarados antes do import dinamico do modulo sob teste.
@@ -26,9 +20,6 @@ vi.mock("@/lib/auth", () => ({
     ok: true,
     user: { id: "user-1", email: "u@test.com" },
   })),
-}));
-vi.mock("@/lib/auto-review-reconciler", () => ({
-  drainAutoReviewReconciliationRequests,
 }));
 vi.mock("@/lib/auto-comparison", () => ({ createAutoComparisonIfDiverges }));
 
@@ -103,7 +94,6 @@ beforeEach(() => {
     profile: { first_name: "Test", last_name: "User" },
   };
   vi.mocked(revalidatePath).mockClear();
-  drainAutoReviewReconciliationRequests.mockClear();
   createAutoComparisonIfDiverges.mockClear();
 });
 
@@ -269,20 +259,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "a" });
     expect(state.responseInsertPayload?.is_partial).toBe(false);
-  });
-
-  it("editar uma response já submetida invalida imediatamente a auto-revisão", async () => {
-    state.existingResponse = { id: "resp-1", is_partial: false };
-    state.currentAssignmentStatus = "concluido";
-    state.automationMode = "compare_humans";
-    const saveResponse = await loadSaveResponse();
-
-    const result = await saveResponse("proj-1", "doc-1", { q1: "b" });
-
-    expect(result.success).toBe(true);
-    expect(drainAutoReviewReconciliationRequests).toHaveBeenCalledWith({
-      projectId: "proj-1",
-    });
   });
 
   it("envio sobre response parcial sobrescreve is_partial: true -> false (UPDATE)", async () => {

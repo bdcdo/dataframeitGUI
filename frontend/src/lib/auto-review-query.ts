@@ -15,7 +15,7 @@ export function fetchAutoReviewDecisions(
     client
       .from("field_reviews")
       .select(
-        "id, document_id, field_name, field_hash, self_reviewer_id, human_response_id, llm_response_id, human_answer_snapshot, llm_answer_snapshot, self_verdict, self_reviewed_at, final_verdict, final_decided_at, arbitrator_comment",
+        "id, document_id, field_name, field_hash, self_reviewer_id, human_response_id, llm_response_id, human_answer_snapshot, llm_answer_snapshot, self_verdict, self_reviewed_at, final_verdict, final_decided_at, arbitrator_comment, self_justification",
       )
       .eq("project_id", projectId)
       .is("superseded_at", null)
