@@ -60,15 +60,15 @@ describe("buildMyVerdictItems (#758)", () => {
   // #489: o respondente aceitou "Não" do pesquisador, e o coordenador decidiu
   // outra coisa numa review própria, que nunca teve reconhecimento.
   it.each([
-    ["Sim", true],
-    ["Não", false],
-  ])("reconhecimento dado à review de outro revisor, coordenador decide %s: avisa a mudança = %s", (verdict, outdated) => {
+    ["Sim", null, true],
+    ["Não", "questioned", false],
+  ])("reconhecimento dado à review de outro revisor, coordenador decide %s: status %s, avisa a mudança = %s", (verdict, status, outdated) => {
     const items = build([
       review({ id: "rv1", verdict: "Não", reviewer_role: "pesquisador" }),
       review({ id: "coord", verdict, reviewer_role: "coordenador" }),
     ], { q: "Não" }, "Não");
     expect(items).toEqual([expect.objectContaining({
-      reviewId: "coord", acknowledgmentStatus: null, acknowledgmentOutdated: outdated,
+      reviewId: "coord", acknowledgmentStatus: status, acknowledgmentOutdated: outdated,
     })]);
   });
 

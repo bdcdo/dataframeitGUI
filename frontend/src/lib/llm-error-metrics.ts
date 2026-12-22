@@ -30,10 +30,10 @@ import {
 import { isCodingComplete } from "@/lib/coding-completeness";
 import { formatAnswer } from "@/lib/reviews/queries";
 import { formatCardAnswer } from "@/lib/verdict-display";
-import { resolveValidCells, reviewValidity, verdictSelection, type ReviewerRole, type ReviewInvalidReason } from "@/lib/review-validity";
+import { resolveValidCells, reviewValidity, type CellDecision, verdictSelection, type ReviewerRole, type ReviewInvalidReason } from "@/lib/review-validity";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import {
-  blankAnswerFor, effectiveErrorResolution, hasResolutionValue, isBlankAnswer, isConditionalField,
+  blankAnswerFor, decisionUnderVerdict, effectiveErrorResolution, hasResolutionValue, isBlankAnswer, isConditionalField,
   type EffectiveErrorResolution, type ErrorResolutionRow,
 } from "@/lib/error-resolution";
 import { responseVersionLabel } from "@/lib/compare-version";
@@ -636,12 +636,12 @@ function resolutionIsError(resolution: EffectiveErrorResolution, measured: boole
 // rodada não entra na regra, a versão da pergunta sim. Célula cujo veredito
 // perdeu a validade sai do numerador e do denominador até ser rearbitrada.
 function comparisonCandidates(
-  reviews: MetricsReview[],
+  cells: ReadonlyMap<string, CellDecision<MetricsReview>>,
   ctx: MetricsContext,
 ): Candidate[] {
   const candidates: Candidate[] = [];
 
-  for (const { review } of resolveValidCells(reviews, ctx.fieldMap).values()) {
+  for (const { review } of cells.values()) {
     // Sem resposta escolhida o veredito é "ambiguo", "pular", resposta nova
     // digitada ou a grade de `multi`: nenhum deles entrava na métrica, e
     // continuam fora. A escolha por célula vem antes deste filtro, a mesma do
@@ -960,10 +960,15 @@ export function computeLlmErrorMetrics(input: LlmErrorMetricsInput): {
 } {
   const ctx = buildContext(input);
 
+  const cells = resolveValidCells(input.reviews, ctx.fieldMap);
+  const errorResolutions = new Map(
+    [...input.errorResolutions].map(([key, row]) => [key, decisionUnderVerdict(row, cells.get(key)?.review)] as const),
+  );
+
   const autoReviewEnabled = usesAutoReviewSource(input.automationMode);
 
   const candidates = [
-    ...comparisonCandidates(input.reviews, ctx),
+    ...comparisonCandidates(cells, ctx),
     ...(autoReviewEnabled ? autoReviewCandidates(input.finalAnswers, ctx) : []),
   ];
 
@@ -992,7 +997,7 @@ export function computeLlmErrorMetrics(input: LlmErrorMetricsInput): {
 
   const cases = new Map<string, LlmError>(sorted.flatMap((c) => c.error ? [[`${c.documentId}:${c.fieldName}`, c.error] as const] : []));
   const lapsedDecisions: LapsedDecision[] = [];
-  for (const [key, resolution] of input.errorResolutions) {
+  for (const [key, resolution] of errorResolutions) {
     if (cases.has(key)) continue;
     const outcome = reviveDecision(resolution, ctx);
     if (outcome.kind === "revived") cases.set(key, outcome.error);
@@ -1002,10 +1007,10 @@ export function computeLlmErrorMetrics(input: LlmErrorMetricsInput): {
     lapsedDecisions,
     errors: [...cases.entries()].map(([key, error]) => ({
       ...error,
-      resolution: input.errorResolutions.get(key),
+      resolution: errorResolutions.get(key),
     })),
     reviewedEntries: sorted.map((c) => {
-      const resolution = effectiveErrorResolution(input.errorResolutions.get(`${c.documentId}:${c.fieldName}`));
+      const resolution = effectiveErrorResolution(errorResolutions.get(`${c.documentId}:${c.fieldName}`));
       return {
         ...c.entry,
         isError: resolutionIsError(resolution, c.entry.isError),

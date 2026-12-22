@@ -11,7 +11,7 @@ import { buildReviewLookupMaps } from "./lookup-maps";
 import { fetchActiveDocuments } from "@/lib/supabase/fetch-active-documents";
 import { fetchAllAfterId, readAllOrThrow, type PagedRead } from "@/lib/supabase/fetch-all-paged";
 import { fetchLatestResponses } from "@/lib/supabase/fetch-latest-responses";
-import { effectiveErrorResolution, errorResolutionComment, ERROR_DECISION_LABELS, isBlankAnswer, type ErrorResolutionRow, type EffectiveErrorResolution } from "@/lib/error-resolution";
+import { decisionUnderVerdict, effectiveErrorResolution, errorResolutionComment, ERROR_DECISION_LABELS, isBlankAnswer, type ErrorResolutionRow, type EffectiveErrorResolution } from "@/lib/error-resolution";
 import { resolveValidCells, type ReviewerRole } from "@/lib/review-validity";
 import { loadReviewerNames } from "@/lib/reviews/reviewer-names";
 import { verdictDivergence, type VerdictDivergence } from "@/lib/reviews/verdict-divergence";
@@ -315,10 +315,10 @@ function appliesToGabarito(resolution: EffectiveErrorResolution): resolution is 
 function reviewsWithResolutions(ctx: ReviewComputationContext): Map<string, ReviewRow> {
   const effectiveReviews = new Map(ctx.uniqueReviews.map((r) => [`${r.document_id}:${r.field_name}`, r]));
   for (const row of ctx.errorResolutions ?? []) {
-    const resolution = effectiveErrorResolution(row);
+    const key = `${row.document_id}:${row.field_name}`;
+    const resolution = effectiveErrorResolution(decisionUnderVerdict(row, effectiveReviews.get(key)));
     const field = ctx.fieldMap.get(row.field_name);
     if (!field || !ctx.docMap.has(row.document_id) || !appliesToGabarito(resolution)) continue;
-    const key = `${row.document_id}:${row.field_name}`;
     const review = resolvedReview(row, resolution, field.type, effectiveReviews.get(key));
     if (review) effectiveReviews.set(key, review);
   }

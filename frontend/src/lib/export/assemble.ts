@@ -28,8 +28,8 @@ import { isComparedField, isFieldApplicable } from "@/lib/compare-divergence";
 import { isFieldVisible } from "@/lib/conditional";
 import type { AutoReviewProvenance } from "@/lib/llm-error-metrics";
 import { formatExportValue, formatVerdict } from "./format";
-import { effectiveErrorResolution, errorResolutionComment, type EffectiveErrorResolution, type ErrorResolutionRow } from "@/lib/error-resolution";
-import { resolveValidCells, reviewIsValid, type ReviewerRole } from "@/lib/review-validity";
+import { decisionUnderVerdict, effectiveErrorResolution, errorResolutionComment, type EffectiveErrorResolution, type ErrorResolutionRow } from "@/lib/error-resolution";
+import { resolveValidCells, reviewIsValid, type CellDecision, type ReviewerRole } from "@/lib/review-validity";
 import { verdictDivergence, type VerdictDivergence } from "@/lib/reviews/verdict-divergence";
 import { isSubmittedResponse } from "@/lib/compare-version";
 
@@ -255,6 +255,7 @@ function unionOriginalColumns(baseDocs: ExportDocument[]): string[] {
 // comentários (ver o `return` de `assembleExport`). Quem precisar dele lê a
 // tela de Comentários do app, que mostra todo comentário.
 function buildVerdictsByDoc(
+  cells: ReadonlyMap<string, CellDecision<ExportReview>>,
   reviews: ExportReview[],
   fieldByName: ReadonlyMap<string, PydanticField>,
   coderIdsByDoc: ReadonlyMap<string, ReadonlySet<string>>,
@@ -270,7 +271,7 @@ function buildVerdictsByDoc(
     }
     return entry;
   };
-  for (const decision of resolveValidCells(reviews, fieldByName).values()) {
+  for (const decision of cells.values()) {
     const r = decision.review;
     const entry = entryOf(r.document_id);
     entry.fields.set(r.field_name, formatVerdict(r.verdict));
@@ -880,10 +881,14 @@ export function assembleExport(input: AssembleInput): ExportDataset {
 
   const fieldByName = new Map<string, PydanticField>();
   for (const f of fields) if (!fieldByName.has(f.name)) fieldByName.set(f.name, f);
-  const verdictsByDoc = buildVerdictsByDoc(
-    baseReviews, fieldByName, coderIdsByDocument(baseResponses), input.equivalences, input.reviewerNames,
+  const cells = resolveValidCells(baseReviews, fieldByName);
+  const errorResolutions = (input.errorResolutions ?? []).map((row) =>
+    decisionUnderVerdict(row, cells.get(cellKey(row.document_id, row.field_name))?.review),
   );
-  applyExportResolutions(verdictsByDoc, input.errorResolutions ?? [], identity, fieldNameSet);
+  const verdictsByDoc = buildVerdictsByDoc(
+    cells, baseReviews, fieldByName, coderIdsByDocument(baseResponses), input.equivalences, input.reviewerNames,
+  );
+  applyExportResolutions(verdictsByDoc, errorResolutions, identity, fieldNameSet);
   const { filledByDoc, notApplicableByDoc, pendingRows, llmOnlyRows } = resolveOpenCells({
     baseDocs,
     identity,

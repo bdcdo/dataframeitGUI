@@ -80,9 +80,9 @@ export function buildMyVerdictItems({
   return [...resolveValidCells(reviews, fieldByName).values()].flatMap(({ field, review: r, others }) => {
     const myAnswer = myAnswersByDoc.get(r.document_id)?.[r.field_name];
     if (myAnswer === undefined) return [];
+    // O da própria review vem primeiro e tem preferência.
     const stored = [r, ...others].flatMap(({ id }) => acknowledgments.get(id) ?? []);
-    const ownStored = acknowledgments.get(r.id);
-    return [toVerdictItem(r, myAnswer, field, docTitles, acknowledgmentOf(ownStored, stored, r.verdict), ownResponseIds)];
+    return [toVerdictItem(r, myAnswer, field, docTitles, acknowledgmentOf(stored, r.verdict), ownResponseIds)];
   });
 }
 
@@ -116,18 +116,18 @@ function toVerdictItem(
 
 type ItemAcknowledgment = Pick<VerdictItem, "acknowledgmentStatus" | "acknowledgmentComment" | "acknowledgmentOutdated">;
 
-// O reconhecimento só vale enquanto o veredito reconhecido é o atual da
-// review que vale. O dado a outro veredito, da mesma review ou de outra da
-// célula, não conta e marca o item como desatualizado.
+// O reconhecimento é do texto do veredito: vale o dado a qualquer review da
+// célula que diga o mesmo que a que vale, para não pedir de novo a resposta que
+// a pessoa já deu. O dado a outro texto não conta e marca o item como
+// desatualizado.
 function acknowledgmentOf(
-  own: StoredAcknowledgment | undefined,
   ofCell: readonly StoredAcknowledgment[],
   currentVerdict: string,
 ): ItemAcknowledgment {
-  const ack = own && acknowledgmentIsCurrent(own, currentVerdict) ? own : undefined;
+  const ack = ofCell.find((stored) => acknowledgmentIsCurrent(stored, currentVerdict));
   return {
     acknowledgmentStatus: (ack?.status as VerdictItem["acknowledgmentStatus"]) ?? null,
     acknowledgmentComment: ack?.comment ?? null,
-    acknowledgmentOutdated: !ack && ofCell.some((stored) => !acknowledgmentIsCurrent(stored, currentVerdict)),
+    acknowledgmentOutdated: !ack && ofCell.length > 0,
   };
 }

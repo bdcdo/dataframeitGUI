@@ -10,7 +10,7 @@ import {
   type MetricsResponse,
   type MetricsReview,
 } from "@/lib/llm-error-metrics";
-import type { ErrorDecision, ErrorResolutionRow } from "@/lib/error-resolution";
+import { errorQueueTab, type ErrorDecision, type ErrorResolutionRow } from "@/lib/error-resolution";
 import type { PydanticField } from "@/lib/types";
 import { resolutionFixture } from "./error-resolution-fixture";
 
@@ -217,7 +217,7 @@ describe("métrica: validade do veredito no lugar da rodada", () => {
 
 function decision(kind: ErrorDecision, sourceId: string, overrides: Partial<ErrorResolutionRow> = {}): ErrorResolutionRow {
   const row = resolutionFixture(kind);
-  row.context!.source = { kind: "comparacao", id: sourceId, verdict: "Humano" };
+  row.context!.source = { kind: "comparacao", id: sourceId, verdict: "A" };
   row.current_context = structuredClone(row.context);
   return { ...row, ...overrides };
 }
@@ -300,6 +300,21 @@ describe("fila: decisão ancorada em veredito válido que não é o escolhido da
     expect(lapsedDecisions).toHaveLength(0);
     expect(errors).toHaveLength(1);
     expect(reviewedEntries).toEqual([expect.objectContaining({ isPending: true })]);
+  });
+
+  // #489: valia "A" quando decidiram, e agora vale o "C" da coordenação, que
+  // ninguém comparou com o LLM: o caso volta a contar como erro e à triagem.
+  it("Ambos corretos sobre o veredito que outro superou perde a validade", () => {
+    const { errors, reviewedEntries } = run({
+      responses: [llm("B"), response({ answers: { x: "A" } })],
+      reviews: [
+        review({ id: "coord", verdict: "C", reviewer_role: "coordenador", decided_at: "2026-01-01T00:00:00Z" }),
+        review({ id: "pesq", verdict: "A", reviewer_role: "pesquisador", decided_at: "2026-02-01T00:00:00Z" }),
+      ],
+      errorResolutions: new Map([["doc1:x", decision("both_correct", "pesq")]]),
+    });
+    expect(errors.map((error) => errorQueueTab(error.resolution))).toEqual(["open"]);
+    expect(reviewedEntries).toEqual([expect.objectContaining({ isError: true })]);
   });
 
   it("Ambos corretos ressuscitada fica na fila sem contar como perda de validade", () => {

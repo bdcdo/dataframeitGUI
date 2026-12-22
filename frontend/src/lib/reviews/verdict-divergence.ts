@@ -10,6 +10,7 @@ import {
   type ValueEquivalence,
 } from "@/lib/equivalence";
 import { verdictSelection, type CellDecision, type OrderableReview } from "@/lib/review-validity";
+import { formatCardAnswer } from "@/lib/verdict-display";
 import { formatVerdictDisplay } from "@/lib/reviews/verdict-format";
 import type { PydanticField } from "@/lib/types";
 
@@ -65,7 +66,8 @@ function sameVerdict(
       [a, b].map((verdict) => new Set(verdictSelection(verdict, options).map(equivalenceValueKey))),
     );
   }
-  const [keyA, keyB] = [equivalenceValueKey(a), equivalenceValueKey(b)];
+  // Na forma do card: o voto pelo teclado já gravou a data parcial crua.
+  const [keyA, keyB] = [a, b].map((verdict) => equivalenceValueKey(formatCardAnswer(verdict)));
   if (keyA === keyB) return true;
   const classes = cardValueClassKeys(currentValueEquivalences(equivalences, field));
   return classes.has(keyA) && classes.get(keyA) === classes.get(keyB);

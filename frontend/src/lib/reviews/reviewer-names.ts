@@ -3,8 +3,9 @@ import { profileDisplayName } from "@/lib/respondent-names";
 
 /**
  * Nome de cada revisor (o do perfil; sem nome, a parte local do e-mail), por
- * id. Parte dos ids, e não dos membros do projeto: o criador e o master
- * decidem sem linha de membro. Sem ids, nenhuma query.
+ * id. A RLS de `profiles` decide quais aparecem: fora o próprio e o master, só
+ * se vê perfil de membro, e o revisor sem linha de membro fica sem nome. Sem
+ * ids, nenhuma query.
  */
 export async function readReviewerNames(
   supabase: Pick<SupabaseServerClient, "from">,

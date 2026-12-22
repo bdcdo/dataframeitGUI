@@ -292,6 +292,23 @@ function llmCorrectResolution(row: ErrorResolutionRow, context: ErrorResolutionC
   return blank === undefined || conditionChanged(row) ? { status: "stale" } : { status: "approved", value: blank, isLlmError: false };
 }
 
+/**
+ * A decisão como ela vale diante do veredito que vale na célula (#489).
+ * "Ambos corretos" sem valor próprio diz que aquele veredito e o LLM estão
+ * certos: se passou a valer o de outro revisor, ninguém julgou o novo, e a
+ * decisão perde a validade (`stale`). As que gravam valor não dependem dele, e
+ * "Em discussão" é sobre a célula. O contexto não acusa a troca, porque os
+ * vereditos seguem os mesmos e só mudou qual deles prevalece.
+ */
+export function decisionUnderVerdict(
+  row: ErrorResolutionRow, winner: { verdict: string } | undefined,
+): ErrorResolutionRow {
+  const source = row.context?.source;
+  const overruled = row.decision === "both_correct" && !hasApprovedValue(row) &&
+    source?.kind === "comparacao" && winner !== undefined && source.verdict !== winner.verdict;
+  return overruled ? { ...row, current_context: null } : row;
+}
+
 export function effectiveErrorResolution(row: ErrorResolutionRow | undefined): EffectiveErrorResolution {
   if (!row) return { status: "open" };
   if (row.decision === null) return { status: "legacy" };

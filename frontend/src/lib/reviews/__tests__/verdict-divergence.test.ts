@@ -31,6 +31,7 @@ describe("verdictDivergence", () => {
     // O voto em card grava o texto do card, e a equivalência a resposta crua.
     ["subcampos equivalentes", textField, "nome: A", "nome: A.", [{ ...equal, value_a: { nome: "A" }, value_b: { nome: "A." } }]],
     ["data parcial equivalente", textField, "—/03/2026", "03/2026", [{ ...equal, value_a: "XX/03/2026", value_b: "03/2026" }]],
+    ["data parcial votada no card e pelo teclado", textField, "—/05/2026", "XX/05/2026", []],
     ["grade com as mesmas marcadas", multiField, '{"A":true,"B":false}', '{"A":true}', []],
     ["grade e voto em card com as mesmas opções", multiField, '{"B":true,"A":true}', "A, B", []],
     ["grade vazia e em branco", multiField, '{"A":false}', "", []],

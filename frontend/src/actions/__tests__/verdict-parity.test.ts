@@ -71,6 +71,7 @@ async function bothOutputs(reviews: Row[], options: { fields?: PydanticField[]; 
   return {
     gabarito: doc.fields[0],
     exported: { value: cellOf(dataset.csv, "x"), divergence: cellOf(dataset.csv, "vereditos_divergentes"), cells: dataset.divergentCells },
+    comments: cellOf(dataset.csv, "reviewer_comments"),
   };
 }
 
@@ -136,4 +137,17 @@ describe("Gabarito e export dão o mesmo veredito sobre as mesmas linhas", () =>
       expect(exported.cells).toBe(shown ? 1 : 0);
     },
   );
+
+  // Bia tinha o veredito que valia quando decidiram "Ambos corretos"; agora vale
+  // o da coordenação, que ninguém comparou com o LLM.
+  it("'Ambos corretos' dado a um veredito que deixou de valer não passa para o que vale", async () => {
+    const { gabarito, exported, comments } = await bothOutputs([
+      verdict("1", "ana", "coordenador", JAN, "Coordenação"), verdict("2", "bia", "pesquisador", FEB, "Humano"),
+    ], { resolutions: [resolutionFixture("both_correct")] });
+    expect(gabarito.verdict).toBe("Coordenação");
+    expect(gabarito.resolutionLabel).toBeUndefined();
+    expect(gabarito.respondentAnswers.find((a) => a.respondentType === "llm")?.isCorrect).toBe(false);
+    expect(exported.value).toBe("Coordenação");
+    expect(comments).not.toContain("Ambos corretos");
+  });
 });
