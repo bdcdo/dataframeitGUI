@@ -1,6 +1,6 @@
 "use client";
 
-import { resolveDocTitle } from "@/lib/utils";
+import { cn, resolveDocTitle } from "@/lib/utils";
 import { DocListPanel } from "@/components/shared/DocListPanel";
 import {
   DocListItem,
@@ -8,41 +8,41 @@ import {
   DocListBadge,
 } from "@/components/shared/DocListItem";
 
-export interface ArbitrationDocListEntry {
+export interface ReviewQueueDocListEntry {
   id: string;
   title: string | null;
   externalId: string | null;
   totalFields: number;
-  blindDecided: number;
-  finalDecided: number;
+  /** Campos já decididos, enviados ou não. */
+  decidedFields: number;
 }
 
-interface ArbitrationDocListProps {
-  docs: ArbitrationDocListEntry[];
+interface ReviewQueueDocListProps {
+  label: string;
+  docs: ReviewQueueDocListEntry[];
   currentIndex: number;
   onSelect: (index: number) => void;
   collapsed: boolean;
   onToggle: () => void;
 }
 
-export function ArbitrationDocList({
+export function ReviewQueueDocList({
+  label,
   docs,
   currentIndex,
   onSelect,
   collapsed,
   onToggle,
-}: ArbitrationDocListProps) {
+}: ReviewQueueDocListProps) {
   return (
     <DocListPanel
       collapsed={collapsed}
       onToggle={onToggle}
-      headerLabel="Fila de arbitragem"
+      headerLabel={label}
     >
       {!collapsed &&
         docs.map((d, idx) => {
-          const isDone = d.finalDecided === d.totalFields;
-          const phase: "blind" | "reveal" =
-            d.blindDecided === d.totalFields ? "reveal" : "blind";
+          const isDone = d.decidedFields === d.totalFields;
           const title = resolveDocTitle(d.title, d.externalId, d.id);
           const isCurrent = idx === currentIndex;
           return (
@@ -54,17 +54,11 @@ export function ArbitrationDocList({
               onClick={() => onSelect(idx)}
             >
               <DocListBadge
-                variant={phase === "reveal" ? "secondary" : "outline"}
-                title={
-                  phase === "reveal"
-                    ? "fase cega concluída — aguarda decisão final"
-                    : "ainda na fase cega"
-                }
+                variant={isDone ? "outline" : "secondary"}
+                className={cn(isDone && "text-muted-foreground")}
+                title="campos decididos / total"
               >
-                {phase === "reveal" ? "Revelação" : "Cega"}
-              </DocListBadge>
-              <DocListBadge variant="outline" title="campos finalizados / total">
-                {d.finalDecided}/{d.totalFields} ✓
+                {d.decidedFields}/{d.totalFields} ✓
               </DocListBadge>
             </DocListItem>
           );

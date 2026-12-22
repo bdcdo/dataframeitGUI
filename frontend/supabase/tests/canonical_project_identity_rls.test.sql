@@ -1028,33 +1028,9 @@ BEGIN
       '42000000-0000-0000-0000-000000000002',
       '10000000-0000-0000-0000-000000000002',
       'contesta_llm', now(),
-      '10000000-0000-0000-0000-000000000006', 'humano', now()
+      NULL, 'humano', now()
     );
-    RAISE EXCEPTION 'TESTE FALHOU: final sem blind foi aceito';
-  EXCEPTION
-    WHEN check_violation THEN
-      NULL;
-  END;
-
-  BEGIN
-    INSERT INTO public.field_reviews (
-      id, project_id, document_id, field_name, human_response_id,
-      llm_response_id, self_reviewer_id, self_verdict, self_reviewed_at,
-      arbitrator_id, blind_verdict, blind_decided_at, final_verdict,
-      final_decided_at, question_improvement_suggestion
-    ) VALUES (
-      '43100000-0000-0000-0000-000000000005',
-      '20000000-0000-0000-0000-000000000001',
-      '40000000-0000-0000-0000-000000000001',
-      'invalid-llm-suggestion',
-      '42000000-0000-0000-0000-000000000001',
-      '42000000-0000-0000-0000-000000000002',
-      '10000000-0000-0000-0000-000000000002',
-      'contesta_llm', now(),
-      '10000000-0000-0000-0000-000000000006', 'humano', now(),
-      'llm', now(), '  '
-    );
-    RAISE EXCEPTION 'TESTE FALHOU: final LLM sem sugestão foi aceito';
+    RAISE EXCEPTION 'TESTE FALHOU: final sem árbitro foi aceito';
   EXCEPTION
     WHEN check_violation THEN
       NULL;

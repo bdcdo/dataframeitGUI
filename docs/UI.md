@@ -40,6 +40,12 @@ Marcar respostas como equivalentes grava que, naquele campo e na versão atual d
 
 Desfazer uma equivalência **não apaga veredito nenhum**. É uma inversão deliberada da regra do [#545](https://github.com/bdcdo/dataframeitGUI/issues/545) para pares de resposta. Por valor, um clique alcança centenas de documentos (no Zolgensma, uma equivalência sozinha cobria ~313), e o voto num valor continua válido depois que ele se separa do outro. Desfazer só muda o agrupamento daqui em diante, e documento sem veredito que volta a divergir reaparece na fila. A aba "Equivalências", em Revisões, lista as equivalências por campo, mostra onde cada classe funde respostas e permite desfazer.
 
+## A arbitragem é um voto só, e a tela não diz quem é o LLM
+
+O árbitro vê as duas respostas e as duas justificativas como A e B e decide uma vez. Até dezembro de 2026 eram duas fases: um voto cego sem as justificativas e, depois da revelação, um veredito final. A segunda fase desfazia a primeira, porque os botões "Humano acertou" e "LLM acertou" identificavam os lados, e das 170 arbitragens só 4 mudaram de voto entre uma fase e outra.
+
+A sugestão de melhoria da pergunta é opcional e igual para os dois votos. Ela era obrigatória quando o LLM ganhava, e exigi-la só de um lado diria ao árbitro quem ele é. Os limites conhecidos são três. O texto das justificativas às vezes entrega a autoria, e a plataforma não o reescreve, só pede ao pesquisador que não cite o LLM. A justificativa que falta é quase sempre a do LLM, porque a do pesquisador é obrigatória; esconder as duas nesse caso tiraria do árbitro o argumento que existe. E a nota de discussão criada a partir da sugestão diz quem respondeu o quê, para quem vai rever a pergunta.
+
 ## Autocomparação é exceção por atribuição, não configuração do projeto
 
 Por padrão quem codificou um documento não recebe a comparação dele, e o banco impõe isso. O coordenador pode liberar a exceção numa atribuição específica, na tabela de atribuições, depois de confirmar num diálogo. Os sorteios de comparação, automático e manual, continuam excluindo codificadores.

@@ -20,7 +20,7 @@ import {
   type RespondentOption,
 } from "@/components/reviews/VerdictsHeader";
 import { VerdictsList } from "@/components/reviews/VerdictsList";
-import type { VerdictItem } from "@/app/(app)/projects/[id]/reviews/my-verdicts/page";
+import type { VerdictItem } from "@/lib/reviews/my-verdicts";
 import type { PydanticField } from "@/lib/types";
 
 /** Sort priority: incorrect+pending first, then incorrect+questioned, then incorrect+accepted, then correct */

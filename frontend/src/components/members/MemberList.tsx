@@ -1,26 +1,20 @@
 "use client";
 
-import { useOptimistic, useTransition } from "react";
+import { useOptimistic, useState, useTransition } from "react";
 import {
   removeMember,
   changeRole,
   setCanArbitrate,
   setCanResolve,
   setCanCompare,
-  unlinkMemberEmail,
 } from "@/actions/members";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
-import { LinkEmailDialog } from "@/components/members/LinkEmailDialog";
-import { UnifyMembersDialog } from "@/components/members/UnifyMembersDialog";
 import { toast } from "sonner";
 import { withErrorCode } from "@/lib/server-error";
-import { useMemberListDialogs } from "@/hooks/useMemberListDialogs";
 import { MemberRow } from "./MemberRow";
 import {
   memberDisplayName,
   memberSecondaryEmail,
-  groupLinksByMember,
-  type MemberEmailLinkView,
   type MemberRow as MemberRowData,
 } from "./member-list-utils";
 import {
@@ -31,7 +25,6 @@ import {
 interface MemberListProps {
   projectId: string;
   members: MemberRowData[];
-  emailLinks: MemberEmailLinkView[];
   currentUserId: string;
 }
 
@@ -50,34 +43,18 @@ async function changeRoleWithToast(
 export function MemberList({
   projectId,
   members,
-  emailLinks,
   currentUserId,
 }: MemberListProps) {
-  const {
-    editingEmailMemberId,
-    setEditingEmailMemberId,
-    linkingMember,
-    setLinkingMember,
-    unify,
-    setUnify,
-    removingMember,
-    setRemovingMember,
-  } = useMemberListDialogs();
+  const [editingEmailMemberId, setEditingEmailMemberId] = useState<
+    string | null
+  >(null);
+  // Confirmação de remoção (#177): guarda o membro inteiro, não o id, porque a
+  // pergunta precisa nomeá-lo e a linha some da lista assim que a action volta.
+  const [removingMember, setRemovingMember] = useState<MemberRowData | null>(
+    null,
+  );
   const [, startTransition] = useTransition();
   const [isRemoving, startRemoving] = useTransition();
-
-  const linksByMember = groupLinksByMember(emailLinks);
-
-  const handleUnlink = async (linkId: string) => {
-    const result = await unlinkMemberEmail(projectId, linkId);
-    if (result?.error) {
-      toast.error(result.error);
-    } else {
-      toast.success(
-        "E-mail desvinculado. Acessos futuros por ele cessam; o histórico permanece.",
-      );
-    }
-  };
 
   // A remoção é irreversível para o trabalho pendente do membro, então só o
   // sucesso fecha o diálogo: erro e falha de rede mantêm a confirmação em cena
@@ -166,11 +143,8 @@ export function MemberList({
           member={m}
           projectId={projectId}
           currentUserId={currentUserId}
-          links={linksByMember.get(m.user_id) ?? []}
           editingEmailMemberId={editingEmailMemberId}
           onEditingEmailChange={setEditingEmailMemberId}
-          onLinkEmail={setLinkingMember}
-          onUnlinkEmailLink={(linkId) => void handleUnlink(linkId)}
           pendingArbitrateId={arbitrate.pendingId}
           pendingResolveId={resolve.pendingId}
           pendingCompareId={compare.pendingId}
@@ -202,27 +176,6 @@ export function MemberList({
         destructive
         isPending={isRemoving}
         onConfirm={confirmRemove}
-      />
-      {linkingMember && (
-        <LinkEmailDialog
-          projectId={projectId}
-          memberUserId={linkingMember.user_id}
-          memberName={memberDisplayName(linkingMember)}
-          open={true}
-          onOpenChange={(open) => {
-            if (!open) setLinkingMember(null);
-          }}
-          onRequiresUnification={(preview) => {
-            setUnify({ preview, targetName: memberDisplayName(linkingMember) });
-            setLinkingMember(null);
-          }}
-        />
-      )}
-      <UnifyMembersDialog
-        projectId={projectId}
-        preview={unify?.preview ?? null}
-        targetName={unify?.targetName ?? ""}
-        onClose={() => setUnify(null)}
       />
     </div>
   );

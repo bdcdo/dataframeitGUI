@@ -41,7 +41,7 @@ import { fetchAllAfterId, fetchAllIn } from "@/lib/supabase/fetch-all-paged";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import type { PydanticField } from "@/lib/types";
 import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
-import type { CompareDocument, CompareResponse, DocCoverage } from "@/components/compare/compare-types";
+import type { CompareDocument, CompareResponse, DocCoverage } from "@/lib/compare-types";
 
 // A row da fila é o tipo wire (`CompareResponse`, o mesmo que <ComparePage>
 // recebe na prop `responses`) mais o `document_id`, que a query traz e o

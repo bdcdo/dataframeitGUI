@@ -3,12 +3,10 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EditPendingEmailDialog } from "./EditPendingEmailDialog";
-import { MemberEmailLinks } from "./MemberEmailLinks";
 import { MemberPermissionSwitches } from "./MemberPermissionSwitches";
 import { MemberRoleControls } from "./MemberRoleControls";
 import {
   memberDisplayName,
-  type MemberEmailLinkView,
   type MemberRow as MemberRowData,
 } from "./member-list-utils";
 
@@ -16,11 +14,8 @@ interface MemberRowProps {
   member: MemberRowData;
   projectId: string;
   currentUserId: string;
-  links: MemberEmailLinkView[];
   editingEmailMemberId: string | null;
   onEditingEmailChange: (memberId: string | null) => void;
-  onLinkEmail: (member: MemberRowData) => void;
-  onUnlinkEmailLink: (linkId: string) => void;
   pendingArbitrateId: string | null;
   pendingResolveId: string | null;
   pendingCompareId: string | null;
@@ -38,11 +33,8 @@ export function MemberRow({
   member,
   projectId,
   currentUserId,
-  links,
   editingEmailMemberId,
   onEditingEmailChange,
-  onLinkEmail,
-  onUnlinkEmailLink,
   pendingArbitrateId,
   pendingResolveId,
   pendingCompareId,
@@ -82,13 +74,9 @@ export function MemberRow({
         <p className="text-xs text-muted-foreground">
           {member.profiles?.email}
         </p>
-        <MemberEmailLinks links={links} onUnlink={onUnlinkEmailLink} />
       </div>
       <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
-        <Button variant="ghost" size="sm" onClick={() => onLinkEmail(member)}>
-          Vincular e-mail
-        </Button>
-        {member.isClaimable && (
+        {isProjectPending && (
           <>
             <Button
               variant="ghost"

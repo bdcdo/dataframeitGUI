@@ -4,7 +4,7 @@ import { useCallback, useMemo, useRef } from "react";
 import { toast } from "sonner";
 import { useBrowseDocuments } from "@/hooks/useBrowseDocuments";
 import { useDocumentForCoding } from "@/hooks/useDocumentForCoding";
-import { saveCodingResponse } from "@/lib/coding-save";
+import { saveCodingResponse } from "@/hooks/coding-save";
 import { notifySaved } from "@/lib/coding-save-feedback";
 import { type CodingDraft } from "./BrowseDocCoder";
 import type { CodingSnapshot } from "@/lib/coding-draft";
