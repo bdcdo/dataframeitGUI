@@ -1,5 +1,5 @@
 -- O envio da auto-revisão grava a decisão sem linha pendente (migration
--- 20261223060000). As regras:
+-- 20261223110000). As regras:
 --   1. o que mudou desde a tela recusa o lote inteiro com 40001: valor da
 --      pessoa, valor ou geração do LLM, pergunta, dono da resposta, modo;
 --   2. cada veredito grava a decisão e o seu efeito, sobre a linha pendente do
