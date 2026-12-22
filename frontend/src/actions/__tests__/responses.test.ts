@@ -22,10 +22,9 @@ vi.mock("next/cache", () => ({
 }));
 
 vi.mock("@/lib/auth", () => ({
-  resolveProjectMemberActor: vi.fn(async () => ({
+  resolveActor: vi.fn(async () => ({
     ok: true,
     user: { id: "user-1", email: "u@test.com" },
-    memberUserId: "user-1",
   })),
 }));
 vi.mock("@/lib/auto-review-reconciler", () => ({
@@ -68,6 +67,9 @@ interface State {
   }>;
   schemaVersion: { major: number; minor: number; patch: number };
   documentExcludedAt: string | null;
+  // Erros do PostgREST na leitura do documento e do perfil de quem grava.
+  documentError: { message: string } | null;
+  profileError: { message: string } | null;
   automationMode: string | null;
   // Linha de `profiles` de quem grava; `null` = leitura sem linha.
   profile: { first_name: string | null; last_name: string | null; email?: string } | null;
@@ -95,6 +97,8 @@ beforeEach(() => {
     ],
     schemaVersion: { major: 1, minor: 0, patch: 0 },
     documentExcludedAt: null,
+    documentError: null,
+    profileError: null,
     automationMode: null,
     profile: { first_name: "Test", last_name: "User" },
   };
@@ -120,7 +124,10 @@ vi.mock("@/lib/supabase/server", () => ({
         return {
           select: () => ({
             eq: () => ({
-              single: async () => ({ data: state.profile }),
+              maybeSingle: async () => ({
+                data: state.profileError ? null : state.profile,
+                error: state.profileError,
+              }),
             }),
           }),
         };
@@ -198,7 +205,8 @@ vi.mock("@/lib/supabase/server", () => ({
             const c: Record<string, unknown> = {};
             c.eq = () => c;
             c.maybeSingle = async () => ({
-              data: { excluded_at: state.documentExcludedAt },
+              data: state.documentError ? null : { excluded_at: state.documentExcludedAt },
+              error: state.documentError,
             });
             return c;
           },
@@ -738,10 +746,8 @@ describe("saveResponse — autoria acompanha o perfil (#622)", () => {
     expect(displayedAuthorship()).toBe("Ana Lima");
   });
 
-  // Conta vinculada grava como o membro canônico: sem nome no perfil, a
-  // autoria caía no e-mail da conta logada, e o membro aparecia sob um
-  // endereço que não é o dele.
-  it("sem nome no perfil, a autoria é o e-mail do membro, e não o da conta logada", async () => {
+  // O e-mail do perfil pode diferir do e-mail da sessão do Clerk.
+  it("sem nome no perfil, a autoria é o e-mail do perfil, e não o da sessão", async () => {
     state.profile = { first_name: null, last_name: null, email: "membro@test.com" };
     const saveResponse = await loadSaveResponse();
     const r = await saveResponse("proj-1", "doc-1", { q1: "a" });
@@ -979,6 +985,21 @@ describe("saveResponse — unicidade da resposta corrente (#609)", () => {
     consoleError.mockRestore();
     expect(state.responseInsertPayload).toBeNull();
     expect(state.responseUpdatePayload).toBeNull();
+  });
+
+  // O documento que não se leu pode estar excluído, e sem o perfil a autoria
+  // sairia com o e-mail da conta logada.
+  it.each(["documentError", "profileError"] as const)("%s aborta o save, sem gravar", async (read) => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    state[read] = { message: "timeout" };
+    const saveResponse = await loadSaveResponse();
+
+    expect(await saveResponse("proj-1", "doc-1", { q1: "a" })).toEqual({
+      success: false,
+      error: copyWithRef("Não foi possível carregar a codificação para salvar. Tente novamente."),
+    });
+    consoleError.mockRestore();
+    expect(state.responseInsertPayload).toBeNull();
   });
 });
 

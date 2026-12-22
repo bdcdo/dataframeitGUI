@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { loadReviewerNames } from "@/lib/reviews/reviewer-names";
 import {
   makeFilterAwareSupabaseMock,
@@ -14,11 +14,12 @@ const profiles = [
   { id: "caio", email: "caio@x.com", first_name: "Caio", last_name: null },
 ];
 
-function load(ids: string[]) {
+function load(ids: string[], queryErrors = {}) {
   const readCalls: ReadCall[] = [];
   const client = makeFilterAwareSupabaseMock({
     tableData: { profiles },
     writeCalls: [],
+    queryErrors,
     readCalls,
     // Como o PostgREST: coluna fora do select não chega.
     projectColumns: true,
@@ -33,6 +34,14 @@ describe("loadReviewerNames", () => {
       ["ana", "Ana Lima"],
       ["bia", "bia"],
     ]);
+  });
+
+  it("leitura que falha deixa a aba sem os nomes, e fica no log", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { names } = load(["ana"], { "profiles:select": { message: "timeout" } });
+    expect((await names).size).toBe(0);
+    expect(consoleError).toHaveBeenCalledWith(expect.stringContaining("loadReviewerNames"), "timeout");
+    consoleError.mockRestore();
   });
 
   it("sem ids, não consulta", async () => {

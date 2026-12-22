@@ -34,7 +34,7 @@ function results(resolutions: ErrorResolutionRow[], autoReview = false, llmValue
       human_answer_snapshot: "Humano", llm_answer_snapshot: "LLM", self_verdict: "contesta_llm",
       self_reviewed_at: "2026-09-02T00:00:00Z", final_verdict: "humano", final_decided_at: "2026-09-03T00:00:00Z",
       arbitrator_comment: null } }] : [];
-  const metrics = computeLlmErrorMetrics({ fields: [field], 
+  const metrics = computeLlmErrorMetrics({ fields: [field],
     documentTitles: new Map([["doc1", "Documento"]]), responses: currentResponses as MetricsResponse[], reviews, autoReviewCells,
     equivalences: [], errorResolutions: new Map(resolutions.map((r) => [`${r.document_id}:${r.field_name}`, r])) });
   const exported = assembleExport({ projectName: "Projeto", fields: [field], minResponses: 2,

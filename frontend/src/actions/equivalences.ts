@@ -3,7 +3,7 @@
 import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { createSupabaseServer } from "@/lib/supabase/server";
-import { resolveProjectMemberActor } from "@/lib/auth";
+import { resolveActor } from "@/lib/auth";
 import { syncCompareAssignment } from "@/lib/compare-sync";
 import {
   propagateValueEquivalenceChange,
@@ -134,18 +134,11 @@ export async function confirmEquivalentVerdict({
     return { error: "Gabarito precisa estar na lista de respostas selecionadas." };
   }
 
-  const actor = await resolveProjectMemberActor(projectId);
+  const actor = await resolveActor();
   if (!actor.ok) return { error: actor.error };
-  const reviewerId = actor.memberUserId;
+  const reviewerId = actor.user.id;
 
   const supabase = await createSupabaseServer();
-
-  // O veredito copia a resposta do gabarito: fora das opções atuais, nasceria
-  // sem validade, como no voto em card de `submitVerdict`. A recusa vem antes
-  // de gravar a equivalência, para não deixá-la sem o veredito que a motivou.
-  if (!copiedVerdictInDomain(verdictDisplay, await fetchFieldDefinition(supabase, projectId, fieldName))) {
-    return { error: OUT_OF_DOMAIN_VOTE_MESSAGE };
-  }
 
   const rows = equivalenceRows(gabaritoId, responseIds, {
     projectId, documentId, fieldName, reviewerId, source: "comparacao",
@@ -153,6 +146,13 @@ export async function confirmEquivalentVerdict({
 
   let recorded: ChangedEquivalence[] | null;
   try {
+    // O veredito copia a resposta do gabarito: fora das opções atuais, nasceria
+    // sem validade, como no voto em card de `submitVerdict`. A recusa vem antes
+    // de gravar a equivalência, para não deixá-la sem o veredito que a motivou.
+    if (!copiedVerdictInDomain(verdictDisplay, await fetchFieldDefinition(supabase, projectId, fieldName))) {
+      return { error: OUT_OF_DOMAIN_VOTE_MESSAGE };
+    }
+
     const { data, error: equivErr } = await supabase.rpc("record_value_equivalences", { p_rows: rows });
     recordedOrThrow(equivErr);
     recorded = data as ChangedEquivalence[] | null;
@@ -210,9 +210,9 @@ export async function markLlmEquivalent(
     return { error: "Respostas já são as mesmas." };
   }
 
-  const actor = await resolveProjectMemberActor(projectId);
+  const actor = await resolveActor();
   if (!actor.ok) return { error: actor.error };
-  const reviewerId = actor.memberUserId;
+  const reviewerId = actor.user.id;
 
   const supabase = await createSupabaseServer();
   const rows = equivalenceRows(chosenResponseId, [llmResponseId], {
@@ -247,7 +247,7 @@ export async function unmarkEquivalencePair(
   equivalenceId: string,
   documentId?: string,
 ): Promise<{ error?: string }> {
-  const actor = await resolveProjectMemberActor(projectId);
+  const actor = await resolveActor();
   if (!actor.ok) return { error: actor.error };
 
   const supabase = await createSupabaseServer();
@@ -285,7 +285,7 @@ export async function unmarkEquivalencePair(
 
   if (documentId) {
     try {
-      await syncCompareAssignment(supabase, projectId, documentId, actor.memberUserId);
+      await syncCompareAssignment(supabase, projectId, documentId, actor.user.id);
     } catch (e) {
       console.error(
         `[unmarkEquivalencePair] falha ao sincronizar o assignment: ${errorMessage(e)}`,
@@ -311,7 +311,7 @@ export async function loadEquivalenceUsage(
   projectId: string,
   fieldName: string,
 ): Promise<{ usage?: Record<string, UsageDocument[]>; error?: string }> {
-  const actor = await resolveProjectMemberActor(projectId);
+  const actor = await resolveActor();
   if (!actor.ok) return { error: actor.error };
 
   const supabase = await createSupabaseServer();

@@ -54,12 +54,6 @@ describe("leitura do Supabase com teto visível", () => {
     expect(await messageIdsFor(inFunction(body))).toEqual([]);
   });
 
-  it("reprova o helper de que só se lê o data", async () => {
-    const read = `await fetchAllAfterId(() => supabase.from("responses").select("id"))`;
-    expect(await messageIdsFor(inFunction(`const { data } = ${read};`))).toEqual(["errorDropped"]);
-    expect(await messageIdsFor(inFunction(`const { data, error } = ${read}; const all = ${read};`))).toEqual([]);
-  });
-
   it("função xQuery devolve a query, e o teto é cobrado de quem chama", async () => {
     expect(
       await messageIdsFor(`

@@ -5,7 +5,7 @@ import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import {
   getProjectAccessContext,
   requireCoordinator,
-  resolveProjectMemberActor,
+  resolveActor,
 } from "@/lib/auth";
 import { buildLoadMap } from "@/lib/load-balancing";
 import { verdictOfSide, type ArbitrationSide } from "@/lib/arbitration-order";
@@ -171,7 +171,7 @@ export async function submitAutoReview(
   arbitrated?: number;
 }> {
   try {
-    const actor = await resolveProjectMemberActor(projectId);
+    const actor = await resolveActor();
     if (!actor.ok) return { success: false, error: actor.error };
 
     // contesta_llm e ambiguo exigem justificativa — o arbitro precisa do
@@ -187,7 +187,7 @@ export async function submitAutoReview(
     if (access.status !== "resolved" || !access.project) {
       return { success: false, error: "Projeto não encontrado ou inacessível." };
     }
-    const effectiveId = actor.memberUserId;
+    const userId = actor.user.id;
 
     const admin = createSupabaseAdmin();
 
@@ -196,7 +196,7 @@ export async function submitAutoReview(
       .select("id, field_name, human_answer_snapshot, llm_answer_snapshot")
       .eq("project_id", projectId)
       .eq("document_id", documentId)
-      .eq("self_reviewer_id", effectiveId)
+      .eq("self_reviewer_id", userId)
       .is("superseded_at", null)
       .in("id", verdicts.map((verdict) => verdict.fieldReviewId));
     if (requestedReviewsError) {
@@ -212,7 +212,7 @@ export async function submitAutoReview(
     const { data, error } = await admin.rpc("submit_auto_review_verdicts", {
       p_project_id: projectId,
       p_document_id: documentId,
-      p_reviewer_id: effectiveId,
+      p_reviewer_id: userId,
       p_rows: rpcRows,
     });
     if (error) return { success: false, error: reviewServerError("envio da auto-revisão", error, AUTO_REVIEW_FAILED) };
@@ -260,15 +260,12 @@ async function assignArbitrator(
   // Codificadores humanos do documento, pré-buscados em batch pelo único
   // chamador (retryPendingArbitrations), cuja query cobre os filtros.
   coderIds: Set<string>,
+  // Membros com can_arbitrate, lidos uma vez pelo chamador.
+  arbitrators: ReadonlyArray<{ user_id: string; role: string }>,
 ): Promise<{ count: number; noPool: boolean }> {
   // Elegíveis (can_arbitrate) menos o auto-revisor original — esse nunca
   // arbitra, sob nenhuma circunstância, porque julgaria a própria resposta.
-  const { data: eligibleMembers } = await admin
-    .from("project_members")
-    .select("user_id, role")
-    .eq("project_id", projectId)
-    .eq("can_arbitrate", true);
-  const eligible = (eligibleMembers ?? []).filter(
+  const eligible = arbitrators.filter(
     (m) => m.user_id !== excludeUserId,
   );
 
@@ -401,9 +398,9 @@ export async function submitArbitration(
   choices: ArbitrationChoice[],
 ): Promise<{ success: boolean; error?: string }> {
   try {
-    const actor = await resolveProjectMemberActor(projectId);
+    const actor = await resolveActor();
     if (!actor.ok) return { success: false, error: actor.error };
-    const effectiveId = actor.memberUserId;
+    const userId = actor.user.id;
 
     // Lê com o cliente do usuário: a RLS e os filtros de árbitro e de ciclo são
     // o gate antes da service key.
@@ -417,7 +414,7 @@ export async function submitArbitration(
           .eq("project_id", projectId)
           .eq("document_id", documentId)
           .in("id", ids)
-          .eq("arbitrator_id", effectiveId)
+          .eq("arbitrator_id", userId)
           .is("superseded_at", null),
     );
     if (readError) return { success: false, error: reviewServerError("leitura da arbitragem", readError, ARBITRATION_FAILED) };
@@ -427,7 +424,7 @@ export async function submitArbitration(
     const { error: submitError } = await createSupabaseAdmin().rpc("submit_final_review_verdicts", {
       p_project_id: projectId,
       p_document_id: documentId,
-      p_arbitrator_id: effectiveId,
+      p_arbitrator_id: userId,
       p_rows: built.rows,
     });
     if (submitError) return { success: false, error: reviewServerError("voto da arbitragem", submitError, ARBITRATION_FAILED) };
@@ -595,6 +592,14 @@ export async function retryPendingArbitrations(
       }
     }
 
+    // Antes do laço: a falha aqui não deixa parte dos grupos já distribuída, e
+    // não passa por "não há árbitro elegível".
+    const arbitrators = rowsOrThrow("árbitros elegíveis", await supabase
+      .from("project_members")
+      .select("user_id, role")
+      .eq("project_id", projectId)
+      .eq("can_arbitrate", true));
+
     // Sequencial intencionalmente: cada assignArbitrator lê openCounts
     // recalculado, preservando o balanceamento entre grupos. Paralelizar com
     // Promise.all faria todos os groups verem o mesmo minLoad e sortearem
@@ -614,6 +619,7 @@ export async function retryPendingArbitrations(
         g.selfReviewerId,
         g.fieldReviewIds,
         codersByDoc.get(g.documentId) ?? new Set<string>(),
+        arbitrators,
       );
       assigned += result.count;
       if (result.noPool) stillNoPool++;

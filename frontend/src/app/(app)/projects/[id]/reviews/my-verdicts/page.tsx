@@ -7,7 +7,7 @@ import { MyVerdictsView } from "@/components/reviews/MyVerdictsView";
 import { resolveViewedRespondentId } from "@/lib/reviews/queries";
 import { buildMyVerdictItems, type MyVerdictReviewRow } from "@/lib/reviews/my-verdicts";
 import { fetchProfileNames, withProfileNames } from "@/lib/respondent-names";
-import { fetchAllAfterId, fetchAllIn, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, fetchAllIn, rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type { PydanticField } from "@/lib/types";
 
 export type { VerdictItem } from "@/lib/reviews/my-verdicts";
@@ -34,19 +34,20 @@ export default async function MyVerdictsPage({
   // "Members view responses" deixa qualquer membro ler todas as responses (nao
   // filtra por respondent_id), entao o recorte por viewedRespondentId e so
   // aplicacional — fail-open exporia gabarito de terceiros em erro transitorio.
-  const [{ data: project }, rawAccess] = await Promise.all([
+  const [projectRead, rawAccess] = await Promise.all([
     supabase
       .from("projects")
       .select("pydantic_fields")
       .eq("id", id)
-      .single(),
+      .maybeSingle(),
     getProjectAccessContext(id, user),
   ]);
   const access = requireResolvedProjectAccess(rawAccess);
-  const { isCoordinator, memberUserId } = access;
+  const project = rowOrThrow("[my-verdicts] projeto", projectRead);
+  const { isCoordinator, userId } = access;
 
   const viewedRespondentId = resolveViewedRespondentId({
-    ownMemberUserId: memberUserId,
+    ownMemberUserId: userId,
     isCoordinator,
     viewAsUser: sp.viewAsUser,
   });
@@ -150,7 +151,7 @@ export default async function MyVerdictsPage({
   const respondentsList = [
     ...new Map(
       withProfileNames(rowsOrThrow("[my-verdicts] respondentes", respondentsRead), profileNames)
-        .filter((r) => r.respondent_id && r.respondent_id !== memberUserId)
+        .filter((r) => r.respondent_id && r.respondent_id !== userId)
         .map((r) => [r.respondent_id, { id: r.respondent_id as string, name: r.respondent_name || "Anônimo" }]),
     ).values(),
   ];
@@ -180,7 +181,7 @@ export default async function MyVerdictsPage({
           isCoordinator={isCoordinator}
           respondents={respondentsList}
           currentViewUserId={
-            viewedRespondentId !== memberUserId
+            viewedRespondentId !== userId
               ? viewedRespondentId
               : undefined
           }

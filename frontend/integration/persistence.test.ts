@@ -6,6 +6,7 @@ import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { saveResponse } from "@/actions/responses";
 import { submitVerdict } from "@/actions/reviews";
+import { excludeDocuments, hardDeleteDocuments, restoreDocuments } from "@/actions/documents";
 
 // Só o emissor da sessão e o cache do Next ficam fora do teste. As actions
 // resolvem o membro, passam pelo PostgREST e escrevem sob RLS como no app.
@@ -133,4 +134,28 @@ it("confirmar o segundo campo grava um único veredito nesse campo", async () =>
   const { data } = await db.from("reviews").select("field_name, verdict, reviewer_id")
     .eq("document_id", documentId).single().throwOnError();
   expect(data).toEqual({ field_name: "observacao", verdict: "Segundo", reviewer_id: coordinator });
+});
+
+// A lista de ids viaja na URL, e o mock não tem limite de URL: só um PostgREST
+// real mostra que a seleção grande passa.
+it("excluir, restaurar e apagar alcançam uma seleção de 1.200 documentos", async () => {
+  signIn(coordinator);
+  const ids = Array.from({ length: 1200 }, () => randomUUID());
+  await db.from("documents").insert(ids.map((id) => ({
+    id, project_id: projectId, title: id, text: "Texto",
+  }))).throwOnError();
+  const count = async (excluded: boolean) => {
+    const query = db.from("documents").select("id", { count: "exact", head: true })
+      .eq("project_id", projectId).neq("id", documentId);
+    return (await (excluded ? query.not("excluded_at", "is", null) : query.is("excluded_at", null)).throwOnError()).count;
+  };
+
+  expect(await excludeDocuments(projectId, ids, "fora do escopo")).toEqual({ count: 1200 });
+  expect(await count(true)).toBe(1200);
+  expect(await restoreDocuments(projectId, ids)).toEqual({ count: 1200 });
+  expect(await count(false)).toBe(1200);
+  expect(await hardDeleteDocuments(projectId, ids)).toEqual({ count: 1200 });
+  expect(await count(false)).toBe(0);
+  // Repetir o apagar com a mesma lista, como depois de uma falha no meio.
+  expect(await hardDeleteDocuments(projectId, ids)).toEqual({ count: 1200 });
 });

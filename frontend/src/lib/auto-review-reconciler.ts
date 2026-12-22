@@ -114,25 +114,6 @@ async function recordFailure(
   }
 }
 
-function collectDependencyIds(
-  currentRows: Array<{ self_reviewer_id: string }>,
-  historyRows: Array<{ self_reviewer_id: string }>,
-  aliases: Array<{ member_user_id: string; linked_user_id: string }>,
-): Set<string> {
-  const dependencyIds = new Set(
-    [...currentRows, ...historyRows].map((row) => row.self_reviewer_id),
-  );
-  for (const alias of aliases) {
-    if (dependencyIds.has(alias.member_user_id)) {
-      dependencyIds.add(alias.linked_user_id);
-    }
-    if (dependencyIds.has(alias.linked_user_id)) {
-      dependencyIds.add(alias.member_user_id);
-    }
-  }
-  return dependencyIds;
-}
-
 async function eligibleHumanResponses(
   admin: AdminClient,
   request: ReconciliationRequest,
@@ -151,7 +132,7 @@ async function eligibleHumanResponses(
   );
   if (request.allow_new_cycles) return currentHumans;
 
-  const [currentResult, historyResult, aliasesResult] = await Promise.all([
+  const [currentResult, historyResult] = await Promise.all([
     admin
       .from("field_reviews")
       .select("self_reviewer_id")
@@ -162,18 +143,14 @@ async function eligibleHumanResponses(
       .select("self_reviewer_id")
       .eq("project_id", request.project_id)
       .eq("document_id", request.document_id),
-    admin
-      .from("member_email_links")
-      .select("member_user_id, linked_user_id")
-      .eq("project_id", request.project_id),
   ]);
-  const readError = firstError([currentResult, historyResult, aliasesResult]);
+  const readError = firstError([currentResult, historyResult]);
   if (readError) throw new PostgrestWriteError(readError);
 
-  const dependencyIds = collectDependencyIds(
-    currentResult.data ?? [],
-    historyResult.data ?? [],
-    aliasesResult.data ?? [],
+  const dependencyIds = new Set(
+    [...(currentResult.data ?? []), ...(historyResult.data ?? [])].map(
+      (row) => row.self_reviewer_id,
+    ),
   );
   return currentHumans.filter((human) => dependencyIds.has(human.respondent_id));
 }

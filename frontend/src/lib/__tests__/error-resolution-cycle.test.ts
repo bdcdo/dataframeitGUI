@@ -78,7 +78,7 @@ function response(overrides: Partial<MetricsResponse>): MetricsResponse {
 const field = input.fields[0];
 const metrics = computeLlmErrorMetrics({
   fields: input.fields,
-    documentTitles: new Map(input.cells.map((c) => [c.document_id, "Documento"])),
+  documentTitles: new Map(input.cells.map((c) => [c.document_id, "Documento"])),
   responses: input.cells.flatMap((c) => [
     response({ id: c.llm_response_id, document_id: c.document_id, respondent_type: "llm",
       answers: { [field.name]: c.llm_answer } }),

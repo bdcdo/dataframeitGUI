@@ -3,7 +3,7 @@ import { getProjectAccessContext } from "@/lib/auth";
 import { requirePageAuthUser } from "@/lib/page-auth";
 import { coordinatorGate } from "@/lib/project-access";
 import { LlmInsightsView } from "@/components/stats/LlmInsightsView";
-import { fetchAllAfterId } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, rowOrThrow } from "@/lib/supabase/fetch-all-paged";
 import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
 import {
   computeLlmErrorMetrics,
@@ -105,7 +105,7 @@ async function loadInsightsData(
   user: Awaited<ReturnType<typeof requirePageAuthUser>>,
 ) {
   const [
-    { data: project },
+    projectRead,
     accessResult,
     profileNames,
     [
@@ -121,11 +121,12 @@ async function loadInsightsData(
       .from("projects")
       .select("pydantic_fields, schema_revision, automation_mode")
       .eq("id", id)
-      .single(),
+      .maybeSingle(),
     getProjectAccessContext(id, user),
     fetchProfileNames(supabase, id),
     fetchMetricsSources(supabase, id),
   ]);
+  const project = rowOrThrow("[llm-insights] projeto", projectRead);
 
   return {
     project,

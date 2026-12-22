@@ -94,8 +94,8 @@ export interface AutoReviewInput {
   automationMode: string | null;
   fields: PydanticField[];
   /**
-   * As correntes do projeto, inclusive as de quem já saiu dele. Rascunho não
-   * conta, e há uma geração LLM corrente por documento.
+   * As correntes do projeto, inclusive as de quem já saiu dele. O rascunho só
+   * sustenta decisão já tomada. Há uma geração LLM corrente por documento.
    */
   responses: readonly AutoReviewResponse[];
   equivalencesByField: ValueEquivalencesByField;
@@ -129,11 +129,11 @@ export function usesAutoReview(automationMode: string | null): boolean {
 export function computeAutoReviewCells(input: AutoReviewInput): AutoReviewCell[] {
   if (!usesAutoReview(input.automationMode)) return [];
   const { llm: llms = [], humano: humans = [] } = Object.fromEntries(
-    groupBy(input.responses.filter(isSubmittedResponse), (response) => response.respondent_type),
+    groupBy(input.responses, (response) => response.respondent_type),
   );
   const humansByDoc = groupBy(humans, (human) => human.document_id);
   const decisionsByCell = groupBy(input.decisions, (d) => coverageKey(d.document_id, d.field_name));
-  return llms.flatMap((response) => {
+  return llms.filter(isSubmittedResponse).flatMap((response) => {
     const llm = answered(response);
     const coders = documentCoders(humansByDoc.get(response.document_id) ?? [], llm, input);
     return input.fields.map((field) =>
@@ -171,9 +171,15 @@ function answered(response: AutoReviewResponse): Answered {
 
 interface Coder extends Answered {
   divergent: ReadonlySet<string>;
+  /**
+   * Codificação enviada e completa, a única que forma consenso ou pendência. A
+   * decisão já tomada não depende disso: reabrir a codificação, ou tornar
+   * obrigatória outra pergunta, não desfaz o que foi julgado neste campo.
+   */
+  finished: boolean;
 }
 
-// Os codificadores que contam no documento, na ordem de responsabilidade: a do
+// Os codificadores do documento, na ordem de responsabilidade: a do
 // id da resposta, a mesma em que `reconcile_auto_review_cycles` os percorre. A
 // edição grava na mesma linha, então a ordem não muda durante a rodada, e o id
 // aleatório funciona como sorteio, sem concentrar a fila em quem codifica
@@ -184,11 +190,13 @@ function documentCoders(
   { fields, equivalencesByField }: Pick<AutoReviewInput, "fields" | "equivalencesByField">,
 ): Coder[] {
   return humans
-    .flatMap((response) => {
+    .map((response) => {
       const human = answered(response);
-      if (!isCodingComplete(fields, human.answers, human.provenance)) return [];
-      const divergent = new Set(computeDivergentFieldNames(fields, [human, llm], equivalencesByField));
-      return [{ ...human, divergent }];
+      return {
+        ...human,
+        divergent: new Set(computeDivergentFieldNames(fields, [human, llm], equivalencesByField)),
+        finished: isSubmittedResponse(response) && isCodingComplete(fields, human.answers, human.provenance),
+      };
     })
     .sort((a, b) => (a.id < b.id ? -1 : 1));
 }
@@ -208,16 +216,18 @@ function computeCell(
     decision: null,
     awaiting: [],
   };
+  if (!isComparedField(field)) return cell;
   if (!fieldExistedWhenCoded(llm.provenance, field.name)) return { ...cell, provenance: "pergunta_alterada" };
-  if (!isComparedField(field) || !isFieldApplicable(field, llm.answers, llm.provenance)) return cell;
-  const comparable = coders.filter((coder) => isFieldApplicable(field, coder.answers, coder.provenance));
-  if (comparable.length === 0) return cell;
+  if (!isFieldApplicable(field, llm.answers, llm.provenance)) return cell;
+  const applicable = coders.filter((coder) => isFieldApplicable(field, coder.answers, coder.provenance));
 
   const llmAnswer = llm.answers[field.name];
-  const decision = latestValidDecision(field, llmAnswer, comparable, decisions);
+  const decision = latestValidDecision(field, llmAnswer, applicable, decisions);
   if (decision) return { ...cell, ...outcome(decision), decision };
 
-  const divergent = comparable.filter((coder) => coder.divergent.has(field.name));
+  const finished = applicable.filter((coder) => coder.finished);
+  if (finished.length === 0) return cell;
+  const divergent = finished.filter((coder) => coder.divergent.has(field.name));
   if (divergent.length === 0) return { ...cell, provenance: "consenso", answer: llmAnswer ?? null };
   return { ...cell, provenance: "aguarda_auto_revisao", awaiting: divergent.map((coder) => coder.response) };
 }

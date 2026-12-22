@@ -402,6 +402,9 @@ describe("getExportDataset: equivalências \"=\" e auto-revisão", () => {
     expect(await celula()).toBe("");
     server.tableData.field_reviews.push(decision("fr3"));
     expect(await celula()).toBe("Não");
+    // Reabrir a codificação não desfaz o que já foi decidido.
+    server.tableData.responses = server.tableData.responses.map((r) => ({ ...(r as object), is_partial: (r as { id: string }).id === "h1" }));
+    expect(await celula()).toBe("Não");
   });
 
   it("a opção de preencher com o LLM chega à montagem, e só o true a liga", async () => {

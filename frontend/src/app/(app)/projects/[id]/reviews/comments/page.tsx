@@ -22,12 +22,7 @@ import {
 import { buildReviewLookupMaps } from "@/lib/reviews/lookup-maps";
 import { loadReviewerNames } from "@/lib/reviews/reviewer-names";
 import { fetchProfileNames, withProfileNames } from "@/lib/respondent-names";
-import {
-  fetchAllAfterId,
-  fetchAllIn,
-  readAllOrThrow,
-  type PagedRead,
-} from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, fetchAllIn, readAllOrThrow, rowOrThrow, type PagedRead } from "@/lib/supabase/fetch-all-paged";
 
 // Cada fonte é lida inteira, página a página, e a que falha derruba a aba: sem
 // uma delas, comentário some ou item já resolvido reaparece como aberto.
@@ -76,7 +71,7 @@ export default async function CommentsPage({
   ]);
 
   const [
-    { data: project },
+    projectRead,
     reviews,
     documents,
     responsesWithNotes,
@@ -95,7 +90,7 @@ export default async function CommentsPage({
         "pydantic_fields, schema_revision",
       )
       .eq("id", id)
-      .single(),
+      .maybeSingle(),
     commentRows("vereditos", fetchAllAfterId(() =>
       supabase
         .from("reviews")
@@ -167,6 +162,7 @@ export default async function CommentsPage({
     fetchProfileNames(supabase, id),
   ]);
 
+  const project = rowOrThrow("[comments] projeto", projectRead);
   const noteResolvedMap = new Map(
     noteResolutions.map((n) => [n.response_id, n.resolved_at]),
   );

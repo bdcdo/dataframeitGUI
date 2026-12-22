@@ -4,8 +4,8 @@ import type { SupabaseServerClient } from "@/lib/supabase/server";
 
 /**
  * As decisões vigentes da auto-revisão no projeto. Com o cliente do usuário, a
- * RLS dá todas ao coordenador, e ao pesquisador só as dele: para o pesquisador,
- * a célula decidida por outra pessoa sai como pendente.
+ * RLS dá todas ao coordenador, e ao pesquisador só as que ele decidiu ou
+ * arbitra: para ele, a célula decidida por outra pessoa sai como pendente.
  */
 export function fetchAutoReviewDecisions(
   client: Pick<SupabaseServerClient, "from">,

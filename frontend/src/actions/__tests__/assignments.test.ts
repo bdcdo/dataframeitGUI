@@ -1135,3 +1135,20 @@ describe("clearPendingAssignments — erro do banco", () => {
     consoleError.mockRestore();
   });
 });
+
+describe("rodada atual que não se conseguiu ler", () => {
+  it.each([
+    ["cycleAssignment", () => cycleAssignment("p1", "d1", "u1")],
+    ["clearPendingAssignments", () => clearPendingAssignments("p1")],
+  ])("%s devolve a falha, e não projeto sem rodada", async (_name, run) => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    tableData = { projects: [{ id: "p1", current_round_id: "round-1" }], assignments: [] };
+    queryErrors["projects:select"] = { message: "timeout" };
+
+    expect(await run()).toEqual({
+      error: copyWithRef("Não foi possível ler a rodada atual do projeto. Tente novamente."),
+    });
+    expect(writeCalls).toEqual([]);
+    consoleError.mockRestore();
+  });
+});

@@ -81,6 +81,7 @@ function cells({
   });
 }
 
+const draft = (r: AutoReviewResponse): AutoReviewResponse => ({ ...r, is_partial: true });
 const only = (scenario?: Scenario) => cells(scenario)[0];
 
 const MEMBERS = new Set(["ana", "bia"]);
@@ -112,8 +113,7 @@ describe("o que entra na conta", () => {
     expect(cells({ automationMode, decisions: [decision()] })).toEqual([]);
   });
 
-  it("rascunho não conta, nem o humano nem o do LLM", () => {
-    const draft = (r: AutoReviewResponse) => ({ ...r, is_partial: true });
+  it("rascunho não abre pendência nem consenso, nem o humano nem o do LLM", () => {
     expect(only({ humans: [draft(response("r1", "ana", { q1: "sim" }))] }).provenance).toBe("sem_comparacao");
     expect(cells({ llms: [draft(response("llm", null, { q1: "não" }))] })).toEqual([]);
   });
@@ -135,6 +135,11 @@ describe("consenso exige comparação", () => {
       llms: [response("llm", null, { q1: "não", q2: "x" })],
     }],
     ["campo que o humano não revisa", { fields: [field({ target: "llm_only" })] }],
+    ["campo que o LLM não responde", { fields: [field({ target: "human_only" })] }],
+    ["campo que o LLM não responde, criado depois da rodada dele", {
+      fields: [field({ target: "human_only" })],
+      llms: [response("llm", null, {}, { q2: HASH })],
+    }],
     ["campo criado depois da codificação", { humans: [response("r1", "ana", {}, { q2: HASH })] }],
   ])("%s: sem comparação, sem gabarito", (_, scenario) => {
     expect(only(scenario)).toMatchObject({ provenance: "sem_comparacao", answer: null });
@@ -173,6 +178,18 @@ describe("a decisão e o que ela produz", () => {
     ["o LLM trocou a resposta", { llms: [response("llm", null, { q1: "talvez" })], decisions: [decision()] }],
   ])("deixa de valer quando %s", (_, scenario) => {
     expect(only(scenario)).toMatchObject({ provenance: "aguarda_auto_revisao", decision: null });
+  });
+
+  it.each<[string, Scenario]>([
+    ["a codificação é reaberta como rascunho", { humans: [draft(response("r1", "ana", { q1: "sim" }))] }],
+    ["outra pergunta vira obrigatória e está em branco", {
+      fields: [field(), field({ name: "q2" })],
+      llms: [response("llm", null, { q1: "não", q2: "x" })],
+    }],
+  ])("continua valendo quando %s", (_, scenario) => {
+    expect(only({ ...scenario, decisions: [decision()] })).toMatchObject({ provenance: "auto_corrigido", answer: "não" });
+    const changed = decision({ human_answer_snapshot: "talvez" });
+    expect(only({ ...scenario, decisions: [changed] }).provenance).toBe("sem_comparacao");
   });
 
   it("sobrevive a uma execução nova do LLM que repete a resposta", () => {

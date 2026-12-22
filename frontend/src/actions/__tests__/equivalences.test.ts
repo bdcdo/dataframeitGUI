@@ -1,4 +1,5 @@
 import { beforeAll, describe, it, expect, beforeEach, vi } from "vitest";
+import { projectIdentityAuthModuleMock } from "@/test-utils/auth-mock";
 import { copyWithRef, loggedLine } from "@/test-utils/error-ref";
 
 // Cobertura de regressão para o bug relatado na issue #366 ("não tá indo a
@@ -25,13 +26,7 @@ let rpcResults: Record<string, {
 }>;
 
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
-vi.mock("@/lib/auth", () => ({
-  resolveProjectMemberActor: async () => ({
-    ok: true,
-    user: { id: "linked-account" },
-    memberUserId: "canonical-reviewer",
-  }),
-}));
+vi.mock("@/lib/auth", () => projectIdentityAuthModuleMock(async () => "reviewer-1"));
 vi.mock("@/lib/supabase/server", () => ({
   createSupabaseServer: async () =>
     makeFilterAwareSupabaseMock({
@@ -96,7 +91,7 @@ function upsertsOn(table: string) {
 type Actions = Awaited<ReturnType<typeof loadActions>>;
 
 const TARGET_EQUIVALENCE_ROW = {
-  id: "eq1", project_id: "p1", field_name: "q1", field_hash: "aaaaaaaaaaaa", value_a: "NI", value_b: "N/A", reviewer_id: "canonical-reviewer",
+  id: "eq1", project_id: "p1", field_name: "q1", field_hash: "aaaaaaaaaaaa", value_a: "NI", value_b: "N/A", reviewer_id: "reviewer-1",
 };
 const Q1_FIELD = {
   id: "00000000-0000-4000-8000-000000000001", name: "q1", type: "text", options: null, description: "", hash: "aaaaaaaaaaaa",
@@ -269,7 +264,7 @@ describe("confirmEquivalentVerdict", () => {
         field_name: "q1",
         response_a_id: "r2",
         response_b_id: "r1",
-        reviewer_id: "canonical-reviewer",
+        reviewer_id: "reviewer-1",
         source: "comparacao",
       }] },
     });
@@ -287,7 +282,7 @@ describe("confirmEquivalentVerdict", () => {
       project_id: "p1",
       document_id: "doc1",
       field_name: "q1",
-      reviewer_id: "canonical-reviewer",
+      reviewer_id: "reviewer-1",
       verdict: "resposta fundida",
       chosen_response_id: "r2",
     });
@@ -342,6 +337,21 @@ describe("confirmEquivalentVerdict: gabarito fora das opções atuais", () => {
     expect(upsertsOn("reviews")).toHaveLength(0);
   });
 
+  it("schema que não se conseguiu ler devolve erro, sem gravar", async () => {
+    queryErrors["projects:select"] = { message: "timeout" };
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { confirmEquivalentVerdict } = await loadActions();
+
+    const result = await confirmEquivalentVerdict({
+      projectId: "p1", documentId: "doc1", fieldName: "q1",
+      responseIds: ["r1", "r2"], gabaritoId: "r1", verdictDisplay: "Sim",
+    });
+
+    expect(result.error).toMatch(/Tente novamente/);
+    expect(rpcCalls).toHaveLength(0);
+    consoleError.mockRestore();
+  });
+
   it("gabarito nas opções atuais grava", async () => {
     tableData = {
       projects: [{ id: "p1", pydantic_fields: [{
@@ -376,7 +386,7 @@ describe("markLlmEquivalent", () => {
         field_name: "q1",
         response_a_id: "human1",
         response_b_id: "llm1",
-        reviewer_id: "canonical-reviewer",
+        reviewer_id: "reviewer-1",
         source: "llm_insights",
       }] },
     }]);
@@ -451,7 +461,7 @@ describe("unmarkEquivalencePair", () => {
 
     expect(result).toEqual({});
     expect(mockSyncCompareAssignment).toHaveBeenCalledExactlyOnceWith(
-      expect.anything(), "p1", "doc1", "canonical-reviewer",
+      expect.anything(), "p1", "doc1", "reviewer-1",
     );
   });
 

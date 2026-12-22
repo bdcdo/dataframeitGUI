@@ -236,10 +236,6 @@ export function makeFilterAwareSupabaseMock(state: {
         rangeN = [from, to];
         return builder;
       };
-      builder.or = (filters: string) => {
-        filterList.push(["or", "", filters]);
-        return builder;
-      };
       for (const kind of ["eq", "neq", "is", "in", "gt"]) {
         builder[kind] = (c: string, v: unknown) => {
           filterList.push([kind, c, v]);
@@ -287,14 +283,6 @@ export function makeFilterAwareSupabaseMock(state: {
       // `col = NULL` e `NULL IN (...)` nunca são verdadeiros; `col <> x` com
       // `col` NULL também não. `.is(c, null)` exige `c: null` explícito.
       const passes = (r: Record<string, unknown>, [kind, c, v]: [string, string, unknown]) => {
-        if (kind === "or") {
-          const quoted = '"(?:\\\\.|[^"\\\\])*"';
-          const match = new RegExp(`^document_id\\.gt\\.(${quoted}),and\\(document_id\\.eq\\.(${quoted}),field_name\\.gt\\.(${quoted})\\)$`).exec(v as string);
-          if (!match) throw new Error(`mock: .or("${v}") não suportado`);
-          const [docAfter, docSame, fieldAfter] = match.slice(1).map((value) => JSON.parse(value) as string);
-          return typeof r.document_id === "string" && typeof r.field_name === "string"
-            && (r.document_id > docAfter || (r.document_id === docSame && r.field_name > fieldAfter));
-        }
         if (kind === "is") return c in r && r[c] === v;
         if (kind === "not.is") return c in r && r[c] !== v;
         if (r[c] == null) return false;

@@ -2,10 +2,10 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { copyWithRef, loggedLine } from "@/test-utils/error-ref";
 import { createFilterAwareProjectIdentityActionHarness } from "./project-identity-harness";
 
-const resolveMemberUserId = vi.hoisted(() =>
-  vi.fn(async () => "canonical-member"),
+const resolveUserId = vi.hoisted(() =>
+  vi.fn(async () => "member-1"),
 );
-const harness = createFilterAwareProjectIdentityActionHarness(resolveMemberUserId);
+const harness = createFilterAwareProjectIdentityActionHarness(resolveUserId);
 
 vi.mock("@/lib/auth", () => harness.authModule);
 vi.mock("@/lib/supabase/server", () => harness.supabaseServerModule);
@@ -13,11 +13,11 @@ vi.mock("@/lib/supabase/server", () => harness.supabaseServerModule);
 beforeEach(() => {
   harness.reset({
     researcher_field_orders: [
-      { project_id: "project-1", user_id: "canonical-member", field_order: ["field_a"], secret: "não projetar" },
+      { project_id: "project-1", user_id: "member-1", field_order: ["field_a"], secret: "não projetar" },
     ],
   });
-  resolveMemberUserId.mockReset();
-  resolveMemberUserId.mockResolvedValue("canonical-member");
+  resolveUserId.mockReset();
+  resolveUserId.mockResolvedValue("member-1");
 });
 
 // Carga a frio fora do primeiro teste (eslint-rules/test-cold-imports.mjs).
@@ -25,17 +25,16 @@ beforeAll(async () => {
   await import("@/actions/field-order");
 }, 30_000);
 
-describe("researcher field order — identidade canônica", () => {
-  it("lê a preferência do membro canônico da conta-alias", async () => {
+describe("researcher field order — identidade", () => {
+  it("lê a preferência da própria conta", async () => {
     const { getResearcherFieldOrder } = await import("@/actions/field-order");
 
     const result = await getResearcherFieldOrder("project-1");
 
     expect(result).toEqual({ order: ["field_a"] });
-    expect(resolveMemberUserId).toHaveBeenCalledWith("project-1");
   });
 
-  it("grava a preferência em nome do membro canônico", async () => {
+  it("grava a preferência em nome da própria conta", async () => {
     const { saveResearcherFieldOrder } = await import("@/actions/field-order");
 
     const result = await saveResearcherFieldOrder("project-1", ["field_b"]);
@@ -46,7 +45,7 @@ describe("researcher field order — identidade canônica", () => {
       op: "upsert",
       payload: {
         project_id: "project-1",
-        user_id: "canonical-member",
+        user_id: "member-1",
         field_order: ["field_b"],
         updated_at: expect.any(String),
       },
@@ -56,7 +55,7 @@ describe("researcher field order — identidade canônica", () => {
 
   it("não devolve preferência de outro projeto ou usuário", async () => {
     harness.supabase.tableData.researcher_field_orders = [
-      { project_id: "outro", user_id: "canonical-member", field_order: ["outro-projeto"] },
+      { project_id: "outro", user_id: "member-1", field_order: ["outro-projeto"] },
       { project_id: "project-1", user_id: "outro", field_order: ["outro-usuário"] },
     ];
     const { getResearcherFieldOrder } = await import("@/actions/field-order");
@@ -64,12 +63,12 @@ describe("researcher field order — identidade canônica", () => {
     expect(harness.supabase.readCalls).toEqual([{
       table: "researcher_field_orders",
       columns: "field_order",
-      filters: [["eq", "project_id", "project-1"], ["eq", "user_id", "canonical-member"]],
+      filters: [["eq", "project_id", "project-1"], ["eq", "user_id", "member-1"]],
     }]);
   });
 
-  it("não lê nem grava quando a identidade canônica está indisponível", async () => {
-    resolveMemberUserId.mockRejectedValueOnce(
+  it("não lê nem grava quando a identidade está indisponível", async () => {
+    resolveUserId.mockRejectedValueOnce(
       new Error("identity unavailable"),
     );
     const { saveResearcherFieldOrder } = await import("@/actions/field-order");

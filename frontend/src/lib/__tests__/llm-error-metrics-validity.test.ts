@@ -79,7 +79,7 @@ function equiv(a: string, b: string, valueA: unknown, valueB: unknown): ValueEqu
 function run(overrides: Partial<LlmErrorMetricsInput> = {}) {
   return computeLlmErrorMetrics({
     fields: [field()],
-        documentTitles: new Map([["doc1", "Documento 1"]]),
+    documentTitles: new Map([["doc1", "Documento 1"]]),
     responses: [],
     reviews: [],
     autoReviewCells: [],

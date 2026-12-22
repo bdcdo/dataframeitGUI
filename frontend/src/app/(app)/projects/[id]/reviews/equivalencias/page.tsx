@@ -1,4 +1,5 @@
 import { createSupabaseServer } from "@/lib/supabase/server";
+import { rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import { getProjectAccessContext, type ProjectAccessContext } from "@/lib/auth";
 import { requirePageAuthUser } from "@/lib/page-auth";
 import { coordinatorGate } from "@/lib/project-access";
@@ -17,16 +18,12 @@ import type { PydanticField } from "@/lib/types";
 // Histórico é para consulta; as últimas bastam e mantêm a página leve.
 const HISTORY_LIMIT = 200;
 
-function rowsOrEmpty<T>(rows: unknown): T[] {
-  return (rows ?? []) as T[];
-}
-
 // Fail-open só no papel: `canUndo` liga um botão, e a RPC
 // remove_value_equivalence recheca dono e coordenação (fail-closed).
-function viewerAuthority(access: ProjectAccessContext): ViewerAuthority {
+function viewerAuthority(access: ProjectAccessContext, userId: string): ViewerAuthority {
   return {
     isCoordinator: coordinatorGate(access, { failOpen: true }),
-    memberUserId: access.status === "resolved" ? access.memberUserId : null,
+    userId,
   };
 }
 
@@ -41,8 +38,8 @@ export default async function EquivalencesPage({
     createSupabaseServer(),
   ]);
 
-  const [{ data: project }, equivalences, { data: history }, access] = await Promise.all([
-    supabase.from("projects").select("pydantic_fields").eq("id", id).single(),
+  const [projectRead, equivalences, historyRead, access] = await Promise.all([
+    supabase.from("projects").select("pydantic_fields").eq("id", id).maybeSingle(),
     fetchProjectValueEquivalences<EquivalenceRowWithMeta>(supabase, id, "source, created_at"),
     supabase
       .from("value_equivalence_history_entries")
@@ -54,14 +51,15 @@ export default async function EquivalencesPage({
   ]);
   if (equivalences.error) throw new Error(equivalences.error.message);
 
-  const historyRows = rowsOrEmpty<EquivalenceHistoryRow>(history);
+  const project = rowOrThrow("[equivalencias] projeto", projectRead);
+  const historyRows = rowsOrThrow<EquivalenceHistoryRow>("[equivalencias] histórico", historyRead);
   const nameOf = await loadReviewerNames(
     supabase,
     [...equivalences.data, ...historyRows].flatMap((row) => (row.reviewer_id ? [row.reviewer_id] : [])),
   );
 
   const fields = (project?.pydantic_fields ?? []) as PydanticField[];
-  const viewer = viewerAuthority(access);
+  const viewer = viewerAuthority(access, user.id);
 
   return (
     <EquivalencesView

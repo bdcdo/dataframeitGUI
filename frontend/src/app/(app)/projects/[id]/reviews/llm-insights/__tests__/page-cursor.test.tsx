@@ -80,6 +80,41 @@ describe("LLM Insights — cursor nas fontes reais", () => {
     expect(decisionReads[1].filters).toContainEqual(["gt", "id", "fr0999"]);
   });
 
+  describe("decisão da auto-revisão", () => {
+    const response = (id: string, type: string, value: string, isLatest = true) => ({
+      id, document_id: "d1", project_id: "p1", respondent_type: type, respondent_id: type === "humano" ? "ana" : null,
+      respondent_name: id, is_latest: isLatest, is_partial: false, answers: { q1: value }, justifications: {},
+      answer_field_hashes: { q1: "h" }, created_at: "2026-01-01",
+      schema_version_major: 1, schema_version_minor: 0, schema_version_patch: 0,
+    });
+    beforeEach(() => {
+      const field = { id: "11111111-1111-4111-8111-111111111111", name: "q1", type: "text", options: null, description: "P", hash: "h" };
+      tableData.projects = [{ id: "p1", pydantic_fields: [field], schema_revision: 0, automation_mode: "auto_review_llm" }];
+      tableData.documents = [{ id: "d1", title: "Doc", external_id: null, project_id: "p1", excluded_at: null, exclusion_pending_at: null }];
+      // A geração antiga do LLM concorda com a pessoa: se contasse, daria consenso.
+      tableData.responses = [response("h1", "humano", "Sim"), response("l0", "llm", "Sim", false), response("l1", "llm", "Não")];
+      tableData.field_reviews = [{
+        id: "fr1", project_id: "p1", document_id: "d1", field_name: "q1", field_hash: "h", self_reviewer_id: "ana",
+        human_response_id: "h1", llm_response_id: "l1", human_answer_snapshot: "Sim", llm_answer_snapshot: "Não",
+        self_verdict: "contesta_llm", self_reviewed_at: "2026-01-02", superseded_at: null,
+        final_verdict: "humano", final_decided_at: "2026-01-03", arbitrator_comment: null,
+      }];
+    });
+
+    it("arbitragem a favor da pessoa vira erro do LLM na tela", async () => {
+      await renderPage();
+      expect(captured.view?.errors).toMatchObject([{ documentId: "d1", fieldName: "q1", source: "auto_revisao" }]);
+      expect(captured.view?.reviewedEntries).toHaveLength(1);
+    });
+
+    it("sem a decisão, a divergência fica pendente e fora da taxa", async () => {
+      tableData.field_reviews = [];
+      await renderPage();
+      expect(captured.view?.errors).toEqual([]);
+      expect(captured.view?.reviewedEntries).toEqual([]);
+    });
+  });
+
   it("erro intermediário na RPC impede taxa calculada sobre dados parciais", async () => {
     rpcResults = { read_error_resolutions: [
       { data: Array.from({ length: 1000 }, (_, i) => ({ id: `r${String(i).padStart(4, "0")}` })) },
