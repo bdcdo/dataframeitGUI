@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { UnificationPreview } from "@/actions/members";
-import type { MemberRow } from "@/components/members/member-list-utils";
+import type { MemberRow } from "@/lib/member-types";
 
 // Agrupa os estados que controlam quais dialogs estão abertos em MemberList,
 // extraídos do corpo do componente para manter a contagem de useState baixa.

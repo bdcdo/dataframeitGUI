@@ -5,7 +5,7 @@ import {
   saveCodingResponse,
   CODING_SAVE_TRANSPORT_ERROR,
   CODING_SAVE_STALE_PAGE_ERROR,
-} from "@/lib/coding-save";
+} from "@/hooks/coding-save";
 import { maskedServerError } from "@/test-utils/masked-server-error";
 
 vi.mock("@/actions/responses", () => ({ saveResponse: vi.fn() }));
