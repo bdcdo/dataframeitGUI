@@ -22,7 +22,7 @@ import { isAnswerCorrect } from "@/lib/reviews/queries";
 import { formatVerdictAnswer, formatVerdictDisplay } from "@/lib/reviews/verdict-format";
 import { AddNoteButton } from "@/components/shared/AddNoteButton";
 import { JustificationToggle } from "@/components/shared/JustificationToggle";
-import type { VerdictItem } from "@/app/(app)/projects/[id]/reviews/my-verdicts/page";
+import type { VerdictItem } from "@/lib/reviews/my-verdicts";
 import type { PydanticField } from "@/lib/types";
 
 export interface DocGroup {
