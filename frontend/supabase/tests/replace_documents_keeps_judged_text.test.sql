@@ -1,5 +1,6 @@
 -- Substituir duplicatas mantendo as respostas não troca o texto julgado
--- (migration 20260927160000_replace_documents_keeps_judged_text.sql).
+-- (guarda criada em 20260927160000_replace_documents_keeps_judged_text.sql; a
+-- definição vigente da RPC é 20261222190000_assignments_completed_at_matches_status.sql).
 --
 -- Como rodar (após `npx supabase start` e `npx supabase db reset`):
 --   bash scripts/run-sql-test.sh supabase/tests/replace_documents_keeps_judged_text.test.sql

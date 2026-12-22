@@ -55,7 +55,7 @@ describe("TEXT_CHANGE_WITH_RESPONSES_MESSAGE", () => {
   it("é o texto do RAISE da guarda no banco e não vira erro de payload", () => {
     const sql = readFileSync(
       join(__dirname, "..", "..", "..", "supabase", "migrations",
-        "20260927160000_replace_documents_keeps_judged_text.sql"),
+        "20261222190000_assignments_completed_at_matches_status.sql"),
       "utf8",
     );
     const raised = /RAISE EXCEPTION\s+'([^']*)'/.exec(sql)?.[1];
