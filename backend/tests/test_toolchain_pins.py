@@ -9,6 +9,8 @@
 - ``.python-version`` == ``python_version`` do mypy, e o uv é o mesmo em
   todo workflow. Sem o pino, o ``uv`` local pegava o Python mais novo instalado (3.15),
   para o qual o lock não tem wheel do tiktoken.
+- corte de ``exclude-newer`` com data leva hora e fuso, senão o lock só confere
+  no fuso de quem o gerou.
 """
 
 from __future__ import annotations
@@ -218,6 +220,34 @@ def test_uv_version_is_the_same_in_every_workflow() -> None:
             pinned.setdefault(version, set()).add(workflow.name)
     assert pinned, "nenhum workflow usa astral-sh/setup-uv"
     assert len(pinned) == 1, f"uv diverge entre workflows: {pinned}"
+
+
+def _local_cutoffs(pyproject: str) -> list[str]:
+    """Cortes de ``exclude-newer`` com data mas sem hora e fuso explícitos.
+
+    O uv lê ``2100-01-01`` no fuso da máquina e grava o instante no lock: o
+    lock gerado no Brasil não confere em UTC. Duração (``7 days``) não depende
+    de fuso.
+    """
+    uv = tomllib.loads(pyproject).get("tool", {}).get("uv", {})
+    cutoffs = [uv.get("exclude-newer"), *uv.get("exclude-newer-package", {}).values()]
+    return [
+        cutoff
+        for cutoff in cutoffs
+        if isinstance(cutoff, str)
+        and re.match(r"\d{4}-\d{2}-\d{2}", cutoff)
+        and not re.search(r"T.*(Z|[+-]\d{2}:\d{2})$", cutoff)
+    ]
+
+
+def test_uv_cutoffs_do_not_depend_on_timezone() -> None:
+    for project in (BACKEND, REPO / ".github/ci-tools"):
+        assert not _local_cutoffs((project / "pyproject.toml").read_text()), project
+
+    # Prova do vermelho: a data pura de antes reprova; duração e instante, não.
+    config = "[tool.uv]\nexclude-newer = {}\nexclude-newer-package = {{ a = {} }}\n"
+    assert _local_cutoffs(config.format('"7 days"', '"2100-01-01"')) == ["2100-01-01"]
+    assert not _local_cutoffs(config.format('"7 days"', '"2100-01-01T00:00:00Z"'))
 
 
 _LOCKED_PRE_COMMIT = "uv run --locked --project .github/ci-tools pre-commit "

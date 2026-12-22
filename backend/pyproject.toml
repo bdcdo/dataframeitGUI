@@ -29,8 +29,9 @@ exclude-newer = "7 days"
 # da versão recém-publicada (ex.: 0.11.0 trouxe o `on_row_done` que o runner
 # usa). O cooldown continua valendo para todo o resto. A data distante
 # equivale a "sem cooldown" para esse pacote; o uv exige um instante, não um
-# booleano.
-exclude-newer-package = { dataframeit = "2100-01-01" }
+# booleano. O instante leva hora e `Z`: data pura vale no fuso da máquina, e o
+# lock gerado no Brasil era recusado por `uv sync --locked` em UTC (uv >= 0.12).
+exclude-newer-package = { dataframeit = "2100-01-01T00:00:00Z" }
 
 [build-system]
 requires = ["hatchling"]
