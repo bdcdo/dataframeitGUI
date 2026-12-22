@@ -32,7 +32,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdmin: () => client() }))
 vi.mock("@/lib/page-auth", () => ({ requirePageAuthUser: async () => ({ id: "u1", isMaster: false }) }));
 vi.mock("@/lib/auth", () => ({
   getProjectAccessContext: async () => ({
-    status: "resolved", project: { id: "p1" }, memberUserId: "u1", isCoordinator: true, isMaster: false,
+    status: "resolved", project: { id: "p1" }, userId: "u1", isCoordinator: true, isMaster: false,
   }),
   resolveProjectQueueIdentity: () => ({ ownMemberUserId: "u1", queueUserId: "u1", isImpersonating: false }),
 }));

@@ -9,7 +9,7 @@ let queryError: { message: string } | undefined;
 vi.mock("@/lib/page-auth", () => ({ requirePageAuthUser: async () => ({ id: "u1" }) }));
 vi.mock("@/lib/auth", () => ({ getProjectAccessContext: async () => null }));
 vi.mock("@/lib/project-access", () => ({
-  requireResolvedProjectAccess: () => ({ isCoordinator: false, memberUserId: "u1" }),
+  requireResolvedProjectAccess: () => ({ isCoordinator: false, userId: "u1" }),
 }));
 vi.mock("@/components/reviews/MyVerdictsView", () => ({
   MyVerdictsView: ({ items }: { items: VerdictItem[] }) => {

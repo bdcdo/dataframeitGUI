@@ -127,8 +127,7 @@ export function formatAnswer(val: unknown): string {
 
 // Resolve o respondente cujas respostas a aba "Meu Gabarito" exibe.
 // Só coordenador, criador ou master podem inspecionar as respostas de OUTRO
-// respondente (via ?viewAsUser=...); qualquer outro vê as do próprio membro
-// canônico do projeto.
+// respondente (via ?viewAsUser=...); qualquer outro vê as próprias.
 // SEGURANÇA: a policy RLS "Members view responses" deixa qualquer membro ler
 // todas as responses do projeto (não filtra por respondent_id), então esta
 // checagem é a única barreira — por isso o `isCoordinator` que a alimenta é

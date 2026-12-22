@@ -111,11 +111,10 @@ export default async function AutoReviewRoute({
     getProjectAccessContext(id, user),
   ]);
   const access = requireResolvedProjectAccess(accessResult);
-  const { isCoordinator, memberUserId: ownQueueUserId } = access;
+  const { isCoordinator, userId: ownQueueUserId } = access;
 
   // O viewAs desta tela pertence ao coordenador e tem precedência sobre a
-  // identidade canônica. Sem ele, a fila pessoal resolve contas-alias como as
-  // demais filas.
+  // própria conta.
   const queueUserId = isCoordinator && viewAs ? viewAs : ownQueueUserId;
 
   const [{ data: project }, pendingRead, { data: memberRows }] =
