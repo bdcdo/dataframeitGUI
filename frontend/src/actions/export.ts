@@ -14,6 +14,7 @@ import type { ErrorResolutionRow } from "@/lib/error-resolution";
 import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
 import { usesAutoReviewSource } from "@/lib/llm-error-metrics";
 import { readProfileNames, withProfileNames } from "@/lib/respondent-names";
+import { readReviewerNames } from "@/lib/reviews/reviewer-names";
 import {
   assembleExport,
   type ExportDataset,
@@ -54,6 +55,12 @@ export async function getExportDataset(
 
   const supabase = await createSupabaseServer();
 
+  const reviewsRead = fetchAllAfterId<ExportReview>(() =>
+    supabase
+      .from("reviews")
+      .select("id, document_id, field_name, verdict, comment, reviewer_role, decided_at, field_hash, chosen_response_id, reviewer_id")
+      .eq("project_id", projectId),
+  );
   const [
     { data: project, error: projectError },
     { data: documents, error: documentsError },
@@ -63,6 +70,7 @@ export async function getExportDataset(
     { data: equivalences, error: equivalencesError },
     { data: comparisons, error: comparisonsError },
     { data: profileNames, error: profileNamesError },
+    { data: reviewerNames, error: reviewerNamesError },
   ] = await Promise.all([
     supabase
       .from("projects")
@@ -82,12 +90,7 @@ export async function getExportDataset(
     // `is_partial` marca o rascunho (`AssembleInput.includeDrafts`); sem a
     // coluna, toda resposta contaria como rascunho.
     fetchLatestResponses<ExportResponse>(supabase, projectId, "respondent_name, answers, answer_field_hashes, is_partial"),
-    fetchAllAfterId<ExportReview>(() =>
-      supabase
-        .from("reviews")
-        .select("id, document_id, field_name, verdict, comment, reviewer_role, decided_at, field_hash, chosen_response_id, reviewer_id")
-        .eq("project_id", projectId),
-    ),
+    reviewsRead,
     fetchAllAfterId<ErrorResolutionRow>(() => supabase.rpc("read_error_resolutions", { p_project_id: projectId })),
     // `field_hash` vem junto: equivalência de outra versão da pergunta não
     // funde nada.
@@ -103,6 +106,7 @@ export async function getExportDataset(
         .eq("type", "comparacao"),
     ),
     readProfileNames(supabase, projectId),
+    reviewsRead.then(({ data }) => readReviewerNames(supabase, data.map((review) => review.reviewer_id))),
   ]);
 
   const error = [
@@ -114,6 +118,7 @@ export async function getExportDataset(
     equivalencesError,
     comparisonsError,
     profileNamesError,
+    reviewerNamesError,
   ].find(Boolean);
   if (error) return { error: serverErrorCopy("[export] leitura falhou", error, { generic: EXPORT_READ_FAILED }) };
   if (!project) return { error: "Projeto não encontrado." };
@@ -149,7 +154,7 @@ export async function getExportDataset(
     // cada gravação (#622).
     responses: withProfileNames(responses, profileNames),
     reviews,
-    reviewerNames: profileNames,
+    reviewerNames,
     errorResolutions,
     equivalences,
     finalAnswers: finalAnswers.data,

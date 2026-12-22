@@ -49,9 +49,10 @@ async function bothOutputs(reviews: Row[], options: { fields?: PydanticField[]; 
       responses: [answer("rllm", "llm", null, "LLM"), answer("rh", "humano", "caio", "Humano")],
       reviews,
       value_equivalences: options.equivalences ?? [],
-      project_members: [
-        { project_id: "p1", user_id: "ana", profiles: { first_name: "Ana", last_name: "Lima" } },
-        { project_id: "p1", user_id: "bia", profiles: { first_name: "Bia", last_name: "Reis" } },
+      // Ninguém em `project_members`: o criador decide sem linha de membro.
+      profiles: [
+        { id: "ana", email: "ana@example.test", first_name: "Ana", last_name: "Lima" },
+        { id: "bia", email: "bia@example.test", first_name: "Bia", last_name: "Reis" },
       ],
     },
   });

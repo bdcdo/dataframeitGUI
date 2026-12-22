@@ -11,7 +11,10 @@
 -- no SET, então toda rearbitragem recarimba, inclusive a de payload idêntico, e
 -- resolver comentário ou unificar contas (`reviewer_id`) não. O cliente não
 -- altera nenhum dos dois (23514): a policy "Reviewers manage reviews" deixaria
--- um pesquisador se declarar coordenador na própria linha. Os gatilhos BEFORE
+-- um pesquisador se declarar coordenador na própria linha. Pelo mesmo motivo a
+-- célula da review (projeto, documento e campo) não muda depois de criada: a
+-- decisão tomada no projeto próprio, onde a pessoa é coordenadora, chegaria
+-- carimbada a um projeto em que ela é pesquisadora. Os gatilhos BEFORE
 -- disparam em ordem alfabética, e `reviews_decision_stamp_immutable` precisa vir
 -- antes de `reviews_stamp_decision`.
 --
@@ -85,6 +88,11 @@ BEGIN
   IF NEW.reviewer_role IS DISTINCT FROM OLD.reviewer_role
      OR NEW.decided_at IS DISTINCT FROM OLD.decided_at THEN
     RAISE EXCEPTION 'reviews.reviewer_role e reviews.decided_at são carimbadas pelo servidor e não podem ser alteradas pelo cliente'
+      USING ERRCODE = '23514';
+  END IF;
+  IF (NEW.project_id, NEW.document_id, NEW.field_name)
+     IS DISTINCT FROM (OLD.project_id, OLD.document_id, OLD.field_name) THEN
+    RAISE EXCEPTION 'review não muda de projeto, documento ou campo: o papel e a data carimbados são da decisão nesta célula'
       USING ERRCODE = '23514';
   END IF;
   RETURN NEW;

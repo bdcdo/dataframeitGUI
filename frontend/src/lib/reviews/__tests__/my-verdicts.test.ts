@@ -57,6 +57,21 @@ describe("buildMyVerdictItems (#758)", () => {
     expect(items.map((i) => i.reviewId)).toEqual(["novo"]);
   });
 
+  // #489: o respondente aceitou "Não" do pesquisador, e o coordenador decidiu
+  // outra coisa numa review própria, que nunca teve reconhecimento.
+  it.each([
+    ["Sim", true],
+    ["Não", false],
+  ])("reconhecimento dado à review de outro revisor, coordenador decide %s: avisa a mudança = %s", (verdict, outdated) => {
+    const items = build([
+      review({ id: "rv1", verdict: "Não", reviewer_role: "pesquisador" }),
+      review({ id: "coord", verdict, reviewer_role: "coordenador" }),
+    ], { q: "Não" }, "Não");
+    expect(items).toEqual([expect.objectContaining({
+      reviewId: "coord", acknowledgmentStatus: null, acknowledgmentOutdated: outdated,
+    })]);
+  });
+
   it("sem resposta do respondente no campo, nenhum item", () => {
     expect(build([review()], {})).toEqual([]);
   });

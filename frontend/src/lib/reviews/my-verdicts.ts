@@ -1,7 +1,7 @@
 // Montagem pura da aba "Meus vereditos" (reviews/my-verdicts/page.tsx): os
 // vereditos que valem como gabarito sobre as respostas de um respondente.
 import { isAnswerCorrect } from "@/lib/reviews/queries";
-import { pickValidCellReviews, type ReviewerRole } from "@/lib/review-validity";
+import { resolveValidCells, type ReviewerRole } from "@/lib/review-validity";
 import { acknowledgmentIsCurrent, type PinnedAcknowledgment } from "@/lib/reviews/verdict-acknowledgment";
 import type { PydanticField } from "@/lib/types";
 
@@ -32,9 +32,9 @@ export interface VerdictItem {
   acknowledgmentStatus: "pending" | "accepted" | "questioned" | null;
   acknowledgmentComment: string | null;
   /**
-   * O respondente reconheceu um veredito anterior desta review, que foi
-   * rearbitrada depois (#758). O reconhecimento antigo não vale, e o item
-   * volta a pedir resposta.
+   * O respondente reconheceu um veredito que não é mais o da célula: a review
+   * foi rearbitrada (#758), ou a de outro revisor passou a valer (#489). O
+   * reconhecimento antigo não vale, e o item volta a pedir resposta.
    */
   acknowledgmentOutdated: boolean;
 }
@@ -77,10 +77,15 @@ export function buildMyVerdictItems({
   reviews, fields, myAnswersByDoc, docTitles, acknowledgments, ownResponseIds,
 }: BuildMyVerdictItemsInput): VerdictItem[] {
   const fieldByName = new Map(fields.map((f) => [f.name, f]));
-  return [...pickValidCellReviews(reviews, fieldByName).values()].flatMap((r) => {
+  // Sem as equivalências: o reconhecimento fixa o texto exato do veredito.
+  return [...resolveValidCells(reviews, fieldByName, []).values()].flatMap(({ review: r, overruled }) => {
     const myAnswer = myAnswersByDoc.get(r.document_id)?.[r.field_name];
     if (myAnswer === undefined) return [];
-    return [toVerdictItem(r, myAnswer, fieldByName.get(r.field_name), docTitles, acknowledgments.get(r.id), ownResponseIds)];
+    const item = toVerdictItem(r, myAnswer, fieldByName.get(r.field_name), docTitles, acknowledgments.get(r.id), ownResponseIds);
+    if (item.acknowledgmentStatus === null && overruled.some((other) => acknowledgments.has(other.id))) {
+      item.acknowledgmentOutdated = true;
+    }
+    return [item];
   });
 }
 

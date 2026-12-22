@@ -12,6 +12,7 @@ import { fetchAllAfterId, rowsOrThrow, type PagedRead } from "@/lib/supabase/fet
 import { fetchLatestResponses } from "@/lib/supabase/fetch-latest-responses";
 import { effectiveErrorResolution, errorResolutionComment, ERROR_DECISION_LABELS, isBlankAnswer, type ErrorResolutionRow, type EffectiveErrorResolution } from "@/lib/error-resolution";
 import { resolveValidCells, type ReviewerRole } from "@/lib/review-validity";
+import { loadReviewerNames } from "@/lib/reviews/reviewer-names";
 import { verdictDivergence, type VerdictDivergence } from "@/lib/reviews/verdict-divergence";
 import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
 import type { ValueEquivalence } from "@/lib/equivalence";
@@ -183,6 +184,17 @@ export async function fetchReviewBaseData(
   supabase: SupabaseClient,
   projectId: string,
 ): Promise<ReviewComputationContext> {
+  const reviewsRead = readAllOrThrow(
+    fetchAllAfterId<ReviewRow>(() =>
+      supabase
+        .from("reviews")
+        .select(
+          "id, document_id, field_name, verdict, chosen_response_id, comment, reviewer_id, reviewer_role, decided_at, field_hash",
+        )
+        .eq("project_id", projectId),
+    ),
+    "as revisões",
+  );
   const [
     { data: project, error: projectError },
     responses,
@@ -191,6 +203,7 @@ export async function fetchReviewBaseData(
     errorResolutions,
     equivalences,
     profileNames,
+    reviewerNames,
   ] = await Promise.all([
     supabase
       .from("projects")
@@ -205,17 +218,7 @@ export async function fetchReviewBaseData(
       ),
       "as respostas",
     ),
-    readAllOrThrow(
-      fetchAllAfterId<ReviewRow>(() =>
-        supabase
-          .from("reviews")
-          .select(
-            "id, document_id, field_name, verdict, chosen_response_id, comment, reviewer_id, reviewer_role, decided_at, field_hash",
-          )
-          .eq("project_id", projectId),
-      ),
-      "as revisões",
-    ),
+    reviewsRead,
     readAllOrThrow(
       fetchAllAfterId<{ id: string; title: string | null; external_id: string | null }>(() =>
         supabase
@@ -233,6 +236,7 @@ export async function fetchReviewBaseData(
     ),
     readAllOrThrow(fetchProjectValueEquivalences(supabase, projectId), "as equivalências"),
     fetchProfileNames(supabase, projectId),
+    reviewsRead.then((rows) => loadReviewerNames(supabase, rows.map((row) => row.reviewer_id))),
   ]);
   const fields = (project?.pydantic_fields || []) as PydanticField[];
   const projectPydanticHash = project?.pydantic_hash || null;
@@ -256,7 +260,7 @@ export async function fetchReviewBaseData(
     list.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || (a.id < b.id ? -1 : 1));
   }
 
-  const uniqueReviews = gabaritoReviews(reviews, fieldMap, equivalences, profileNames);
+  const uniqueReviews = gabaritoReviews(reviews, fieldMap, equivalences, reviewerNames);
 
   const comparableFields = fields.filter(isComparedField);
 

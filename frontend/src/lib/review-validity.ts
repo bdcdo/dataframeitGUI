@@ -31,6 +31,7 @@ import {
   type ValueEquivalence,
 } from "@/lib/equivalence";
 import { groupBy } from "@/lib/utils";
+import { formatCardAnswer } from "@/lib/verdict-display";
 import type { PydanticField } from "@/lib/types";
 
 /** As colunas de `reviews` de que a regra precisa. */
@@ -291,7 +292,9 @@ function validReviewsByCell<R extends CellReview>(
 // Se dois vereditos dizem a mesma resposta. Em `multi` com opções contam as
 // marcadas, porque a grade grava também as desmarcadas e o voto em card grava
 // texto; a Comparação não oferece "=" nesse tipo. Nos demais, a resposta
-// normalizada ou a mesma classe de equivalência.
+// normalizada ou a mesma classe de equivalência, montada com o texto que o voto
+// em card grava: a equivalência guarda a resposta crua, e subcampos e data
+// parcial não têm a mesma forma nos dois.
 function sameVerdict(
   a: string,
   b: string,
@@ -306,6 +309,12 @@ function sameVerdict(
   }
   const [keyA, keyB] = [equivalenceValueKey(a), equivalenceValueKey(b)];
   if (keyA === keyB) return true;
-  const classes = valueClassKeys(currentValueEquivalences(equivalences, field));
+  const classes = valueClassKeys(
+    currentValueEquivalences(equivalences, field).map((equivalence) => ({
+      ...equivalence,
+      value_a: formatCardAnswer(equivalence.value_a),
+      value_b: formatCardAnswer(equivalence.value_b),
+    })),
+  );
   return classes.has(keyA) && classes.get(keyA) === classes.get(keyB);
 }

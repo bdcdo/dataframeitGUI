@@ -22,12 +22,15 @@ INSERT INTO public.master_users (user_id) VALUES ('8d000000-0000-0000-0000-00000
 
 INSERT INTO public.projects (id, name, created_by) VALUES
   ('8d100000-0000-0000-0000-000000000001', 'papel do veredito', '8d000000-0000-0000-0000-000000000001'),
-  ('8d100000-0000-0000-0000-000000000002', 'projeto vizinho', '8d000000-0000-0000-0000-000000000005');
+  ('8d100000-0000-0000-0000-000000000002', 'projeto vizinho', '8d000000-0000-0000-0000-000000000005'),
+  ('8d100000-0000-0000-0000-000000000003', 'projeto do pesquisador', '8d000000-0000-0000-0000-000000000003');
 INSERT INTO public.project_members (project_id, user_id, role) VALUES
   ('8d100000-0000-0000-0000-000000000001', '8d000000-0000-0000-0000-000000000002', 'coordenador'),
-  ('8d100000-0000-0000-0000-000000000001', '8d000000-0000-0000-0000-000000000003', 'pesquisador');
+  ('8d100000-0000-0000-0000-000000000001', '8d000000-0000-0000-0000-000000000003', 'pesquisador'),
+  ('8d100000-0000-0000-0000-000000000003', '8d000000-0000-0000-0000-000000000003', 'coordenador');
 INSERT INTO public.documents (id, project_id, title, text) VALUES
-  ('8d200000-0000-0000-0000-000000000001', '8d100000-0000-0000-0000-000000000001', 'Documento', 'Texto');
+  ('8d200000-0000-0000-0000-000000000001', '8d100000-0000-0000-0000-000000000001', 'Documento', 'Texto'),
+  ('8d200000-0000-0000-0000-000000000003', '8d100000-0000-0000-0000-000000000003', 'Documento próprio', 'Texto');
 
 -- (a) O papel de cada situação, que é também o do backfill da migration.
 DO $$
@@ -98,6 +101,35 @@ BEGIN
   EXCEPTION WHEN check_violation THEN NULL;
   END;
   RAISE NOTICE 'OK: papel e data são do banco, no INSERT e no UPDATE';
+END;
+$$;
+
+-- A decisão tomada no projeto próprio não viaja, com o papel de coordenador,
+-- para a célula de um projeto em que a pessoa é pesquisadora.
+DO $$
+DECLARE
+  v_role text;
+BEGIN
+  INSERT INTO public.reviews (id, project_id, document_id, field_name, reviewer_id, verdict)
+  VALUES ('8d400000-0000-0000-0000-000000000002', '8d100000-0000-0000-0000-000000000003',
+    '8d200000-0000-0000-0000-000000000003', 'q', '8d000000-0000-0000-0000-000000000003', 'Não')
+  RETURNING reviewer_role INTO v_role;
+  IF v_role IS DISTINCT FROM 'coordenador' THEN
+    RAISE EXCEPTION 'FALHOU: criador do projeto próprio decide como coordenador (%)', v_role;
+  END IF;
+  BEGIN
+    UPDATE public.reviews
+    SET project_id = '8d100000-0000-0000-0000-000000000001', document_id = '8d200000-0000-0000-0000-000000000001', field_name = 'q2'
+    WHERE id = '8d400000-0000-0000-0000-000000000002';
+    RAISE EXCEPTION 'FALHOU: a review mudou de projeto com o papel do projeto de origem';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.reviews SET field_name = 'q2' WHERE id = '8d400000-0000-0000-0000-000000000001';
+    RAISE EXCEPTION 'FALHOU: a review mudou de campo com o carimbo da outra célula';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  RAISE NOTICE 'OK: a review não muda de célula';
 END;
 $$;
 RESET ROLE;

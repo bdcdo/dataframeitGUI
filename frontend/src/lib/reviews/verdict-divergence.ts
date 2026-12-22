@@ -42,8 +42,8 @@ export function verdictDivergence<R extends AttributedReview>(
   return { applied: attributed(review), overruled: overruled.map(attributed) };
 }
 
-// A RLS de `profiles` só mostra colegas de projeto: quem saiu dele, ou não
-// preencheu o nome, não tem nome a mostrar.
+// A RLS de `profiles` só mostra membros do projeto: quem saiu dele não tem nome
+// a mostrar.
 function authorOf(review: AttributedReview, names: ReadonlyMap<string, string>): string {
   const name = (review.reviewer_id && names.get(review.reviewer_id)) || "revisor sem nome";
   const role = review.reviewer_role ? ROLE_LABELS[review.reviewer_role] : "papel desconhecido";
