@@ -151,7 +151,7 @@ Cada query de Server Action ou RSC e uma ida e volta HTTP ao PostgREST do Supaba
 - **Fetch em 2 fases para dados pesados**: primeiro os metadados leves para filtrar, depois os campos pesados (ex: `text`) so do que sobrou.
 
 ### Componentes pesados
-- **Dependencias pesadas (Monaco, markdown renderers) so via `dynamic()`**: sao megabytes de JS que, importados direto, entram no bundle da rota mesmo para quem nunca abre o editor.
+- **Dependencias pesadas (markdown renderers, gerador de XLSX) so via `dynamic()` ou `import()`**: importadas direto, entram no bundle da rota mesmo para quem nunca usa o recurso.
 - **Manter `'use client'` o mais baixo possivel** na arvore: todo modulo importado a partir da fronteira entra no bundle do cliente e roda no browser.
 
 ### Supabase indexes

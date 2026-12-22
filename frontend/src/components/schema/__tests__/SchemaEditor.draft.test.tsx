@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, beforeAll } from "vite
 import { warmUpJsdom } from "@/test-utils/jsdom-warm-up";
 import { SchemaEditorSession } from "../SchemaEditor";
 import { schemaDraftStorageKey } from "@/hooks/useSchemaDraft";
+import { generatePydanticCode } from "@/lib/schema-utils";
 import type { PydanticField } from "@/lib/types";
 import type { SchemaDraftConflict } from "@/hooks/useSchemaDraft";
 import {
@@ -29,11 +30,16 @@ vi.mock("@/actions/schema", () => ({
   backfillSchemaVersionHistory: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: hoisted.refresh }) }));
-vi.mock("next/dynamic", () => ({ default: () => () => null }));
 vi.mock("sonner", () => ({ toast: hoisted.toast }));
 vi.mock("../SchemaEditorHeader", () => ({
-  SchemaEditorHeader: ({ currentVersion }: { currentVersion: string }) => (
-    <div>Versão {currentVersion}</div>
+  SchemaEditorHeader: ({ currentVersion, onSwitchToCode }: {
+    currentVersion: string;
+    onSwitchToCode: () => void;
+  }) => (
+    <div>
+      Versão {currentVersion}
+      <button onClick={onSwitchToCode}>Código</button>
+    </div>
   ),
 }));
 // SchemaEditorBanners fica real: é presentacional e leve, e o mock que havia
@@ -159,6 +165,23 @@ describe("SchemaEditor — avisos do storage do rascunho", () => {
     expect(
       await screen.findByText("Este projeto está aberto em outra aba."),
     ).toBeTruthy();
+  });
+});
+
+describe("SchemaEditor — modo código", () => {
+  it("mostra o código gerado dos campos num bloco focável e sem edição", async () => {
+    await renderEditor();
+    await userEvent.click(screen.getByRole("button", { name: "Editar campo" }));
+    await userEvent.click(screen.getByRole("button", { name: "Código" }));
+
+    const code = screen.getByRole("region", { name: "Código Pydantic do schema" });
+    expect(code.textContent).toBe(
+      generatePydanticCode([{ ...BASE_FIELDS[0], description: "Editada" }]),
+    );
+    expect(code.textContent).toContain("Editada");
+    // Rolar pelo teclado depende do foco.
+    expect(code.tabIndex).toBe(0);
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 });
 

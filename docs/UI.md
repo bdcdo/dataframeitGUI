@@ -20,6 +20,8 @@ O schema é editado pelo editor visual; o código Pydantic correspondente é ger
 
 É uma decisão de segurança, não de conveniência: a compilação de código Python editável por usuário no backend é superfície de ataque a eliminar, e a direção registrada no `CLAUDE.md` é migrar a representação canônica do schema para JSON declarativo. Enquanto essa migração não ocorre, permitir edição manual do código ampliaria justamente a superfície que se pretende reduzir.
 
+A tela mostra o código como texto puro, sem editor embutido. Até dezembro de 2026 ela usava o Monaco, baixado de um CDN de terceiros a cada abertura, para um texto que ninguém edita. O que se perdeu foi o colorido da sintaxe e a numeração de linhas, e a troca é deliberada: não acrescentar outra biblioteca só para isso.
+
 A completude do código gerado continua sendo exigida por outro motivo — o round-trip `UI → pydantic_code → compile_pydantic → UI` e a reconstrução do modelo pelo `llm_runner`. As regras estão no `CLAUDE.md`, na seção de convenções.
 
 ## O veredito da Comparação exige confirmação em dois passos
