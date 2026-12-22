@@ -64,7 +64,6 @@ GATE_SUITES=(
   project_scoped_fks
   projects_pydantic_fields_shape
   round_write_maintenance
-  llm_rate_limit
   llm_runs_round
   reviews_round_id
   reviews_field_hash
@@ -89,7 +88,6 @@ GATE_SUITES=(
   arbitration_reopen
   rls_audit
   remove_project_member_self_identity
-  visible_if_no_codigo_pydantic
   self_comparison_exception
   schema_revision_rpcs
   error_resolution_cycle

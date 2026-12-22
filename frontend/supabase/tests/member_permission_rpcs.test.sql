@@ -197,7 +197,7 @@ BEGIN
   END IF;
   IF NOT has_function_privilege(
     'service_role',
-    'public.assign_arbitration_if_eligible(uuid,uuid,uuid,text[])',
+    'public.assign_arbitration_cycles_if_eligible(uuid,uuid,uuid,uuid[])',
     'EXECUTE'
   ) OR NOT has_function_privilege(
     'service_role',
@@ -205,7 +205,7 @@ BEGIN
     'EXECUTE'
   ) OR has_function_privilege(
     'authenticated',
-    'public.assign_arbitration_if_eligible(uuid,uuid,uuid,text[])',
+    'public.assign_arbitration_cycles_if_eligible(uuid,uuid,uuid,uuid[])',
     'EXECUTE'
   ) OR has_function_privilege(
     'authenticated',
@@ -213,7 +213,7 @@ BEGIN
     'EXECUTE'
   ) OR has_function_privilege(
     'anon',
-    'public.assign_arbitration_if_eligible(uuid,uuid,uuid,text[])',
+    'public.assign_arbitration_cycles_if_eligible(uuid,uuid,uuid,uuid[])',
     'EXECUTE'
   ) OR has_function_privilege(
     'anon',
@@ -231,11 +231,11 @@ DO $$
 DECLARE
   v_assigned integer;
 BEGIN
-  v_assigned := public.assign_arbitration_if_eligible(
+  v_assigned := public.assign_arbitration_cycles_if_eligible(
     '90000000-0000-0000-0000-000000000001',
     '94000000-0000-0000-0000-000000000009',
     '93000000-0000-0000-0000-000000000013',
-    ARRAY['field_b']
+    ARRAY['97000000-0000-0000-0000-000000000005']::uuid[]
   );
 
   IF v_assigned <> 1 OR NOT EXISTS (
@@ -519,11 +519,11 @@ SET LOCAL ROLE service_role;
 
 DO $$
 BEGIN
-  IF public.assign_arbitration_if_eligible(
+  IF public.assign_arbitration_cycles_if_eligible(
     '90000000-0000-0000-0000-000000000001',
     '94000000-0000-0000-0000-000000000001',
     '93000000-0000-0000-0000-000000000013',
-    ARRAY['field_a']
+    ARRAY['97000000-0000-0000-0000-000000000001']::uuid[]
   ) <> 1 THEN
     RAISE EXCEPTION 'FALHOU commit: arbitragem elegível não foi gravada';
   END IF;
@@ -557,11 +557,11 @@ SET LOCAL ROLE service_role;
 
 DO $$
 BEGIN
-  IF public.assign_arbitration_if_eligible(
+  IF public.assign_arbitration_cycles_if_eligible(
     '90000000-0000-0000-0000-000000000001',
     '94000000-0000-0000-0000-000000000001',
     '93000000-0000-0000-0000-000000000013',
-    ARRAY['field_a']
+    ARRAY['97000000-0000-0000-0000-000000000001']::uuid[]
   ) <> 0 THEN
     RAISE EXCEPTION 'FALHOU commit: árbitro desabilitado recebeu trabalho';
   END IF;
