@@ -6,7 +6,9 @@
 -- remoção que aquela migration prometeu, com a repetição do backfill.
 --
 -- As linhas vão para `response_equivalence_history_entries`, que passa a ser o
--- único registro dessas decisões; a view que juntava as duas tabelas sai.
+-- único registro dessas decisões; a view que juntava as duas tabelas sai. O
+-- histórico guarda quem decidiu na época: unificar membros não o reescreve,
+-- como já não reescrevia as linhas que estavam lá.
 --
 -- `archive_review_dependencies_on_response_change` e `unify_project_members`
 -- são redefinidas só para deixar de usar a tabela (e, na segunda, um comentário

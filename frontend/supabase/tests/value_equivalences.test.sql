@@ -109,8 +109,7 @@ INSERT INTO public.project_members (project_id, user_id, role) VALUES
 
 INSERT INTO public.documents (id, project_id, title, text) VALUES
   ('5e200000-0000-0000-0000-000000000001', '5e100000-0000-0000-0000-000000000001', 'Doc 1', 'Texto'),
-  ('5e200000-0000-0000-0000-000000000002', '5e100000-0000-0000-0000-000000000001', 'Doc 2', 'Texto'),
-  ('5e200000-0000-0000-0000-000000000009', '5e100000-0000-0000-0000-000000000002', 'Doc 9', 'Texto');
+  ('5e200000-0000-0000-0000-000000000002', '5e100000-0000-0000-0000-000000000001', 'Doc 2', 'Texto');
 
 -- LLM …0n, humano …1n. Nos dois documentos o LLM diz "Não informado" e o
 -- humano "nao identificavel" em `f`; em `g` os dois dizem o mesmo.
@@ -125,11 +124,7 @@ INSERT INTO public.responses (id, project_id, document_id, respondent_id, respon
    '5e000000-0000-0000-0000-000000000004', 'humano', '{"f":"nao identificavel","g":"x"}', '{"f":"f00000000001","g":"g00000000001"}', false),
   -- Resposta do documento 1 dada a outra versao de `f`.
   ('5e300000-0000-0000-0000-000000000021', '5e100000-0000-0000-0000-000000000001', '5e200000-0000-0000-0000-000000000001',
-   '5e000000-0000-0000-0000-000000000004', 'humano', '{"f":"outra versao"}', '{"f":"f0000000000f"}', false),
-  ('5e300000-0000-0000-0000-000000000009', '5e100000-0000-0000-0000-000000000002', '5e200000-0000-0000-0000-000000000009',
-   NULL, 'llm', '{"f":"a"}', '{"f":"f00000000001"}', false),
-  ('5e300000-0000-0000-0000-000000000019', '5e100000-0000-0000-0000-000000000002', '5e200000-0000-0000-0000-000000000009',
-   '5e000000-0000-0000-0000-000000000005', 'humano', '{"f":"b"}', '{"f":"f00000000001"}', false);
+   '5e000000-0000-0000-0000-000000000004', 'humano', '{"f":"outra versao"}', '{"f":"f0000000000f"}', false);
 
 DELETE FROM public.auto_review_reconciliation_requests
 WHERE project_id IN ('5e100000-0000-0000-0000-000000000001', '5e100000-0000-0000-0000-000000000002');
@@ -398,7 +393,8 @@ RESET ROLE;
 SET LOCAL SESSION AUTHORIZATION postgres;
 
 -- Criadora (e1) e master (e5, de fora do projeto) nao sao membros: cada uma so
--- passa pelo proprio braco da checagem.
+-- passa pelo proprio braco da checagem. Bastam os claims, sem trocar a sessao:
+-- `remove_value_equivalence` nao libera `SESSION_USER = 'postgres'`.
 DO $$
 DECLARE
   v_caso record;
@@ -527,8 +523,6 @@ BEGIN
 END;
 $$;
 
-DELETE FROM public.value_equivalences;
-
 -- (i) Campo que volta ao schema: só os documentos com resposta igual a um
 -- valor de equivalência do histórico daquele nome, e não o projeto inteiro.
 INSERT INTO public.value_equivalences (project_id, field_name, field_hash, value_a, value_b, source)
@@ -588,6 +582,8 @@ END;
 $$;
 
 -- (j) Apagar o projeto com equivalencia nao falha no arquivamento.
+INSERT INTO public.value_equivalences (project_id, field_name, field_hash, value_a, value_b, source)
+VALUES ('5e100000-0000-0000-0000-000000000002', 'f', 'f00000000001', '"a"', '"b"', 'comparacao');
 DELETE FROM public.projects WHERE id = '5e100000-0000-0000-0000-000000000002';
 DO $$
 BEGIN
