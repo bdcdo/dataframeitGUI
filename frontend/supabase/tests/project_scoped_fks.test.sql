@@ -11,8 +11,8 @@
 BEGIN;
 
 -- Um achado por FK. A FK está presa ao projeto quando leva o par
--- (project_id, project_id); ou quando leva (document_id, document_id) e a filha
--- tem, para `documents`, uma FK presa ao projeto. Coluna de escopo nula desliga
+-- (project_id, project_id); ou quando leva (document_id, document_id) e as duas
+-- tabelas têm, para `documents`, uma FK presa ao projeto. Coluna de escopo nula desliga
 -- a FK composta inteira (MATCH SIMPLE), por isso ela também tem de ser NOT NULL.
 CREATE FUNCTION pg_temp.fks_sem_projeto()
 RETURNS TABLE (tabela regclass, fk name, achado text)
@@ -46,9 +46,9 @@ LANGUAGE sql STABLE AS $$
   SELECT fk.conrelid::regclass, fk.conname, 'aceita linha de outro projeto'
   FROM fk
   WHERE NOT fk.por_projeto
-    AND NOT (fk.por_documento AND EXISTS (
-      SELECT 1 FROM fk AS documento
-      WHERE documento.conrelid = fk.conrelid
+    AND NOT (fk.por_documento AND 2 = (
+      SELECT count(DISTINCT documento.conrelid) FROM fk AS documento
+      WHERE documento.conrelid IN (fk.conrelid, fk.confrelid)
         AND documento.confrelid = 'public.documents'::regclass
         AND documento.por_projeto
     ))
@@ -87,17 +87,34 @@ CREATE TABLE public.guarda_projeto_filha (
     REFERENCES public.rounds (project_id, id)
 );
 
+-- A neta está presa ao projeto pelo documento, mas o pai dela não.
+CREATE TABLE public.guarda_projeto_pai (
+  id uuid PRIMARY KEY,
+  project_id uuid NOT NULL,
+  document_id uuid NOT NULL,
+  UNIQUE (document_id, id)
+);
+CREATE TABLE public.guarda_projeto_neta (
+  id uuid PRIMARY KEY,
+  project_id uuid NOT NULL,
+  document_id uuid NOT NULL,
+  pai_id uuid,
+  CONSTRAINT guarda_neta FOREIGN KEY (document_id, pai_id)
+    REFERENCES public.guarda_projeto_pai (document_id, id)
+);
+
 DO $$
 DECLARE
   achados text;
 BEGIN
   SELECT string_agg(fk || ': ' || achado, '; ' ORDER BY fk::text, achado) INTO achados
   FROM pg_temp.fks_sem_projeto()
-  WHERE tabela = 'public.guarda_projeto_filha'::regclass;
+  WHERE tabela::text LIKE 'guarda\_projeto\_%';
   IF achados IS DISTINCT FROM
      'guarda_composta: coluna de escopo aceita NULL; '
      'guarda_dupla: aceita linha de outro projeto; '
      'guarda_dupla: redundante com guarda_composta; '
+     'guarda_neta: aceita linha de outro projeto; '
      'guarda_solta: aceita linha de outro projeto'
   THEN
     RAISE EXCEPTION 'FALHOU detector: achou %', coalesce(achados, 'nada');
@@ -106,6 +123,8 @@ BEGIN
 END;
 $$;
 
+DROP TABLE public.guarda_projeto_neta;
+DROP TABLE public.guarda_projeto_pai;
 DROP TABLE public.guarda_projeto_filha;
 
 -- ========== Comportamento ==========
@@ -221,6 +240,18 @@ INSERT INTO public.rounds (id, project_id, label, source_batch_id) VALUES
 INSERT INTO public.project_comments (id, project_id, author_id, body, document_id) VALUES
   ('60350000-0000-0000-0000-000000000001', '60310000-0000-0000-0000-000000000001',
    '60300000-0000-0000-0000-000000000001', 'comentário de A', '60320000-0000-0000-0000-000000000001');
+
+-- A troca de FK não leva junto a unicidade de `idx_rounds_source_batch`.
+DO $$
+BEGIN
+  INSERT INTO public.rounds (project_id, label, source_batch_id) VALUES
+    ('60310000-0000-0000-0000-000000000001', 'segunda do lote', '60330000-0000-0000-0000-000000000001');
+  RAISE EXCEPTION 'FALHOU: o mesmo lote gerou duas rodadas';
+EXCEPTION
+  WHEN unique_violation THEN
+    RAISE NOTICE 'OK: um lote gera no máximo uma rodada';
+END;
+$$;
 
 DO $$
 BEGIN

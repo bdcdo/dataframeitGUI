@@ -37,9 +37,11 @@ ALTER TABLE public.responses
 ALTER TABLE public.project_comments
   ADD CONSTRAINT project_comments_project_id_id_key UNIQUE (project_id, id);
 
--- ========== Índices das FKs que nenhum índice atual cobre ==========
--- A coluna seletiva vai na frente, então cada um também substitui o índice de
--- coluna única que servia à FK antiga.
+-- ========== Índices ==========
+-- Para as FKs que nenhum índice atual cobre. A coluna seletiva vai na frente,
+-- então cada um também substitui o índice de coluna única da FK antiga.
+-- `idx_rounds_source_batch` fica: é UNIQUE (um lote gera no máximo uma rodada)
+-- e já cobre a FK nova.
 
 DROP INDEX public.idx_assignments_batch_id;
 CREATE INDEX idx_assignments_batch_id_project_id ON public.assignments (batch_id, project_id);
@@ -49,9 +51,16 @@ DROP INDEX public.idx_project_comments_parent_id;
 CREATE INDEX idx_project_comments_parent_id_project_id ON public.project_comments (parent_id, project_id);
 DROP INDEX public.idx_value_equivalences_origin_document_id;
 CREATE INDEX idx_value_equivalences_origin_document_id_project_id ON public.value_equivalences (origin_document_id, project_id);
-DROP INDEX public.idx_rounds_source_batch;
-CREATE INDEX idx_rounds_source_batch_id_project_id ON public.rounds (source_batch_id, project_id) WHERE source_batch_id IS NOT NULL;
 CREATE INDEX idx_field_reviews_document_id_project_id ON public.field_reviews (document_id, project_id);
+
+-- Só serviam às FKs que saem abaixo. As novas já têm índice em
+-- (project_id, document_id) nas mesmas tabelas.
+DROP INDEX public.idx_reviews_document_id;
+DROP INDEX public.idx_error_resolutions_document_id;
+DROP INDEX public.idx_project_comments_document_id;
+DROP INDEX public.idx_response_equivalences_document_id;
+DROP INDEX public.idx_response_equivalence_history_entries_document_id;
+DROP INDEX public.idx_responses_round_id;
 
 -- ========== FKs ==========
 
@@ -156,12 +165,13 @@ ALTER TABLE public.project_comments
     ON DELETE CASCADE;
 
 -- Redundante com `responses_project_round_fk`, que já confere a rodada e o
--- projeto. O índice existia só para ela.
+-- projeto.
 ALTER TABLE public.responses DROP CONSTRAINT responses_round_id_fkey;
-DROP INDEX public.idx_responses_round_id;
 
--- ========== Colunas que desligariam a FK se fossem nulas ==========
+-- ========== Colunas obrigatórias ==========
 -- FK composta não confere nada quando uma das colunas é nula (MATCH SIMPLE).
+-- `reviews.reviewer_id` não entra em FK de projeto: nulo, ele escapa da
+-- unicidade por (projeto, documento, campo, revisor).
 
 ALTER TABLE public.documents ALTER COLUMN project_id SET NOT NULL;
 ALTER TABLE public.assignments ALTER COLUMN document_id SET NOT NULL;

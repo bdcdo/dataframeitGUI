@@ -60,9 +60,8 @@ export function classifyDocStatus(
     if (response.round_id === ctx.currentRoundId) {
       return { kind: "current_done" };
     }
-    // Guardrail: com FK responses.round_id ON DELETE SET NULL, round_id de uma
-    // rodada removida vira null (cai em "Sem rodada") — o lookup falhar com
-    // "Rodada removida" so deve ocorrer em estado intermediario.
+    // Guardrail: a FK recusa excluir rodada que tenha respostas, entao o lookup
+    // falhar com "Rodada removida" so deve ocorrer em estado intermediario.
     return { kind: "previous", label: roundLabel(response.round_id, roundsById) };
   }
 
