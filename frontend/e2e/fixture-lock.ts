@@ -14,18 +14,19 @@ import { isAbsolute, join, resolve } from "node:path";
 
 // Lock de projeto fixture entre execuções do Playwright na MESMA máquina.
 //
-// Os specs que mutam um projeto fixture no Supabase remoto (reset com a service
+// Os specs que mutam um projeto fixture no Supabase local (reset com a service
 // key, escrita pela UI, asserção no banco) assumem o projeto só para si do
 // reset até a última leitura. `mode: "default"` serializa os testes dentro de
-// UMA execução; duas execuções simultâneas (dois `git push` em worktrees
-// diferentes, ou um `playwright test` manual ao lado do pre-push) não se
+// UMA execução; duas execuções simultâneas (worktrees diferentes, na mesma
+// pilha local) só não coincidem porque o `npm run test:e2e` roda sob a trava de
+// máquina de scripts/e2e-lock.sh. Fora dela, ou com `--workers`, elas não se
 // enxergam, e o reset de uma apaga o que a outra acabou de gravar: a vítima vê
 // o toast de sucesso e depois uma asserção de banco vazia, que acusa o produto
 // em vez da corrida.
 //
 // O lock é um arquivo por projeto, criado de forma atômica. Quem não consegue
-// espera; passado o teto, falha nomeando o dono. Não cobre outra máquina: duas
-// máquinas com o mesmo `.env.e2e` continuam podendo colidir.
+// espera; passado o teto, falha nomeando o dono. Outra máquina não colide: cada
+// uma tem o próprio banco.
 
 export interface FixtureLockOwner {
   token: string;

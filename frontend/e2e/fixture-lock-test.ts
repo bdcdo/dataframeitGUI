@@ -5,7 +5,7 @@ import {
   fixtureLockWaitMs,
 } from "./fixture-lock";
 
-// `test` dos specs que mutam um projeto fixture remoto. O fixture
+// `test` dos specs que mutam um projeto fixture. O fixture
 // `holdFixtureLock` toma o lock do projeto (ver fixture-lock.ts) e o solta no
 // teardown, que o Playwright roda mesmo quando o teste falha ou estoura o
 // timeout. Chamar ANTES do primeiro reset: o lock existe para que o DELETE de

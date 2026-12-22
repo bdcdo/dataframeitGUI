@@ -3,9 +3,8 @@ import { clerk, setupClerkTestingToken } from "@clerk/testing/playwright";
 import { withClerkCleanup } from "./clerk-cleanup";
 
 // Cada papel mapeia para um usuário Clerk de teste real (no tenant de dev).
-// Os e-mails ficam em .env.e2e (não versionado) — ver .env.e2e.example.
-// Sem eles o teste é pulado em vez de falhar, para não quebrar CI em
-// forks/ambientes que não têm o tenant de teste configurado.
+// Quem os cria e põe os e-mails no ambiente é o `npm run test:e2e`
+// (scripts/e2e-fixtures/test-users.ts).
 //
 // Login por ticket (token de sign-in criado server-side com a
 // CLERK_SECRET_KEY): dispensa senha e não esbarra na verificação de "novo

@@ -13,13 +13,12 @@ import { visivel } from "./visivel";
 // não conta como prova de escrita.
 //
 // Diferente dos demais smokes (read-only), este MUTA o projeto de teste
-// dedicado E2E_CODING_PROJECT_ID (criado por
-// harness/2026-07-23-e2e-coding-fixture/create-fixture.mts, fora do repo):
+// dedicado E2E_CODING_PROJECT_ID (scripts/e2e-fixtures/coding-save.ts):
 // automation_mode='none', 2 campos text ("resumo"/"observacao"), 1 assignment
 // de codificação do "Doc E2E save 1" para E2E_MEMBER_EMAIL. Para ser
 // idempotente entre runs, o teste faz reset no banco ANTES de navegar —
-// via service key (SUPABASE_SERVICE_ROLE_KEY, que playwright.config.ts já
-// carrega de .env.local), um mecanismo que os specs existentes não usam:
+// via service key (SUPABASE_SERVICE_ROLE_KEY do Supabase local, que o
+// run-e2e.mts põe no ambiente), um mecanismo que os specs só de leitura não usam:
 // eles só leem a UI, este precisa preparar e inspecionar estado do Postgres
 // em contexto Node.
 //
@@ -83,11 +82,11 @@ test("codificação: enviar respostas persiste response e conclui assignment", a
   // reset e as asserções de banco precisam dos dois ids.
   //
   // O lookup por TÍTULO EXATO é o interlock de segurança deste spec, não uma
-  // conveniência: o reset abaixo apaga linhas de `responses` com a service key
-  // contra o banco de produção, a cada `git push`. Se E2E_CODING_PROJECT_ID
-  // apontar para um projeto real (id colado errado, .env.e2e copiado de outra
-  // máquina), nenhum documento se chama DOC_TITLE, o expect logo abaixo falha e
-  // o teste aborta ANTES de qualquer DELETE. Não trocar por lookup posicional
+  // conveniência: o reset abaixo apaga linhas de `responses` com a service key.
+  // O playwright.config.ts já recusa banco que não seja o local (#735); esta é
+  // a segunda trava. Num projeto que não é o fixture, nenhum documento se chama
+  // DOC_TITLE, o expect logo abaixo falha e o teste aborta ANTES de qualquer
+  // DELETE. Não trocar por lookup posicional
   // (`.limit(1)`, primeiro doc do projeto): isso remove a trava e faz o raio do
   // DELETE passar a ser "qualquer projeto que o id apontar".
   const [{ data: member }, { data: doc }] = await Promise.all([

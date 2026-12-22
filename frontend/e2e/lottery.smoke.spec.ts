@@ -6,12 +6,11 @@ import { withClerkCleanup } from "./clerk-cleanup";
 // modos e participantes presentes, contagem de elegíveis ao vivo e prévia
 // funcionando — tudo somente leitura (previewLottery não grava nada; o
 // sorteio de fato não é executado para não mutar o projeto de teste).
-// Requer credenciais de um coordenador e E2E_LOTTERY_PROJECT_ID — um
+// Requer credenciais de um coordenador e E2E_PROJECT_ID — um
 // projeto onde esse usuário é coordenador, com documentos elegíveis e pelo
 // menos um pesquisador atribuído (sem documentos ou sem pesquisador elegível
 // a contagem de elegíveis não renderiza e o teste estoura por timeout em vez de
-// pular — ver .env.e2e.example).
-// Pulado se faltar qualquer um, para não quebrar CI sem o tenant de teste.
+// pular — ver scripts/e2e-fixtures/smoke-project.ts).
 test("dialog de sorteio abre com filtros, modos e prévia funcionais", async ({
   page,
 }) => {
@@ -20,13 +19,13 @@ test("dialog de sorteio abre com filtros, modos e prévia funcionais", async ({
   test.setTimeout(60_000);
 
   const identifier = process.env.E2E_COORDINATOR_EMAIL;
-  const projectId = process.env.E2E_LOTTERY_PROJECT_ID;
+  const projectId = process.env.E2E_PROJECT_ID;
   const hasClerkTestingEnv =
     !!process.env.CLERK_SECRET_KEY &&
     !!process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
   test.skip(
     !hasClerkTestingEnv || !identifier || !projectId,
-    "defina CLERK_SECRET_KEY, NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY, E2E_COORDINATOR_EMAIL e E2E_LOTTERY_PROJECT_ID",
+    "defina CLERK_SECRET_KEY, NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY, E2E_COORDINATOR_EMAIL e E2E_PROJECT_ID",
   );
 
   await setupClerkTestingToken({ page });
@@ -82,7 +81,7 @@ test("dialog de sorteio abre com filtros, modos e prévia funcionais", async ({
       await expect(
         dialog.getByText(/\d+ documentos elegíveis/),
         "contagem de elegíveis não apareceu — confira que o projeto de " +
-          "E2E_LOTTERY_PROJECT_ID tem documentos elegíveis e ao menos um pesquisador atribuído",
+          "E2E_PROJECT_ID tem documentos elegíveis e ao menos um pesquisador atribuído",
       ).toBeVisible({
         timeout: 15_000,
       });

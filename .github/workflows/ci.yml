@@ -2,8 +2,8 @@ name: CI
 
 # Os gates de pre-push do .pre-commit-config.yaml, rodados no servidor: local,
 # `--no-verify`, `SKIP=`, a edição pela web e uma máquina sem `pre-commit
-# install` os pulam, e PR do Dependabot nunca passou por eles. Sem deploy e
-# sem segredos.
+# install` os pulam, e PR do Dependabot nunca passou por eles. Sem deploy, e o
+# único job com segredo é o `e2e`.
 #
 # Os hooks do estágio pre-commit rodam todos no job `lint`, numa chamada só,
 # menos as exceções do mesmo .github/ci-exempt-gates.json. O banco entra pelo
@@ -181,12 +181,74 @@ jobs:
       pull-requests: read
     uses: ./.github/workflows/secret-scan.yml
 
+  # Os smokes do Playwright contra um Supabase local, com usuários e projetos
+  # criados na hora (frontend/scripts/e2e-fixtures/run-e2e.mts). Roda só aqui e
+  # à mão, e não no pre-push: são um build do Next, a pilha do Supabase e um
+  # navegador, demais para a máquina de quem dá o push.
+  e2e:
+    name: E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # O login passa por uma instância Clerk só do e2e, e PR de fork não recebe
+      # segredo. Nele o job passa sem rodar a suíte, com o aviso: vermelho
+      # travaria todo PR de fora num `ci-required` que o autor não tem como
+      # cumprir, e o push na main roda a suíte de qualquer jeito. PR do
+      # Dependabot lê os segredos do Dependabot, que têm os mesmos nomes. Fora
+      # do fork, segredo ausente reprova: a suíte não some em silêncio.
+      - name: Chaves do Clerk
+        id: clerk
+        run: |
+          if [[ "$HAS_KEYS" == true ]]; then
+            echo "available=true" >>"$GITHUB_OUTPUT"
+          elif [[ "$FROM_FORK" == true ]]; then
+            echo "::warning title=E2E não rodou::PR de fork não recebe as chaves do Clerk. Rode npm run test:e2e localmente antes do merge."
+          else
+            echo "::error title=E2E sem chaves::Faltam E2E_CLERK_PUBLISHABLE_KEY e E2E_CLERK_SECRET_KEY nos secrets de Actions e de Dependabot (ver frontend/.env.e2e.example)."
+            exit 1
+          fi
+        env:
+          HAS_KEYS: ${{ secrets.E2E_CLERK_PUBLISHABLE_KEY != '' && secrets.E2E_CLERK_SECRET_KEY != '' }}
+          FROM_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.clerk.outputs.available
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.clerk.outputs.available
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Instalar o frontend
+        if: steps.clerk.outputs.available
+        working-directory: frontend
+        run: npm ci
+      # O `start` aplica as migrations. Ficam de fora os serviços que nem o app
+      # nem os specs usam.
+      - name: Subir o Supabase local e baixar o navegador
+        if: steps.clerk.outputs.available
+        working-directory: frontend
+        run: |
+          npx playwright install --with-deps --only-shell chromium &
+          npx supabase start -x studio,imgproxy,edge-runtime,logflare,vector,realtime,storage-api,postgres-meta,mailpit
+          wait $!
+      - name: Playwright
+        if: steps.clerk.outputs.available
+        working-directory: frontend
+        run: npm run test:e2e
+        # Só neste passo: o `npm ci` roda script de dependência, e num PR do
+        # Dependabot a dependência é justamente o que ainda não foi revisto.
+        env:
+          E2E_CLERK_PUBLISHABLE_KEY: ${{ secrets.E2E_CLERK_PUBLISHABLE_KEY }}
+          E2E_CLERK_SECRET_KEY: ${{ secrets.E2E_CLERK_SECRET_KEY }}
+
   ci-required:
     name: ci-required
     # always(): sem ele, um job vermelho acima deixaria este como "skipped",
     # que o GitHub aceita como check obrigatório cumprido.
     if: always()
-    needs: [discover, gate, lint, database, secret-scan]
+    needs: [discover, gate, lint, database, secret-scan, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

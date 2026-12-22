@@ -7,7 +7,7 @@
 #   pre-commit (todo commit, leve / file-scoped): gitleaks, ruff, actionlint,
 #                                                deploy notifier, ci-gate-matrix,
 #                                                react-doctor
-#   pre-push   (todo push,  pesado / grafo):       typecheck, vitest, deployment-versioning, vitest-non-ts-inputs, e2e-smoke, lint:types, fallow, fallow-severity-canary, semgrep, backend-pytest, toolchain-pins, mypy, db-tests, llm-runs-contract
+#   pre-push   (todo push,  pesado / grafo):       typecheck, vitest, deployment-versioning, vitest-non-ts-inputs, lint:types, fallow, fallow-severity-canary, semgrep, backend-pytest, toolchain-pins, mypy, db-tests, llm-runs-contract
 #   post-checkout (informativo, nunca bloqueia):   worktree-env
 #
 # O CI roda o mesmo gitleaks em todo PR e push para `main` via
@@ -248,42 +248,6 @@ repos:
         require_serial: true
         stages: [pre-push]
 
-      # Playwright e2e smoke: fecha o loop aberto pela #107 (agent/CI travava
-      # no login do Clerk sem Testing Tokens) fazendo esses specs rodarem sem
-      # depender de alguem lembrar de digitar `npm run test:e2e` (issue #306).
-      # No servidor este hook nao roda (precisa de segredo do Clerk — ver
-      # .github/ci-exempt-gates.json), entao pre-push e o unico lugar onde
-      # "testar antes do PR" pode ser automatico de verdade.
-      #
-      # No modo manual (`npm run test:e2e`), os specs ainda fazem test.skip()
-      # quando faltam variáveis E2E/Clerk, para permitir investigação parcial em
-      # checkouts sem tenant de teste. No pre-push, porém, PLAYWRIGHT_PRE_PUSH=1
-      # faz playwright.config.ts falhar fechado se qualquer env obrigatória
-      # faltar: um gate não pode passar verde sem executar os fluxos autenticados.
-      # Para pular pontualmente de forma explícita: `SKIP=e2e-smoke git push`.
-      #
-      # Por default, PLAYWRIGHT_PRE_PUSH=1 também usa uma porta dedicada (3100,
-      # não a 3000 padrão), nunca reaproveita um servidor já rodando e sobe o
-      # build de produção (`npm run build && npm run start`) em vez do
-      # `next dev` (o porquê está no webServer de playwright.config.ts). Um
-      # E2E_BASE_URL explícito sobrescreve a porta e o PORT repassado ao
-      # servidor acompanha a porta dessa URL.
-      #
-      # O Playwright roda sob a trava de máquina de scripts/e2e-lock.sh, que
-      # serializa os pushes: dois pushes em worktrees diferentes disputavam a
-      # porta 3100, e o segundo morria em "already used". Quem chega depois
-      # espera (teto em E2E_LOCK_WAIT_SECONDS) e o aviso nomeia a worktree dona.
-      # A trava não protege o projeto fixture; quem protege é o lock por projeto
-      # que os specs tomam por teste (ver o cabeçalho do script).
-      - id: e2e-smoke
-        name: playwright e2e smoke (pre-push)
-        entry: bash -c 'cd frontend && test -x ./node_modules/.bin/playwright && PLAYWRIGHT_PRE_PUSH=1 exec bash scripts/e2e-lock.sh ./node_modules/.bin/playwright test || { echo "playwright ausente em frontend/node_modules; rode (cd frontend && npm install)" >&2; exit 1; }'
-        language: system
-        files: ^(\.pre-commit-config\.yaml|CLAUDE\.md|docs/CODE_QUALITY_TOOLING\.md|frontend/(.*\.(mjs|mts|ts|tsx|sh)|package(-lock)?\.json|\.env\.(local|e2e)\.example))$
-        pass_filenames: false
-        require_serial: true
-        stages: [pre-push]
-
       # Provisiona .env.local/.env.e2e da worktree a partir da fonte canônica
       # (~/.config/dataframeitGUI/frontend por default). `git worktree add` e
       # `git checkout` disparam post-checkout, então uma worktree nova já nasce
@@ -293,15 +257,13 @@ repos:
       # ausente, e cópia real do arquivo com segredo dentro).
       #
       # NUNCA bloqueia: post-checkout roda depois de o checkout já ter ocorrido,
-      # então falhar aqui só produz ruído — quem barra de verdade é o
-      # assertRequiredPrePushEnv no e2e-smoke. Daí o `|| true`.
+      # então falhar aqui só produz ruído. Daí o `|| true`.
       #
       # Silencioso por design: com `|| true` o hook sempre "passa", e o
       # pre-commit suprime a saída de hook que passa — logo a mensagem do script
       # (ex.: "fonte canônica inexistente") NÃO aparece aqui, e nem deve, para
-      # não poluir todo `git checkout`. O diagnóstico do link pendente / alvo
-      # morto é responsabilidade do gate de pre-push (assertRequiredPrePushEnv),
-      # que nomeia o symlink e o alvo inexistente na hora em que de fato importa.
+      # não poluir todo `git checkout`. Quem precisa do arquivo e não o acha
+      # manda rodar o bootstrap (o `npm run test:e2e`, em clerk-keys.ts).
       - id: worktree-env
         name: provisiona .env da worktree (post-checkout)
         entry: bash -c './frontend/scripts/worktree-env/bootstrap.sh || true'

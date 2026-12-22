@@ -10,8 +10,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-// Contrato da trava de maquina do pre-push (scripts/e2e-lock.sh), que
-// serializa o hook e2e-smoke entre worktrees. Os testes nao dependem de tempo: o
+// Contrato da trava de maquina do E2E (scripts/e2e-lock.sh), que serializa o
+// `npm run test:e2e` entre worktrees. Os testes nao dependem de tempo: o
 // dono da trava so solta quando o teste cria um arquivo de liberacao, entao a
 // ordem observada e a da trava mesmo com a maquina carregada.
 
@@ -146,7 +146,6 @@ describe("trava de maquina do E2E", () => {
     const b = executar(["true"], { ...env, E2E_LOCK_WAIT_SECONDS: "0" }, dir);
     expect(await b.fim).toBe(1);
     expect(b.stderr()).toMatch(/continuou ocupada por 0s; dono: .*inicio-a/);
-    expect(b.stderr()).toContain("SKIP=e2e-smoke git push");
 
     writeFileSync(liberar, "");
     expect(await a.fim).toBe(0);
@@ -320,7 +319,7 @@ describe("trava de maquina do E2E", () => {
 
   // Um sinal que chega ao script (terminal fechado, `timeout`, timeout da
   // ferramenta de um agente) nao pode soltar a trava com o comando vivo: o
-  // proximo pre-push subiria o Playwright na porta que o anterior ainda ocupa.
+  // proxima execucao subiria o Playwright na porta que o anterior ainda ocupa.
   it.each([
     ["TERM so no script", "SIGTERM", false],
     ["HUP no grupo inteiro", "SIGHUP", true],

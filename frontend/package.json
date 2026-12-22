@@ -23,14 +23,11 @@
     "test:db:psql": "bash scripts/run-sql-test.sh",
     "test:db:llm-runs-contract": "bash scripts/run-backend-integration.sh",
     "test:watch": "vitest",
-    "test:e2e": "playwright test",
-    "test:e2e:ui": "playwright test --ui",
+    "test:e2e": "bash scripts/e2e-lock.sh node --import tsx scripts/e2e-fixtures/run-e2e.mts",
+    "test:e2e:ui": "npm run test:e2e -- --ui",
     "invariants": "tsx scripts/invariants/check-invariants.ts",
     "resync:compare": "tsx scripts/compare-assignments/resync.ts",
-    "assign:self-comparison": "tsx --conditions=react-server scripts/self-comparison/assign.ts",
-    "e2e:fixture:coding": "tsx scripts/e2e-fixtures/create-coding-save-fixture.mts",
-    "e2e:fixture:compare": "tsx scripts/e2e-fixtures/create-compare-field-switch-fixture.mts",
-    "e2e:fixture:llm-decisions": "tsx scripts/e2e-fixtures/create-llm-decisions-fixture.mts"
+    "assign:self-comparison": "tsx --conditions=react-server scripts/self-comparison/assign.ts"
   },
   "dependencies": {
     "@clerk/localizations": "^4.24.6",

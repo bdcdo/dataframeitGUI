@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-// Gate da classe "spec E2E que muta fixture remoto sem lock entre execuções".
+// Gate da classe "spec E2E que muta fixture sem lock entre execuções".
 // Duas execuções desses specs rodando juntas apagam os dados uma da outra, e a
 // vítima reprova numa asserção que acusa o produto. O lock está em
 // e2e/fixture-lock-test.ts. A regra abaixo exige, em cada `test(...)` que
@@ -59,7 +59,7 @@ const specs = readdirSync(E2E_DIR)
     source: readFileSync(join(E2E_DIR, name), "utf8"),
   }));
 
-describe("specs E2E que mutam fixture remoto", () => {
+describe("specs E2E que mutam fixture", () => {
   it.each(specs)("$name toma o lock antes de escrever, em todo teste", ({ source }) => {
     expect(lockCoverageProblems(source)).toEqual([]);
   });

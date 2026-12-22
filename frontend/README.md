@@ -30,23 +30,25 @@ Os testes em `e2e/` autenticam via [Clerk Testing Tokens](https://clerk.com/docs
 Setup único:
 
 1. `npx playwright install chromium` (baixa o browser).
-2. No checkout usado como fonte de credenciais, crie `.env.local` e `.env.e2e` a partir dos respectivos arquivos `.example`. As atribuições não comentadas são obrigatórias; as comentadas são opcionais. Em uma nova worktree, use o [comando único de provisionamento](../README.md#provisionamento-de-worktrees) para criar symlinks sem copiar os segredos.
+2. Crie a instância Clerk do e2e e preencha `.env.e2e`, seguindo `.env.e2e.example`. As chaves do site publicado são recusadas. Em uma nova worktree, use o [comando único de provisionamento](../README.md#provisionamento-de-worktrees) para criar symlinks sem copiar os segredos.
 
 Rodar:
 
 ```bash
-npm run test:e2e        # headless
-npm run test:e2e:ui     # modo interativo
-PLAYWRIGHT_PRE_PUSH=1 npm run test:e2e  # gate local completo
+npx supabase start                     # a pilha local, uma vez
+npm run test:e2e                       # headless
+npm run test:e2e -- coding-save        # argumentos vão para o Playwright
+npm run test:e2e:ui                    # modo interativo
 ```
 
-O Playwright sobe o dev server automaticamente. No modo manual, cada papel cuja credencial não estiver definida em `.env.e2e` tem o teste **pulado**. No pre-push, todas as atribuições não comentadas dos dois arquivos `.example` são obrigatórias; master permanece opcional e sua ausência pula apenas aquele caso do dashboard.
+O `test:e2e` cria usuários e projetos no Supabase local, faz o build e sobe o app na porta 3100. Se o banco local estiver sem alguma migration da branch, ele para e diz qual comando rodar.
 
-O smoke do dashboard (`dashboard.smoke.spec.ts`) roda os papéis **em ordem**, num único worker (`test.describe.configure({ mode: "default" })`, que sobrescreve o `fullyParallel` da config só para este arquivo). A instância de **desenvolvimento** do Clerk tem limites de uso estritos; rodar os papéis em paralelo gera um burst de `signIn`/`signOut`/`currentUser` que dispara rate-limit (`fetch failed` no backend do Clerk) e torna o smoke flaky — foi a causa raiz da #198 (não era credencial nem o sync Clerk↔Supabase). Usamos `default` em vez de `serial` porque os papéis são testes isolados: queremos só controlar o ritmo, sem que a falha de um papel pule os demais. O E2E permanece local: roda automaticamente no pre-push e também pode ser invocado manualmente.
+O smoke do dashboard (`dashboard.smoke.spec.ts`) roda os papéis **em ordem**, num único worker (`test.describe.configure({ mode: "default" })`). A instância de **desenvolvimento** do Clerk tem limites de uso estritos; rodar os papéis em paralelo gera um burst de `signIn`/`signOut`/`currentUser` que dispara rate-limit (`fetch failed` no backend do Clerk) e torna o smoke flaky — foi a causa raiz da #198 (não era credencial nem o sync Clerk↔Supabase). Usamos `default` em vez de `serial` porque os papéis são testes isolados: queremos só controlar o ritmo, sem que a falha de um papel pule os demais. O E2E roda no CI em todo PR (job `e2e`) e à mão.
 
 ### Smoke manual de login (mitigação)
 
-Como o E2E não roda no CI, antes de promover mudanças que toquem o boundary de
+O E2E roda contra outra instância Clerk e um banco local, então não prova a
+configuração de produção. Antes de promover mudanças que toquem o boundary de
 auth (Clerk, middleware `proxy.ts`, `lib/auth.ts`, `lib/clerk-sync.ts`), faça um
 smoke manual de login no preview/produção:
 

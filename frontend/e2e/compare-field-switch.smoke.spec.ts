@@ -22,7 +22,7 @@ import { visivel } from "./visivel";
 // que pega a duplicação de chave se alguém reintroduzir um irmão keyado igual.
 // A segunda asserção fecha a ponta de escrita — o valor que chega ao banco.
 //
-// O fixture (npm run e2e:fixture:compare) tem uma propriedade que o teste
+// O fixture (scripts/e2e-fixtures/compare-field-switch.ts) tem uma propriedade que o teste
 // depende: os 6 campos têm conjuntos de opções DISJUNTOS, prefixados pelo nome
 // do campo. Um veredito fora do conjunto do campo é prova de corrupção, não
 // indício. Preservar.
@@ -59,10 +59,10 @@ interface FixtureField {
 }
 
 /**
- * Interlock de segurança. Este spec apaga linhas de `reviews` com a service key
- * contra o banco de PRODUÇÃO a cada `git push`; se `E2E_COMPARE_PROJECT_ID`
- * apontar para um projeto real (id colado errado, `.env.e2e` copiado de outra
- * máquina), o estrago seria irreversível. As três travas abaixo abortam ANTES
+ * Interlock de segurança. Este spec apaga linhas de `reviews` com a service
+ * key. O playwright.config.ts já recusa banco que não seja o local (#735); se
+ * ainda assim `E2E_COMPARE_PROJECT_ID` apontar para um projeto real, o estrago
+ * seria irreversível. As três travas abaixo abortam ANTES
  * de qualquer escrita, e a terceira é a que nenhum projeto real satisfaz.
  */
 async function assertFixtureProject(
