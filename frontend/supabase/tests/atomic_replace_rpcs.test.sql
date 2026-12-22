@@ -45,8 +45,8 @@ INSERT INTO public.responses (id, project_id, document_id, respondent_id, respon
 INSERT INTO public.reviews (id, project_id, document_id, field_name, verdict) VALUES
   ('55555555-5555-5555-5555-555555555555', '11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', 'campo', 'concordo');
 
-INSERT INTO public.assignments (id, project_id, document_id, status, type) VALUES
-  ('66666666-6666-6666-6666-666666666666', '11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', 'concluido', 'codificacao');
+INSERT INTO public.assignments (id, project_id, document_id, status, type, completed_at) VALUES
+  ('66666666-6666-6666-6666-666666666666', '11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', 'concluido', 'codificacao', '2026-01-01T00:00:00Z');
 
 -- ----- RLS: authenticated não-coordenador não apaga dados via a RPC -----
 -- A decisão central do PR é SECURITY INVOKER justamente para manter a RLS valendo
@@ -162,7 +162,7 @@ END $$;
 
 -- ----- #284: caminho feliz aplica deletes + insere o novo doc -----
 DO $$
-DECLARE n_new int; n_resp int;
+DECLARE n_new int; n_resp int; r_assignment record;
 BEGIN
   PERFORM public.replace_and_add_documents(
     '11111111-1111-1111-1111-111111111111'::uuid,
@@ -175,6 +175,15 @@ BEGIN
   IF n_new  <> 1 THEN RAISE EXCEPTION 'FALHOU: novo doc nao inserido no caminho feliz (n=%)', n_new; END IF;
   IF n_resp <> 0 THEN RAISE EXCEPTION 'FALHOU: deleteResponses nao apagou a response no caminho feliz (n=%)', n_resp; END IF;
   RAISE NOTICE 'OK #284: caminho feliz inseriu o novo doc e aplicou os deletes';
+
+  -- #656: sem resposta, a codificação volta a pendente e perde a data de conclusão.
+  SELECT status, completed_at INTO r_assignment
+    FROM public.assignments WHERE id = '66666666-6666-6666-6666-666666666666';
+  IF r_assignment.status IS DISTINCT FROM 'pendente' OR r_assignment.completed_at IS NOT NULL THEN
+    RAISE EXCEPTION 'FALHOU #656: assignment reaberto ficou com status=% e completed_at=%',
+      r_assignment.status, r_assignment.completed_at;
+  END IF;
+  RAISE NOTICE 'OK #656: apagar respostas reabre o assignment e limpa a data';
 END $$;
 
 -- ----- #181: apply_lottery_assignments(replace) descarta pendentes do tipo + insere -----
