@@ -83,16 +83,6 @@ def _llm_rows(sb: Client, doc_id: str, columns: str) -> list[dict]:
     )
 
 
-def _outbox(sb: Client, doc_id: str) -> list[dict]:
-    return (
-        sb.table("auto_review_reconciliation_requests")
-        .select("llm_response_id, project_id")
-        .eq("document_id", doc_id)
-        .execute()
-        .data
-    )
-
-
 def test_every_payload_key_lands_in_its_column(sb, project, make_document):
     doc_id = make_document()
 
@@ -101,11 +91,6 @@ def test_every_payload_key_lands_in_its_column(sb, project, make_document):
     assert publisher.outcome().publish_failures == []
     [row] = _llm_rows(sb, doc_id, ", ".join(response))
     assert {key: row[key] for key in response} == response
-    # Efeito da RPC além da linha: a resposta completa entra na outbox da
-    # auto-revisão (trigger de responses) apontando para ela.
-    assert _outbox(sb, doc_id) == [
-        {"llm_response_id": row["id"], "project_id": project["id"]}
-    ]
 
 
 def test_new_publication_demotes_previous_latest(sb, project, make_document):
@@ -116,10 +101,9 @@ def test_new_publication_demotes_previous_latest(sb, project, make_document):
 
     first, second = _llm_rows(sb, doc_id, "is_latest")
     assert (first["is_latest"], second["is_latest"]) == (False, True)
-    assert _outbox(sb, doc_id)[0]["llm_response_id"] == second["id"]
 
 
-def test_partial_response_is_kept_out_of_latest_and_outbox(sb, project, make_document):
+def test_partial_response_is_kept_out_of_latest(sb, project, make_document):
     doc_id = make_document()
 
     publisher, response = _publish(sb, _run(project), doc_id, is_partial=True)
@@ -131,7 +115,6 @@ def test_partial_response_is_kept_out_of_latest_and_outbox(sb, project, make_doc
         "is_partial": True,
         "llm_error": response["llm_error"],
     }
-    assert _outbox(sb, doc_id) == []
 
 
 def test_stale_round_aborts_the_run_with_reserved_sqlstate(sb, project, make_document):

@@ -487,7 +487,7 @@ def _build_llm_response_row(
         "justifications": justifications if justifications else None,
         # is_latest: respostas parciais já nascem como False para não
         # poluírem Comparar (ver PR #65). Para respostas completas, a RPC de
-        # publicação troca o latest anterior e grava a outbox atomicamente.
+        # publicação troca o latest anterior atomicamente.
         "is_latest": not is_partial,
         # is_partial: imutável após o insert. Preserva o classificador
         # "cobertura baixa" mesmo depois que uma run posterior supersede esta

@@ -15,7 +15,7 @@ BACKEND_ROOT = Path(__file__).resolve().parent.parent
 
 # Camadas ordenadas de baixo (0) para cima (3):
 #   0 — config, modelo do LLM e avaliador de condicoes, sem dependencia interna
-#   1 — infraestrutura (Supabase, reconciliacao)
+#   1 — infraestrutura (Supabase)
 #   2 — orquestracao do LLM
 #   3 — entrada CLI
 MODULE_LAYERS: dict[str, int] = {
@@ -23,7 +23,6 @@ MODULE_LAYERS: dict[str, int] = {
     "services": 0,
     "services.schema_model": 0,
     "services.supabase_client": 1,
-    "services.auto_review_reconciliation": 1,
     "services.condition_evaluator": 0,
     "services.llm_runner": 2,
     "cli": 3,

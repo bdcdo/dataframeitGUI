@@ -136,7 +136,7 @@ VALUES
   ('96000000-0000-0000-0000-000000000008', '90000000-0000-0000-0000-000000000002',
    '94000000-0000-0000-0000-000000000008', '93000000-0000-0000-0000-000000000016', 'pendente', 'comparacao', NULL),
   ('96000000-0000-0000-0000-000000000009', '90000000-0000-0000-0000-000000000001',
-   '94000000-0000-0000-0000-000000000004', '93000000-0000-0000-0000-000000000013', 'pendente', 'auto_revisao', NULL),
+   '94000000-0000-0000-0000-000000000004', '93000000-0000-0000-0000-000000000013', 'pendente', 'codificacao', NULL),
   ('96000000-0000-0000-0000-000000000010', '90000000-0000-0000-0000-000000000001',
    '94000000-0000-0000-0000-000000000009', '93000000-0000-0000-0000-000000000013', 'concluido', 'arbitragem', '2000-01-01T00:00:00Z');
 
@@ -178,15 +178,15 @@ BEGIN
   END IF;
   IF NOT has_function_privilege(
     'service_role',
-    'public.assign_arbitration_cycles_if_eligible(uuid,uuid,uuid,uuid[])',
+    'public.assign_arbitrator(uuid,uuid,uuid,uuid[])',
     'EXECUTE'
   ) OR has_function_privilege(
     'authenticated',
-    'public.assign_arbitration_cycles_if_eligible(uuid,uuid,uuid,uuid[])',
+    'public.assign_arbitrator(uuid,uuid,uuid,uuid[])',
     'EXECUTE'
   ) OR has_function_privilege(
     'anon',
-    'public.assign_arbitration_cycles_if_eligible(uuid,uuid,uuid,uuid[])',
+    'public.assign_arbitrator(uuid,uuid,uuid,uuid[])',
     'EXECUTE'
   ) THEN
     RAISE EXCEPTION 'FALHOU ACL: commit de assignment fora da service_role';
@@ -195,15 +195,19 @@ BEGIN
 END $$;
 
 -- ----- Retry: uma nova divergência reabre assignment concluída -----
+-- Só ...013 pode arbitrar neste trecho e no do commit final, para o sorteio ser
+-- determinístico.
+UPDATE public.project_members SET can_arbitrate = false
+WHERE id IN ('92000000-0000-0000-0000-000000000011', '92000000-0000-0000-0000-000000000014');
 SET LOCAL ROLE service_role;
 DO $$
 DECLARE
   v_assigned integer;
 BEGIN
-  v_assigned := public.assign_arbitration_cycles_if_eligible(
+  v_assigned := public.assign_arbitrator(
     '90000000-0000-0000-0000-000000000001',
     '94000000-0000-0000-0000-000000000009',
-    '93000000-0000-0000-0000-000000000013',
+    '93000000-0000-0000-0000-000000000012',
     ARRAY['97000000-0000-0000-0000-000000000005']::uuid[]
   );
 
@@ -226,6 +230,8 @@ BEGIN
 END;
 $$;
 RESET ROLE;
+UPDATE public.project_members SET can_arbitrate = true
+WHERE id IN ('92000000-0000-0000-0000-000000000011', '92000000-0000-0000-0000-000000000014');
 
 -- ----- RLS: pesquisador vê o membro, mas não altera nem libera trabalho -----
 SELECT set_config(
@@ -434,14 +440,16 @@ BEGIN
 END $$;
 
 -- ----- Commit final: revalida elegibilidade e serializa com o disable -----
+UPDATE public.project_members SET can_arbitrate = false
+WHERE id IN ('92000000-0000-0000-0000-000000000011', '92000000-0000-0000-0000-000000000014');
 SET LOCAL ROLE service_role;
 
 DO $$
 BEGIN
-  IF public.assign_arbitration_cycles_if_eligible(
+  IF public.assign_arbitrator(
     '90000000-0000-0000-0000-000000000001',
     '94000000-0000-0000-0000-000000000001',
-    '93000000-0000-0000-0000-000000000013',
+    '93000000-0000-0000-0000-000000000012',
     ARRAY['97000000-0000-0000-0000-000000000001']::uuid[]
   ) <> 1 THEN
     RAISE EXCEPTION 'FALHOU commit: arbitragem elegível não foi gravada';
@@ -466,10 +474,10 @@ SET LOCAL ROLE service_role;
 
 DO $$
 BEGIN
-  IF public.assign_arbitration_cycles_if_eligible(
+  IF public.assign_arbitrator(
     '90000000-0000-0000-0000-000000000001',
     '94000000-0000-0000-0000-000000000001',
-    '93000000-0000-0000-0000-000000000013',
+    '93000000-0000-0000-0000-000000000012',
     ARRAY['97000000-0000-0000-0000-000000000001']::uuid[]
   ) <> 0 THEN
     RAISE EXCEPTION 'FALHOU commit: árbitro desabilitado recebeu trabalho';
@@ -477,6 +485,8 @@ BEGIN
 END $$;
 
 RESET ROLE;
+UPDATE public.project_members SET can_arbitrate = true
+WHERE id IN ('92000000-0000-0000-0000-000000000011', '92000000-0000-0000-0000-000000000014');
 
 DO $$
 DECLARE

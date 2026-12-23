@@ -144,7 +144,7 @@ export function missingRequiredHumanFields(
 // rebaixa uma codificação que estava completa à época, porque o carimbo prova
 // quais campos existiam (ver fieldExistedWhenCoded). Dois consumidores passam o
 // snapshot:
-//   • a avaliação RETROATIVA (backlog de auto-revisão, reconciliação) contra o
+//   • a avaliação RETROATIVA (fila de auto-revisão) contra o
 //     schema atual, que sem isso marcaria toda codificação anterior a um bump de
 //     schema como falsamente incompleta;
 //   • o gate de `is_partial` em saveResponse, que avalia contra o snapshot da

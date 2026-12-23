@@ -88,8 +88,7 @@ function conditionToPython(condition: FieldCondition): string {
 function fieldExtra(field: PydanticField): string {
   const extras: string[] = [];
   // `id` nao tem default e e identidade, nao conteudo: e emitido sempre. O que
-  // nao pode acontecer e reescrever codigo/hash em massa fora de um save, porque
-  // o hash e a trava da reconciliacao da auto-revisao.
+  // nao pode acontecer e reescrever codigo/hash em massa fora de um save.
   extras.push(`"id": "${escapeString(field.id)}"`);
   if (resolveTarget(field.target) !== "all") {
     extras.push(`"target": "${field.target}"`);

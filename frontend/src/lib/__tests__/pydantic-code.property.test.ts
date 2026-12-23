@@ -46,8 +46,8 @@ describe("gerador de casos", () => {
 });
 
 // Dois campos que o app trata como diferentes não podem virar o mesmo código: a
-// tela o mostra como o schema inteiro, e o `pydantic_hash`, trava da
-// reconciliação da auto-revisão, sai dele. É o que reprova a propriedade que o
+// tela o mostra como o schema inteiro, e o `pydantic_hash`
+// sai dele. É o que reprova a propriedade que o
 // gerador deixa de emitir (#525).
 const TRIGGER: PydanticField = {
   id: "00000000-0000-4000-8000-000000000525",

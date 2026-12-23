@@ -7,9 +7,7 @@ Plataforma web para analise de conteudo de documentos. Coordenadores definem per
 ```
 Browser  →  Next.js 16 (Fly.io)  ←→  Supabase (Postgres + RLS)
                 |  Clerk (Auth + JWT)        ^
-                ^                            |
-                | POST /api/internal/        | service key
-                | auto-review/reconcile      |
+                                             | service key
             CLI local de LLM (backend/cli.py) ┘
               |-- dataframeit
               |-- modelo Pydantic montado do JSON do schema
@@ -40,7 +38,7 @@ Nao ha API publicada: o app nao dispara LLM. O CLI le prompt e configuracao do p
   - (d) o diff de historico em `frontend/src/lib/schema-change-diff.ts` (`FieldPropertyDiff`, `diffPydanticField`) e `frontend/src/lib/schema-change-format.ts` (`PROPERTY_LABELS`), consumidos pelo renderizador `FieldChangeDiff.tsx`.
   - (e) o schema Zod fail-closed em `frontend/src/lib/pydantic-field.ts`, que define `PydanticField`, valida os dados persistidos e recupera rascunhos locais sem aceitar propriedades desconhecidas. A propriedade nova deve ser declarada uma unica vez nesse schema e ganhar teste de round-trip do draft.
 
-  **`pydantic_hash` nao diz a versao**: `projects.pydantic_hash` e sha256 do **texto** do codigo gerado, entao muda sem o schema mudar. A versao de uma resposta vem de `answer_field_hashes` (por campo) e de `schema_version_*` (o schema inteiro); nao volte a decidir com o hash do texto (#657). Ele segue como trava da reconciliacao da auto-revisao (`expected_project_pydantic_hash`), e por isso o padrao continua sendo **emitir apenas o caso nao-default**: o texto fica byte-identico para quem nao usa a propriedade. `computeFieldHash` (`name|type|options|description`, mais `|r<n>` so quando o campo tem `question_revision`) nao e afetado.
+  **`pydantic_hash` nao diz a versao**: `projects.pydantic_hash` e sha256 do **texto** do codigo gerado, entao muda sem o schema mudar. A versao de uma resposta vem de `answer_field_hashes` (por campo) e de `schema_version_*` (o schema inteiro); nao volte a decidir com o hash do texto (#657). Nada mais decide com ele: segue gravado como registro. O padrao continua sendo **emitir apenas o caso nao-default**: o texto que a tela mostra fica byte-identico para quem nao usa a propriedade. `computeFieldHash` (`name|type|options|description`, mais `|r<n>` so quando o campo tem `question_revision`) nao e afetado.
 
 - Testes: **Vitest** (frontend), **pytest** (backend)
 
@@ -89,7 +87,7 @@ Deploy e automatico a partir de merge no branch `main`. Frontend: Fly.io (app `g
 ## Estrutura do repo
 
 - `frontend/` — Next.js: `src/app` (rotas), `src/actions` (Server Actions), `src/components`, `src/lib` (lógica pura, com testes em `__tests__`), `src/hooks`; `integration/` (Vitest com Supabase local), `supabase/migrations` e `supabase/tests` (suítes SQL), `scripts/` (gates e utilitários)
-- `backend/` — CLI local de LLM: `cli.py`, `services/` (LLM runner, modelo do schema, sinal da auto-revisão), `tests/` (pytest)
+- `backend/` — CLI local de LLM: `cli.py`, `services/` (LLM runner, modelo do schema), `tests/` (pytest)
 - `docs/` — decisões (UI, banco, ferramentas de qualidade, verificação)
 - `.github/workflows/` — deploy do frontend no Fly, vigia do Fly, testes de banco, secret scan e o `ci.yml`, que roda no servidor os hooks de pre-push e de pre-commit e chama os testes de banco e o secret scan: a matriz dele sai do `.pre-commit-config.yaml`, então hook novo entra no CI sozinho, e o que não pode rodar lá ganha motivo em `.github/ci-exempt-gates.json`
 
