@@ -9,7 +9,7 @@ const ready = init();
 
 self.onmessage = async ({ data }: MessageEvent<ArrayBuffer>) => {
   // Biblioteca que não carregou não é defeito do arquivo: vira erro do worker,
-  // e `openPdfFileReader` o descarta e cria outro.
+  // e `openPdfTextReader` o descarta e cria outro.
   try {
     await ready;
   } catch (error) {

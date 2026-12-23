@@ -209,7 +209,7 @@ def _persist_run_snapshot(sb, job_id: str, project: dict, doc_count: int) -> Non
     ).eq("job_id", job_id).execute()
 
 
-def _without_text_notice(count: int) -> str | None:
+def without_text_notice(count: int) -> str | None:
     """O aviso do CLI e da aba Execuções sobre os documentos que a run pulou."""
     if not count:
         return None
@@ -859,20 +859,34 @@ def _prepare_llm_model(
     )
 
 
+def _documents_in_scope(sb, project_id: str, columns: str):
+    """A consulta dos documentos do projeto que uma run pode processar.
+
+    O escopo são os dois filtros juntos, e não só o soft delete: `excluded_at` é
+    a exclusão já aprovada pelo coordenador, e `exclusion_pending_at` é o pedido
+    do pesquisador ainda em revisão, derivado por trigger de project_comments
+    (20260702190000_documents_exclusion_pending). Toda leitura de documents para
+    processamento aplica os dois, inclusive a segunda fase: um documento
+    excluído entre as fases sai da run. A tela LLM -> Configurar conta pelos dois
+    campos, e um filtro a menos aqui faz a run processar mais documentos do que a
+    tela anunciou.
+    """
+    return (
+        sb.table("documents")
+        .select(columns)
+        .eq("project_id", project_id)
+        .is_("excluded_at", "null")
+        .is_("exclusion_pending_at", "null")
+    )
+
+
 def _count_documents_without_text(
     sb, project_id: str, document_ids: list[str] | None
 ) -> int:
     """Documentos no escopo que o LLM não tem como ler: PDF sem texto."""
 
     def without_text():
-        return (
-            sb.table("documents")
-            .select("id")
-            .eq("project_id", project_id)
-            .is_("excluded_at", "null")
-            .is_("exclusion_pending_at", "null")
-            .eq("text", "")
-        )
+        return _documents_in_scope(sb, project_id, "id").eq("text", "")
 
     return len(_select_all(without_text, document_ids))
 
@@ -897,26 +911,10 @@ def _load_documents_for_run(
     descarta o resto (ver `_SCOPE_READ_MIN_FRACTION`).
     """
 
-    # O escopo de um documento são os dois filtros juntos, e não só o soft
-    # delete: `excluded_at` é a exclusão já aprovada pelo coordenador, e
-    # `exclusion_pending_at` é o pedido do pesquisador ainda em revisão,
-    # derivado por trigger de project_comments
-    # (20260702190000_documents_exclusion_pending). Toda leitura de documents
-    # para processamento aplica os dois, inclusive a segunda fase: um
-    # documento excluído entre as fases sai da run. A tela LLM -> Configurar
-    # conta pelos dois campos, e um filtro a menos aqui faz a run processar
-    # mais documentos do que a tela anunciou.
+    # PDF escaneado, sem texto extraído (#1100): fora já da escolha, para não
+    # ocupar vaga da amostra nem virar resposta vazia.
     def in_scope(columns: str):
-        return (
-            sb.table("documents")
-            .select(columns)
-            .eq("project_id", project_id)
-            .is_("excluded_at", "null")
-            .is_("exclusion_pending_at", "null")
-            # PDF escaneado, sem texto extraído (#1100): fora já da escolha,
-            # para não ocupar vaga da amostra nem virar resposta vazia.
-            .neq("text", "")
-        )
+        return _documents_in_scope(sb, project_id, columns).neq("text", "")
 
     full_documents = partial(in_scope, "id, text, title, external_id")
     if filter_mode == "all":
@@ -2196,7 +2194,7 @@ def run_llm(
         )
 
         without_text = _count_documents_without_text(sb, project_id, document_ids)
-        notice = _without_text_notice(without_text)
+        notice = without_text_notice(without_text)
         _jobs[job_id]["skipped_without_text"] = without_text
         _jobs[job_id]["total"] = len(docs)
         _persist_run_snapshot(sb, job_id, project, len(docs))

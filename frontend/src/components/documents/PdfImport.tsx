@@ -1,8 +1,8 @@
 "use client";
 
-import { Card, CardContent } from "@/components/ui/card";
 import { usePdfImport, type PdfImportResult } from "@/hooks/usePdfImport";
 import { MAX_PDF_BYTES } from "@/lib/document-pdf";
+import { FileDropzone } from "./FileDropzone";
 
 // Só o que pede atenção vira lista; o que entrou inteiro fica na contagem.
 const GROUPS = [
@@ -62,40 +62,18 @@ export function PdfImport({ projectId }: { projectId: string }) {
 
   return (
     <div className="space-y-4">
-      <Card
-        onDragOver={(event) => {
-          // Sempre cancelado: solto na página, o PDF abriria no lugar dela.
-          event.preventDefault();
-          if (importing) event.dataTransfer.dropEffect = "none";
-        }}
-        onDrop={(event) => {
-          event.preventDefault();
-          void importFiles([...event.dataTransfer.files]);
-        }}
-        className="border-dashed"
-      >
-        <CardContent className="flex flex-col items-center gap-2 py-8">
-          <p className="text-sm text-muted-foreground">
-            {importing
-              ? "Espere esta importação terminar para enviar mais PDFs."
-              : `Arraste PDFs ou clique para selecionar (até ${MAX_PDF_BYTES / 1024 / 1024} MB cada)`}
-          </p>
-          <input
-            type="file"
-            accept=".pdf,application/pdf"
-            multiple
-            disabled={importing}
-            aria-label="Selecionar arquivos PDF"
-            onChange={(event) => {
-              const files = [...(event.target.files ?? [])];
-              // Sem limpar, escolher de novo o arquivo que falhou não dispara nada.
-              event.target.value = "";
-              void importFiles(files);
-            }}
-            className="text-sm"
-          />
-        </CardContent>
-      </Card>
+      <FileDropzone
+        prompt={
+          importing
+            ? "Espere esta importação terminar para enviar mais PDFs."
+            : `Arraste PDFs ou clique para selecionar (até ${MAX_PDF_BYTES / 1024 / 1024} MB cada)`
+        }
+        label="Selecionar arquivos PDF"
+        accept=".pdf,application/pdf"
+        multiple
+        disabled={importing}
+        onFiles={(files) => void importFiles(files)}
+      />
 
       <div role="status">
         {state.kind === "importing" && (

@@ -2,22 +2,24 @@ import { pdfFileProblem } from "@/lib/document-pdf";
 import { UserFacingError } from "@/lib/server-error";
 import type { PdfTextReply } from "./pdf-text.worker";
 
-export interface PdfContent {
-  hash: string;
-  text: string;
-}
-
-export interface PdfFileReader {
-  /** Lê um arquivo por vez; lança `UserFacingError` quando ele não serve. */
-  read: (file: File) => Promise<PdfContent>;
+export interface PdfTextReader {
+  /** Um arquivo por vez; lança `UserFacingError` quando não consegue ler. */
+  read: (file: File) => Promise<string>;
   close: () => void;
 }
 
 const toHex = (buffer: ArrayBuffer) =>
   [...new Uint8Array(buffer)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 
+/** O SHA-256 do arquivo; lança `UserFacingError` quando ele não pode ser importado. */
+export async function hashPdf(file: File): Promise<string> {
+  const problem = pdfFileProblem(file.size, new Uint8Array(await file.slice(0, 1024).arrayBuffer()));
+  if (problem) throw new UserFacingError(problem);
+  return toHex(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
+}
+
 /** Um worker para o lote inteiro: a biblioteca de extração só carrega uma vez. */
-export function openPdfFileReader(): PdfFileReader {
+export function openPdfTextReader(): PdfTextReader {
   let worker: Worker | null = null;
 
   const close = () => {
@@ -42,17 +44,12 @@ export function openPdfFileReader(): PdfFileReader {
 
   return {
     async read(file) {
-      const problem = pdfFileProblem(file.size, new Uint8Array(await file.slice(0, 1024).arrayBuffer()));
-      if (problem) throw new UserFacingError(problem);
-      const bytes = await file.arrayBuffer();
-      // Antes de `extract`, que transfere os bytes ao worker.
-      const hash = toHex(await crypto.subtle.digest("SHA-256", bytes));
-      const reply = await extract(bytes);
+      const reply = await extract(await file.arrayBuffer());
       if (!reply.ok) {
         console.error("[pdf-file] extração falhou", { file: file.name, error: reply.error });
         throw new UserFacingError("Não foi possível ler o PDF: ele está corrompido ou protegido por senha.");
       }
-      return { hash, text: reply.text };
+      return reply.text;
     },
     close,
   };

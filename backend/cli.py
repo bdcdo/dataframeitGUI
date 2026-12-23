@@ -229,7 +229,7 @@ def run(args) -> int:
         f"{state['processed_partial']} parciais, "
         f"{state['processed_empty']} vazios)."
     )
-    notice = llm_runner._without_text_notice(state["skipped_without_text"])
+    notice = llm_runner.without_text_notice(state["skipped_without_text"])
     if notice:
         print(notice)
     if state["status"] != "completed":

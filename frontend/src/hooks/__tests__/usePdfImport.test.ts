@@ -3,20 +3,21 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { preparePdfUpload, registerPdfDocument } from "@/actions/document-pdfs";
 import { revalidateProjectDocuments } from "@/actions/documents";
-import { sendPdf } from "@/lib/browser/pdf-file";
+import { hashPdf, sendPdf } from "@/lib/browser/pdf-file";
 import { UserFacingError } from "@/lib/server-error";
 import { usePdfImport } from "../usePdfImport";
 
 const reader = vi.hoisted(() => ({ read: vi.fn(), close: vi.fn() }));
 vi.mock("@/actions/document-pdfs", () => ({ preparePdfUpload: vi.fn(), registerPdfDocument: vi.fn() }));
 vi.mock("@/actions/documents", () => ({ revalidateProjectDocuments: vi.fn() }));
-vi.mock("@/lib/browser/pdf-file", () => ({ openPdfFileReader: () => reader, sendPdf: vi.fn() }));
+vi.mock("@/lib/browser/pdf-file", () => ({ openPdfTextReader: () => reader, hashPdf: vi.fn(), sendPdf: vi.fn() }));
 
 const file = (name: string) => new File(["%PDF-"], name, { type: "application/pdf" });
 
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  reader.read.mockImplementation(async ({ name }: File) => ({ hash: `h-${name}`, text: `texto ${name}` }));
+  vi.mocked(hashPdf).mockImplementation(async ({ name }) => `h-${name}`);
+  reader.read.mockImplementation(async ({ name }: File) => `texto ${name}`);
   vi.mocked(preparePdfUpload).mockImplementation(async ({ pdfHash }) => ({
     status: "upload", documentId: `id-${pdfHash}`, uploadUrl: `https://storage/${pdfHash}`,
   }));
@@ -34,10 +35,11 @@ async function run(names: string[]) {
 }
 
 it("a falha de um arquivo não impede os outros, e cada um sai com o seu resultado", async () => {
-  reader.read.mockImplementation(async ({ name }: File) => {
+  vi.mocked(hashPdf).mockImplementation(async ({ name }) => {
     if (name === "quebrado.pdf") throw new UserFacingError("O arquivo não é um PDF.");
-    return { hash: `h-${name}`, text: name === "escaneado.pdf" ? "" : "texto" };
+    return `h-${name}`;
   });
+  reader.read.mockImplementation(async ({ name }: File) => (name === "escaneado.pdf" ? "" : "texto"));
   vi.mocked(sendPdf).mockImplementation(async (_url, { name }) => {
     if (name === "sem-rede.pdf") throw new UserFacingError("O envio do arquivo falhou.");
   });
@@ -56,6 +58,8 @@ it("a falha de um arquivo não impede os outros, e cada um sai com o seu resulta
       { fileName: "bom.pdf", outcome: "imported" },
     ],
   });
+  // O repetido é acusado pelo hash, sem extrair o texto.
+  expect(reader.read.mock.calls.map(([{ name }]) => name)).toEqual(["sem-rede.pdf", "escaneado.pdf", "bom.pdf"]);
   // O arquivo que não chegou ao Storage não vira documento.
   expect(vi.mocked(registerPdfDocument)).toHaveBeenCalledTimes(2);
   expect(vi.mocked(revalidateProjectDocuments)).toHaveBeenCalledTimes(1);
@@ -71,9 +75,9 @@ it("grava o título do nome do arquivo, o texto extraído e o hash do arquivo en
 });
 
 it("erro do navegador sai em português, e texto grande demais nem chega a ser enviado", async () => {
-  reader.read.mockImplementation(async ({ name }: File) => ({
-    hash: name, text: name === "enorme.pdf" ? "x".repeat(9 * 1024 * 1024) : "texto",
-  }));
+  // 6 MB que passam de 10 MB com as quebras de linha escapadas em JSON.
+  reader.read.mockImplementation(async ({ name }: File) =>
+    name === "enorme.pdf" ? "\n".repeat(6 * 1024 * 1024) : "texto");
   vi.mocked(sendPdf).mockRejectedValue(new TypeError("Failed to fetch"));
   expect(await run(["enorme.pdf", "sem-rede.pdf"])).toMatchObject({
     results: [

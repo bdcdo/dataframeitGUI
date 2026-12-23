@@ -3,9 +3,10 @@
 import { useState } from "react";
 import { preparePdfUpload, registerPdfDocument } from "@/actions/document-pdfs";
 import { revalidateProjectDocuments } from "@/actions/documents";
-import { openPdfFileReader, sendPdf, type PdfFileReader } from "@/lib/browser/pdf-file";
+import { hashPdf, openPdfTextReader, sendPdf, type PdfTextReader } from "@/lib/browser/pdf-file";
 import { titleFromFileName } from "@/lib/document-pdf";
 import { UserFacingError, withErrorCode } from "@/lib/server-error";
+import { SERVER_ACTION_BODY_LIMIT_BYTES } from "@/lib/server-action-body-limit";
 import { utf8Bytes } from "@/lib/upload-chunking";
 
 export interface PdfImportResult {
@@ -20,9 +21,8 @@ type PdfImportState =
   | { kind: "importing"; done: number; total: number }
   | { kind: "finished"; results: PdfImportResult[] };
 
-// Folga sobre o teto de corpo da Server Action (`SERVER_ACTION_BODY_LIMIT`), que
-// leva o texto escapado em JSON.
-const MAX_TEXT_BYTES = 8 * 1024 * 1024;
+// O texto vai no corpo da Server Action, escapado em JSON; a folga é dos outros campos.
+const MAX_TEXT_BYTES = SERVER_ACTION_BODY_LIMIT_BYTES - 64 * 1024;
 
 const failureReason = (error: unknown): string =>
   error instanceof UserFacingError
@@ -32,16 +32,19 @@ const failureReason = (error: unknown): string =>
 async function importPdf(
   projectId: string,
   file: File,
-  reader: PdfFileReader,
+  reader: PdfTextReader,
 ): Promise<PdfImportResult["outcome"]> {
-  const { hash: pdfHash, text } = await reader.read(file);
-  // Antes do envio, para não deixar no Storage um arquivo que não será gravado.
-  if (utf8Bytes(text) > MAX_TEXT_BYTES) {
-    throw new UserFacingError("O texto extraído do PDF é grande demais para importar.");
-  }
+  const pdfHash = await hashPdf(file);
   const upload = await preparePdfUpload({ projectId, pdfHash });
   if (upload.status === "error") throw new UserFacingError(upload.error);
+  // Antes de extrair: reenviar uma pasta não relê os PDFs que já entraram.
   if (upload.status === "duplicate") return "duplicate";
+
+  const text = await reader.read(file);
+  // Antes do envio, para não deixar no Storage um arquivo que não será gravado.
+  if (utf8Bytes(JSON.stringify(text)) > MAX_TEXT_BYTES) {
+    throw new UserFacingError("O texto extraído do PDF é grande demais para importar.");
+  }
 
   await sendPdf(upload.uploadUrl, file);
   const saved = await registerPdfDocument({
@@ -68,7 +71,7 @@ export function usePdfImport(projectId: string) {
     if (files.length === 0 || state.kind === "importing") return;
     setState({ kind: "importing", done: 0, total: files.length });
     const results: PdfImportResult[] = [];
-    const reader = openPdfFileReader();
+    const reader = openPdfTextReader();
     try {
       for (const file of files) {
         try {
