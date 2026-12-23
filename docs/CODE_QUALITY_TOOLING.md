@@ -189,6 +189,16 @@ O ruleset `main protegida` vale desde 22/12/2026 (#651). Ele vive na configuraç
 - **Exceção só para administrador e só dentro de um PR** (`gh pr merge --admin`), para hotfix com o CI quebrado. Ela fica registrada nos insights do ruleset. Nem o administrador faz push direto: os agentes usam a conta do mantenedor, e uma exceção que valesse para push deixaria a regra sem efeito para eles. Agente não usa `--admin` por conta própria.
 - **Fica fora do obrigatório** o que `.github/ci-exempt-gates.json` lista, com o motivo de cada um.
 
+### PR de fork
+
+O repositório é público, e qualquer pessoa pode abrir PR ([#561](https://github.com/bdcdo/dataframeitGUI/issues/561)).
+
+- **Só o `ci.yml` roda em PR**, com os dois workflows que ele chama (`database-tests.yml` e `secret-scan.yml`). O deploy e o vigia do Fly rodam só na `main`, por agenda ou à mão.
+- **Nenhum deles usa secret.** O único token é o `GITHUB_TOKEN`, só de leitura. O banco é o Supabase local, com chaves da própria pilha, e a chave do job `build` é gerada na hora. Conferido em 23/12/2026.
+- **O teste de contrato mantém isso.** O `test-ci-gate-matrix.sh` reprova `pull_request_target` e `workflow_run` em qualquer workflow, e secret ou permissão de escrita nos que rodam em PR. Quem abre o PR pode editar o workflow e o teste, mas não ganha secret com isso: quem nega é o GitHub. O teste protege do erro de quem mantém o repositório.
+- **Todo PR de quem não tem acesso de escrita espera aprovação manual** para o CI rodar, mesmo de quem já contribuiu. É configuração do GitHub, fora do repositório; o valor em vigor sai de `gh api repos/bdcdo/dataframeitGUI/actions/permissions/fork-pr-contributor-approval`. Antes de aprovar, leia o que o PR muda em `.github/`, nos scripts e nas dependências, porque o CI executa esse código.
+- **Contribuição externa é combinada antes, por issue.** O projeto tem um mantenedor só e não promete revisar PR aberto sem conversa. Por isso não há `CONTRIBUTING.md`; o aviso está no README.
+
 ### PR que sobe ferramenta de gate: medição pareada antes do merge
 
 O Dependabot também sobe o pino de ferramentas que são gate. No ecossistema `pre-commit`, sobe o `rev` de `pre-commit-hooks`, `gitleaks` e `actionlint`. No `uv`, sobe o `ruff` e o `mypy` do `backend/uv.lock`, que são as versões rodadas pelos hooks (#554). No `npm`, sobe react-doctor, fallow e typescript-eslint, dentro do grupo `frontend-minor-patch`. A versão nova pode mudar a contagem de achados **na mesma árvore**, sem que nenhuma linha nossa mude. O risco já foi medido aqui: no #534, o react-doctor foi de 1 para 10 errors só ao subir de 0.7.3 para 0.7.8 (ver `docs/LINT_CONFIG.md`). O verde do PR não mede esse efeito, porque o PR só toca o pino, os hooks são file-scoped ou new-only e o do gitleaks lê só o diff staged.
