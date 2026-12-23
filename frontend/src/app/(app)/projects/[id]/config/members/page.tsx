@@ -1,9 +1,9 @@
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { getProjectAccessContext } from "@/lib/auth";
-import { requirePageAuthUser } from "@/lib/page-auth";
+import { requirePageAuthUser } from "@/lib/auth/page-auth";
 import { usesAutoReview } from "@/lib/auto-review-computed";
-import { fetchPendingAutoReviews } from "@/lib/auto-review-pending";
+import { fetchPendingAutoReviews } from "@/lib/server/auto-review-pending";
 import { MemberList } from "@/components/members/MemberList";
 import { AddMemberDialog } from "@/components/members/AddMemberDialog";
 import { PendingAutoReviewsBanner } from "@/components/members/PendingAutoReviewsBanner";

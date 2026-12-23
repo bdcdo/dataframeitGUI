@@ -1,10 +1,10 @@
 import { describe, it, expect } from "vitest";
 import {
   computeReviewedDocuments,
-  fetchReviewBaseData,
   gabaritoReviews,
   resolveViewedRespondentId,
-} from "@/lib/reviews/queries";
+} from "@/lib/reviews/gabarito";
+import { fetchReviewBaseData } from "@/lib/server/reviews/queries";
 import { buildReviewLookupMaps } from "@/lib/reviews/lookup-maps";
 import type { PydanticField } from "@/lib/types";
 import type { ErrorDecision } from "@/lib/error-resolution";

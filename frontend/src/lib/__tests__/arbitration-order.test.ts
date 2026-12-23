@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { verdictOfSide } from "@/lib/arbitration-order";
+import { verdictOfSide } from "@/lib/server/arbitration-order";
 
 describe("verdictOfSide", () => {
   // Mudar estes valores troca A e B de arbitragens em andamento.

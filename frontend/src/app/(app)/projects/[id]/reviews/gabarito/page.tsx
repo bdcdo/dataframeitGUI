@@ -1,9 +1,7 @@
 import { createSupabaseServer } from "@/lib/supabase/server";
-import { requirePageAuthUser } from "@/lib/page-auth";
-import {
-  fetchReviewBaseData,
-  computeReviewedDocuments,
-} from "@/lib/reviews/queries";
+import { requirePageAuthUser } from "@/lib/auth/page-auth";
+import { computeReviewedDocuments } from "@/lib/reviews/gabarito";
+import { fetchReviewBaseData } from "@/lib/server/reviews/queries";
 import { GabaritoByDocument } from "@/components/reviews/GabaritoByDocument";
 
 export default async function GabaritoPage({

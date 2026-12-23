@@ -1,11 +1,11 @@
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { getProjectAccessContext } from "@/lib/auth";
-import { requirePageAuthUser } from "@/lib/page-auth";
+import { requirePageAuthUser } from "@/lib/auth/page-auth";
 import { coordinatorGate } from "@/lib/project-access";
 import { LlmInsightsView } from "@/components/stats/LlmInsightsView";
 import { fetchActiveDocuments } from "@/lib/supabase/fetch-active-documents";
 import { fetchAllAfterId, rowOrThrow } from "@/lib/supabase/fetch-all-paged";
-import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
+import { fetchProjectValueEquivalences } from "@/lib/server/value-equivalence-query";
 import {
   computeLlmErrorMetrics,
   isMeasurableField,
@@ -13,9 +13,10 @@ import {
   type MetricsReview,
 } from "@/lib/llm-error-metrics";
 import { computeAutoReviewCells, type AutoReviewResponse } from "@/lib/auto-review-computed";
-import { fetchAutoReviewDecisions } from "@/lib/auto-review-query";
+import { fetchAutoReviewDecisions } from "@/lib/server/auto-review-query";
 import { groupValueEquivalencesByField } from "@/lib/equivalence";
-import { fetchProfileNames, withProfileNames } from "@/lib/respondent-names";
+import { withProfileNames } from "@/lib/respondent-names";
+import { fetchProfileNames } from "@/lib/server/respondent-names";
 import type { PydanticField } from "@/lib/types";
 
 import type { ErrorResolutionRow } from "@/lib/error-resolution";

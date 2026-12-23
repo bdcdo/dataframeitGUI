@@ -3,10 +3,10 @@
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { resolveActor } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
-import { syncCompareAssignment } from "@/lib/compare-sync";
+import { syncCompareAssignment } from "@/lib/server/compare-sync";
 import { errorMessage } from "@/lib/utils";
 import { copiedVerdictInDomain, OUT_OF_DOMAIN_VOTE_MESSAGE, reviewIsValid } from "@/lib/review-validity";
-import { fetchFieldDefinition } from "@/lib/reviews/field-definition";
+import { fetchFieldDefinition } from "@/lib/server/reviews/field-definition";
 import { ambiguityCommentBody } from "@/lib/reviews/ambiguity-comment";
 import { caughtErrorCopy } from "@/lib/server-error";
 import { PostgrestWriteError } from "@/lib/supabase/rls-guard";

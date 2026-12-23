@@ -1,12 +1,13 @@
 import { Suspense } from "react";
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { getProjectAccessContext } from "@/lib/auth";
-import { requirePageAuthUser } from "@/lib/page-auth";
+import { requirePageAuthUser } from "@/lib/auth/page-auth";
 import { requireResolvedProjectAccess } from "@/lib/project-access";
 import { MyVerdictsView } from "@/components/reviews/MyVerdictsView";
-import { resolveViewedRespondentId } from "@/lib/reviews/queries";
+import { resolveViewedRespondentId } from "@/lib/reviews/gabarito";
 import { buildMyVerdictItems, type MyVerdictReviewRow } from "@/lib/reviews/my-verdicts";
-import { fetchProfileNames, withProfileNames } from "@/lib/respondent-names";
+import { withProfileNames } from "@/lib/respondent-names";
+import { fetchProfileNames } from "@/lib/server/respondent-names";
 import { fetchActiveDocuments } from "@/lib/supabase/fetch-active-documents";
 import { fetchAllAfterId, fetchAllIn, rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type { PydanticField } from "@/lib/types";

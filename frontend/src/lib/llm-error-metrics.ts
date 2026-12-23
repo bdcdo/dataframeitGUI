@@ -28,7 +28,7 @@ import {
   multiSelectionsAgree,
 } from "@/lib/compare-multi-options";
 import type { AutoReviewCell, AutoReviewDecision, AutoReviewProvenance } from "@/lib/auto-review-computed";
-import { formatAnswer } from "@/lib/reviews/queries";
+import { formatAnswer } from "@/lib/reviews/gabarito";
 import { formatCardAnswer } from "@/lib/verdict-display";
 import { resolveValidCells, reviewValidity, type CellDecision, verdictSelection, type ReviewerRole, type ReviewInvalidReason } from "@/lib/review-validity";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";

@@ -7,7 +7,8 @@ import { revalidatePath } from "next/cache";
 import type { LlmErrorSource } from "@/lib/llm-error-metrics";
 import { caughtErrorCopy, serverErrorScope } from "@/lib/server-error";
 import { ambiguityCommentBody } from "@/lib/reviews/ambiguity-comment";
-import { fetchProfileNames, withProfileNames } from "@/lib/respondent-names";
+import { withProfileNames } from "@/lib/respondent-names";
+import { fetchProfileNames } from "@/lib/server/respondent-names";
 import { carriesValue, decisionDependsOnSource, errorResolutionInputSchema, errorResolutionContextSchema, type ErrorDecision, type ErrorResolutionInput, type ErrorResolutionContext } from "@/lib/error-resolution";
 
 // Erro do Postgres ou PostgREST: o texto vai para o log, e o toast recebe a

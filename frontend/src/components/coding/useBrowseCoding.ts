@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { useBrowseDocuments } from "@/hooks/useBrowseDocuments";
 import { useDocumentForCoding } from "@/hooks/useDocumentForCoding";
 import { saveCodingResponse } from "@/hooks/coding-save";
-import { notifyDraftRemains, notifySaved } from "@/lib/coding-save-feedback";
+import { notifyDraftRemains, notifySaved } from "@/lib/browser/coding-save-feedback";
 import { type CodingDraft } from "./BrowseDocCoder";
 import type { CodingSnapshot } from "@/lib/coding-draft";
 import type { AssignedDoc, PydanticField } from "@/lib/types";

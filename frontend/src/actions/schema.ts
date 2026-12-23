@@ -16,7 +16,7 @@ import {
   type SchemaPersistencePlan,
 } from "@/lib/schema-utils";
 import { updateOrThrow } from "@/lib/supabase/rls-guard";
-import { resyncProjectCompareAssignments } from "@/lib/compare-assignment-sync";
+import { resyncProjectCompareAssignments } from "@/lib/server/compare-assignment-sync";
 import { errorMessage } from "@/lib/utils";
 import { caughtErrorCopy, serverErrorCopy, type ServerError, type ServerErrorCopy } from "@/lib/server-error";
 import {

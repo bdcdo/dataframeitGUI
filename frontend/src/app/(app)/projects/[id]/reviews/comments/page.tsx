@@ -3,7 +3,7 @@ import {
   type SupabaseServerClient,
 } from "@/lib/supabase/server";
 import { getProjectAccessContext } from "@/lib/auth";
-import { requirePageAuthUser } from "@/lib/page-auth";
+import { requirePageAuthUser } from "@/lib/auth/page-auth";
 import { coordinatorGate } from "@/lib/project-access";
 import { ReviewCommentsView } from "@/components/stats/ReviewCommentsView";
 import type { PydanticField } from "@/lib/types";
@@ -20,8 +20,9 @@ import {
   type VerdictQuestionRow,
 } from "@/lib/reviews/comments-mapper";
 import { buildReviewLookupMaps } from "@/lib/reviews/lookup-maps";
-import { loadReviewerNames } from "@/lib/reviews/reviewer-names";
-import { fetchProfileNames, withProfileNames } from "@/lib/respondent-names";
+import { loadReviewerNames } from "@/lib/server/reviews/reviewer-names";
+import { withProfileNames } from "@/lib/respondent-names";
+import { fetchProfileNames } from "@/lib/server/respondent-names";
 import { fetchAllAfterId, fetchAllIn, readAllOrThrow, rowOrThrow, type PagedRead } from "@/lib/supabase/fetch-all-paged";
 
 // Cada fonte é lida inteira, página a página, e a que falha derruba a aba: sem

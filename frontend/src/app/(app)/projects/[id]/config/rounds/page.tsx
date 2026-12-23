@@ -1,7 +1,7 @@
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import { getProjectAccessContext } from "@/lib/auth";
-import { requirePageAuthUser } from "@/lib/page-auth";
+import { requirePageAuthUser } from "@/lib/auth/page-auth";
 import { RoundsConfig } from "@/components/config/RoundsConfig";
 import { requireResolvedProjectAccess } from "@/lib/project-access";
 import type { Round } from "@/lib/types";

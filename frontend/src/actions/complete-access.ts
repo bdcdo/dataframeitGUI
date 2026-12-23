@@ -4,7 +4,7 @@ import { auth } from "@clerk/nextjs/server";
 import {
   ClerkIdentityConflictError,
   reconcileClerkUserAccess,
-} from "@/lib/clerk-sync";
+} from "@/lib/auth/clerk-sync";
 
 // Resultado da conclusão de acesso. `type` é apagado na compilação, então não
 // vira export síncrono proibido em arquivo "use server" (lição do #412).

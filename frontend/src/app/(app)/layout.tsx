@@ -1,4 +1,4 @@
-import { requirePageAuthUser } from "@/lib/page-auth";
+import { requirePageAuthUser } from "@/lib/auth/page-auth";
 
 export default async function AppLayout({
   children,

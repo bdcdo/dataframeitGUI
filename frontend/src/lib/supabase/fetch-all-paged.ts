@@ -1,4 +1,4 @@
-import { mapWithConcurrency } from "@/lib/upload-chunking";
+import { mapWithConcurrency } from "@/lib/concurrency";
 import { PostgrestWriteError } from "@/lib/supabase/rls-guard";
 import type { ServerError } from "@/lib/server-error";
 

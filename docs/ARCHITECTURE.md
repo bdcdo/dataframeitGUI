@@ -8,10 +8,12 @@ A intenção e o roteiro vivem aqui; a definição executável das zonas e camad
 
 ### Frontend (`frontend/src/`)
 
-Enforced por `boundaries` + `"boundary-violation": "error"` em `frontend/.fallowrc.jsonc` (roda no pre-push via `fallow-audit`, no CI e no canário `frontend/src/tooling/__tests__/fallow-severity-canary.test.ts`):
+Enforced por dois gates complementares:
+1. **`fallow` (`frontend/.fallowrc.jsonc`)** — `boundaries` + `"boundary-violation": "error"` (roda no pre-push via `fallow-audit`, no CI e no canário `frontend/src/tooling/__tests__/fallow-severity-canary.test.ts`). Controla todas as dependências internas entre camadas e isola features irmãs de `components/`.
+2. **ESLint (`frontend/eslint-rules/pure-lib-domain.mjs`)** — regra `architecture/pure-lib-domain` em `frontend/eslint.config.mjs` (roda no `npm run lint`, no `lint-types` de pre-push e no CI). Controla dependências externas e globais de navegador na camada de domínio puro (`src/lib/`).
 
 ```
-app/          (rotas RSC, layouts, app/api)
+app/                    (rotas RSC, layouts, app/api)
   ↓
 components/<feature>/   (telas; uma feature não importa a outra)
   ↓
@@ -19,18 +21,29 @@ components/shared/      (o que duas ou mais features usam)
   ↓
 components/ui/          (primitivas shadcn)
   ↓
-hooks/        (estado de cliente e chamadas a Server Actions)
+hooks/                  (estado de cliente e chamadas a Server Actions)
   ↓
-actions/      (Server Actions "use server")
-  ↓
-lib/          (domínio puro, tipos compartilhados, clientes Supabase e serviços)
+actions/                (Server Actions "use server")
+  ↓            ↘
+lib/server/     lib/browser/    (serviços server-only com I/O  |  helpers de DOM/Web Storage)
+  ↓                ↓
+lib/supabase/      |            (clientes Supabase e auth/Clerk — zona `lib-infra`)
+lib/auth/          |
+  ↓                ↓
+lib/ (raiz)                     (domínio puro: tipos, parsers, regras — sem I/O, framework ou DOM)
 ```
 
-Regras efetivas:
+Regras e zonas efetivas:
 - Nenhuma camada pode importar de uma camada acima (ex.: `lib` não importa `actions` nem `components`; `hooks` não importa `components`; `components` não importa `app`).
-- Cada subpasta de `components/`, fora `shared` e `ui`, é uma feature isolada, inclusive as que forem criadas depois. Quando uma segunda feature precisar de um componente, ele sobe para `components/shared/`. `shared` não importa feature.
-- Os diálogos de edição e sugestão de pergunta, com os editores de que são feitos, ficam em `components/shared/field-editor/`: a aba Schema, Comentários, LLM Insights e Comparação usam os mesmos.
-- Arquivos de teste (`**/__tests__/**`, `*.test.ts`, `*.test.tsx`) ficam numa zona própria (`tests`) que pode importar qualquer camada para testar contratos; nenhuma camada produtiva pode importar de `tests`.
+- `tests` (`src/**/__tests__/**`, `src/**/*.test.{ts,tsx}`): pode importar qualquer camada para testar contratos; nenhuma camada produtiva pode importar de `tests`.
+- `app`: pode importar `components`, `shared`, `ui`, `hooks`, `actions`, `lib-server`, `lib-infra`, `lib-browser`, `lib`.
+- `components/<feature>` (`autoDiscover: ["src/components/"]`): cada subpasta fora de `shared` e `ui` é uma feature isolada, inclusive as que forem criadas depois. Quando uma segunda feature precisar de um componente, ele sobe para `components/shared/`. `shared` não importa feature. Os diálogos de edição e sugestão de pergunta, com os editores de que são feitos, ficam em `components/shared/field-editor/`: a aba Schema, Comentários, LLM Insights e Comparação usam os mesmos.
+- `components`, `shared`, `ui` e `hooks`: podem importar `lib-browser` e `lib`, nunca `lib-server` nem `lib-infra`.
+- `actions`: pode importar `lib-server`, `lib-infra`, `lib` (nunca `lib-browser`).
+- `lib-server` (`src/lib/server/**`): pode importar `lib-infra`, `lib`.
+- `lib-infra` (`src/lib/supabase/**`, `src/lib/auth/**`): pode importar apenas `lib`. Agrupa Supabase e Auth na mesma zona porque `lib/supabase/server.ts` lê metadata de `lib/auth/clerk-supabase-uid.ts` enquanto `lib/auth/` consome os clientes Supabase.
+- `lib-browser` (`src/lib/browser/**`): pode importar apenas `lib`.
+- `lib` (demais arquivos de `src/lib/**`): não importa nenhuma outra zona interna, e o ESLint (`architecture/pure-lib-domain`) impede imports de `@supabase/*`, `next/*`, `@clerk/*`, `react`, `react-dom`, `sonner`, `server-only` e acessos a globais de DOM (`window`, `document`, `localStorage`, `sessionStorage`, `navigator`, `indexedDB`, `FileReader`, `requestAnimationFrame`, `HTMLElement`, `DOMParser`; apenas `typeof window` é permitido para checagem de ambiente).
 - A fronteira de segurança de `lib/supabase/admin.ts` continua garantida à parte por `frontend/src/lib/__tests__/supabase-admin-boundary.test.ts`.
 
 ### Backend (`backend/`)
@@ -48,10 +61,4 @@ Todo módulo produtivo novo em `backend/` precisa declarar sua camada em `MODULE
 
 Antes de criar módulos novos ou mover lógica entre pastas:
 1. Declare em qual camada cada arquivo novo entra e de quais camadas ele depende.
-2. Se uma função ou tipo precisar ser compartilhado por camadas diferentes, coloque-o na camada mais baixa comum (em geral `frontend/src/lib/` para tipos/regras puras) em vez de importar de cima.
-
-## Próxima fase (planejada)
-
-Separada da Fase 1 para evitar conflitos de rename/move com PRs e worktrees em andamento em `lib/`:
-
-- **Fase 2 ([#1064](https://github.com/bdcdo/dataframeitGUI/issues/1064)) — Fatiar `frontend/src/lib/`:** separar código de domínio puro (sem I/O, framework ou DOM) de infra (`lib/supabase`, `auth`), serviços/queries `server-only` (`lib/server`) e helpers de browser/DOM (`lib/browser`), travando no `fallow` que domínio puro não importa Supabase, Next nem DOM.
+2. Se uma função ou tipo precisar ser compartilhado por camadas diferentes, coloque-o na camada mais baixa comum (em geral `frontend/src/lib/` para tipos/regras puras ou `components/shared/` para componentes compartilhados entre features) em vez de importar de cima.

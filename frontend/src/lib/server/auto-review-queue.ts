@@ -8,7 +8,7 @@ import {
   type AutoReviewResponse,
   type PendingSelfReview,
 } from "@/lib/auto-review-computed";
-import { fetchAutoReviewDecisions } from "@/lib/auto-review-query";
+import { fetchAutoReviewDecisions } from "@/lib/server/auto-review-query";
 import { isSubmittedResponse } from "@/lib/compare-version";
 import { groupValueEquivalencesByField } from "@/lib/equivalence";
 import { reviewIsValid, type ValidatableReview } from "@/lib/review-validity";
@@ -17,7 +17,7 @@ import { fetchAllAfterId, readAllOrThrow, rowOrThrow, rowsOrThrow } from "@/lib/
 import { fetchLatestResponses } from "@/lib/supabase/fetch-latest-responses";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import type { PydanticField } from "@/lib/types";
-import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
+import { fetchProjectValueEquivalences } from "@/lib/server/value-equivalence-query";
 
 export interface AutoReviewQueue {
   fields: PydanticField[];

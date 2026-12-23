@@ -5,7 +5,7 @@ import { makeFilterAwareSupabaseMock } from "@/test-utils/supabase-mock";
 const createSupabaseAdmin = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdmin }));
 
-import { loadAutoReviewQueue } from "@/lib/auto-review-queue";
+import { loadAutoReviewQueue } from "@/lib/server/auto-review-queue";
 
 // As regras de cada célula estão em `auto-review-computed.test.ts`. Aqui, o que
 // a fila lê do banco e o que ela deixa de fora.

@@ -95,9 +95,9 @@ vi.mock("@/lib/auth", () => ({
 }));
 // ClerkIdentityConflictError vem do módulo real: o instanceof que separa
 // conflito estrutural de falha transitória exige a mesma classe dos dois lados.
-vi.mock("@/lib/clerk-sync", async (importOriginal) => ({
+vi.mock("@/lib/auth/clerk-sync", async (importOriginal) => ({
   ClerkIdentityConflictError: (
-    await importOriginal<typeof import("@/lib/clerk-sync")>()
+    await importOriginal<typeof import("@/lib/auth/clerk-sync")>()
   ).ClerkIdentityConflictError,
   preregisterSupabaseUser: hoisted.preregister,
   reconcileVerifiedClerkEmailOwner: hoisted.reconcileClerkEmailOwner,
@@ -181,7 +181,7 @@ beforeEach(() => {
 // de contar contra os testes, sem mexer no timeout global.
 beforeAll(async () => {
   await import("@/actions/members");
-  await import("@/lib/clerk-sync");
+  await import("@/lib/auth/clerk-sync");
 }, 30_000);
 
 function rpcArgs(fn: string): Record<string, unknown> {
@@ -583,7 +583,7 @@ describe("addMember (pré-registro de membro sem conta)", () => {
   it("conflito estrutural de identidade não é oferecido como retry", async () => {
     // "Tente novamente" num conflito que nunca resolve deixa o coordenador em
     // loop; a mensagem precisa dizer o que está no caminho.
-    const { ClerkIdentityConflictError } = await import("@/lib/clerk-sync");
+    const { ClerkIdentityConflictError } = await import("@/lib/auth/clerk-sync");
     hoisted.reconcileClerkEmailOwner.mockRejectedValue(
       new ClerkIdentityConflictError(
         "Mais de uma conta Clerk possui o e-mail verificado",
@@ -687,7 +687,7 @@ describe("addMember (pré-registro de membro sem conta)", () => {
   it("conflito estrutural no pré-registro mantém a mensagem própria, sem retry", async () => {
     // O e-mail foi ativado (ou reclamado por uma conta Clerk) entre a leitura
     // local e o pré-registro: "tente novamente" falharia do mesmo jeito.
-    const { ClerkIdentityConflictError } = await import("@/lib/clerk-sync");
+    const { ClerkIdentityConflictError } = await import("@/lib/auth/clerk-sync");
     hoisted.preregister.mockRejectedValueOnce(
       new ClerkIdentityConflictError("Este e-mail já pertence a uma conta ativa"),
     );

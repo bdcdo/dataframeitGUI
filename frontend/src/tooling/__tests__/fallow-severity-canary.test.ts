@@ -39,10 +39,14 @@ const FIXTURE: Record<string, string> = {
   "src/app/page.tsx": [
     'import { Widget, usedAction } from "../lib";',
     'import { leaked } from "../lib/boundary-leak";',
+    'import { pureToServer } from "../lib/pure-to-server";',
+    'import { infraToServer } from "../lib/auth/infra-to-server";',
+    'import { BadShared } from "../components/shared/bad-shared";',
+    'import { badAction } from "../actions/bad-action";',
     'import { Late } from "./late";',
     'import { Alpha } from "../components/alpha/Alpha";',
     "export default function Page() {",
-    "  return <form action={usedAction}><Widget /><Late /><Alpha />{leaked}</form>;",
+    "  return <form action={usedAction}><Widget /><Late /><Alpha /><BadShared />{leaked}{pureToServer}{infraToServer}{typeof badAction}</form>;",
     "}",
     "",
   ].join("\n"),
@@ -72,7 +76,7 @@ const FIXTURE: Record<string, string> = {
   ].join("\n"),
   // mixed-client-server-barrel: o barrel reexporta módulo client e server.
   "src/lib/index.ts": ['export { Widget } from "./widget";', 'export { usedAction } from "./actions";', ""].join("\n"),
-  // boundary-violation: `lib` não pode importar `actions` (inversão de camada).
+  // boundary-violation: inversões entre camadas (Fases 1, 2 e 3).
   "src/actions/canary-action.ts": ['"use server";', "export async function canaryAction() { return 1; }", ""].join("\n"),
   "src/lib/boundary-leak.ts": [
     'import { canaryAction } from "../actions/canary-action";',
@@ -86,6 +90,33 @@ const FIXTURE: Record<string, string> = {
     "",
   ].join("\n"),
   "src/components/beta/Beta.tsx": ["export function Beta() { return <span />; }", ""].join("\n"),
+  "src/lib/server/service.ts": ["export const serverVal = 1;", ""].join("\n"),
+  "src/lib/browser/dom.ts": ["export const browserVal = 1;", ""].join("\n"),
+  // lib (puro) -> lib-server
+  "src/lib/pure-to-server.ts": [
+    'import { serverVal } from "./server/service";',
+    "export const pureToServer = serverVal;",
+    "",
+  ].join("\n"),
+  // lib-infra (auth) -> lib-server
+  "src/lib/auth/infra-to-server.ts": [
+    'import { serverVal } from "../server/service";',
+    "export const infraToServer = serverVal;",
+    "",
+  ].join("\n"),
+  // shared -> lib-server
+  "src/components/shared/bad-shared.tsx": [
+    'import { serverVal } from "../../lib/server/service";',
+    "export function BadShared() { return <span>{serverVal}</span>; }",
+    "",
+  ].join("\n"),
+  // actions -> lib-browser
+  "src/actions/bad-action.ts": [
+    '"use server";',
+    'import { browserVal } from "../lib/browser/dom";',
+    "export async function badAction() { return browserVal; }",
+    "",
+  ].join("\n"),
 };
 
 // Regra do .fallowrc.jsonc -> chave da lista de achados em `dead_code` do JSON.
@@ -97,7 +128,13 @@ const ENFORCED_RULES = {
   "boundary-violation": "boundary_violations",
 } as const;
 
-type Finding = { path: string; effective_severity?: string };
+type Finding = {
+  path?: string;
+  from_path?: string;
+  from_zone?: string;
+  to_zone?: string;
+  effective_severity?: string;
+};
 
 let dir: string;
 let exitCode: number | null;
@@ -149,9 +186,29 @@ describe("canário de severidade do fallow (client/server e camadas)", () => {
     ).toEqual(findings.map(() => "error"));
   });
 
-  it("boundary-violation cobre a inversão de camada e o import entre features irmãs", () => {
-    const from = JSON.stringify(deadCode.boundary_violations);
-    expect(from).toContain("src/lib/boundary-leak.ts");
-    expect(from).toContain("src/components/alpha/Alpha.tsx");
+  it("boundary-violation acusa cada inversão de camada e import entre features irmãs", () => {
+    const violations = deadCode.boundary_violations ?? [];
+    const expectedEdges = [
+      { from_path: "src/lib/boundary-leak.ts", from_zone: "lib", to_zone: "actions" },
+      { from_path: "src/lib/pure-to-server.ts", from_zone: "lib", to_zone: "lib-server" },
+      { from_path: "src/lib/auth/infra-to-server.ts", from_zone: "lib-infra", to_zone: "lib-server" },
+      { from_path: "src/components/shared/bad-shared.tsx", from_zone: "shared", to_zone: "lib-server" },
+      { from_path: "src/actions/bad-action.ts", from_zone: "actions", to_zone: "lib-browser" },
+    ];
+    for (const edge of expectedEdges) {
+      expect(
+        violations.some(
+          (finding) =>
+            finding.from_path === edge.from_path &&
+            finding.from_zone === edge.from_zone &&
+            finding.to_zone === edge.to_zone,
+        ),
+        `boundary-violation não acusou ${edge.from_path} (${edge.from_zone} -> ${edge.to_zone})`,
+      ).toBe(true);
+    }
+    expect(
+      violations.some((finding) => finding.from_path === "src/components/alpha/Alpha.tsx"),
+      "boundary-violation não acusou import entre features irmãs em components/",
+    ).toBe(true);
   });
 });

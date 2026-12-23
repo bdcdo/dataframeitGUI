@@ -18,7 +18,7 @@ import {
   Bot,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { isAnswerCorrect } from "@/lib/reviews/queries";
+import { isAnswerCorrect } from "@/lib/reviews/gabarito";
 import { formatVerdictAnswer, formatVerdictDisplay } from "@/lib/reviews/verdict-format";
 import { AddNoteButton } from "@/components/shared/AddNoteButton";
 import { JustificationToggle } from "@/components/shared/JustificationToggle";

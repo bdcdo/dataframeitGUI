@@ -7,7 +7,7 @@ import {
   ClerkIdentityConflictError,
   preregisterSupabaseUser,
   reconcileVerifiedClerkEmailOwner,
-} from "@/lib/clerk-sync";
+} from "@/lib/auth/clerk-sync";
 import { retryPendingArbitrations } from "@/actions/field-reviews";
 import { revalidatePath } from "next/cache";
 import { serverErrorScope } from "@/lib/server-error";

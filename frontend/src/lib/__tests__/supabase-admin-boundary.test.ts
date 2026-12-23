@@ -48,16 +48,16 @@ const EXPECTED_RUNTIME_IMPORTERS = [
   "actions/members.ts",
   "app/(app)/projects/[id]/analyze/assignments/page.tsx",
   "app/(app)/projects/[id]/config/members/page.tsx",
-  "lib/auth.ts",
+  "lib/auth/clerk-sync.ts",
+  "lib/auth/index.ts",
   // A RLS esconde de cada pessoa as decisões das outras, e a fila precisa de
   // todas para não devolver campo já decidido; elas ficam no servidor.
-  "lib/auto-review-queue.ts",
-  "lib/clerk-sync.ts",
+  "lib/server/auto-review-queue.ts",
   // Propagação pós-commit da equivalência de valor: ressincroniza os
   // documentos do projeto com os mesmos valores; a RLS de quem clicou não
   // alcança assignments nem contestações de peers, e a mudança já foi
   // autorizada pela RPC que a gravou.
-  "lib/value-equivalence-effects.ts",
+  "lib/server/value-equivalence-effects.ts",
 ];
 
 // Cada arquivo passa pelo parser uma única vez por execução. O teste de

@@ -25,7 +25,7 @@ const state = vi.hoisted(() => ({
 // Espião na fronteira: a regra da ressincronização tem teste próprio
 // (compare-assignment-sync.test.ts); aqui só interessa QUE o save a dispara.
 const resyncMock = vi.hoisted(() => vi.fn(async () => ({ checked: 0, changes: [] })));
-vi.mock("@/lib/compare-assignment-sync", () => ({ resyncProjectCompareAssignments: resyncMock }));
+vi.mock("@/lib/server/compare-assignment-sync", () => ({ resyncProjectCompareAssignments: resyncMock }));
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ getAuthUser: async () => ({ id: "userCoord" }) }));

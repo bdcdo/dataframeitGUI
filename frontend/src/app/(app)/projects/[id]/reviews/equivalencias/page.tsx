@@ -1,10 +1,10 @@
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import { getProjectAccessContext, type ProjectAccessContext } from "@/lib/auth";
-import { requirePageAuthUser } from "@/lib/page-auth";
+import { requirePageAuthUser } from "@/lib/auth/page-auth";
 import { coordinatorGate } from "@/lib/project-access";
-import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
-import { loadReviewerNames } from "@/lib/reviews/reviewer-names";
+import { fetchProjectValueEquivalences } from "@/lib/server/value-equivalence-query";
+import { loadReviewerNames } from "@/lib/server/reviews/reviewer-names";
 import {
   buildEquivalenceFieldViews,
   buildEquivalenceHistoryViews,

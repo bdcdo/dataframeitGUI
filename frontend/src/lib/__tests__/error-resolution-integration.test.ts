@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { resolutionFixture } from "./error-resolution-fixture";
 import { assembleExport } from "@/lib/export/assemble";
-import { computeReviewedDocuments, gabaritoReviews, isAnswerCorrect, type ReviewComputationContext } from "@/lib/reviews/queries";
+import { computeReviewedDocuments, gabaritoReviews, isAnswerCorrect, type ReviewComputationContext } from "@/lib/reviews/gabarito";
 import { computeLlmErrorMetrics, type MetricsResponse } from "@/lib/llm-error-metrics";
 import type { AutoReviewCell } from "@/lib/auto-review-computed";
 import type { ErrorDecision, ErrorResolutionRow } from "@/lib/error-resolution";

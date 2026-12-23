@@ -195,11 +195,11 @@ beforeEach(() => {
 });
 
 async function loadPreregister() {
-  return (await import("@/lib/clerk-sync")).preregisterSupabaseUser;
+  return (await import("@/lib/auth/clerk-sync")).preregisterSupabaseUser;
 }
 
 async function loadClerkSync() {
-  return await import("@/lib/clerk-sync");
+  return await import("@/lib/auth/clerk-sync");
 }
 
 function makeClerkUser(
@@ -242,7 +242,7 @@ function reconciliationInput(
 
 // Carga a frio fora do primeiro teste (eslint-rules/test-cold-imports.mjs).
 beforeAll(async () => {
-  await import("@/lib/clerk-sync");
+  await import("@/lib/auth/clerk-sync");
 }, 30_000);
 
 describe("preregisterSupabaseUser", () => {
