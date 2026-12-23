@@ -3,6 +3,7 @@ import {
   classifyCodingDraft,
   codingDraftStorageKey,
   codingDraftUserPrefix,
+  diffCodingSnapshots,
   envelopeMatchesScope,
   readCodingDraft,
   withHeldDraft,
@@ -646,6 +647,15 @@ function offerDraft(
   announce(st, cb, docId, recovery);
 }
 
+// O servidor mudou com o documento aberto e sem edição. A tela passou a mostrar o que
+// chegou, e o baseline precisa ir junto: com o antigo, a oferta pendente contaria
+// como respondida, e voltar ao valor antigo, como nada a enviar.
+function serverMoved(st: SessionState, docId: string | null, remote: CodingSnapshot | null): boolean {
+  const state = docId && st.states.get(docId);
+  if (!state || state.draft || !remote) return false;
+  return diffCodingSnapshots(state.base, remote, st.fields).length > 0;
+}
+
 // Abrir estabelece o baseline do documento — a sessão é dona única dele a partir
 // daqui — e decide o que a faixa oferece.
 function openDocumentIn(
@@ -658,7 +668,7 @@ function openDocumentIn(
   const { projectId, userId, enabled } = st.keyParts;
   // Idempotente por documento: reabrir o mesmo id não reclassifica, senão cada
   // revalidação do RSC ressuscitaria uma oferta recém-descartada.
-  if (st.openedOnce && st.openDocId === docId) return;
+  if (st.openedOnce && st.openDocId === docId && !serverMoved(st, docId, remote)) return;
   const firstOpen = !st.openedOnce;
   st.openedOnce = true;
   st.openDocId = docId;

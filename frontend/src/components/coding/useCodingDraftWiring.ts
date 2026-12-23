@@ -5,6 +5,7 @@ import { useIsDocDirty, type DirtyDocsStore } from "@/hooks/useDirtyDocs";
 import type { CodingDraftsApi } from "@/hooks/useCodingDrafts";
 import type { CodingDraftRecovery, CodingSnapshot } from "@/lib/coding-draft";
 import type { CodingDocument } from "@/hooks/useDocumentForCoding";
+import { serverSnapshot } from "./useAssignedCoding";
 
 // Fiação entre o rascunho local (#608) e os dois modos de codificação. Vive
 // fora do `CodingPage` porque lá já é o container mais longo da tela, e porque a
@@ -47,11 +48,7 @@ export function useCodingDraftWiring({
   const remoteSnapshot: CodingSnapshot | null = useMemo(() => {
     if (!activeDocId) return null;
     if (mode === "assigned") {
-      const notes = existingJustifications[activeDocId]?._notes;
-      return {
-        answers: existingAnswers[activeDocId] ?? {},
-        notes: typeof notes === "string" ? notes : "",
-      };
+      return serverSnapshot({ existingAnswers, existingJustifications }, activeDocId);
     }
     if (!browseDoc || browseDoc.document.id !== activeDocId) return null;
     return { answers: browseDoc.initialAnswers, notes: browseDoc.initialNotes };
