@@ -44,21 +44,22 @@ async function importPdf(
   // Antes de extrair: reenviar uma pasta não relê os PDFs que já entraram.
   if (upload.status === "duplicate") return "duplicate";
 
+  const text = await reader.read(file);
   if (upload.attach) {
-    // O texto do documento fica: as respostas e o LLM se apoiam nele.
-    await sendPdf(upload.uploadUrl, file);
+    // O texto do documento fica, porque as respostas e o LLM se apoiam nele: a
+    // leitura do PDF serve só para recusar o que não abre.
+    await sendPdf(upload.uploadUrl, file, pdfHash);
     const attached = await attachPdf({ projectId, documentId: upload.documentId, pdfHash });
     if (attached.status === "error") throw new UserFacingError(attached.error);
     return attached.status;
   }
 
-  const text = await reader.read(file);
   // Antes do envio, para não deixar no Storage um arquivo que não será gravado.
   if (utf8Bytes(JSON.stringify(text)) > MAX_TEXT_BYTES) {
     throw new UserFacingError("O texto extraído do PDF é grande demais para importar.");
   }
 
-  await sendPdf(upload.uploadUrl, file);
+  await sendPdf(upload.uploadUrl, file, pdfHash);
   const saved = await registerPdfDocument({
     projectId,
     documentId: upload.documentId,

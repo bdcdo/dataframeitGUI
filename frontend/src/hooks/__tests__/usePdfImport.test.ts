@@ -88,15 +88,19 @@ it("erro do navegador sai em português, e texto grande demais nem chega a ser e
   expect(vi.mocked(sendPdf)).toHaveBeenCalledTimes(1);
 });
 
-it("PDF de documento que já existe só é juntado: não extrai texto nem cria documento", async () => {
+it("PDF de documento que já existe só é juntado, sem criar documento, e o que não abre é recusado", async () => {
   vi.mocked(preparePdfUpload).mockResolvedValue({ status: "upload", documentId: "d1", uploadUrl: "u", attach: true });
   vi.mocked(attachPdf).mockResolvedValue({ status: "attached" });
   expect(await run(["EXT-1.pdf"])).toMatchObject({ results: [{ outcome: "attached" }] });
   expect(vi.mocked(preparePdfUpload)).toHaveBeenCalledWith({ projectId: "p1", pdfHash: "h-EXT-1.pdf", externalId: "EXT-1" });
   expect(vi.mocked(attachPdf)).toHaveBeenCalledWith({ projectId: "p1", documentId: "d1", pdfHash: "h-EXT-1.pdf" });
-  expect(reader.read).not.toHaveBeenCalled();
+  expect(vi.mocked(sendPdf)).toHaveBeenCalledWith("u", expect.any(File), "h-EXT-1.pdf");
   expect(vi.mocked(registerPdfDocument)).not.toHaveBeenCalled();
   expect(vi.mocked(revalidateProjectDocuments)).toHaveBeenCalledTimes(1);
+
+  reader.read.mockRejectedValue(new UserFacingError("corrompido"));
+  expect(await run(["EXT-1.pdf"])).toMatchObject({ results: [{ outcome: "failed", reason: "corrompido" }] });
+  expect(vi.mocked(attachPdf)).toHaveBeenCalledTimes(1);
 });
 
 it("lote sem nada importado não revalida a lista", async () => {
