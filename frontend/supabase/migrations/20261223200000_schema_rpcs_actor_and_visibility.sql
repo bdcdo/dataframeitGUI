@@ -234,7 +234,7 @@ END;
 $$;
 
 REVOKE ALL ON FUNCTION public.enforce_schema_suggestion_resolver()
-  FROM PUBLIC, anon, authenticated;
+  FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE TRIGGER enforce_schema_suggestion_resolver_trigger
   BEFORE UPDATE ON public.schema_suggestions
