@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   assignSelfComparisons,
   parseSelfComparisonArgs,
@@ -24,21 +24,17 @@ const response = (document_id: string, extra: Record<string, unknown> = {}) =>
 const BASE = ["--project", "p1", "--user", "u1", "--approved-by", "c1"];
 
 describe("parseSelfComparisonArgs", () => {
-  it("aceita --backlog ou --documents, nunca os dois nem nenhum", () => {
-    expect(parseSelfComparisonArgs([...BASE, "--backlog"])).toEqual({
-      projectId: "p1", userId: "u1", approverId: "c1", source: { kind: "backlog" }, dryRun: false,
-    });
+  it("lê os documentos da lista, e a lista é obrigatória", () => {
     expect(parseSelfComparisonArgs([...BASE, "--documents", "d1, d2,", "--dry-run"])).toEqual({
-      projectId: "p1", userId: "u1", approverId: "c1", source: { kind: "documents", ids: ["d1", "d2"] }, dryRun: true,
+      projectId: "p1", userId: "u1", approverId: "c1", documentIds: ["d1", "d2"], dryRun: true,
     });
     expect(parseSelfComparisonArgs([...BASE])).toBeNull();
-    expect(parseSelfComparisonArgs([...BASE, "--backlog", "--documents", "d1"])).toBeNull();
   });
 
   it("recusa argumento desconhecido, valor faltando e flag obrigatória ausente", () => {
-    expect(parseSelfComparisonArgs([...BASE, "--backlog", "--dryrun"])).toBeNull();
-    expect(parseSelfComparisonArgs(["--project", "--user", "u1", "--approved-by", "c1", "--backlog"])).toBeNull();
-    expect(parseSelfComparisonArgs(["--project", "p1", "--user", "u1", "--backlog"])).toBeNull();
+    expect(parseSelfComparisonArgs([...BASE, "--documents", "d1", "--dryrun"])).toBeNull();
+    expect(parseSelfComparisonArgs(["--project", "--user", "u1", "--approved-by", "c1", "--documents", "d1"])).toBeNull();
+    expect(parseSelfComparisonArgs(["--project", "p1", "--user", "u1", "--documents", "d1"])).toBeNull();
     expect(parseSelfComparisonArgs([...BASE, "--documents", ","])).toBeNull();
   });
 });
@@ -79,15 +75,10 @@ describe("formatSelfComparisonPlan", () => {
   });
 });
 
-const backlog = vi.hoisted(() => ({ entries: [] as { documentId: string; coderIds: Set<string> }[] }));
-vi.mock("@/lib/auto-comparison", () => ({
-  scanComparisonBacklog: async () => backlog.entries,
-}));
-
 describe("assignSelfComparisons", () => {
   const args = (overrides: Partial<SelfComparisonArgs> = {}): SelfComparisonArgs => ({
     projectId: "p1", userId: "u1", approverId: "c1",
-    source: { kind: "documents", ids: ["d1", "d2"] }, dryRun: false, ...overrides,
+    documentIds: ["d1", "d2"], dryRun: false, ...overrides,
   });
   const assignment = (
     document_id: string, user_id: string, type: string, status: string, extra: Record<string, unknown> = {},
@@ -98,10 +89,10 @@ describe("assignSelfComparisons", () => {
   // linhas que o filtro precisa descartar; o teste "cada documento fica de
   // fora..." diz o que cada documento exercita.
   const tables = (
-    project: Record<string, unknown> = { automation_mode: "compare_llm", current_round_id: "r1" },
+    project: Record<string, unknown> = { current_round_id: "r1" },
   ): Fixture => ({
     tableData: {
-      projects: [{ id: "p1", ...project }, { id: "p2", automation_mode: "compare_llm", current_round_id: "r1" }],
+      projects: [{ id: "p1", ...project }, { id: "p2", current_round_id: "r1" }],
       documents: [
         ...["d1", "d2", "d5", "d7", "d8", "d9"].map((id) => document(id)),
         document("d3", { excluded_at: "2026-01-01" }),
@@ -151,7 +142,7 @@ describe("assignSelfComparisons", () => {
 
   it("cada documento fica de fora pela razão que a base e a rodada dão", async () => {
     const ids = ["d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9"];
-    const { plan } = await run(tables(), args({ source: { kind: "documents", ids }, dryRun: true }));
+    const { plan } = await run(tables(), args({ documentIds: ids, dryRun: true }));
     expect(plan).toEqual({
       assign: ["d1", "d9"],
       skipped: [
@@ -172,31 +163,19 @@ describe("assignSelfComparisons", () => {
     expect(writeCalls).toEqual([]);
   });
 
-  it("--backlog só pega os documentos que o pesquisador codificou", async () => {
-    backlog.entries = [
-      { documentId: "d1", coderIds: new Set(["u1"]) },
-      { documentId: "d9", coderIds: new Set(["outro"]) },
-    ];
-    const { plan } = await run(tables(), args({ source: { kind: "backlog" }, dryRun: true }));
-    expect(plan).toEqual({ assign: ["d1"], skipped: [] });
-  });
-
   it("acima de 1000 documentos, planeja todos e vê a comparação ativa que passa do corte", async () => {
     const ids = Array.from({ length: 1001 }, (_, i) => `d${String(i).padStart(4, "0")}`);
     const fixture = tables();
     fixture.tableData.documents = ids.map((id) => document(id));
     fixture.tableData.responses = ids.map((id) => response(id, { id: `r-${id}` }));
     fixture.tableData.assignments = ids.map((id) => assignment(id, "outro", "comparacao", "pendente", { id: `a-${id}` }));
-    const { plan } = await run(fixture, args({ source: { kind: "documents", ids }, dryRun: true }));
+    const { plan } = await run(fixture, args({ documentIds: ids, dryRun: true }));
     expect(plan.assign).toEqual([]);
     expect(new Set(plan.skipped.map((s) => s.reason))).toEqual(new Set(["comparação ativa na rodada"]));
   });
 
-  it("--backlog recusa projeto fora dos modos de comparação, e projeto sem rodada é erro claro", async () => {
-    await expect(
-      run(tables({ automation_mode: "auto_review_llm", current_round_id: "r1" }), args({ source: { kind: "backlog" } })),
-    ).rejects.toThrow(/sem backlog de comparação/);
-    await expect(run(tables({ automation_mode: "compare_llm", current_round_id: null }), args())).rejects.toThrow(
+  it("projeto sem rodada é erro claro", async () => {
+    await expect(run(tables({ current_round_id: null }), args())).rejects.toThrow(
       /não possui uma rodada atual/,
     );
   });
@@ -221,10 +200,10 @@ describe("runSelfComparisonCli", () => {
 
   it("uso inválido e ambiente sem credenciais saem com 2", async () => {
     const a = capture();
-    expect(await runSelfComparisonCli(["--backlog"], client({ tableData: {} }), a.out)).toBe(2);
+    expect(await runSelfComparisonCli(["--documents", "d1"], client({ tableData: {} }), a.out)).toBe(2);
     expect(a.lines[0]).toMatch(/^ERRO uso:/);
     const b = capture();
-    expect(await runSelfComparisonCli([...BASE, "--backlog"], () => null, b.out)).toBe(2);
+    expect(await runSelfComparisonCli([...BASE, "--documents", "d1"], () => null, b.out)).toBe(2);
     expect(b.lines).toEqual(["ERRO sem env"]);
   });
 
@@ -232,7 +211,7 @@ describe("runSelfComparisonCli", () => {
     const ok = capture();
     const fixture: Fixture = {
       tableData: {
-        projects: [{ id: "p1", automation_mode: "compare_llm", current_round_id: "r1" }],
+        projects: [{ id: "p1", current_round_id: "r1" }],
         documents: [document("d1")],
         responses: [response("d1")],
         assignments: [],

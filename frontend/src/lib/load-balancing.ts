@@ -1,6 +1,5 @@
 // Conta ocorrências de user_id numa lista de linhas (assignments abertos) para
-// balancear atribuições por menor carga. Usado por retryPendingComparisons,
-// assignArbitrator e assignComparisonReviewer — mesmo loop, 3 sites.
+// balancear atribuições por menor carga. Usado pela distribuição de arbitragens.
 export function buildLoadMap(rows: { user_id: string }[]): Map<string, number> {
   const loadByUser = new Map<string, number>();
   for (const r of rows) {

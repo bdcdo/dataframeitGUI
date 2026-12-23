@@ -49,7 +49,6 @@ const EXPECTED_RUNTIME_IMPORTERS = [
   "app/(app)/projects/[id]/analyze/assignments/page.tsx",
   "app/(app)/projects/[id]/config/members/page.tsx",
   "lib/auth.ts",
-  "lib/auto-comparison.ts",
   "lib/auto-review-reconciler.ts",
   "lib/clerk-sync.ts",
   // Propagação pós-commit da equivalência de valor: reconcilia e ressincroniza
@@ -421,17 +420,14 @@ describe("fronteira do Supabase admin client", () => {
       .map(relative)
       .toSorted();
     expect(importers).toEqual(EXPECTED_RUNTIME_IMPORTERS);
-    // 19 após compor com a #433: as RPCs atômicas de permissão
-    // (set_member_arbitration_permission / set_member_comparison_permission)
-    // absorveram releaseArbitrationsFromUser e releaseComparisonsFromUser no
-    // banco. O commit de comparação acrescenta 1 uso tardio porque a RPC
-    // assign_comparison_if_eligible é executável somente por service_role;
-    // todas as leituras do retry continuam no client autenticado. O
+    // A RPC atômica set_member_arbitration_permission absorveu
+    // releaseArbitrationsFromUser no banco (#433). O
     // reconciliador interno acrescenta o uso necessário para drenar a outbox.
     // A #545 acrescenta 1: o sync documento-wide pós-unmark precisa alcançar
     // assignments de peers, fora da RLS do chamador. A #648 tira 2: vincular
-    // e-mail e unificar membros saíram do app.
-    expect(adminFactoryCalls).toBe(18);
+    // e-mail e unificar membros saíram do app. O fim do gatilho
+    // automático de comparação tira 2.
+    expect(adminFactoryCalls).toBe(16);
   });
 
   it("varre o que o git enxerga e deixa de fora o ignorado", () => {

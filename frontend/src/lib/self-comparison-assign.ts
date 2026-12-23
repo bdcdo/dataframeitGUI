@@ -7,23 +7,20 @@
 // (guard_self_comparison_approval, 20261113120000): o aprovador precisa ser
 // coordenador ou criador do projeto.
 
-import { scanComparisonBacklog } from "@/lib/auto-comparison";
 import { fetchAllIn, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
-
-type SelfComparisonSource = { kind: "backlog" } | { kind: "documents"; ids: string[] };
 
 export interface SelfComparisonArgs {
   projectId: string;
   userId: string;
   approverId: string;
-  source: SelfComparisonSource;
+  documentIds: string[];
   dryRun: boolean;
 }
 
 const SELF_COMPARISON_USAGE =
   "uso: npm run assign:self-comparison -- --project <id> --user <id> --approved-by <id> " +
-  "(--backlog | --documents <id,id,...>) [--dry-run]";
+  "--documents <id,id,...> [--dry-run]";
 
 const VALUE_FLAGS = ["--project", "--user", "--approved-by", "--documents"] as const;
 
@@ -34,12 +31,10 @@ const VALUE_FLAGS = ["--project", "--user", "--approved-by", "--documents"] as c
  */
 export function parseSelfComparisonArgs(argv: readonly string[]): SelfComparisonArgs | null {
   const values = new Map<string, string>();
-  let backlog = false;
   let dryRun = false;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === "--backlog") backlog = true;
-    else if (arg === "--dry-run") dryRun = true;
+    if (arg === "--dry-run") dryRun = true;
     else if ((VALUE_FLAGS as readonly string[]).includes(arg)) {
       const value = argv[i + 1];
       if (!value || value.startsWith("--") || values.has(arg)) return null;
@@ -50,12 +45,9 @@ export function parseSelfComparisonArgs(argv: readonly string[]): SelfComparison
   const projectId = values.get("--project");
   const userId = values.get("--user");
   const approverId = values.get("--approved-by");
-  const documents = values.get("--documents");
-  if (!projectId || !userId || !approverId || backlog === (documents !== undefined)) return null;
-  if (backlog) return { projectId, userId, approverId, source: { kind: "backlog" }, dryRun };
-  const ids = (documents ?? "").split(",").map((id) => id.trim()).filter(Boolean);
-  if (ids.length === 0) return null;
-  return { projectId, userId, approverId, source: { kind: "documents", ids }, dryRun };
+  const documentIds = (values.get("--documents") ?? "").split(",").map((id) => id.trim()).filter(Boolean);
+  if (!projectId || !userId || !approverId || documentIds.length === 0) return null;
+  return { projectId, userId, approverId, documentIds, dryRun };
 }
 
 type SkipReason =
@@ -103,24 +95,6 @@ export function planSelfComparisons(input: {
   return plan;
 }
 
-interface ProjectRow {
-  automation_mode: string | null;
-  current_round_id: string | null;
-}
-
-async function backlogDocumentsCodedBy(
-  client: SupabaseServerClient,
-  projectId: string,
-  mode: string | null,
-  userId: string,
-): Promise<string[]> {
-  if (mode !== "compare_humans" && mode !== "compare_llm") {
-    throw new Error(`o projeto está em '${mode}', sem backlog de comparação; use --documents`);
-  }
-  const backlog = await scanComparisonBacklog(client, projectId, mode);
-  return backlog.filter((entry) => entry.coderIds.has(userId)).map((entry) => entry.documentId);
-}
-
 /** As linhas que o script imprime: o total e cada documento, com a razão. */
 export function formatSelfComparisonPlan(plan: SelfComparisonPlan, dryRun: boolean): string[] {
   const [verb, suffix] = dryRun ? ["atribuiria", ", nada gravado"] : ["atribuiu", ""];
@@ -138,17 +112,13 @@ export async function assignSelfComparisons(
 ): Promise<SelfComparisonPlan> {
   const { data: project, error: projectError } = await client
     .from("projects")
-    .select("automation_mode, current_round_id")
+    .select("current_round_id")
     .eq("id", args.projectId)
-    .single<ProjectRow>();
+    .single<{ current_round_id: string | null }>();
   if (projectError) throw new Error(`projects: ${projectError.message}`);
   const roundId = project?.current_round_id;
   if (!roundId) throw new Error("O projeto não possui uma rodada atual.");
-  const documentIds =
-    args.source.kind === "backlog"
-      ? await backlogDocumentsCodedBy(client, args.projectId, project.automation_mode, args.userId)
-      : args.source.ids;
-  if (documentIds.length === 0) return { assign: [], skipped: [] };
+  const { documentIds } = args;
 
   const [documentsResult, codedResult, assignmentsResult] = await Promise.all([
     fetchAllIn(documentIds, (ids) =>

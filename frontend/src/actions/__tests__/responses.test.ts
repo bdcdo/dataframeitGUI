@@ -14,7 +14,6 @@ const drainAutoReviewReconciliationRequests = vi.hoisted(() => vi.fn(async () =>
   failed: 0,
   remaining: 0,
 })));
-const createAutoComparisonIfDiverges = vi.hoisted(() => vi.fn(async () => {}));
 
 // Mocks precisam ser declarados antes do import dinamico do modulo sob teste.
 vi.mock("next/cache", () => ({
@@ -30,7 +29,6 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("@/lib/auto-review-reconciler", () => ({
   drainAutoReviewReconciliationRequests,
 }));
-vi.mock("@/lib/auto-comparison", () => ({ createAutoComparisonIfDiverges }));
 
 interface State {
   responseInsertPayload: Record<string, unknown> | null;
@@ -104,7 +102,6 @@ beforeEach(() => {
   };
   vi.mocked(revalidatePath).mockClear();
   drainAutoReviewReconciliationRequests.mockClear();
-  createAutoComparisonIfDiverges.mockClear();
 });
 
 // Builder generico awaitable: usado quando o resultado final eh `{ error: null }`
@@ -1025,8 +1022,8 @@ describe("saveResponse — falha ao sincronizar o assignment de codificação", 
     expect(revalidatePath).toHaveBeenCalledWith("/projects/proj-1/analyze/code");
   });
 
-  it("segundo envio conclui o assignment e dispara comparação após falha no primeiro UPDATE", async () => {
-    state.automationMode = "compare_humans";
+  it("segundo envio conclui o assignment e inicia a auto-revisão após falha no primeiro UPDATE", async () => {
+    state.automationMode = "auto_review_llm";
     state.assignmentUpdateError = { message: "falha temporária", code: "57014" };
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const saveResponse = await loadSaveResponse();
@@ -1034,7 +1031,7 @@ describe("saveResponse — falha ao sincronizar o assignment de codificação", 
     const first = await saveResponse("proj-1", "doc-1", { q1: "a" });
     expect(first.success).toBe(false);
     expect(state.responseInsertPayload?.is_partial).toBe(false);
-    expect(createAutoComparisonIfDiverges).not.toHaveBeenCalled();
+    expect(drainAutoReviewReconciliationRequests).not.toHaveBeenCalled();
 
     state.existingResponse = {
       id: "resp-1", is_partial: false, answers: { q1: "a" }, answer_field_hashes: null,
@@ -1044,11 +1041,7 @@ describe("saveResponse — falha ao sincronizar o assignment de codificação", 
 
     expect(second.success).toBe(true);
     expect(state.assignmentUpdatePayload?.status).toBe("concluido");
-    expect(createAutoComparisonIfDiverges).toHaveBeenCalledTimes(1);
-    state.currentAssignmentStatus = "concluido";
-    const third = await saveResponse("proj-1", "doc-1", { q1: "a" });
-    expect(third.success).toBe(true);
-    expect(createAutoComparisonIfDiverges).toHaveBeenCalledTimes(1);
+    expect(drainAutoReviewReconciliationRequests).toHaveBeenCalledTimes(1);
     consoleError.mockRestore();
   });
 
