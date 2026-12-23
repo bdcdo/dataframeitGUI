@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { PDF_BUCKET, pdfObjectPath } from "@/lib/document-pdf";
+import { signPdfRead } from "@/lib/server/document-pdfs";
 import { createSupabaseServer } from "@/lib/supabase/server";
 
 // Cobre uma sessão de leitura: o visualizador pede partes do arquivo ao rolar.
@@ -41,9 +41,11 @@ export async function GET(
   }
   if (!document.data?.pdf_hash) return plain("PDF não encontrado.", 404);
 
-  const { data, error } = await supabase.storage
-    .from(PDF_BUCKET)
-    .createSignedUrl(pdfObjectPath(projectId, documentId, document.data.pdf_hash), SIGNED_URL_SECONDS);
+  const { data, error } = await signPdfRead(
+    supabase,
+    { projectId, documentId, pdfHash: document.data.pdf_hash },
+    SIGNED_URL_SECONDS,
+  );
   if (error) {
     console.error("[document-pdf] assinatura da leitura falhou", { projectId, documentId, error });
     return plain("Não foi possível abrir o PDF.", 404);

@@ -3,11 +3,10 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { requireCoordinator } from "@/lib/auth";
-import { PDF_BUCKET, pdfObjectPath } from "@/lib/document-pdf";
 import { md5 } from "@/lib/hash";
 import { serverErrorScope } from "@/lib/server-error";
-import { removeDocumentPdfs } from "@/lib/server/document-pdfs";
-import { createSupabaseServer } from "@/lib/supabase/server";
+import { missingPdfError, removeDocumentPdfs, signPdfUpload, type StoredPdf } from "@/lib/server/document-pdfs";
+import { createSupabaseServer, type SupabaseServerClient } from "@/lib/supabase/server";
 
 const pdfServerError = serverErrorScope("document-pdfs");
 const DENIED = "Apenas coordenador pode importar documentos";
@@ -78,25 +77,23 @@ export async function preparePdfUpload(input: z.infer<typeof uploadRequest>): Pr
 
   const attach = target !== null;
   const documentId = target?.id ?? randomUUID();
-  const path = pdfObjectPath(projectId, documentId, pdfHash);
-  const { data, error } = await supabase.storage.from(PDF_BUCKET).createSignedUploadUrl(path);
-  if (!error) return { status: "upload", documentId, uploadUrl: data.signedUrl, attach };
-  // O Storage não assina por cima de arquivo que já existe, e ali só pode estar
-  // este mesmo: um envio anterior parou antes do registro.
-  const { data: arrived } = await supabase.storage.from(PDF_BUCKET).info(path);
-  if (arrived) return { status: "upload", documentId, uploadUrl: null, attach };
-  return { status: "error", error: pdfServerError("assinatura do envio", error, UPLOAD_FAILED) };
+  const { url, error } = await signPdfUpload(supabase, { projectId, documentId, pdfHash });
+  if (error) return { status: "error", error: pdfServerError("assinatura do envio", error, UPLOAD_FAILED) };
+  return { status: "upload", documentId, uploadUrl: url, attach };
 }
 
-type SupabaseServer = Awaited<ReturnType<typeof createSupabaseServer>>;
-
-/** Sem esta conferência, um envio perdido viraria documento que não abre. */
-async function missingUpload(
-  supabase: SupabaseServer,
-  { projectId, documentId, pdfHash }: z.infer<typeof attachment>,
-): Promise<string | null> {
-  const { error } = await supabase.storage.from(PDF_BUCKET).info(pdfObjectPath(projectId, documentId, pdfHash));
-  return error && pdfServerError("conferência do envio", error, UPLOAD_FAILED);
+/** O que as duas gravações conferem antes: a pessoa coordena o projeto, e o arquivo chegou. */
+async function openUploadedPdf(
+  pdf: StoredPdf,
+): Promise<{ supabase: SupabaseServerClient; error: null } | { supabase: null; error: string }> {
+  const gate = await requireCoordinator(pdf.projectId, DENIED);
+  if (!gate.ok) return { supabase: null, error: gate.error };
+  const supabase = await createSupabaseServer();
+  // Sem esta conferência, um envio perdido viraria documento que não abre.
+  const missing = await missingPdfError(supabase, pdf);
+  return missing
+    ? { supabase: null, error: pdfServerError("conferência do envio", missing, UPLOAD_FAILED) }
+    : { supabase, error: null };
 }
 
 /** Segunda metade, no documento que já existia: só o PDF entra; texto e respostas ficam. */
@@ -104,12 +101,8 @@ export async function attachPdf(input: z.infer<typeof attachment>): Promise<PdfA
   const parsed = attachment.safeParse(input);
   if (!parsed.success) return { status: "error", error: UPLOAD_FAILED };
   const { projectId, documentId, pdfHash } = parsed.data;
-  const gate = await requireCoordinator(projectId, DENIED);
-  if (!gate.ok) return { status: "error", error: gate.error };
-
-  const supabase = await createSupabaseServer();
-  const missing = await missingUpload(supabase, parsed.data);
-  if (missing) return { status: "error", error: missing };
+  const { supabase, error: refusal } = await openUploadedPdf(parsed.data);
+  if (refusal !== null) return { status: "error", error: refusal };
 
   const { data, error } = await supabase
     .from("documents")
@@ -135,12 +128,8 @@ export async function registerPdfDocument(
   const parsed = registration.safeParse(input);
   if (!parsed.success) return { status: "error", error: UPLOAD_FAILED };
   const { projectId, documentId, pdfHash, title, text } = parsed.data;
-  const gate = await requireCoordinator(projectId, DENIED);
-  if (!gate.ok) return { status: "error", error: gate.error };
-
-  const supabase = await createSupabaseServer();
-  const missing = await missingUpload(supabase, parsed.data);
-  if (missing) return { status: "error", error: missing };
+  const { supabase, error: refusal } = await openUploadedPdf(parsed.data);
+  if (refusal !== null) return { status: "error", error: refusal };
 
   const { error } = await supabase.from("documents").insert({
     id: documentId,
@@ -163,12 +152,12 @@ export async function registerPdfDocument(
 // Best effort: a falha aqui deixa um arquivo privado sobrando, e o erro que
 // importa a quem importa é o da gravação.
 async function discardUnregisteredPdf(
-  supabase: SupabaseServer,
-  { projectId, documentId, pdfHash }: z.infer<typeof attachment>,
+  supabase: SupabaseServerClient,
+  pdf: StoredPdf,
 ): Promise<boolean> {
-  const owner = await supabase.from("documents").select("pdf_hash").eq("id", documentId).maybeSingle();
-  if (owner.data?.pdf_hash === pdfHash) return true;
-  const error = owner.error ?? (await removeDocumentPdfs(projectId, [{ documentId, pdfHash }]));
-  if (error) console.error("[document-pdfs] PDF sem documento ficou no Storage", { projectId, documentId, error });
+  const owner = await supabase.from("documents").select("pdf_hash").eq("id", pdf.documentId).maybeSingle();
+  if (owner.data?.pdf_hash === pdf.pdfHash) return true;
+  const error = owner.error ?? (await removeDocumentPdfs([pdf]));
+  if (error) console.error("[document-pdfs] PDF sem documento ficou no Storage", { ...pdf, error });
   return false;
 }

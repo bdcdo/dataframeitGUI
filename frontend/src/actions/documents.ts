@@ -721,8 +721,7 @@ export async function hardDeleteDocuments(
     if (pdfs.error) return pdfs;
     if (pdfs.data.length > 0) {
       const error = await removeDocumentPdfs(
-        projectId,
-        pdfs.data.map(({ id, pdf_hash }) => ({ documentId: id, pdfHash: pdf_hash })),
+        pdfs.data.map(({ id, pdf_hash }) => ({ projectId, documentId: id, pdfHash: pdf_hash })),
       );
       if (error) return { data: null, error };
     }

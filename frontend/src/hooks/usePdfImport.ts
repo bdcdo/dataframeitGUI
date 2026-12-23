@@ -44,32 +44,19 @@ async function importPdf(
   // Antes de extrair: reenviar uma pasta não relê os PDFs que já entraram.
   if (upload.status === "duplicate") return "duplicate";
 
+  // Também ao juntar, para recusar o PDF que não abre.
   const text = await reader.read(file);
-  if (upload.attach) {
-    // O texto do documento fica, porque as respostas e o LLM se apoiam nele: a
-    // leitura do PDF serve só para recusar o que não abre.
-    if (upload.uploadUrl) await sendPdf(upload.uploadUrl, file);
-    const attached = await attachPdf({ projectId, documentId: upload.documentId, pdfHash });
-    if (attached.status === "error") throw new UserFacingError(attached.error);
-    return attached.status;
-  }
-
   // Antes do envio, para não deixar no Storage um arquivo que não será gravado.
-  if (utf8Bytes(JSON.stringify(text)) > MAX_TEXT_BYTES) {
+  if (!upload.attach && utf8Bytes(JSON.stringify(text)) > MAX_TEXT_BYTES) {
     throw new UserFacingError("O texto extraído do PDF é grande demais para importar.");
   }
-
   if (upload.uploadUrl) await sendPdf(upload.uploadUrl, file);
-  const saved = await registerPdfDocument({
-    projectId,
-    documentId: upload.documentId,
-    pdfHash,
-    title,
-    text,
-  });
+
+  const pdf = { projectId, documentId: upload.documentId, pdfHash };
+  // Ao juntar, o texto do documento fica: as respostas e o LLM se apoiam nele.
+  const saved = upload.attach ? await attachPdf(pdf) : await registerPdfDocument({ ...pdf, title, text });
   if (saved.status === "error") throw new UserFacingError(saved.error);
-  if (saved.status === "duplicate") return "duplicate";
-  return text ? "imported" : "without-text";
+  return saved.status === "imported" && !text ? "without-text" : saved.status;
 }
 
 /**

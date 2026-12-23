@@ -35,7 +35,7 @@ const hoisted = vi.hoisted(() => ({
   // a fila de Atribuições depende do path para não servir do Router Cache um
   // documento já excluído (#664).
   revalidatePath: vi.fn<(path: string) => void>(),
-  removePdfs: vi.fn<(projectId: string, pdfs: { documentId: string; pdfHash: string }[]) => Promise<{ message: string } | null>>(async () => null),
+  removePdfs: vi.fn<(pdfs: { projectId: string; documentId: string; pdfHash: string }[]) => Promise<{ message: string } | null>>(async () => null),
 }));
 vi.mock("@/lib/server/document-pdfs", () => ({ removeDocumentPdfs: hoisted.removePdfs }));
 
@@ -812,7 +812,7 @@ describe("hardDeleteDocuments", () => {
       table: "documents", op: "delete",
       filters: [["eq", "project_id", "proj-1"], ["in", "id", ["doc1", "doc2"]]],
     });
-    expect(hoisted.removePdfs).toHaveBeenCalledWith("proj-1", [{ documentId: "doc1", pdfHash: "h1" }]);
+    expect(hoisted.removePdfs).toHaveBeenCalledWith([{ projectId: "proj-1", documentId: "doc1", pdfHash: "h1" }]);
   });
 
   it("se o PDF não sai do Storage, o documento fica, para apagar de novo", async () => {
