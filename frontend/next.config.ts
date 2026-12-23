@@ -11,6 +11,14 @@ const nextConfig: NextConfig = {
   // Build standalone para rodar em container (Fly.io). O Dockerfile copia
   // .next/standalone; sem este output, esse COPY falha. A Vercel ignora.
   output: "standalone",
+  // O exceljs só roda no navegador, mas o build também empacota o SSR dos cards
+  // de export, e ali resolvia a versão Node, que carrega o unzipper. A 0.12.5
+  // dele (override no package.json) faz require de @aws-sdk/client-s3, que não
+  // está instalado, e o build falha. O alias usa nos dois lados o bundle de
+  // navegador, que não depende do unzipper.
+  turbopack: {
+    resolveAlias: { exceljs: "exceljs/dist/exceljs.min.js" },
+  },
   async redirects() {
     return LEGACY_ANALYZE_TABS.map((tab) => ({
       source: `/projects/:id/${tab}`,

@@ -8,8 +8,8 @@ import { memberDisplayName, type MemberRow } from "./member-list-utils";
 
 interface PendingAutoReviewsBannerProps {
   projectId: string;
-  // Promessa, e não o valor: a contagem pagina a fila do projeto inteiro e
-  // chega por streaming, sem segurar a lista de membros.
+  // Promessa, e não o valor: a contagem lê as respostas do projeto inteiro
+  // e chega por streaming, sem segurar a lista de membros.
   pending: Promise<PendingAutoReviewsResult>;
   members: readonly MemberRow[];
 }
