@@ -208,27 +208,16 @@ BEGIN
 END;
 $$;
 
--- ========== 3. Respondentes distintos: espera sim, recusa não ==============
+-- ========== 3. Respondentes distintos: nem recusa, nem espera ==============
 --
--- A dupla independente é o método do produto, então o que a restrição NÃO pode
--- fazer é recusar o segundo pesquisador no mesmo documento.
---
--- Ela também não é a razão da espera que se observa aqui: duas gravações
--- COMPLETAS (is_partial = false) no mesmo documento já serializavam antes
--- desta issue, porque `enqueue_auto_review_reconciliation` toma a linha de
--- `documents` com FOR UPDATE — o mutex de publicação que ele compartilha com
--- `publish_latest_llm_response`, para que um save humano observe uma geração
--- LLM inteira ou nenhuma. Medido: a segunda sessão espera em
--- `transactionid`/ShareLock, não no índice.
---
--- O que este cenário prova é o desfecho: ao ser liberada, a gravação do OUTRO
--- respondente SUCEDE. Trocar o índice por um que colidisse entre pessoas
--- distintas (esquecer `respondent_id` da chave, por exemplo) transformaria
--- esse sucesso em 23505.
+-- A dupla independente é o método do produto: a gravação de uma pessoa não
+-- pode ser recusada nem esperar pela de outra no mesmo documento. Trocar o
+-- índice por um que colidisse entre pessoas distintas (esquecer
+-- `respondent_id` da chave, por exemplo) daria 23505 aqui.
 SELECT extensions.dblink_exec(
   'issue609_b',
   $$CREATE FUNCTION pg_temp.try_insert_other_respondent() RETURNS TEXT
-    LANGUAGE plpgsql AS $fn$
+    LANGUAGE plpgsql SET lock_timeout = '5s' AS $fn$
     BEGIN
       INSERT INTO public.responses
         (id, project_id, document_id, respondent_id, respondent_type,
@@ -246,7 +235,7 @@ SELECT extensions.dblink_exec(
     $fn$;$$
 );
 
--- A segura o mutex do documento com uma gravação completa da própria Ana.
+-- A deixa aberta uma gravação completa da própria Ana.
 SELECT extensions.dblink_exec('issue609_a', 'BEGIN');
 SELECT extensions.dblink_exec(
   'issue609_a',
@@ -259,29 +248,11 @@ SELECT extensions.dblink_send_query(
   'issue609_b',
   $$SELECT pg_temp.try_insert_other_respondent()$$
 );
-SELECT pg_catalog.pg_sleep(0.2);
-
--- Sem esta asserção o cenário degrada em silêncio: se a espera sumir, o INSERT
--- roda sem disputa e o 'inserted' abaixo continua verde, provando bem menos do
--- que o comentário acima afirma. A mensagem atribui a falha ao mutex, e não à
--- unicidade, para que um vermelho futuro não seja lido como regressão da #609.
-DO $$
-BEGIN
-  IF extensions.dblink_is_busy('issue609_b') <> 1 THEN
-    RAISE EXCEPTION
-      'FALHOU: a gravação do OUTRO respondente não esperou. A espera vem do '
-      'FOR UPDATE em documents de enqueue_auto_review_reconciliation, não da '
-      'unicidade: se ele saiu, este cenário parou de exercer contenção.';
-  END IF;
-  RAISE NOTICE 'OK 3a: a gravação do outro respondente espera o mutex do documento';
-END;
-$$;
-
-SELECT extensions.dblink_exec('issue609_a', 'COMMIT');
 
 CREATE TEMP TABLE issue609_other_result AS
 SELECT * FROM extensions.dblink_get_result('issue609_b') AS result(outcome TEXT);
 SELECT * FROM extensions.dblink_get_result('issue609_b') AS result(outcome TEXT);
+SELECT extensions.dblink_exec('issue609_a', 'COMMIT');
 
 DO $$
 DECLARE
@@ -293,7 +264,7 @@ BEGIN
       'FALHOU: gravação de OUTRO respondente no mesmo documento foi recusada (%)',
       COALESCE(v_outcome, '<nulo>');
   END IF;
-  RAISE NOTICE 'OK 3: o segundo pesquisador do mesmo documento é aceito';
+  RAISE NOTICE 'OK 3: o segundo pesquisador grava sem esperar o primeiro';
 END;
 $$;
 

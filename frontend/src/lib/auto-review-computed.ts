@@ -13,7 +13,6 @@ import {
   fieldExistedWhenCoded,
   type ProvenancedAnswers,
 } from "@/lib/answer-staleness";
-import { coverageKey } from "@/lib/auto-review-coverage";
 import { isCodingComplete } from "@/lib/coding-completeness";
 import {
   computeDivergentFieldNames,
@@ -23,6 +22,7 @@ import {
 import { multiSelectionsAgree, multiSelectionSet } from "@/lib/compare-multi-options";
 import { equivalenceValueKey, type ValueEquivalencesByField } from "@/lib/equivalence";
 import { isSubmittedResponse } from "@/lib/compare-version";
+import { cellKey } from "@/lib/review-validity";
 import type { AnswerFieldHashes, ArbitrationVerdict, PydanticField, SelfVerdict } from "@/lib/types";
 import { groupBy } from "@/lib/utils";
 
@@ -38,9 +38,7 @@ export interface AutoReviewResponse {
 }
 
 /**
- * As colunas de `field_reviews` que fazem dela uma decisão. A linha sem
- * `self_verdict`, que o reconciliador ainda grava, não é uma: quem carrega as
- * decisões a deixa de fora.
+ * As colunas de `field_reviews` que o cálculo lê.
  */
 export interface AutoReviewDecision {
   id: string;
@@ -132,12 +130,12 @@ export function computeAutoReviewCells(input: AutoReviewInput): AutoReviewCell[]
     groupBy(input.responses, (response) => response.respondent_type),
   );
   const humansByDoc = groupBy(humans, (human) => human.document_id);
-  const decisionsByCell = groupBy(input.decisions, (d) => coverageKey(d.document_id, d.field_name));
+  const decisionsByCell = groupBy(input.decisions, (d) => cellKey(d.document_id, d.field_name));
   return llms.filter(isSubmittedResponse).flatMap((response) => {
     const llm = answered(response);
     const coders = documentCoders(humansByDoc.get(response.document_id) ?? [], llm, input);
     return input.fields.map((field) =>
-      computeCell(field, llm, coders, decisionsByCell.get(coverageKey(response.document_id, field.name)) ?? []),
+      computeCell(field, llm, coders, decisionsByCell.get(cellKey(response.document_id, field.name)) ?? []),
     );
   });
 }
@@ -181,10 +179,9 @@ interface Coder extends Answered {
 }
 
 // Os codificadores do documento, na ordem de responsabilidade: a do
-// id da resposta, a mesma em que `reconcile_auto_review_cycles` os percorre. A
-// edição grava na mesma linha, então a ordem não muda durante a rodada, e o id
-// aleatório funciona como sorteio, sem concentrar a fila em quem codifica
-// primeiro.
+// id da resposta. A edição grava na mesma linha, então a ordem não muda durante
+// a rodada, e o id aleatório funciona como sorteio, sem concentrar a fila em
+// quem codifica primeiro.
 function documentCoders(
   humans: readonly AutoReviewResponse[],
   llm: Answered,

@@ -7,9 +7,7 @@ Plataforma web para analise de conteudo de documentos. Coordenadores definem per
 ```
 Browser  →  Next.js 16 (Fly.io)  ←→  Supabase (Postgres + RLS)
                 |  Clerk (Auth + JWT)        ^
-                ^                            |
-                | POST /api/internal/        | service key
-                | auto-review/reconcile      |
+                                             | service key
             CLI local de LLM (backend/cli.py) ┘
               |-- dataframeit
               |-- modelo Pydantic montado do JSON do schema

@@ -52,7 +52,6 @@ const EXPECTED_RUNTIME_IMPORTERS = [
   // A RLS esconde de cada pessoa as decisões das outras, e a fila precisa de
   // todas para não devolver campo já decidido; elas ficam no servidor.
   "lib/auto-review-queue.ts",
-  "lib/auto-review-reconciler.ts",
   "lib/clerk-sync.ts",
   // Propagação pós-commit da equivalência de valor: ressincroniza os
   // documentos do projeto com os mesmos valores; a RLS de quem clicou não

@@ -71,8 +71,8 @@ INSERT INTO public.documents (id, project_id, title, text) VALUES
 INSERT INTO public.assignments
   (id, project_id, document_id, user_id, status, type)
 VALUES
-  ('41000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', 'pendente', 'auto_revisao'),
-  ('41000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000002', '40000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000009', 'pendente', 'auto_revisao');
+  ('41000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', 'pendente', 'codificacao'),
+  ('41000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000002', '40000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000009', 'pendente', 'codificacao');
 
 INSERT INTO public.responses
   (id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch)
@@ -84,10 +84,10 @@ VALUES
 
 INSERT INTO public.field_reviews
   (id, project_id, document_id, field_name, human_response_id,
-   llm_response_id, self_reviewer_id)
+   llm_response_id, self_reviewer_id, self_verdict, self_reviewed_at)
 VALUES
-  ('43000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 'campo', '42000000-0000-0000-0000-000000000001', '42000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000002'),
-  ('43000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002', 'campo', '42000000-0000-0000-0000-000000000003', '42000000-0000-0000-0000-000000000004', '10000000-0000-0000-0000-000000000008');
+  ('43000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', 'campo', '42000000-0000-0000-0000-000000000001', '42000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000002', 'admite_erro', now()),
+  ('43000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002', 'campo', '42000000-0000-0000-0000-000000000003', '42000000-0000-0000-0000-000000000004', '10000000-0000-0000-0000-000000000008', 'admite_erro', now());
 
 INSERT INTO public.reviews
   (id, project_id, document_id, field_name, reviewer_id, verdict)
@@ -856,9 +856,8 @@ RESET ROLE;
 SELECT set_config('request.jwt.claims', '{}', true);
 
 UPDATE public.field_reviews
-SET self_verdict = NULL,
+SET self_verdict = 'admite_erro',
     self_justification = NULL,
-    self_reviewed_at = NULL,
     arbitrator_id = NULL,
     blind_verdict = NULL,
     blind_decided_at = NULL
@@ -883,14 +882,36 @@ BEGIN
     );
     RAISE EXCEPTION 'TESTE FALHOU: self verdict sem timestamp foi aceito';
   EXCEPTION
-    WHEN check_violation THEN
+    WHEN not_null_violation THEN
+      NULL;
+  END;
+
+  -- Pendência não é linha: a fila é calculada na leitura.
+  BEGIN
+    INSERT INTO public.field_reviews (
+      id, project_id, document_id, field_name, human_response_id,
+      llm_response_id, self_reviewer_id, self_reviewed_at
+    ) VALUES (
+      '43100000-0000-0000-0000-000000000005',
+      '20000000-0000-0000-0000-000000000001',
+      '40000000-0000-0000-0000-000000000001',
+      'pending-row',
+      '42000000-0000-0000-0000-000000000001',
+      '42000000-0000-0000-0000-000000000002',
+      '10000000-0000-0000-0000-000000000002',
+      now()
+    );
+    RAISE EXCEPTION 'TESTE FALHOU: linha sem veredito foi aceita';
+  EXCEPTION
+    WHEN not_null_violation THEN
       NULL;
   END;
 
   BEGIN
     INSERT INTO public.field_reviews (
       id, project_id, document_id, field_name, human_response_id,
-      llm_response_id, self_reviewer_id, arbitrator_id
+      llm_response_id, self_reviewer_id, self_verdict, self_reviewed_at,
+      arbitrator_id
     ) VALUES (
       '43100000-0000-0000-0000-000000000002',
       '20000000-0000-0000-0000-000000000001',
@@ -899,6 +920,7 @@ BEGIN
       '42000000-0000-0000-0000-000000000001',
       '42000000-0000-0000-0000-000000000002',
       '10000000-0000-0000-0000-000000000002',
+      'admite_erro', now(),
       '10000000-0000-0000-0000-000000000006'
     );
     RAISE EXCEPTION 'TESTE FALHOU: árbitro sem contestação foi aceito';
@@ -1319,7 +1341,9 @@ INSERT INTO public.field_reviews (
   field_name,
   human_response_id,
   llm_response_id,
-  self_reviewer_id
+  self_reviewer_id,
+  self_verdict,
+  self_reviewed_at
 ) VALUES (
   '43000000-0000-0000-0000-00000000000d',
   '20000000-0000-0000-0000-000000000001',
@@ -1327,7 +1351,9 @@ INSERT INTO public.field_reviews (
   'campo-cascade',
   '42000000-0000-0000-0000-00000000000d',
   '42000000-0000-0000-0000-00000000000e',
-  '10000000-0000-0000-0000-000000000002'
+  '10000000-0000-0000-0000-000000000002',
+  'admite_erro',
+  now()
 );
 
 INSERT INTO public.project_comments (
@@ -1424,7 +1450,9 @@ INSERT INTO public.field_reviews (
   field_name,
   human_response_id,
   llm_response_id,
-  self_reviewer_id
+  self_reviewer_id,
+  self_verdict,
+  self_reviewed_at
 ) VALUES (
   '43000000-0000-0000-0000-00000000000e',
   '20000000-0000-0000-0000-000000000001',
@@ -1432,7 +1460,9 @@ INSERT INTO public.field_reviews (
   'campo-thread',
   '42000000-0000-0000-0000-00000000000f',
   '42000000-0000-0000-0000-000000000010',
-  '10000000-0000-0000-0000-000000000002'
+  '10000000-0000-0000-0000-000000000002',
+  'admite_erro',
+  now()
 );
 
 INSERT INTO public.project_comments (
@@ -1585,79 +1615,68 @@ END;
 $$;
 
 DO $$
-DECLARE
-  assigned integer;
 BEGIN
   PERFORM pg_catalog.set_config('request.jwt.claims', '{}', true);
 
-  SELECT public.assign_arbitration_cycles_if_eligible(
+  -- O único que pode arbitrar é o próprio auto-revisor.
+  UPDATE public.project_members
+  SET can_arbitrate = (user_id = '10000000-0000-0000-0000-000000000008')
+  WHERE project_id = '20000000-0000-0000-0000-000000000001';
+  UPDATE public.field_reviews
+  SET self_verdict = 'contesta_llm'
+  WHERE id = '43000000-0000-0000-0000-000000000002';
+  IF public.assign_arbitrator(
     '20000000-0000-0000-0000-000000000001',
     '40000000-0000-0000-0000-000000000002',
     '10000000-0000-0000-0000-000000000008',
     ARRAY['43000000-0000-0000-0000-000000000002']::uuid[]
-  ) INTO assigned;
-
-  IF assigned <> 0 OR EXISTS (
-    SELECT 1 FROM public.field_reviews
-    WHERE id = '43000000-0000-0000-0000-000000000002'
-      AND arbitrator_id IS NOT NULL
-  ) THEN
+  ) <> 0 THEN
     RAISE EXCEPTION 'FALHOU RPC: auto-revisor foi atribuído como árbitro';
   END IF;
 
-  SELECT public.assign_arbitration_cycles_if_eligible(
+  UPDATE public.project_members
+  SET can_arbitrate = (user_id = '10000000-0000-0000-0000-000000000006')
+  WHERE project_id = '20000000-0000-0000-0000-000000000001';
+  UPDATE public.field_reviews
+  SET self_verdict = 'admite_erro'
+  WHERE id = '43000000-0000-0000-0000-000000000002';
+  IF public.assign_arbitrator(
     '20000000-0000-0000-0000-000000000001',
     '40000000-0000-0000-0000-000000000002',
-    '10000000-0000-0000-0000-000000000006',
+    '10000000-0000-0000-0000-000000000008',
     ARRAY['43000000-0000-0000-0000-000000000002']::uuid[]
-  ) INTO assigned;
-  IF assigned <> 0 THEN
+  ) <> 0 THEN
     RAISE EXCEPTION 'FALHOU RPC: linha sem contestação recebeu árbitro';
   END IF;
 
   UPDATE public.field_reviews
   SET self_verdict = 'contesta_llm',
-      self_reviewed_at = now(),
       arbitrator_id = '10000000-0000-0000-0000-000000000004',
-      blind_verdict = 'humano',
-      blind_decided_at = now(),
       final_verdict = 'humano',
       final_decided_at = now()
   WHERE id = '43000000-0000-0000-0000-000000000002';
-
-  SELECT public.assign_arbitration_cycles_if_eligible(
+  IF public.assign_arbitrator(
     '20000000-0000-0000-0000-000000000001',
     '40000000-0000-0000-0000-000000000002',
-    '10000000-0000-0000-0000-000000000006',
+    '10000000-0000-0000-0000-000000000008',
     ARRAY['43000000-0000-0000-0000-000000000002']::uuid[]
-  ) INTO assigned;
-  IF assigned <> 0 THEN
+  ) <> 0 THEN
     RAISE EXCEPTION 'FALHOU RPC: linha concluída recebeu árbitro';
   END IF;
 
   UPDATE public.field_reviews
-  SET arbitrator_id = NULL,
-      blind_verdict = NULL,
-      blind_decided_at = NULL,
-      final_verdict = NULL,
-      final_decided_at = NULL
+  SET arbitrator_id = NULL, final_verdict = NULL, final_decided_at = NULL
   WHERE id = '43000000-0000-0000-0000-000000000002';
-
-  SELECT public.assign_arbitration_cycles_if_eligible(
+  IF public.assign_arbitrator(
     '20000000-0000-0000-0000-000000000001',
     '40000000-0000-0000-0000-000000000002',
-    '10000000-0000-0000-0000-000000000006',
+    '10000000-0000-0000-0000-000000000008',
     ARRAY['43000000-0000-0000-0000-000000000002']::uuid[]
-  ) INTO assigned;
-  IF assigned <> 1 OR NOT EXISTS (
+  ) <> 1 OR NOT EXISTS (
     SELECT 1 FROM public.field_reviews
     WHERE id = '43000000-0000-0000-0000-000000000002'
       AND arbitrator_id = '10000000-0000-0000-0000-000000000006'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU RPC: contestação pendente elegível não foi atribuída';
-  END IF;
-
-  IF NOT EXISTS (
+  ) OR NOT EXISTS (
     SELECT 1
     FROM public.assignments
     WHERE document_id = '40000000-0000-0000-0000-000000000002'
@@ -1665,59 +1684,7 @@ BEGIN
       AND type = 'arbitragem'
       AND status = 'pendente'
   ) THEN
-    RAISE EXCEPTION 'FALHOU RPC: atribuição não abriu a fila do árbitro';
-  END IF;
-
-  UPDATE public.field_reviews
-  SET blind_verdict = 'humano',
-      blind_decided_at = now()
-  WHERE id = '43000000-0000-0000-0000-000000000002';
-
-  IF public.submit_final_review_verdicts(
-    '20000000-0000-0000-0000-000000000001',
-    '40000000-0000-0000-0000-000000000002',
-    '10000000-0000-0000-0000-000000000006',
-    '[{"field_review_id":"43000000-0000-0000-0000-000000000002","field_name":"campo","verdict":"humano"}]'
-  ) <> 1 THEN
-    RAISE EXCEPTION 'FALHOU RPC: veredito final não foi gravado';
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1
-    FROM public.assignments
-    WHERE document_id = '40000000-0000-0000-0000-000000000002'
-      AND user_id = '10000000-0000-0000-0000-000000000006'
-      AND type = 'arbitragem'
-      AND status = 'concluido'
-      AND completed_at IS NOT NULL
-  ) THEN
-    RAISE EXCEPTION 'FALHOU RPC: veredito final não concluiu o assignment';
-  END IF;
-
-  UPDATE public.field_reviews
-  SET arbitrator_id = NULL,
-      blind_verdict = NULL,
-      blind_decided_at = NULL,
-      final_verdict = NULL,
-      final_decided_at = NULL
-  WHERE id = '43000000-0000-0000-0000-000000000002';
-
-  SELECT public.assign_arbitration_cycles_if_eligible(
-    '20000000-0000-0000-0000-000000000001',
-    '40000000-0000-0000-0000-000000000002',
-    '10000000-0000-0000-0000-000000000006',
-    ARRAY['43000000-0000-0000-0000-000000000002']::uuid[]
-  ) INTO assigned;
-  IF assigned <> 1 OR NOT EXISTS (
-    SELECT 1
-    FROM public.assignments
-    WHERE document_id = '40000000-0000-0000-0000-000000000002'
-      AND user_id = '10000000-0000-0000-0000-000000000006'
-      AND type = 'arbitragem'
-      AND status = 'pendente'
-      AND completed_at IS NULL
-  ) THEN
-    RAISE EXCEPTION 'FALHOU RPC: nova arbitragem não reabriu assignment';
+    RAISE EXCEPTION 'FALHOU RPC: contestação elegível não abriu a fila do árbitro';
   END IF;
 
   RAISE NOTICE 'OK: RPC de arbitragem valida estado e autoria vigente';
@@ -1787,9 +1754,8 @@ $$;
 
 UPDATE public.field_reviews
 SET self_reviewer_id = '10000000-0000-0000-0000-00000000000e',
-    self_verdict = NULL,
+    self_verdict = 'admite_erro',
     self_justification = NULL,
-    self_reviewed_at = NULL,
     arbitrator_id = NULL,
     blind_verdict = NULL,
     blind_decided_at = NULL
@@ -1920,7 +1886,7 @@ INSERT INTO public.assignments
 VALUES
   ('41000000-0000-0000-0000-000000000010', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-00000000000e', 'em_andamento', 'codificacao', NULL),
   ('41000000-0000-0000-0000-000000000011', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000004', 'concluido', 'codificacao', '2001-01-01T00:00:00Z'),
-  ('41000000-0000-0000-0000-000000000012', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-00000000000e', 'pendente', 'auto_revisao', NULL);
+  ('41000000-0000-0000-0000-000000000012', '20000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-00000000000e', 'pendente', 'codificacao', NULL);
 
 UPDATE public.responses
 SET created_at = '2000-01-01T00:00:00Z',
@@ -2036,25 +2002,10 @@ BEGIN
     -- apagaria como pendência de ex-membro e o NOT EXISTS abaixo cairia. Não há
     -- asserção separada para isso de propósito — reforço de ordem
     -- intra-transação é comentário, não uma segunda asserção que envelhece.
-    --
-    -- 012 (auto_revisao no doc 002) migra para o target e fica 'concluido'. O
-    -- status de auto_revisao é DERIVADO dos field_reviews pelo trigger
-    -- archive_review_dependencies_on_response_change (migration 20260717120000),
-    -- cujo NOT EXISTS de pendência é escopado POR REVISOR
-    -- (self_reviewer_id = assignment.user_id AND self_verdict IS NULL) — NÃO por
-    -- documento (há sim um field_review pendente no doc 002, o 43..002). O
-    -- 'concluido' vem da ORDEM intra-transação do unify: os assignments migram
-    -- para o target ANTES dos field_reviews, então quando o flip de is_latest da
-    -- resposta humana do doc 002 dispara o trigger, o assignment 012 já é do
-    -- target (..004) mas o field_review 43..002 ainda é do source (..00e) — o
-    -- NOT EXISTS por ..004 não acha pendência e fecha o assignment. O
-    -- field_review só reassume ..004 depois, sem redisparar o trigger; por isso
-    -- 'concluido', não 'pendente'. A precedência de target segue verificada: 012
-    -- existe com user=target (distinto do 010, que colidiu e foi deletado).
     SELECT 1 FROM public.assignments
     WHERE id = '41000000-0000-0000-0000-000000000012'
       AND user_id = '10000000-0000-0000-0000-000000000004'
-      AND status = 'concluido'
+      AND status = 'pendente'
   ) OR EXISTS (
     SELECT 1 FROM public.assignments
     WHERE id = '41000000-0000-0000-0000-000000000010'
@@ -2522,33 +2473,6 @@ BEGIN
   THEN
     RAISE EXCEPTION
       'FALHOU contrato: unificação não fecha concorrência ou não preserva reviews';
-  END IF;
-
-  -- Caminho de produção da arbitragem: o app chama a função por ciclos
-  -- diretamente (src/actions/field-reviews.ts), então as guardas de
-  -- elegibilidade/autoria vivem — e são fixadas — aqui.
-  SELECT pg_get_functiondef(
-    'public.assign_arbitration_cycles_if_eligible(uuid,uuid,uuid,uuid[])'::regprocedure
-  ) INTO definition;
-  IF definition NOT ILIKE '%self_reviewer_id <> p_user_id%'
-     OR definition NOT ILIKE '%can_arbitrate = true%'
-     OR definition NOT ILIKE '%self_verdict = ''contesta_llm''%'
-     OR definition NOT ILIKE '%final_verdict IS NULL%'
-     OR definition NOT ILIKE '%lock_arbitration_assignment%'
-     OR definition NOT ILIKE '%for update%'
-  THEN
-    RAISE EXCEPTION
-      'FALHOU contrato: RPC de arbitragem não revalida elegibilidade e autoria';
-  END IF;
-
-  SELECT pg_get_functiondef(
-    'public.lock_arbitration_assignment(uuid,uuid,uuid)'::regprocedure
-  ) INTO definition;
-  IF definition NOT ILIKE '%pg_advisory_xact_lock%'
-     OR definition NOT ILIKE '%arbitration-assignment:%'
-  THEN
-    RAISE EXCEPTION
-      'FALHOU contrato: arbitragem não usa advisory compartilhado';
   END IF;
 
   SELECT pg_get_functiondef(

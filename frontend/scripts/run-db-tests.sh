@@ -59,7 +59,6 @@ PGTAP_SUITES=(
 GATE_SUITES=(
   canonical_project_identity_rls
   clerk_mapping_completion
-  auto_review_assignment_sync
   auto_review_decision
   atomic_replace_rpcs
   explicit_assignment_rounds
@@ -84,12 +83,9 @@ GATE_SUITES=(
   project_members_column_guard
   responses_one_latest_human
   responses_one_latest_llm_cross_round
-  auto_review_assignment_concurrency
   auto_review_submit_concurrency
   responses_latest_human_concurrency
   response_round_serialization
-  auto_review_reconciliation_outbox
-  auto_review_cycle_history_owner
   arbitration_reopen
   rls_audit
   remove_project_member_self_identity

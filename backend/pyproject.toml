@@ -12,9 +12,6 @@ dependencies = [
     "langchain-google-genai>=4.2.7",
     "langchain-openai>=1.3.5",
     "langchain-anthropic>=1.4.8",
-    # Teto do próprio supabase 2 (httpx<0.29). Ao subir, tirar junto o ignore do
-    # httpx em .github/dependabot.yml.
-    "httpx>=0.27,<0.29",
 ]
 
 # Este projeto é um CLI executado via `uv run python -m cli`, não uma lib

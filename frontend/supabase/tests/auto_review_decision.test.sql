@@ -2,8 +2,7 @@
 -- 20261223110000). As regras:
 --   1. o que mudou desde a tela recusa o lote inteiro com 40001: valor da
 --      pessoa, valor ou geração do LLM, pergunta, dono da resposta, modo;
---   2. cada veredito grava a decisão e o seu efeito, sobre a linha pendente do
---      modelo anterior ou sem linha nenhuma;
+--   2. cada veredito grava a decisão e o seu efeito;
 --   3. reenviar o mesmo lote não muda nada, e outro veredito é recusado;
 --   4. decisão que já não vale (`replaces`) é substituída e vai ao histórico;
 --   5. contestação que sai leva junto a tarefa do árbitro;
@@ -43,14 +42,6 @@ VALUES
    'humano', false, '{"q1":"x","q2":"y","q3":"z","q4":null}', 1, 0, 0),
   ('d5000000-0000-0000-0000-000000000002', 'b5000000-0000-0000-0000-000000000001',
    'c5000000-0000-0000-0000-000000000001', NULL, 'llm', false, '{"q1":"a","q2":"b","q3":"c","q4":"d"}', 1, 0, 0);
--- q1 com a linha pendente que o modelo anterior gravava.
-INSERT INTO public.field_reviews
-  (id, project_id, document_id, field_name, human_response_id, llm_response_id, self_reviewer_id)
-VALUES
-  ('f5000000-0000-0000-0000-000000000001', 'b5000000-0000-0000-0000-000000000001',
-   'c5000000-0000-0000-0000-000000000001', 'q1', 'd5000000-0000-0000-0000-000000000001',
-   'd5000000-0000-0000-0000-000000000002', 'a5000000-0000-0000-0000-000000000001');
-
 CREATE FUNCTION pg_temp.submit(
   p_rows JSONB,
   p_reviewer UUID DEFAULT 'a5000000-0000-0000-0000-000000000001',
@@ -136,6 +127,8 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM public.value_equivalences WHERE project_id = 'b5000000-0000-0000-0000-000000000001'
       AND field_name = 'q3' AND field_hash = 'h3' AND value_a = '"c"' AND value_b = '"z"'
+      AND source = 'auto_revisao' AND reviewer_id = 'a5000000-0000-0000-0000-000000000001'
+      AND origin_document_id = 'c5000000-0000-0000-0000-000000000001'
   ) THEN
     RAISE EXCEPTION 'FALHOU: "equivalente" não gravou o "="';
   END IF;
@@ -225,6 +218,18 @@ BEGIN
     RAISE EXCEPTION 'FALHOU: o envio recebe o revisor por parâmetro e não pode ser público';
   END IF;
   RAISE NOTICE 'OK 7: privilégios';
+END;
+$$;
+
+-- ========== A fila da auto-revisão não é tarefa gravada ==========
+DO $$
+BEGIN
+  INSERT INTO public.assignments (project_id, document_id, user_id, type, status) VALUES
+    ('b5000000-0000-0000-0000-000000000001', 'c5000000-0000-0000-0000-000000000001',
+     'a5000000-0000-0000-0000-000000000001', 'auto_revisao', 'pendente');
+  RAISE EXCEPTION 'FALHOU: a fila da auto-revisão voltou a ser tarefa gravada';
+EXCEPTION WHEN check_violation THEN
+  RAISE NOTICE 'OK 8: a fila é calculada, não gravada';
 END;
 $$;
 
