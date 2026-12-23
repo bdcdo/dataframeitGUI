@@ -40,8 +40,9 @@ const FIXTURE: Record<string, string> = {
     'import { Widget, usedAction } from "../lib";',
     'import { leaked } from "../lib/boundary-leak";',
     'import { Late } from "./late";',
+    'import { Alpha } from "../components/alpha/Alpha";',
     "export default function Page() {",
-    "  return <form action={usedAction}><Widget /><Late />{leaked}</form>;",
+    "  return <form action={usedAction}><Widget /><Late /><Alpha />{leaked}</form>;",
     "}",
     "",
   ].join("\n"),
@@ -78,6 +79,13 @@ const FIXTURE: Record<string, string> = {
     "export const leaked = typeof canaryAction;",
     "",
   ].join("\n"),
+  // boundary-violation: uma feature de `components` não pode importar a irmã.
+  "src/components/alpha/Alpha.tsx": [
+    'import { Beta } from "../beta/Beta";',
+    "export function Alpha() { return <Beta />; }",
+    "",
+  ].join("\n"),
+  "src/components/beta/Beta.tsx": ["export function Beta() { return <span />; }", ""].join("\n"),
 };
 
 // Regra do .fallowrc.jsonc -> chave da lista de achados em `dead_code` do JSON.
@@ -139,5 +147,11 @@ describe("canário de severidade do fallow (client/server e camadas)", () => {
       findings.map((finding) => finding.effective_severity),
       `${rule} não está em error: o .fallowrc.jsonc a rebaixou, ou a chave dela deixou de valer`,
     ).toEqual(findings.map(() => "error"));
+  });
+
+  it("boundary-violation cobre a inversão de camada e o import entre features irmãs", () => {
+    const from = JSON.stringify(deadCode.boundary_violations);
+    expect(from).toContain("src/lib/boundary-leak.ts");
+    expect(from).toContain("src/components/alpha/Alpha.tsx");
   });
 });

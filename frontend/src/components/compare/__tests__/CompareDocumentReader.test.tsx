@@ -11,7 +11,7 @@ import type { CompareDocumentText } from "../compare-types";
 import { doc } from "./compare-test-helpers";
 
 vi.mock("@/actions/compare-document-text", () => ({ getCompareDocumentTexts: vi.fn() }));
-vi.mock("@/components/coding/DocumentReader", () => ({
+vi.mock("@/components/shared/DocumentReader", () => ({
   DocumentReader: ({ text }: { text: string }) => <div data-testid="reader">{text}</div>,
 }));
 

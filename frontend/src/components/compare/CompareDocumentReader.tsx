@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getCompareDocumentTexts } from "@/actions/compare-document-text";
-import { DocumentReader } from "@/components/coding/DocumentReader";
+import { DocumentReader } from "@/components/shared/DocumentReader";
 import { Button } from "@/components/ui/button";
 import { ACTION_TIMEOUT_MESSAGE, ActionTimeoutError, withActionTimeout } from "@/lib/action-timeout";
 import type { CompareDocument, CompareDocumentText } from "./compare-types";

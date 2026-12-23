@@ -15,8 +15,8 @@ import { PanelLeftClose } from "lucide-react";
 import { CommentCard, type ReviewComment } from "./CommentCard";
 import { matchesCommentFilter } from "./comment-card-utils";
 import { CommentsSplitView } from "./CommentsSplitView";
-import { EditFieldDialog, type PendingSuggestion } from "./EditFieldDialog";
-import { SuggestFieldDialog } from "./SuggestFieldDialog";
+import { EditFieldDialog, type PendingSuggestion } from "@/components/shared/field-editor/EditFieldDialog";
+import { SuggestFieldDialog } from "@/components/shared/field-editor/SuggestFieldDialog";
 import { AddNoteButton } from "@/components/shared/AddNoteButton";
 import { FieldFilterSelect } from "@/components/shared/FieldFilterSelect";
 import {

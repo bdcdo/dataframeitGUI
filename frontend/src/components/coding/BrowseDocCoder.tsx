@@ -6,10 +6,10 @@ import {
   ResizablePanel,
   ResizableHandle,
 } from "@/components/ui/resizable";
-import { DocumentReader } from "./DocumentReader";
+import { DocumentReader } from "@/components/shared/DocumentReader";
 import { QuestionsPanel, type OutOfScopeConfig } from "./QuestionsPanel";
 import type { CodingSubmitVerdict } from "./useQuestionValidation";
-import { FullscreenNav } from "./FullscreenNav";
+import { FullscreenNav } from "@/components/shared/FullscreenNav";
 import { clearHiddenConditionalAnswers } from "@/lib/conditional";
 import type { CodingDocument } from "@/hooks/useDocumentForCoding";
 import type { PydanticField } from "@/lib/types";

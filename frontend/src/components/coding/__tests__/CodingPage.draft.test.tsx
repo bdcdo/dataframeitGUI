@@ -63,7 +63,7 @@ vi.mock("@/components/ui/resizable", () => ({
   ResizablePanel: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   ResizableHandle: () => <div />,
 }));
-vi.mock("@/components/coding/DocumentReader", () => ({
+vi.mock("@/components/shared/DocumentReader", () => ({
   DocumentReader: () => <div data-testid="doc-reader" />,
 }));
 vi.mock("@/components/coding/DocumentPicker", () => ({
@@ -91,7 +91,7 @@ vi.mock("@/components/coding/CodingHeader", () => ({
     </div>
   ),
 }));
-vi.mock("@/components/coding/FullscreenNav", () => ({
+vi.mock("@/components/shared/FullscreenNav", () => ({
   FullscreenNav: () => <div data-testid="fsnav" />,
 }));
 
