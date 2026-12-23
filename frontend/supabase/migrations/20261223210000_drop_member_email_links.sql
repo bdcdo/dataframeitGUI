@@ -295,6 +295,14 @@ BEGIN
   DELETE FROM public.value_equivalences AS equivalence
   WHERE equivalence.id = p_equivalence_id;
 
+  DELETE FROM public.field_reviews AS review
+  WHERE review.project_id = p_project_id
+    AND review.field_name = v_removed.field_name
+    AND review.field_hash = v_removed.field_hash
+    AND review.self_verdict = 'equivalente'
+    AND LEAST(review.human_answer_snapshot, review.llm_answer_snapshot) = v_removed.value_a
+    AND GREATEST(review.human_answer_snapshot, review.llm_answer_snapshot) = v_removed.value_b;
+
   RETURN QUERY SELECT v_removed.field_name, v_removed.field_hash, v_removed.value_a, v_removed.value_b;
 END;
 $function$;
