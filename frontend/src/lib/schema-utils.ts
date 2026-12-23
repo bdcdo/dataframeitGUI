@@ -87,13 +87,8 @@ function conditionToPython(condition: FieldCondition): string {
 
 function fieldExtra(field: PydanticField): string {
   const extras: string[] = [];
-  // `id` nao tem default e e identidade, nao conteudo: e emitido sempre, para
-  // que o round-trip UI -> pydantic_code -> compile_pydantic -> UI preserve a
-  // identidade do campo (regra do CLAUDE.md: pydantic_code e fonte de verdade
-  // reconstruivel). O texto do codigo de todo projeto muda no proximo save —
-  // aceitavel porque save ja muda `pydantic_hash`; o que nao pode acontecer e
-  // reescrever codigo/hash em massa fora de um save, porque o hash e a trava da
-  // reconciliacao da auto-revisao, e o backfill da #473 nao os toca.
+  // `id` nao tem default e e identidade, nao conteudo: e emitido sempre. O que
+  // nao pode acontecer e reescrever codigo/hash em massa fora de um save.
   extras.push(`"id": "${escapeString(field.id)}"`);
   if (resolveTarget(field.target) !== "all") {
     extras.push(`"target": "${field.target}"`);
@@ -109,8 +104,7 @@ function fieldExtra(field: PydanticField): string {
   }
   // Em data (sentinelas como "Não identificável") e em texto (respostas
   // padronizadas) a anotação é `str`, e não Literal: as opções só chegam ao
-  // código por aqui. Entram no hash do campo, então sem elas o código não
-  // reconstrói o campo (#747). Só a lista não vazia sai, e o texto fica
+  // código por aqui (#747). Só a lista não vazia sai, e o texto fica
   // byte-idêntico para quem não as usa.
   const extraOptions =
     field.type === "date" || field.type === "text" ? resolveOptions(field.options) : null;
@@ -121,9 +115,8 @@ function fieldExtra(field: PydanticField): string {
   if ((field.type === "single" || field.type === "multi") && resolveAllowOther(field.allow_other)) {
     extras.push(`"allowOther": True`);
   }
-  // A guarda de subcampos fica aqui, e não no resolvedor: quem decide se a chave
-  // existe no código é `_assemble_field_dict` (`if subfields:`), e é com ele que
-  // este emissor tem que concordar para o round-trip fechar.
+  // A guarda de subcampos fica aqui, e não no resolvedor: sem subcampos, a
+  // regra não quer dizer nada.
   if (
     field.subfields?.length &&
     resolveSubfieldRule(field.subfield_rule) === "at_least_one"
@@ -145,8 +138,8 @@ function trailingExtras(field: PydanticField): string[] {
     extras.push(`"help_text": "${escapeString(helpText)}"`);
   }
   // `visible_if`, e não `condition`: a biblioteca dataframeit usa `condition`
-  // em `json_schema_extra` com outro sentido e recusa o modelo que a traz. Ver
-  // VISIBILITY_KEY em backend/services/pydantic_compiler.py.
+  // em `json_schema_extra` com outro sentido. O código não chega mais a ela, mas
+  // trocar a chave mudaria o `pydantic_hash` sem o schema ter mudado.
   if (field.condition) {
     extras.push(`"visible_if": ${conditionToPython(field.condition)}`);
   }
@@ -155,9 +148,7 @@ function trailingExtras(field: PydanticField): string[] {
     extras.push(`"justification_prompt": "${escapeString(justificationPrompt)}"`);
   }
   // Por último e só quando existe, pelo mesmo motivo de `required`: o texto do
-  // código fica byte-idêntico para campo sem revisão. Sem a chave aqui,
-  // `compile_pydantic` (recuperação de campos) recalcularia o hash sem o
-  // contador e devolveria o hash anterior à revisão.
+  // código fica byte-idêntico para campo sem revisão.
   if (field.question_revision) {
     extras.push(`"question_revision": ${field.question_revision}`);
   }
@@ -175,10 +166,9 @@ export function generatePydanticCode(
   ];
 
   // Generate nested BaseModel classes for composite text fields.
-  // Note: fields with target="none" are emitted in the Pydantic code
-  // (to preserve round-trip with pydantic_code as source of truth) but
-  // are filtered out in the backend before the LLM run and in the UI
-  // renderers that show fields to humans.
+  // Note: fields with target="none" are emitted in the Pydantic code, which
+  // shows the whole schema, but are filtered out in the backend before the LLM
+  // run and in the UI renderers that show fields to humans.
   for (const field of fields) {
     if (field.subfields && field.subfields.length > 0) {
       lines.push("");
@@ -462,26 +452,19 @@ function sha256Hex(input: string): string {
 //   - classifyChange (estrutural=minor vs textual=patch)
 //   - diffFields (entradas de auditoria por campo)
 //   - fieldDiffIsStructural (classificação de uma entrada já gravada)
-// junto com generatePydanticCode (acima) e compile_pydantic (backend).
+// junto com generatePydanticCode (acima).
 
 // O hash de campo põe as opções na string pelo `repr(sorted(options))` do
-// Python (`_field_hash` em backend/services/pydantic_compiler.py), que é a
-// definição da fórmula. As funções abaixo reproduzem esse `repr` inteiro, e
-// não só o caso comum: opção com apóstrofo, barra invertida, quebra de linha
-// ou espaço não separável (comum em texto colado de PDF) mudaria o hash de um
-// lado só, e o save no frontend e o `compile_pydantic` do backend carimbariam
-// hashes diferentes para a mesma pergunta, derrubando os julgamentos presos a
-// ela. Os casos ficam em backend/tests/field_hash_parity_cases.json, que as
-// suítes dos dois lados leem.
+// Python, onde a fórmula nasceu. As funções abaixo reproduzem esse `repr`
+// inteiro porque os julgamentos gravados estão presos ao hash: trocar a fórmula
+// os derrubaria. Os casos ficam em __tests__/field-hash-cases.json, com o hash
+// que o Python calculava.
 
 // O `repr` do Python escapa todo caractere que `str.isprintable()` recusa, e
 // essa recusa é definida por categoria Unicode (os grupos "Other" e
 // "Separator"), com o espaço ASCII como única exceção, tratada no teste de
-// `char` mais abaixo. O regex é a tradução dessa regra para o TS: um caractere
-// que ele deixasse passar sem escape entraria cru na string do hash de um lado
-// só. Limite: a categoria dos não atribuídos depende da versão do Unicode de
-// cada runtime, então um caractere atribuído numa versão mais nova do que a do
-// Python do backend ainda diverge.
+// `char` mais abaixo. O regex é a tradução dessa regra para o TS. Limite: a
+// categoria dos não atribuídos depende da versão do Unicode do runtime.
 const PYTHON_NON_PRINTABLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}]/u;
 
 function pythonHexEscape(codePoint: number): string {
@@ -940,42 +923,11 @@ export function inheritQuestionRevisions(
   );
 }
 
-// Teto do código Pydantic, o mesmo `_MAX_CODE_LENGTH` de
-// `backend/services/pydantic_compiler.py`: acima dele o backend recusa o
-// código, e o projeto salvo deixaria de compilar (LLM, recuperação de campos).
-export const MAX_PYDANTIC_CODE_LENGTH = 64 * 1024;
-
-// O backend mede com o `len()` do Python, que conta code points; `.length`
-// conta unidades UTF-16 e daria duas por emoji.
-export function pydanticCodeLength(code: string): number {
-  return Array.from(code).length;
-}
-
-// Mensagem de recusa quando o código passa do teto, ou `null`. Um schema que
-// já estava acima dele (gravado antes desta checagem) ainda aceita o save que
-// o encurta: recusar deixaria o coordenador sem caminho de volta pelo
-// `EditFieldDialog`, que salva um campo por vez.
-function pydanticCodeSizeError(code: string, previousCode: () => string): string | null {
-  const length = pydanticCodeLength(code);
-  if (length <= MAX_PYDANTIC_CODE_LENGTH) return null;
-  if (length < pydanticCodeLength(previousCode())) return null;
-  const format = (n: number) => n.toLocaleString("pt-BR");
-  return (
-    `O schema ficou grande demais para salvar: o código gerado tem ${format(length)} caracteres ` +
-    `e o limite é ${format(MAX_PYDANTIC_CODE_LENGTH)}. Encurte descrições, instruções ou opções.`
-  );
-}
-
 export interface SchemaPersistencePlan {
   changeType: ChangeType | null;
   bumped: { major: number; minor: number; patch: number };
   logEntries: SchemaLogEntry[];
   code: string;
-  /**
-   * Preenchido quando o código passa do teto do backend: quem persiste recusa
-   * o save com esta mensagem.
-   */
-  codeSizeError: string | null;
   hash: string;
   fieldsWithHash: PydanticField[];
 }
@@ -1003,6 +955,5 @@ export function planSchemaPersistence(
     ...f,
     hash: fieldHashOf(f),
   }));
-  const codeSizeError = pydanticCodeSizeError(code, () => generatePydanticCode(oldFields));
-  return { changeType, bumped, logEntries, code, codeSizeError, hash, fieldsWithHash };
+  return { changeType, bumped, logEntries, code, hash, fieldsWithHash };
 }

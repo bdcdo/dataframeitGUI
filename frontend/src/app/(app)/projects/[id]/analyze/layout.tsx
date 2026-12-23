@@ -5,7 +5,6 @@ import { requirePageAuthUser } from "@/lib/page-auth";
 import { requireResolvedProjectAccess } from "@/lib/project-access";
 import { computeAnalyzeTabVisibility } from "@/lib/analyze-tabs";
 import { hasPendingArbitration } from "@/lib/arbitration-queue";
-import { pendingAutoReviewsQuery } from "@/lib/auto-review-pending";
 import type { AutomationMode } from "@/lib/types";
 
 export default async function AnalyzeLayout({
@@ -16,8 +15,8 @@ export default async function AnalyzeLayout({
   params: Promise<{ id: string }>;
 }) {
   // Quais abas de revisão aparecem depende do modo de automação do projeto e
-  // do trabalho ativo do usuário. Auto-revisão deriva de field_reviews,
-  // arbitragem de assignments e field_reviews, e comparação de assignments.
+  // do trabalho ativo do usuário: arbitragem deriva de assignments e
+  // field_reviews, e comparação de assignments.
   const [{ id }, user, supabase] = await Promise.all([
     params,
     requirePageAuthUser(),
@@ -25,20 +24,13 @@ export default async function AnalyzeLayout({
   ]);
   // Queries direcionadas com .limit(1) em vez de uma genérica com .limit(50),
   // que poderia mascarar um tipo se o membro tiver muitos assignments
-  // de outro. O probe da auto-revisão usa a regra da própria fila e, por
-  // conferir o documento de cada linha, para na primeira que não é de
-  // documento excluído; o da arbitragem cruza as duas regras da fila dela.
+  // de outro. O probe da arbitragem cruza as duas regras da fila dela.
   const [
-    { data: autoReviewRow, error: autoReviewError },
     { data: hasPendingArbitragem, error: arbitragemError },
     { data: comparacaoRow, error: comparacaoError },
     { data: project, error: projectError },
     rawAccess,
   ] = await Promise.all([
-    pendingAutoReviewsQuery(supabase, id)
-      .eq("self_reviewer_id", user.id)
-      .limit(1)
-      .maybeSingle(),
     hasPendingArbitration(supabase, id, user.id),
     supabase
       .from("assignments")
@@ -60,7 +52,6 @@ export default async function AnalyzeLayout({
   // A aba some quando a leitura dela falha, e a área continua usável: derrubar
   // o layout tiraria também Codificar. Sem o log, some sem rastro.
   for (const [probe, error] of [
-    ["probe de auto-revisão pendente", autoReviewError],
     ["probe de arbitragem aberta", arbitragemError],
     ["probe de comparação atribuída", comparacaoError],
     ["leitura do modo de automação", projectError],
@@ -72,7 +63,6 @@ export default async function AnalyzeLayout({
     computeAnalyzeTabVisibility({
       mode: project?.automation_mode as AutomationMode | undefined,
       isCoordinator,
-      hasPendingAutoReview: autoReviewRow !== null,
       hasPendingArbitragem,
       hasComparacaoAssignment: comparacaoRow !== null,
     });

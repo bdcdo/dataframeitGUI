@@ -47,7 +47,7 @@ describe("leitura do Supabase com teto visível", () => {
     ["de um documento", `await supabase.from("responses").select("id").eq("document_id", id);`],
     ["de membros", `await supabase.from("project_members").select("user_id").eq("project_id", id);`],
     ["do retorno de uma escrita", `await supabase.from("documents").update({ title: "x" }).in("id", ids).select("id");`],
-    ["RPC que não devolve linhas do projeto", `await supabase.rpc("submit_auto_review_verdicts", {});`],
+    ["RPC que não devolve linhas do projeto", `await supabase.rpc("submit_auto_review", {});`],
     ["de Storage", `await supabase.storage.from("bucket").list();`],
     ["Array.from", `Array.from(ids).map((x) => x);`],
   ])("aceita a leitura %s", async (_case, body) => {

@@ -11,11 +11,9 @@ import {
   fieldDiffIsStructural,
   generatePydanticCode,
   isProjectScopedLogEntry,
-  MAX_PYDANTIC_CODE_LENGTH,
   ORDER_LOG_FIELD_NAME,
   planSchemaPersistence,
   PROJECT_LOG_FIELD_NAME,
-  pydanticCodeLength,
   serializeSchemaFields,
   stableStringify,
 } from "@/lib/schema-utils";
@@ -42,8 +40,8 @@ const baseField = (over: Partial<PydanticField>): PydanticField => ({
 
 // Reproduz a fórmula de content do computeFieldHash para validar a
 // implementação de SHA-256 em TS puro contra o crypto do Node. Só serve para
-// opções sem nada que o `repr` do Python escape; a paridade com o
-// `_field_hash` nos casos de escape está no describe de paridade abaixo.
+// opções sem nada que o `repr` do Python escape; os casos de
+// escape estão no describe dos casos gravados, abaixo.
 function expectedHash(
   name: string,
   type: string,
@@ -92,11 +90,10 @@ describe("computeFieldHash", () => {
   });
 });
 
-// Os casos são os mesmos de `test_field_hash_parity_cases` no backend, e o
-// hash de cada um é o do `_field_hash` do Python, que é a definição da
-// fórmula. Os dois lados rodam contra o mesmo arquivo: se um mudar, a suíte
-// dele fica vermelha.
-interface FieldHashParityCase {
+// O hash de cada caso foi calculado pelo Python, onde a fórmula nasceu. Os
+// julgamentos gravados estão presos a esses hashes: se um caso reprovar, o erro
+// está em `computeFieldHash`, e não no arquivo.
+interface FieldHashCase {
   case: string;
   name: string;
   type: string;
@@ -106,17 +103,15 @@ interface FieldHashParityCase {
   hash: string;
 }
 
-const FIELD_HASH_PARITY_CASES = JSON.parse(
+const FIELD_HASH_CASES = JSON.parse(
   readFileSync(
-    fileURLToPath(
-      new URL("../../../../backend/tests/field_hash_parity_cases.json", import.meta.url),
-    ),
+    fileURLToPath(new URL("./field-hash-cases.json", import.meta.url)),
     "utf8",
   ),
-) as FieldHashParityCase[];
+) as FieldHashCase[];
 
-describe("computeFieldHash: paridade com o _field_hash do Python", () => {
-  it.each(FIELD_HASH_PARITY_CASES.map((c) => [c.case, c] as const))("%s", (_label, c) => {
+describe("computeFieldHash: casos gravados", () => {
+  it.each(FIELD_HASH_CASES.map((c) => [c.case, c] as const))("%s", (_label, c) => {
     // `options` ausente no JSON chega como undefined, o caminho de campo
     // sem opções vindo do banco.
     expect(
@@ -133,10 +128,7 @@ describe("computeFieldHash: paridade com o _field_hash do Python", () => {
 
 // Revisão da pergunta ("Muda como responder"). Os hashes sem contador são os
 // que a fórmula anterior ao contador produz para os mesmos campos (calculados
-// no commit base, antes desta mudança): nenhum hash gravado pode mudar. Os com
-// contador são os mesmos literais de
-// `test_question_revision_hash_matches_frontend` no backend, e é isso que
-// prende a paridade entre `computeFieldHash` e `_field_hash`.
+// no commit base, antes desta mudança): nenhum hash gravado pode mudar.
 describe("computeFieldHash: revisão da pergunta", () => {
   const PRE_COUNTER_HASHES: Array<[string, string, string[] | null, string, string]> = [
     ["topic", "single", ["b", "a"], "Tema principal", "1a83dff054c5"],
@@ -670,7 +662,7 @@ describe("fieldDiffIsStructural", () => {
   });
 });
 
-describe("generatePydanticCode round-trip surface", () => {
+describe("generatePydanticCode: propriedades emitidas", () => {
   it("emits justification_prompt in json_schema_extra", () => {
     const code = generatePydanticCode([
       baseField({
@@ -684,8 +676,7 @@ describe("generatePydanticCode round-trip surface", () => {
     );
   });
 
-  // O contador entra no código para que a recuperação de campos
-  // (`compile_pydantic`) recalcule o mesmo hash; sem revisão, o texto fica
+  // Sem revisão, o texto fica
   // byte-idêntico, como em `required`, porque `pydantic_hash` é sha256 dele.
   it("emits question_revision last, only when the field has one", () => {
     const id = "00000000-0000-4000-8000-0000000000ac";
@@ -754,8 +745,7 @@ describe("generatePydanticCode round-trip surface", () => {
   });
 
   // `pydantic_hash` é sha256 do texto do código. Emitir a chave no caso default
-  // mudaria o texto, e com ele a trava da reconciliação da auto-revisão, de todo
-  // projeto no próximo save, sem o schema ter mudado. O texto tem que ficar
+  // mudaria o texto, e com ele o hash, de todo projeto no próximo save, sem o schema ter mudado. O texto tem que ficar
   // byte-idêntico para quem não usa campo opcional.
   it("never emits required for the implicit default", () => {
     // Mesmo id explícito nos dois lados: `id` é sempre emitido, então a
@@ -773,8 +763,7 @@ describe("generatePydanticCode round-trip surface", () => {
   });
 
   // `id` é identidade, não conteúdo com default: é emitido SEMPRE, como
-  // primeira chave do json_schema_extra, para o round-trip via
-  // `compile_pydantic` reconstruir o campo com a mesma identidade (#473).
+  // primeira chave do json_schema_extra (#473).
   it("always emits id as the first json_schema_extra key", () => {
     const id = "00000000-0000-4000-8000-0000000000ab";
     const code = generatePydanticCode([
@@ -849,22 +838,5 @@ describe("generatePydanticCode round-trip surface", () => {
     ]);
     expect(explicito).not.toContain('"required"');
     expect(legado).toBe(explicito);
-  });
-});
-
-describe("teto do código Pydantic", () => {
-  it("é o mesmo do compilador do backend", () => {
-    const compiler = readFileSync(
-      fileURLToPath(
-        new URL("../../../../backend/services/pydantic_compiler.py", import.meta.url),
-      ),
-      "utf8",
-    );
-    expect(compiler).toContain("_MAX_CODE_LENGTH = 64 * 1024\n");
-    expect(MAX_PYDANTIC_CODE_LENGTH).toBe(64 * 1024);
-  });
-
-  it("conta code points, como o len() do Python", () => {
-    expect(pydanticCodeLength("ação 😀")).toBe(6);
   });
 });

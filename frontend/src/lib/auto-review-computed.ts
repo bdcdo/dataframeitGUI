@@ -1,9 +1,8 @@
 // Gabarito e fila da auto-revisão calculados na leitura, a partir das respostas
-// correntes, das equivalências "=" e das decisões gravadas. O export e o LLM
-// Insights leem daqui; a fila ainda sai de `field_reviews`, e
-// scripts/auto-review-parallel mede as diferenças.
+// correntes, das equivalências "=" e das decisões gravadas. O export, o LLM
+// Insights e a fila (`auto-review-queue.ts`) leem daqui.
 //
-// O banco passa a guardar só a DECISÃO. A pendência é uma conta (humano ≠ LLM,
+// O banco guarda só a DECISÃO. A pendência é uma conta (humano ≠ LLM,
 // sem "=" e sem decisão que valha), então não há linha a sincronizar: uma
 // divergência sem linha não vira consenso, e um "=" criado depois tira a
 // pendência.
@@ -14,7 +13,6 @@ import {
   fieldExistedWhenCoded,
   type ProvenancedAnswers,
 } from "@/lib/answer-staleness";
-import { coverageKey } from "@/lib/auto-review-coverage";
 import { isCodingComplete } from "@/lib/coding-completeness";
 import {
   computeDivergentFieldNames,
@@ -24,6 +22,7 @@ import {
 import { multiSelectionsAgree, multiSelectionSet } from "@/lib/compare-multi-options";
 import { equivalenceValueKey, type ValueEquivalencesByField } from "@/lib/equivalence";
 import { isSubmittedResponse } from "@/lib/compare-version";
+import { cellKey } from "@/lib/review-validity";
 import type { AnswerFieldHashes, ArbitrationVerdict, PydanticField, SelfVerdict } from "@/lib/types";
 import { groupBy } from "@/lib/utils";
 
@@ -39,9 +38,7 @@ export interface AutoReviewResponse {
 }
 
 /**
- * As colunas de `field_reviews` que fazem dela uma decisão. A linha sem
- * `self_verdict`, que o modelo atual grava como pendência, não é uma: quem
- * carrega as decisões a deixa de fora.
+ * As colunas de `field_reviews` que o cálculo lê.
  */
 export interface AutoReviewDecision {
   id: string;
@@ -58,6 +55,7 @@ export interface AutoReviewDecision {
   final_verdict: ArbitrationVerdict | null;
   final_decided_at: string | null;
   arbitrator_comment: string | null;
+  self_justification: string | null;
 }
 
 export type AutoReviewProvenance =
@@ -82,6 +80,8 @@ export interface AutoReviewCell {
   llmResponseId: string;
   /** A decisão que vale para os valores e a pergunta atuais. */
   decision: AutoReviewDecision | null;
+  /** A decisão gravada que já não vale; uma nova a substitui. */
+  lapsedDecisionId: string | null;
   /**
    * As codificações que divergem do LLM quando a célula aguarda auto-revisão, na
    * ordem de responsabilidade; vazio nos outros estados.
@@ -103,10 +103,8 @@ export interface AutoReviewInput {
 }
 
 /** Um campo na fila de auto-revisão. */
-export interface PendingSelfReview {
-  documentId: string;
-  fieldName: string;
-  llmResponseId: string;
+export interface PendingSelfReview
+  extends Pick<AutoReviewCell, "documentId" | "fieldName" | "llmResponseId" | "lapsedDecisionId"> {
   /**
    * A codificação do responsável. `null` quando só diverge quem já saiu do
    * projeto: a pendência aparece sem dono, em vez de virar consenso.
@@ -132,12 +130,12 @@ export function computeAutoReviewCells(input: AutoReviewInput): AutoReviewCell[]
     groupBy(input.responses, (response) => response.respondent_type),
   );
   const humansByDoc = groupBy(humans, (human) => human.document_id);
-  const decisionsByCell = groupBy(input.decisions, (d) => coverageKey(d.document_id, d.field_name));
+  const decisionsByCell = groupBy(input.decisions, (d) => cellKey(d.document_id, d.field_name));
   return llms.filter(isSubmittedResponse).flatMap((response) => {
     const llm = answered(response);
     const coders = documentCoders(humansByDoc.get(response.document_id) ?? [], llm, input);
     return input.fields.map((field) =>
-      computeCell(field, llm, coders, decisionsByCell.get(coverageKey(response.document_id, field.name)) ?? []),
+      computeCell(field, llm, coders, decisionsByCell.get(cellKey(response.document_id, field.name)) ?? []),
     );
   });
 }
@@ -152,10 +150,11 @@ export function pendingSelfReviews(
 ): PendingSelfReview[] {
   return cells
     .filter((cell) => cell.provenance === "aguarda_auto_revisao")
-    .map(({ documentId, fieldName, llmResponseId, awaiting }) => ({
+    .map(({ documentId, fieldName, llmResponseId, lapsedDecisionId, awaiting }) => ({
       documentId,
       fieldName,
       llmResponseId,
+      lapsedDecisionId,
       human: awaiting.find((r) => r.respondent_id && memberIds.has(r.respondent_id)) ?? null,
     }));
 }
@@ -180,10 +179,9 @@ interface Coder extends Answered {
 }
 
 // Os codificadores do documento, na ordem de responsabilidade: a do
-// id da resposta, a mesma em que `reconcile_auto_review_cycles` os percorre. A
-// edição grava na mesma linha, então a ordem não muda durante a rodada, e o id
-// aleatório funciona como sorteio, sem concentrar a fila em quem codifica
-// primeiro.
+// id da resposta. A edição grava na mesma linha, então a ordem não muda durante
+// a rodada, e o id aleatório funciona como sorteio, sem concentrar a fila em
+// quem codifica primeiro.
 function documentCoders(
   humans: readonly AutoReviewResponse[],
   llm: Answered,
@@ -214,6 +212,7 @@ function computeCell(
     answer: null,
     llmResponseId: llm.id,
     decision: null,
+    lapsedDecisionId: decisions[0]?.id ?? null,
     awaiting: [],
   };
   if (!isComparedField(field)) return cell;
@@ -223,7 +222,7 @@ function computeCell(
 
   const llmAnswer = llm.answers[field.name];
   const decision = latestValidDecision(field, llmAnswer, applicable, decisions);
-  if (decision) return { ...cell, ...outcome(decision), decision };
+  if (decision) return { ...cell, ...outcome(decision), decision, lapsedDecisionId: null };
 
   const finished = applicable.filter((coder) => coder.finished);
   if (finished.length === 0) return cell;

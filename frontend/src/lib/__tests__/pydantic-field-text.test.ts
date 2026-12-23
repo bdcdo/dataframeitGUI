@@ -7,9 +7,8 @@ import { generatePydanticCode } from "@/lib/schema-utils";
 import type { PydanticField } from "@/lib/types";
 
 // Os textos do schema atravessam duas linguagens: o gerador os escreve em
-// literais Python, e `compile_pydantic` os lê de volta com `str.strip()`. O
-// round-trip completo é provado em schema-roundtrip.property.test.ts; aqui
-// ficam os casos de regressão nomeados (#525).
+// literais Python, e o backend os apara com `str.strip()` antes de mandá-los ao
+// LLM. Aqui ficam os casos de regressão nomeados (#525).
 
 const field = (over: Partial<PydanticField>): PydanticField => ({
   id: "00000000-0000-4000-8000-000000000525",

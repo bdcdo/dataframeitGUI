@@ -3,14 +3,12 @@
   // CLI chamado pelo wrapper shell; declarar o entry point mantém o grafo
   // correto sem ignorar o arquivo nem fingir um import JavaScript inexistente.
   "entry": ["scripts/worktree-env/bootstrap.mjs", "vitest.db.config.ts", "integration/**/*.test.ts"],
-  // scripts/comentarios-relatorio/* (skill local, ver #352),
+  // scripts/comentarios-relatorio/* (skill local, ver #352) e
   // scripts/invariants/* (checker de invariantes de banco, `npm run
-  // invariants`) e scripts/auto-review-parallel/* (comparacao da auto-revisao
-  // calculada com a gravada) rodam manualmente via tsx, fora da árvore do Next.
+  // invariants`) rodam manualmente via tsx, fora da árvore do Next.
   "ignorePatterns": [
     "scripts/comentarios-relatorio/**",
-    "scripts/invariants/**",
-    "scripts/auto-review-parallel/**"
+    "scripts/invariants/**"
   ],
   "ignoreExports": [
     // Primitivas shadcn/Radix exportam a API completa do primitive kit por
@@ -122,7 +120,7 @@
     "type-only-dependencies": "error",
     "test-only-dependencies": "error",
     // O projeto usa `overrides` no package.json (react-is, postcss,
-    // postcss-selector-parser, uuid) — override apontando para pacote que saiu da arvore vira mentira
+    // postcss-selector-parser, unzipper, uuid) — override apontando para pacote que saiu da arvore vira mentira
     // silenciosa (ver o drift do react-is no #285).
     "unused-dependency-overrides": "error",
     "re-export-cycle": "error",

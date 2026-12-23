@@ -19,17 +19,12 @@
 --       `fieldReviewIsCurrent` em `review-validity.test.ts`;
 --   (c) carimbo do ciclo e imutabilidade para o cliente;
 --   (d) `record_value_equivalences` so aceita respostas vigentes;
---   (e) matriz julgamento x evento, com o save do schema real, e a
---       equivalencia que deixou de valer levando o documento de volta ao
---       reconciliador;
---   (f) defesas: ciclo carimbado com outra versao que escapou do gatilho cai
---       na view, no reconciliador e em llm_error_context;
+--   (e) matriz julgamento x evento, com o save do schema real;
+--   (f) defesa: ciclo carimbado com outra versao que escapou do gatilho nao e
+--       fonte em llm_error_context, e cai no save seguinte;
 --   (g) decisao do LLM Insights cai com a edicao de QUALQUER resposta humana
 --       da celula, e nao cai com rascunho nem com resposta que nao toca o
---       campo;
---   (h) campo que volta ao schema (renomeado e desfeito, removido e
---       readicionado) leva ao reconciliador o documento cujo ciclo caiu na
---       saida dele, e so esse; campo novo sem historico nao enfileira nada.
+--       campo.
 --
 -- Roda numa transacao e nao deixa fixture no banco local.
 
@@ -62,9 +57,7 @@ BEGIN
     RAISE EXCEPTION 'FALHOU: faltam os gatilhos de carimbo ou de mudanca da pergunta';
   END IF;
 
-  IF has_function_privilege('authenticated', 'public.archive_question_changed_field_reviews(uuid,jsonb)', 'EXECUTE')
-     OR has_function_privilege('service_role', 'public.archive_question_changed_field_reviews(uuid,jsonb)', 'EXECUTE')
-     OR has_function_privilege('authenticated', 'public.response_answers_current_question(jsonb,jsonb)', 'EXECUTE')
+  IF has_function_privilege('authenticated', 'public.response_answers_current_question(jsonb,jsonb)', 'EXECUTE')
      OR has_function_privilege('service_role', 'public.response_answers_current_question(jsonb,jsonb)', 'EXECUTE')
      OR has_function_privilege('authenticated', 'public.error_resolution_cell_answers_hash(uuid,uuid,text)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.field_review_question_current(text,jsonb)', 'EXECUTE')
@@ -158,7 +151,7 @@ INSERT INTO public.responses (id, project_id, document_id, respondent_id, respon
    '7a200000-0000-0000-0000-000000000007', '7a000000-0000-0000-0000-000000000002', 'humano', '{"a":"llm"}', '{}', false, 0, 1, 0);
 
 -- Documento 8: LLM e humano divergem so em `q`, e uma equivalencia "=" funde
--- os valores, entao nao ha ciclo. Nenhum ciclo arquivado o levaria de volta ao reconciliador.
+-- os valores, entao nao ha ciclo.
 INSERT INTO public.documents (id, project_id, title, text) VALUES
   ('7a200000-0000-0000-0000-000000000008', '7a100000-0000-0000-0000-000000000001', 'Doc 8', 'Texto');
 INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial, schema_version_major, schema_version_minor, schema_version_patch) VALUES
@@ -171,31 +164,20 @@ INSERT INTO public.responses (id, project_id, document_id, respondent_id, respon
    '{"a":"v","q":"yes","e":"v","r":"v","x":"v"}',
    '{"a":"a00000000001","q":"q00000000001","e":"e00000000001","r":"r00000000001","x":"x00000000001"}', false, 0, 1, 0);
 
--- Os INSERTs enfileiraram reconciliacao; a fixture parte do estado reconciliado.
-DELETE FROM public.auto_review_reconciliation_requests WHERE project_id = '7a100000-0000-0000-0000-000000000001';
-
 -- Um ciclo por (documento 1..5, campo), todos decididos pelo codificador.
-INSERT INTO public.field_reviews (project_id, document_id, field_name, human_response_id, llm_response_id, self_reviewer_id)
+INSERT INTO public.field_reviews (project_id, document_id, field_name, human_response_id, llm_response_id, self_reviewer_id, self_verdict, self_reviewed_at)
 SELECT '7a100000-0000-0000-0000-000000000001', ('7a200000-0000-0000-0000-00000000000' || n)::UUID, field_name,
   ('7a300000-0000-0000-0000-00000000001' || n)::UUID, ('7a300000-0000-0000-0000-00000000000' || n)::UUID,
-  '7a000000-0000-0000-0000-000000000002'
+  '7a000000-0000-0000-0000-000000000002', 'admite_erro', now()
 FROM generate_series(1, 5) AS n, unnest(ARRAY['a', 'q', 'e', 'r', 'x']) AS field_name;
-UPDATE public.field_reviews
-SET self_verdict = 'admite_erro', self_reviewed_at = now()
-WHERE project_id = '7a100000-0000-0000-0000-000000000001';
 
--- Filas abertas so em `q`: no documento 4 a auto-revisao esta pendente, no 5
--- o ciclo foi contestado e espera a arbitragem, com os assignments que a fila
--- projeta.
-UPDATE public.field_reviews SET self_verdict = NULL, self_reviewed_at = NULL
-WHERE document_id = '7a200000-0000-0000-0000-000000000004' AND field_name = 'q';
+-- No documento 5, `q` foi contestado e espera a arbitragem, com a tarefa do
+-- arbitro.
 UPDATE public.field_reviews
 SET self_verdict = 'contesta_llm', self_justification = 'discordo',
     arbitrator_id = '7a000000-0000-0000-0000-000000000003'
 WHERE document_id = '7a200000-0000-0000-0000-000000000005' AND field_name = 'q';
 INSERT INTO public.assignments (project_id, document_id, user_id, type, status) VALUES
-  ('7a100000-0000-0000-0000-000000000001', '7a200000-0000-0000-0000-000000000004',
-   '7a000000-0000-0000-0000-000000000002', 'auto_revisao', 'pendente'),
   ('7a100000-0000-0000-0000-000000000001', '7a200000-0000-0000-0000-000000000005',
    '7a000000-0000-0000-0000-000000000003', 'arbitragem', 'pendente');
 
@@ -213,8 +195,8 @@ BEGIN
 END;
 $$;
 
--- O codificador nao muda o carimbo, nem sozinho num ciclo decidido nem junto
--- do veredito num ciclo pendente (documento 4, `q`): so as RPCs escrevem.
+-- O codificador nao muda o carimbo, nem sozinho nem junto do veredito: so as
+-- RPCs escrevem.
 SELECT set_config('request.jwt.claims', '{"sub":"7a000000-0000-0000-0000-000000000002","supabase_uid":"7a000000-0000-0000-0000-000000000002"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
@@ -439,127 +421,16 @@ BEGIN
     RAISE EXCEPTION 'FALHOU: as duas equivalencias de `q` deveriam ir ao historico';
   END IF;
 
-  -- Sem ciclo pendente, a fila do documento fecha no proprio save do schema:
-  -- a auto-revisao do documento 4 conclui e a arbitragem do 5 sai.
-  IF (SELECT status FROM public.assignments
-      WHERE document_id = '7a200000-0000-0000-0000-000000000004' AND type = 'auto_revisao') IS DISTINCT FROM 'concluido' THEN
-    RAISE EXCEPTION 'FALHOU: a auto-revisao do documento continuou aberta sem ciclo pendente';
-  END IF;
+  -- A tarefa do arbitro sai com a contestacao, no proprio save do schema.
   IF EXISTS (SELECT 1 FROM public.assignments
              WHERE document_id = '7a200000-0000-0000-0000-000000000005' AND type = 'arbitragem') THEN
     RAISE EXCEPTION 'FALHOU: a arbitragem aberta continuou sem ciclo a arbitrar';
-  END IF;
-
-  -- A equivalencia de `q` do documento 8 deixou de valer com a pergunta: sem
-  -- ciclo, so a fila o leva de volta ao reconciliador, que abre o ciclo se `q`
-  -- divergir.
-  IF NOT EXISTS (SELECT 1 FROM public.auto_review_reconciliation_requests
-                 WHERE document_id = '7a200000-0000-0000-0000-000000000008') THEN
-    RAISE EXCEPTION 'FALHOU: documento com par "=" que deixou de valer nao voltou para a fila do reconciliador';
-  END IF;
-
-  -- So a pergunta alterada (campo que continua existindo) reabre ciclo: os
-  -- documentos 1..5, pelos ciclos, e todo documento com resposta em `q` e
-  -- geracao e codificacao completas (o 6 e o 8), pela equivalencia caida. A
-  -- chave normalizada do valor so existe no TS, entao o banco enfileira por
-  -- campo; o 7 nao responde `q` e fica de fora.
-  IF EXISTS (SELECT 1 FROM public.auto_review_reconciliation_requests
-             WHERE document_id = '7a200000-0000-0000-0000-000000000007') THEN
-    RAISE EXCEPTION 'FALHOU: documento sem resposta no campo da equivalencia caida foi enfileirado';
-  END IF;
-  IF (SELECT count(*) FROM public.auto_review_reconciliation_requests
-      WHERE project_id = '7a100000-0000-0000-0000-000000000001') <> 7 THEN
-    RAISE EXCEPTION 'FALHOU: pergunta alterada deveria enfileirar a reconciliacao dos documentos';
   END IF;
   RAISE NOTICE 'OK: matriz auto-revisao e par "=" x evento';
 END;
 $$;
 
--- A view. O documento 6 nao tem ciclo nem reconciliacao pendente: `r2` nao
--- foi respondido pela geracao LLM (campo renomeado), entao nao e consenso,
--- e `a` e. O documento 1 espera a reconciliacao que o save pediu. O 6 entrou
--- na fila so porque responde `q` (o enfileiramento por campo da equivalencia
--- caida); a request sai para que a view mostre o estado reconciliado dele.
-DELETE FROM public.auto_review_reconciliation_requests
-WHERE document_id = '7a200000-0000-0000-0000-000000000006';
-DO $$
-DECLARE
-  item RECORD;
-BEGIN
-  FOR item IN
-    SELECT * FROM (VALUES
-      ('7a200000-0000-0000-0000-000000000006'::UUID, 'a', 'consenso'),
-      ('7a200000-0000-0000-0000-000000000006'::UUID, 'r2', 'pergunta_alterada'),
-      -- Mapa legado vazio nao prova que o LLM deixou o campo de fora.
-      ('7a200000-0000-0000-0000-000000000007'::UUID, 'r2', 'consenso'),
-      ('7a200000-0000-0000-0000-000000000001'::UUID, 'q', 'aguarda_reconciliacao'),
-      -- O par de outra versao nao sustenta mais o consenso do documento 8.
-      ('7a200000-0000-0000-0000-000000000008'::UUID, 'q', 'aguarda_reconciliacao')
-    ) AS matrix(document_id, field_name, provenance)
-  LOOP
-    IF (SELECT provenance FROM public.final_answers
-        WHERE document_id = item.document_id AND field_name = item.field_name)
-       IS DISTINCT FROM item.provenance THEN
-      RAISE EXCEPTION 'FALHOU: final_answers do campo % deveria ser %', item.field_name, item.provenance;
-    END IF;
-  END LOOP;
-  IF EXISTS (SELECT 1 FROM public.final_answers
-             WHERE document_id = '7a200000-0000-0000-0000-000000000006' AND field_name = 'r2' AND answer IS NOT NULL) THEN
-    RAISE EXCEPTION 'FALHOU: campo renomeado nao pode ter resposta final';
-  END IF;
-  RAISE NOTICE 'OK: final_answers nao fabrica consenso para campo renomeado';
-END;
-$$;
-
--- "Volta a ficar pendente quando cabivel": o reconciliador, com `q` ainda
--- divergente, abre um ciclo novo, pendente e carimbado com a pergunta nova.
-SET LOCAL request.jwt.claims = '{"role":"service_role"}';
-SELECT public.reconcile_auto_review_cycles(jsonb_build_array(jsonb_build_object(
-  'human_response_id', '7a300000-0000-0000-0000-000000000011',
-  'llm_response_id', '7a300000-0000-0000-0000-000000000001',
-  'field_names', '["a","q","e","r2"]'::JSONB,
-  'divergent_field_names', '["a","q","e"]'::JSONB,
-  'expected_human_updated_at', (SELECT updated_at FROM public.responses WHERE id = '7a300000-0000-0000-0000-000000000011'),
-  'expected_llm_updated_at', (SELECT updated_at FROM public.responses WHERE id = '7a300000-0000-0000-0000-000000000001'),
-  'expected_project_pydantic_hash', 'schema-v2',
-  'expected_equivalence_ids', (SELECT COALESCE(jsonb_agg(id::TEXT ORDER BY id), '[]') FROM public.value_equivalences
-                               WHERE project_id = '7a100000-0000-0000-0000-000000000001' AND field_name IN ('a', 'q', 'e', 'r2')))));
-RESET request.jwt.claims;
-
-DO $$
-DECLARE
-  v_cycle public.field_reviews%ROWTYPE;
-BEGIN
-  SELECT * INTO v_cycle FROM public.field_reviews
-  WHERE document_id = '7a200000-0000-0000-0000-000000000001' AND field_name = 'q';
-  IF v_cycle.id IS NULL OR v_cycle.self_verdict IS NOT NULL
-     OR v_cycle.field_hash IS DISTINCT FROM 'q00000000002' OR v_cycle.cycle_no <> 2 THEN
-    RAISE EXCEPTION 'FALHOU: pergunta alterada nao voltou a ficar pendente sob a pergunta nova (%)', row_to_json(v_cycle);
-  END IF;
-  IF (SELECT self_verdict FROM public.field_reviews
-      WHERE document_id = '7a200000-0000-0000-0000-000000000001' AND field_name = 'a') IS DISTINCT FROM 'admite_erro' THEN
-    RAISE EXCEPTION 'FALHOU: reconciliar derrubou o veredito da pergunta identica';
-  END IF;
-  RAISE NOTICE 'OK: ciclo volta a ficar pendente sob a pergunta nova';
-END;
-$$;
-
--- Com a reconciliacao do documento 1 concluida, a view mostra o veredito de
--- `a` e a pendencia nova de `q`. O resto da fila sai para a fixture seguir.
-DELETE FROM public.auto_review_reconciliation_requests WHERE project_id = '7a100000-0000-0000-0000-000000000001';
-
-DO $$
-BEGIN
-  IF (SELECT provenance FROM public.final_answers
-      WHERE document_id = '7a200000-0000-0000-0000-000000000001' AND field_name = 'a') IS DISTINCT FROM 'auto_corrigido'
-     OR (SELECT provenance FROM public.final_answers
-         WHERE document_id = '7a200000-0000-0000-0000-000000000001' AND field_name = 'q') IS DISTINCT FROM 'aguarda_auto_revisao' THEN
-    RAISE EXCEPTION 'FALHOU: final_answers depois da reconciliacao';
-  END IF;
-END;
-$$;
-
--- (f) Defesas: um ciclo carimbado com outra versao que escapou do gatilho (o
+-- (f) Defesa: um ciclo carimbado com outra versao que escapou do gatilho (o
 -- save abaixo roda sem gatilhos). O documento 2 tem `a` decidido; a pergunta
 -- `a` muda "por fora".
 SET LOCAL session_replication_role = replica;
@@ -568,16 +439,6 @@ SET pydantic_fields = jsonb_set(pydantic_fields, '{0}', pydantic_fields->0 || '{
     schema_revision = schema_revision + 1
 WHERE id = '7a100000-0000-0000-0000-000000000001';
 SET LOCAL session_replication_role = origin;
-
-DO $$
-BEGIN
-  IF (SELECT provenance FROM public.final_answers
-      WHERE document_id = '7a200000-0000-0000-0000-000000000002' AND field_name = 'a') IS DISTINCT FROM 'pergunta_alterada' THEN
-    RAISE EXCEPTION 'FALHOU: final_answers contou auto-revisao de outra versao da pergunta';
-  END IF;
-  RAISE NOTICE 'OK: final_answers nao conta ciclo de outra versao da pergunta';
-END;
-$$;
 
 -- llm_error_context com fonte de auto-revisao: o ciclo do documento 2 em `a`
 -- e contestado, vai a arbitragem e e decidido; como o carimbo e de outra
@@ -608,40 +469,6 @@ BEGIN
     RAISE EXCEPTION 'FALHOU: llm_error_context aceitou auto-revisao de outra versao da pergunta como fonte';
   END IF;
   RAISE NOTICE 'OK: llm_error_context recusa auto-revisao de outra versao da pergunta';
-END;
-$$;
-
--- O reconciliador encerra o mesmo ciclo como 'question_changed' e o reabre
--- sob a pergunta atual.
-SET LOCAL request.jwt.claims = '{"role":"service_role"}';
-SELECT public.reconcile_auto_review_cycles(jsonb_build_array(jsonb_build_object(
-  'human_response_id', '7a300000-0000-0000-0000-000000000012',
-  'llm_response_id', '7a300000-0000-0000-0000-000000000002',
-  'field_names', '["a","q","e","r2"]'::JSONB,
-  'divergent_field_names', '["a"]'::JSONB,
-  'expected_human_updated_at', (SELECT updated_at FROM public.responses WHERE id = '7a300000-0000-0000-0000-000000000012'),
-  'expected_llm_updated_at', (SELECT updated_at FROM public.responses WHERE id = '7a300000-0000-0000-0000-000000000002'),
-  'expected_project_pydantic_hash', 'schema-v2',
-  'expected_equivalence_ids', (SELECT COALESCE(jsonb_agg(id::TEXT ORDER BY id), '[]') FROM public.value_equivalences
-                               WHERE project_id = '7a100000-0000-0000-0000-000000000001' AND field_name IN ('a', 'q', 'e', 'r2')))));
-RESET request.jwt.claims;
-
-DO $$
-DECLARE
-  v_cycle public.field_reviews%ROWTYPE;
-BEGIN
-  SELECT * INTO v_cycle FROM public.field_reviews
-  WHERE document_id = '7a200000-0000-0000-0000-000000000002' AND field_name = 'a';
-  IF v_cycle.self_verdict IS NOT NULL OR v_cycle.final_verdict IS NOT NULL
-     OR v_cycle.field_hash IS DISTINCT FROM 'a00000000002' THEN
-    RAISE EXCEPTION 'FALHOU: reconciliador manteve ciclo de outra versao da pergunta (%)', row_to_json(v_cycle);
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.field_review_cycle_history_entries
-                 WHERE document_id = '7a200000-0000-0000-0000-000000000002' AND field_name = 'a'
-                   AND superseded_reason = 'question_changed' AND final_verdict = 'humano') THEN
-    RAISE EXCEPTION 'FALHOU: o ciclo decidido nao foi para o historico como question_changed';
-  END IF;
-  RAISE NOTICE 'OK: reconciliador encerra e reabre o ciclo de outra versao da pergunta';
 END;
 $$;
 
@@ -686,12 +513,9 @@ SET pydantic_fields = jsonb_set(pydantic_fields, '{1}', pydantic_fields->1 || '{
     schema_revision = schema_revision + 1
 WHERE id = '7a100000-0000-0000-0000-000000000001';
 
--- A equivalencia de `q` foi ao historico no save que a derrubou, que
--- enfileirou o documento 8: este save nao a arquiva de novo. A de `a` escapou
--- do gatilho no save "por fora" de (f) e ficou viva com o hash antigo; este
--- save, o primeiro com gatilho depois dele, a arquiva e enfileira quem
--- responde `a` (o documento 8 entre eles). Depois disso, uma chamada sem
--- schema anterior nao enfileira nada, porque nao ha mais o que arquivar.
+-- O que escapou do gatilho em (f) cai neste save, o primeiro depois dele: a
+-- equivalencia de `a` e os ciclos de `a`. A equivalencia de `q`, que ja estava
+-- no historico, nao e arquivada de novo.
 DO $$
 BEGIN
   IF (SELECT count(*) FROM public.value_equivalence_history_entries
@@ -705,18 +529,14 @@ BEGIN
                       AND superseded_reason = 'question_changed') THEN
     RAISE EXCEPTION 'FALHOU: equivalencia que escapou do gatilho deveria cair no save seguinte';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.auto_review_reconciliation_requests
-                 WHERE document_id = '7a200000-0000-0000-0000-000000000008') THEN
-    RAISE EXCEPTION 'FALHOU: a equivalencia de `a` arquivada deveria enfileirar quem responde `a`';
+  IF EXISTS (SELECT 1 FROM public.field_reviews
+             WHERE project_id = '7a100000-0000-0000-0000-000000000001' AND field_name = 'a')
+     OR NOT EXISTS (SELECT 1 FROM public.field_review_cycle_history_entries
+                    WHERE document_id = '7a200000-0000-0000-0000-000000000002' AND field_name = 'a'
+                      AND superseded_reason = 'question_changed' AND final_verdict = 'humano') THEN
+    RAISE EXCEPTION 'FALHOU: ciclo que escapou do gatilho deveria cair no save seguinte';
   END IF;
-  DELETE FROM public.auto_review_reconciliation_requests WHERE project_id = '7a100000-0000-0000-0000-000000000001';
-  PERFORM public.archive_question_changed_field_reviews('7a100000-0000-0000-0000-000000000001', NULL);
-  IF EXISTS (SELECT 1 FROM public.auto_review_reconciliation_requests
-             WHERE document_id = '7a200000-0000-0000-0000-000000000008') THEN
-    RAISE EXCEPTION 'FALHOU: equivalencia ja arquivada reenfileirou o documento';
-  END IF;
-  DELETE FROM public.auto_review_reconciliation_requests WHERE project_id = '7a100000-0000-0000-0000-000000000001';
-  RAISE NOTICE 'OK: par "=" caido entra na fila uma vez';
+  RAISE NOTICE 'OK: o que escapou do gatilho cai no save seguinte, uma vez';
 END;
 $$;
 
@@ -769,174 +589,5 @@ BEGIN
 END;
 $$;
 RESET ROLE;
-
--- Campo removido num save e readicionado com outra definicao no seguinte: a
--- equivalencia de `q` do documento 8 esta no historico e nao vale sob a
--- definicao nova. O save que o readiciona nao tem `q` no schema anterior, e
--- sem o documento na fila a view seguia dando 'consenso' com a resposta do LLM.
-DELETE FROM public.auto_review_reconciliation_requests WHERE project_id = '7a100000-0000-0000-0000-000000000001';
-UPDATE public.projects
-SET pydantic_fields = pydantic_fields - 1,
-    schema_revision = schema_revision + 1
-WHERE id = '7a100000-0000-0000-0000-000000000001';
-DELETE FROM public.auto_review_reconciliation_requests WHERE project_id = '7a100000-0000-0000-0000-000000000001';
-UPDATE public.projects
-SET pydantic_fields = pydantic_fields || '[{"id":"7af00000-0000-4000-8000-000000000009","name":"q","type":"text","target":"all","description":"Readicionada","hash":"q00000000004"}]',
-    schema_revision = schema_revision + 1
-WHERE id = '7a100000-0000-0000-0000-000000000001';
-
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM public.auto_review_reconciliation_requests
-                 WHERE document_id = '7a200000-0000-0000-0000-000000000008') THEN
-    RAISE EXCEPTION 'FALHOU: campo readicionado com outra definicao nao levou o par "=" caido ao reconciliador';
-  END IF;
-  IF (SELECT provenance FROM public.final_answers
-      WHERE document_id = '7a200000-0000-0000-0000-000000000008' AND field_name = 'q')
-     IS DISTINCT FROM 'aguarda_reconciliacao' THEN
-    RAISE EXCEPTION 'FALHOU: final_answers deu consenso com par "=" de outra definicao do campo readicionado';
-  END IF;
-  RAISE NOTICE 'OK: campo removido e readicionado leva o par "=" caido ao reconciliador';
-END;
-$$;
-
--- (h) Campo que volta ao schema. Projeto proprio, humano e LLM divergentes em
--- todo campo: o documento 21 tem ciclo decidido em `r`, o 22 em `x`, e o 23
--- nenhum ciclo operacional, so historico em `r` encerrado por outro motivo
--- ('no_longer_divergent'). A saida do campo arquiva o ciclo como
--- 'field_removed' sem enfileirar; sem a volta do documento ao reconciliador,
--- a view dava 'consenso' com a resposta do LLM. O historico do documento 23
--- nao caiu com a saida do campo e nao o leva de volta.
-INSERT INTO public.projects (id, name, created_by, automation_mode, pydantic_hash, pydantic_fields) VALUES
-  ('7a100000-0000-0000-0000-000000000002', 'campo que volta',
-   '7a000000-0000-0000-0000-000000000001', 'auto_review_llm', 'schema-v1',
-   '[{"id":"7af00000-0000-4000-8000-000000000011","name":"r","type":"text","target":"all","description":"Renomeada","hash":"r00000000001"},
-     {"id":"7af00000-0000-4000-8000-000000000012","name":"x","type":"text","target":"all","description":"Removida","hash":"x00000000001"}]');
-INSERT INTO public.project_members (project_id, user_id, role) VALUES
-  ('7a100000-0000-0000-0000-000000000002', '7a000000-0000-0000-0000-000000000002', 'pesquisador');
-INSERT INTO public.documents (id, project_id, title, text)
-SELECT ('7a200000-0000-0000-0000-0000000000' || n)::UUID, '7a100000-0000-0000-0000-000000000002', 'Doc ' || n, 'Texto'
-FROM generate_series(21, 23) AS n;
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial, schema_version_major, schema_version_minor, schema_version_patch)
-SELECT ('7a300000-0000-0000-0000-0000000000' || (n + 30))::UUID, '7a100000-0000-0000-0000-000000000002',
-  ('7a200000-0000-0000-0000-0000000000' || n)::UUID, NULL, 'llm',
-  '{"r":"sim","x":"sim"}', '{"r":"r00000000001","x":"x00000000001"}', false, 0, 1, 0
-FROM generate_series(21, 23) AS n;
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial, schema_version_major, schema_version_minor, schema_version_patch)
-SELECT ('7a300000-0000-0000-0000-0000000000' || (n + 40))::UUID, '7a100000-0000-0000-0000-000000000002',
-  ('7a200000-0000-0000-0000-0000000000' || n)::UUID, '7a000000-0000-0000-0000-000000000002', 'humano',
-  '{"r":"nao","x":"nao"}', '{"r":"r00000000001","x":"x00000000001"}', false, 0, 1, 0
-FROM generate_series(21, 23) AS n;
-DELETE FROM public.auto_review_reconciliation_requests WHERE project_id = '7a100000-0000-0000-0000-000000000002';
-INSERT INTO public.field_reviews (project_id, document_id, field_name, human_response_id, llm_response_id,
-                                  self_reviewer_id, self_verdict, self_reviewed_at)
-VALUES
-  ('7a100000-0000-0000-0000-000000000002', '7a200000-0000-0000-0000-000000000021', 'r',
-   '7a300000-0000-0000-0000-000000000061', '7a300000-0000-0000-0000-000000000051',
-   '7a000000-0000-0000-0000-000000000002', 'admite_erro', now()),
-  ('7a100000-0000-0000-0000-000000000002', '7a200000-0000-0000-0000-000000000022', 'x',
-   '7a300000-0000-0000-0000-000000000062', '7a300000-0000-0000-0000-000000000052',
-   '7a000000-0000-0000-0000-000000000002', 'admite_erro', now());
-
--- Historico do documento 23 em `r` por outro motivo: o ciclo sai com o campo
--- no schema, as respostas e a pergunta intactas, e o arquivamento o nomeia
--- 'no_longer_divergent'.
-INSERT INTO public.field_reviews (project_id, document_id, field_name, human_response_id, llm_response_id,
-                                  self_reviewer_id, self_verdict, self_reviewed_at)
-VALUES
-  ('7a100000-0000-0000-0000-000000000002', '7a200000-0000-0000-0000-000000000023', 'r',
-   '7a300000-0000-0000-0000-000000000063', '7a300000-0000-0000-0000-000000000053',
-   '7a000000-0000-0000-0000-000000000002', 'admite_erro', now());
-DELETE FROM public.field_reviews
-WHERE document_id = '7a200000-0000-0000-0000-000000000023' AND field_name = 'r';
-DELETE FROM public.auto_review_reconciliation_requests WHERE project_id = '7a100000-0000-0000-0000-000000000002';
-
-DO $$
-BEGIN
-  IF (SELECT pg_catalog.array_agg(superseded_reason) FROM public.field_review_cycle_history_entries
-      WHERE document_id = '7a200000-0000-0000-0000-000000000023' AND field_name = 'r')
-     IS DISTINCT FROM ARRAY['no_longer_divergent'] THEN
-    RAISE EXCEPTION 'FALHOU: a fixture deveria deixar o documento 23 com historico no_longer_divergent em r';
-  END IF;
-END;
-$$;
-
-CREATE FUNCTION pg_temp.returning_field_queue() RETURNS UUID[] LANGUAGE sql AS $$
-  SELECT COALESCE(array_agg(document_id ORDER BY document_id), '{}')
-  FROM public.auto_review_reconciliation_requests
-  WHERE project_id = '7a100000-0000-0000-0000-000000000002';
-$$;
-
--- Renomear `r` para `r2` e desfazer: a pergunta de volta e a mesma, mas o
--- ciclo ja caiu na renomeacao.
-UPDATE public.projects
-SET pydantic_fields = jsonb_set(pydantic_fields, '{0}', pydantic_fields->0 || '{"name":"r2","hash":"r20000000001"}'),
-    schema_revision = schema_revision + 1
-WHERE id = '7a100000-0000-0000-0000-000000000002';
-UPDATE public.projects
-SET pydantic_fields = jsonb_set(pydantic_fields, '{0}', pydantic_fields->0 || '{"name":"r","hash":"r00000000001"}'),
-    schema_revision = schema_revision + 1
-WHERE id = '7a100000-0000-0000-0000-000000000002';
-
-DO $$
-BEGIN
-  IF '7a200000-0000-0000-0000-000000000023'::UUID = ANY(pg_temp.returning_field_queue()) THEN
-    RAISE EXCEPTION 'FALHOU: historico de outro motivo que nao a saida do campo levou o documento ao reconciliador';
-  END IF;
-  IF pg_temp.returning_field_queue() IS DISTINCT FROM ARRAY['7a200000-0000-0000-0000-000000000021'::UUID] THEN
-    RAISE EXCEPTION 'FALHOU: renomear e desfazer deveria levar so o documento do ciclo caido ao reconciliador (%)',
-      pg_temp.returning_field_queue();
-  END IF;
-  IF (SELECT provenance FROM public.final_answers
-      WHERE document_id = '7a200000-0000-0000-0000-000000000021' AND field_name = 'r')
-     IS DISTINCT FROM 'aguarda_reconciliacao' THEN
-    RAISE EXCEPTION 'FALHOU: final_answers deu consenso depois de renomear e desfazer o campo com ciclo';
-  END IF;
-  RAISE NOTICE 'OK: renomear e desfazer leva o documento do ciclo caido ao reconciliador';
-END;
-$$;
-
--- Remover `x` e readicionar com outra definicao.
-DELETE FROM public.auto_review_reconciliation_requests WHERE project_id = '7a100000-0000-0000-0000-000000000002';
-UPDATE public.projects
-SET pydantic_fields = pydantic_fields - 1,
-    schema_revision = schema_revision + 1
-WHERE id = '7a100000-0000-0000-0000-000000000002';
-DELETE FROM public.auto_review_reconciliation_requests WHERE project_id = '7a100000-0000-0000-0000-000000000002';
-UPDATE public.projects
-SET pydantic_fields = pydantic_fields || '[{"id":"7af00000-0000-4000-8000-000000000013","name":"x","type":"text","target":"all","description":"Readicionada","hash":"x00000000002"}]',
-    schema_revision = schema_revision + 1
-WHERE id = '7a100000-0000-0000-0000-000000000002';
-
-DO $$
-BEGIN
-  IF pg_temp.returning_field_queue() IS DISTINCT FROM ARRAY['7a200000-0000-0000-0000-000000000022'::UUID] THEN
-    RAISE EXCEPTION 'FALHOU: remover e readicionar deveria levar so o documento do ciclo caido ao reconciliador (%)',
-      pg_temp.returning_field_queue();
-  END IF;
-  IF (SELECT provenance FROM public.final_answers
-      WHERE document_id = '7a200000-0000-0000-0000-000000000022' AND field_name = 'x')
-     IS DISTINCT FROM 'aguarda_reconciliacao' THEN
-    RAISE EXCEPTION 'FALHOU: final_answers deu consenso depois de remover e readicionar o campo com ciclo';
-  END IF;
-  RAISE NOTICE 'OK: remover e readicionar leva o documento do ciclo caido ao reconciliador';
-END;
-$$;
-
--- Campo novo, sem historico com o nome: nada vai para a fila.
-DELETE FROM public.auto_review_reconciliation_requests WHERE project_id = '7a100000-0000-0000-0000-000000000002';
-UPDATE public.projects
-SET pydantic_fields = pydantic_fields || '[{"id":"7af00000-0000-4000-8000-000000000014","name":"n","type":"text","target":"all","description":"Nova","hash":"n00000000001"}]',
-    schema_revision = schema_revision + 1
-WHERE id = '7a100000-0000-0000-0000-000000000002';
-
-DO $$
-BEGIN
-  IF pg_temp.returning_field_queue() <> '{}' THEN
-    RAISE EXCEPTION 'FALHOU: campo novo sem historico enfileirou documentos (%)', pg_temp.returning_field_queue();
-  END IF;
-  RAISE NOTICE 'OK: campo novo sem historico nao enfileira nada';
-END;
-$$;
 
 ROLLBACK;

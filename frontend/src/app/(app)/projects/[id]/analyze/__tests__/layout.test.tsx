@@ -46,19 +46,9 @@ async function loadLayout() {
 beforeEach(() => {
   vi.clearAllMocks();
   tableData = {
-    projects: [{ id: "project-1", automation_mode: "compare_humans" }],
+    projects: [{ id: "project-1", automation_mode: "auto_review_llm" }],
     assignments: [],
-    field_reviews: [
-      {
-        id: "review-1",
-        project_id: "project-1",
-        self_reviewer_id: "member-1",
-        superseded_at: null,
-        self_verdict: null,
-        "documents.excluded_at": null,
-        "documents.exclusion_pending_at": null,
-      },
-    ],
+    field_reviews: [],
   };
   mocks.createSupabaseServer.mockResolvedValue(
     makeFilterAwareSupabaseMock({ tableData, writeCalls: [] }),
@@ -82,8 +72,8 @@ beforeAll(async () => {
   await import("@/app/(app)/projects/[id]/analyze/layout");
 }, 30_000);
 
-describe("AnalyzeLayout — identidade efetiva da fila", () => {
-  it("mantém a aba visível para ciclo ativo da própria conta", async () => {
+describe("AnalyzeLayout — auto-revisão", () => {
+  it("mostra a aba no modo de auto-revisão", async () => {
     const layout = await loadLayout();
 
     const result = await layout({
@@ -119,29 +109,8 @@ describe("AnalyzeLayout — leitura que falha", () => {
   });
 });
 
-// A aba aparecia para uma fila que abria vazia: o probe não descontava
-// documento excluído, e a fila desconta.
-describe("AnalyzeLayout — pendência só de documento fora da fila", () => {
-  it.each(["documents.excluded_at", "documents.exclusion_pending_at"])(
-    "esconde a aba quando a única pendência é de documento com %s",
-    async (column) => {
-      Object.assign(tableData.field_reviews[0] as object, {
-        [column]: "2026-11-01T00:00:00Z",
-      });
-      const layout = await loadLayout();
-
-      const result = await layout({
-        children: <div>Conteúdo</div>,
-        params: Promise.resolve({ id: "project-1" }),
-      });
-
-      expect(getAnalyzeNavProps(result).showAutoReview).toBe(false);
-    },
-  );
-});
-
-// O mesmo defeito no probe da arbitragem: ele só conferia que existia um
-// assignment, e a fila exige assignment aberto, documento ativo e campo
+// A aba aparecia para uma fila que abria vazia: o probe só conferia que existia
+// um assignment, e a fila exige assignment aberto, documento ativo e campo
 // contestado do ciclo corrente sem veredito final.
 describe("AnalyzeLayout — arbitragem fora da fila", () => {
   async function showArbitragem(

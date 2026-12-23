@@ -27,7 +27,7 @@ Três regras de identidade que o banco impõe:
 - **Master** é quem está em `master_users` (`is_master()`). Não há bypass automático: o master só alcança a tabela cuja policy traz `OR (SELECT public.is_master())`, e cada policy decide se o traz.
 - **Flags de membro** em `project_members`:
   - `can_resolve`: resolve pendências (erros do LLM, notas, dificuldades, comentários). Entra na RLS via `auth_user_resolver_project_ids()`;
-  - `can_arbitrate`: torna o membro elegível para arbitragem. Não entra em policy, e sim nas RPCs que atribuem a tarefa ou gravam o veredito (`assign_arbitration_cycles_if_eligible`, `submit_auto_review_verdicts`; ver as regras abaixo);
+  - `can_arbitrate`: torna o membro elegível para arbitragem. Não entra em policy, e sim nas RPCs que atribuem a tarefa ou gravam o veredito (`assign_arbitrator`, `submit_final_review_verdicts`; ver as regras abaixo);
   - `can_compare`: sem leitor no app desde que a Comparação passou a nascer só do sorteio ou de atribuição manual; a coluna ficou no banco;
   - `assignment_weight` e `assignment_cap`: peso e teto do membro no sorteio de atribuições. O banco só guarda; quem grava é `frontend/src/actions/assignments.ts`, e o default e a aplicação no sorteio ficam em `frontend/src/lib/lottery-utils.ts`.
 
@@ -150,7 +150,7 @@ O formato de cada item de `projects.pydantic_fields` é o schema Zod `PydanticFi
 |---|---|
 | `documents` | textos a codificar; exclusão é lógica (`excluded_at`) |
 | `assignment_batches` | cada sorteio ou distribuição de atribuições, com os parâmetros usados |
-| `assignments` | tarefa de um membro num documento e numa rodada: codificação, comparação, auto-revisão ou arbitragem |
+| `assignments` | tarefa de um membro num documento e numa rodada: codificação, comparação ou arbitragem. A fila da auto-revisão não é tarefa gravada: é calculada em `lib/auto-review-queue.ts` |
 
 **Respostas e LLM**
 
@@ -175,9 +175,8 @@ A divergência que põe um documento na fila da Comparação não é query: é c
 
 | Tabela | Para que serve |
 |---|---|
-| `field_reviews` | auto-revisão (humano diante do LLM) e arbitragem em voto único (`blind_*` só nos vereditos do modelo antigo, de duas fases), uma linha por documento e campo divergente. Só as RPCs escrevem |
+| `field_reviews` | decisões da auto-revisão (humano diante do LLM) e da arbitragem em voto único (`blind_*` só nos vereditos do modelo antigo, de duas fases), uma linha por documento e campo divergente. Só as RPCs escrevem |
 | `field_review_cycle_history_entries` | ciclos de `field_reviews` superados |
-| `auto_review_reconciliation_requests` | fila de reconciliação da auto-revisão após nova resposta do LLM; sem policy |
 
 **Pendências e resoluções**
 
@@ -192,7 +191,6 @@ A divergência que põe um documento na fila da Comparação não é query: é c
 
 | View | Para que serve |
 |---|---|
-| `final_answers` | gabarito por documento e campo, com a proveniência (consenso, auto-corrigido, arbitrado etc.). O app não a lê mais: export e LLM Insights calculam em `lib/auto-review-computed.ts`, e a view sai junto com o reconciliador |
 | `lottery_doc_stats` | situação de cada documento na rodada atual (codificações, resposta do LLM, atribuições abertas), para o sorteio |
 | `lottery_round_work_counts` | atribuições abertas por rodada e tipo, para o sorteio |
 | `auto_review_cycle_history` | ciclos de auto-revisão, vigentes e superados |

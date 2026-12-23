@@ -72,7 +72,7 @@ def project(sb: Client, _created_users):
         yield row
     finally:
         # O cascade de projects leva rounds, documentos, respostas, membros,
-        # llm_runs, outbox e histórico de schema junto.
+        # llm_runs e histórico de schema junto.
         sb.table("projects").delete().eq("id", project_id).execute()
 
 

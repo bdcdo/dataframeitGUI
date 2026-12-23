@@ -67,9 +67,19 @@ describe("verdictRequiresJustification", () => {
 });
 
 describe("choiceKey", () => {
-  it("compõe docId e fieldName isolando por (documento, campo)", () => {
-    expect(choiceKey("review-a")).toBe("review-a");
-    // mesmo fieldName em docs diferentes → chaves distintas (sem colisão)
-    expect(choiceKey("review-a")).not.toBe(choiceKey("review-b"));
+  const field = { fieldName: "q1", fieldHash: "h1", humanAnswer: "sim", llmAnswer: "não" };
+
+  it("é a mesma para o mesmo campo, inclusive com outros dados da tela", () => {
+    expect(choiceKey("doc1", { ...field })).toBe(choiceKey("doc1", { ...field, alreadyAnswered: false } as typeof field));
+  });
+
+  it.each([
+    ["documento", "doc2", {}],
+    ["campo", "doc1", { fieldName: "q2" }],
+    ["pergunta", "doc1", { fieldHash: "h2" }],
+    ["resposta humana", "doc1", { humanAnswer: "talvez" }],
+    ["resposta do LLM", "doc1", { llmAnswer: "talvez" }],
+  ])("muda com: %s", (_caso, documentId, overrides) => {
+    expect(choiceKey(documentId, { ...field, ...overrides })).not.toBe(choiceKey("doc1", field));
   });
 });
