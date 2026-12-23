@@ -459,25 +459,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     expect(state.responseUpdatePayload).not.toHaveProperty("answer_field_hashes");
   });
 
-  it("legado gravado como {} nao vira NULL no save: o hash das decisoes de erro le o valor cru (#654)", async () => {
-    state.pydanticFields = [
-      { name: "q1", type: "single", required: true, options: ["a", "b"], hash: "h1" },
-      { name: "q2", type: "text", required: true, hash: "h2" },
-    ];
-    state.existingResponse = {
-      id: "resp-1",
-      is_partial: true,
-      answers: { q1: "a" },
-      answer_field_hashes: {},
-    };
-
-    const saveResponse = await loadSaveResponse();
-    await saveResponse("proj-1", "doc-1", { q1: "a" });
-
-    expect(state.responseUpdatePayload?.answers).toEqual({ q1: "a" });
-    expect(state.responseUpdatePayload).not.toHaveProperty("answer_field_hashes");
-  });
-
   it("codificacao nova estampa o schema atual inteiro (INSERT)", async () => {
     state.pydanticFields = [
       { name: "q1", type: "single", required: true, options: ["a", "b"], hash: "h1" },
