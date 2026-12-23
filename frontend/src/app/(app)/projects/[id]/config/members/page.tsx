@@ -2,7 +2,6 @@ import { createSupabaseServer } from "@/lib/supabase/server";
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { getProjectAccessContext } from "@/lib/auth";
 import { requirePageAuthUser } from "@/lib/page-auth";
-import { scanComparisonBacklog } from "@/lib/auto-comparison";
 import { usesAutoReview } from "@/lib/auto-review-computed";
 import { fetchPendingAutoReviews } from "@/lib/auto-review-pending";
 import { MemberList } from "@/components/members/MemberList";
@@ -19,7 +18,6 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
 type AdminClient = ReturnType<typeof createSupabaseAdmin>;
-type ServerClient = Awaited<ReturnType<typeof createSupabaseServer>>;
 type MemberQueryRow = ProjectMember & { profiles: Profile };
 async function loadClerkMappings(
   admin: AdminClient,
@@ -51,17 +49,6 @@ function buildMemberRows(
   }));
 }
 
-async function countOrphanedComparisons(
-  supabase: ServerClient,
-  projectId: string,
-  mode: string | null | undefined,
-): Promise<number> {
-  if (mode !== "compare_humans" && mode !== "compare_llm") return 0;
-  // A comparação não materializa divergência. Esta página é coordinator-only e
-  // de baixo tráfego, então a varredura sob demanda preserva uma fonte única.
-  return (await scanComparisonBacklog(supabase, projectId, mode)).length;
-}
-
 export default async function MembersPage({
   params,
 }: {
@@ -78,12 +65,11 @@ export default async function MembersPage({
   );
   if (!access.isCoordinator) notFound();
 
-  const [membersResult, reviewsResult, projectResult] =
-    await Promise.all([
+  const [membersResult, reviewsResult, projectResult] = await Promise.all([
       supabase
         .from("project_members")
         .select(
-          "id, project_id, user_id, role, can_arbitrate, can_resolve, can_compare, profiles(id, email, first_name, last_name, activated_at)",
+          "id, project_id, user_id, role, can_arbitrate, can_resolve, profiles(id, email, first_name, last_name, activated_at)",
         )
         .eq("project_id", id),
       supabase
@@ -95,18 +81,13 @@ export default async function MembersPage({
         .is("arbitrator_id", null),
       supabase.from("projects").select("automation_mode").eq("id", id).single(),
     ]);
-  const pageError =
-    membersResult.error ?? reviewsResult.error ?? projectResult.error;
+  const pageError = membersResult.error ?? reviewsResult.error ?? projectResult.error;
   if (pageError) throw new Error(pageError.message);
 
   const members = (membersResult.data ?? []) as unknown as MemberQueryRow[];
   const orphanedReviews = reviewsResult.count;
-  const project = projectResult.data;
   const admin = createSupabaseAdmin();
-  const [mappingsByUserId, orphanedComparisons] = await Promise.all([
-    loadClerkMappings(admin, members),
-    countOrphanedComparisons(supabase, id, project?.automation_mode),
-  ]);
+  const mappingsByUserId = await loadClerkMappings(admin, members);
   const typedMembers = buildMemberRows(members, mappingsByUserId);
 
   return (
@@ -122,14 +103,7 @@ export default async function MembersPage({
           alocá-los.
         </div>
       ) : null}
-      {orphanedComparisons > 0 ? (
-        <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-          {orphanedComparisons} documento(s) divergente(s) sem revisor de
-          comparação. Marque ao menos um membro como <strong>Compara</strong>{" "}
-          abaixo para alocá-los.
-        </div>
-      ) : null}
-      {usesAutoReview(project?.automation_mode ?? null) ? (
+      {usesAutoReview(projectResult.data?.automation_mode ?? null) ? (
         <Suspense fallback={null}>
           <PendingAutoReviewsBanner
             projectId={id}

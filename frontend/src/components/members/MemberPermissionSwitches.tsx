@@ -7,20 +7,16 @@ interface MemberPermissionSwitchesProps {
   member: MemberRow;
   pendingArbitrateId: string | null;
   pendingResolveId: string | null;
-  pendingCompareId: string | null;
   onToggleArbitrate: (memberId: string, value: boolean) => void;
   onToggleResolve: (memberId: string, value: boolean) => void;
-  onToggleCompare: (memberId: string, value: boolean) => void;
 }
 
 export function MemberPermissionSwitches({
   member,
   pendingArbitrateId,
   pendingResolveId,
-  pendingCompareId,
   onToggleArbitrate,
   onToggleResolve,
-  onToggleCompare,
 }: MemberPermissionSwitchesProps) {
   return (
     <>
@@ -47,18 +43,6 @@ export function MemberPermissionSwitches({
           aria-label="Elegível para arbitrar"
         />
         Arbitra
-      </span>
-      <span
-        className="flex items-center gap-2 text-xs text-muted-foreground"
-        title="Recebe documentos divergentes para comparar"
-      >
-        <Switch
-          checked={member.can_compare}
-          onCheckedChange={(v) => onToggleCompare(member.id, v)}
-          disabled={pendingCompareId === member.id}
-          aria-label="Elegível para comparar"
-        />
-        Compara
       </span>
     </>
   );

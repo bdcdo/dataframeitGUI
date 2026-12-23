@@ -2,7 +2,6 @@ import "server-only";
 
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import { isCodingComplete } from "@/lib/coding-completeness";
-import { createAutoComparisonIfDiverges } from "@/lib/auto-comparison";
 import type { PydanticField } from "@/lib/types";
 import { serverErrorScope, type ServerError } from "@/lib/server-error";
 
@@ -14,47 +13,12 @@ const codingSyncError = serverErrorScope("coding-sync");
 const syncError = (step: string, error: ServerError) =>
   codingSyncError(step, error, SYNC_FAILED);
 
-async function runCodingAutomation(
-  mode: string | null | undefined,
-  projectId: string,
-  documentId: string,
-  // Falso positivo: `userId` só restringe SELECT/UPDATE pelas policies RLS;
-  // a automação chamada abaixo já audita as escritas via admin client.
-  // react-doctor-disable-next-line react-doctor/supabase-client-owned-authz-field
-  userId: string,
-): Promise<void> {
-  // Dispara a automacao do projeto ao submeter, conforme automation_mode.
-  // Falhas nao bloqueiam o submit do pesquisador — o coordenador pode
-  // redistribuir as comparacoes (retryPendingComparisons). A auto-revisao e
-  // calculada na leitura e nao tem o que disparar, como "none".
-  try {
-    if (mode === "compare_humans") {
-      await createAutoComparisonIfDiverges(projectId, documentId, "compare_humans");
-    } else if (mode === "compare_llm") {
-      await createAutoComparisonIfDiverges(projectId, documentId, "compare_llm");
-    }
-  } catch (err) {
-    console.error(
-      `[auto-compare] ${JSON.stringify({
-        event: "inline_call_failed",
-        mode,
-        projectId,
-        documentId,
-        userId,
-        error: err instanceof Error ? err.message : String(err),
-      })}`,
-    );
-  }
-}
-
 export interface SyncCodingAssignmentParams {
   projectId: string;
   documentId: string;
   userId: string;
   fields: PydanticField[];
   sanitizedAnswers: Record<string, unknown>;
-  automationMode: string | null | undefined;
-  hadCompletedResponse: boolean;
   roundId: string;
 }
 
@@ -62,23 +26,6 @@ async function completeCodingAssignment(
   supabase: SupabaseServerClient,
   params: SyncCodingAssignmentParams,
 ): Promise<{ error?: string }> {
-  // O primeiro envio pode ter gravado a response e falhado neste UPDATE. No
-  // retry, is_partial já é false, mas o assignment ainda não foi concluído:
-  // usar só hadCompletedResponse pularia a automação para sempre.
-  let alreadyCompleted = params.hadCompletedResponse;
-  if (params.hadCompletedResponse) {
-    const { data: assignment, error: readError } = await supabase
-      .from("assignments")
-      .select("status")
-      .eq("project_id", params.projectId)
-      .eq("document_id", params.documentId)
-      .eq("user_id", params.userId)
-      .eq("type", "codificacao")
-      .eq("round_id", params.roundId)
-      .maybeSingle();
-    if (readError) return { error: syncError("leitura do assignment", readError) };
-    alreadyCompleted = assignment?.status === "concluido";
-  }
   const { error } = await supabase
     .from("assignments")
     .update({ status: "concluido", completed_at: new Date().toISOString() })
@@ -87,17 +34,7 @@ async function completeCodingAssignment(
     .eq("user_id", params.userId)
     .eq("type", "codificacao")
     .eq("round_id", params.roundId);
-  if (error) return { error: syncError("conclusão do assignment", error) };
-
-  if (!alreadyCompleted) {
-    await runCodingAutomation(
-      params.automationMode,
-      params.projectId,
-      params.documentId,
-      params.userId,
-    );
-  }
-  return {};
+  return error ? { error: syncError("conclusão do assignment", error) } : {};
 }
 
 async function keepCodingAssignmentInProgress(
@@ -128,8 +65,7 @@ async function keepCodingAssignmentInProgress(
 }
 
 // Recalcula o status do assignment de "codificacao" logo depois de um save:
-// conclui (e dispara a automação do projeto) quando todo campo está
-// respondido; caso contrário regride para em_andamento — mas nunca para fora
+// conclui quando todo campo está respondido; caso contrário regride para em_andamento — mas nunca para fora
 // de concluido. Mesma forma "recalcula + atualiza assignment" já estabelecida
 // por syncCompareAssignment (compare-sync.ts) para o tipo "comparacao".
 export async function syncCodingAssignmentStatus(
