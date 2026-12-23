@@ -596,7 +596,7 @@ const invariants: Invariant[] = [
   {
     name: "arbitragem-contestada-tem-assignment-aberto",
     motivation:
-      "a brecha #582: contestação pendente (contesta_llm, final_verdict NULL, superseded NULL) com árbitro designado exige assignment de arbitragem NÃO-concluído do mesmo par, em qualquer rodada como a fila — o outbox trocou o DO UPDATE de reabertura por DO NOTHING e a contestação nova ficava gravada mas invisível na fila (a página filtra status <> 'concluido')",
+      "a brecha #582: contestação pendente (contesta_llm, final_verdict NULL, superseded NULL) com árbitro designado exige assignment de arbitragem NÃO-concluído do mesmo par, em qualquer rodada como a fila — sem reabrir a tarefa concluída, a contestação nova fica gravada mas invisível na fila (a página filtra status <> 'concluido')",
     run: async () => {
       const active = await activeDocIds();
       const [pending, assignments] = await Promise.all([

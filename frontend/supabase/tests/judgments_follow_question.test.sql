@@ -151,7 +151,7 @@ INSERT INTO public.responses (id, project_id, document_id, respondent_id, respon
    '7a200000-0000-0000-0000-000000000007', '7a000000-0000-0000-0000-000000000002', 'humano', '{"a":"llm"}', '{}', false, 0, 1, 0);
 
 -- Documento 8: LLM e humano divergem so em `q`, e uma equivalencia "=" funde
--- os valores, entao nao ha ciclo. Nenhum ciclo arquivado o levaria de volta ao reconciliador.
+-- os valores, entao nao ha ciclo.
 INSERT INTO public.documents (id, project_id, title, text) VALUES
   ('7a200000-0000-0000-0000-000000000008', '7a100000-0000-0000-0000-000000000001', 'Doc 8', 'Texto');
 INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial, schema_version_major, schema_version_minor, schema_version_patch) VALUES

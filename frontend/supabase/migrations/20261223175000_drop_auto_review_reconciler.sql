@@ -3,8 +3,8 @@
 -- (`lib/auto-review-queue.ts`), e `field_reviews` guarda só decisão.
 --
 -- Aplicar depois do deploy que passou a gravar por `submit_auto_review`
--- (20261223110000) e antes, ou depois, do deploy do PR que traz este arquivo: os
--- dois leem o banco do mesmo jeito.
+-- (20261223110000). O app antes e depois do PR que traz este arquivo lê o banco
+-- do mesmo jeito.
 
 SET LOCAL lock_timeout = '10s';
 
