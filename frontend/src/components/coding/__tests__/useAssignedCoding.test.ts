@@ -70,7 +70,7 @@ beforeEach(() => {
 });
 
 describe("useAssignedCoding", () => {
-  it("semeia respostas e notas das props (sem derived-useState)", () => {
+  it("lê respostas e notas das props", () => {
     const { view } = setup({
       existingAnswers: { d1: { q: "a" } },
       existingJustifications: { d1: { _notes: "nota d1" } },

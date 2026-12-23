@@ -191,6 +191,10 @@ const typeAnswer = async (user: ReturnType<typeof userEvent.setup>, text: string
   await pasteInto(answerInput(), text, user);
 };
 
+// `typeAnswer` cola no fim do que já está no campo; aqui o valor é trocado.
+const replaceAnswer = (value: string) =>
+  fireEvent.change(answerInput(), { target: { value } });
+
 // O primeiro teste deste arquivo pagava o carregamento a frio de React DOM,
 // Testing Library, user-event e Radix e estourava os 5 s com a suíte
 // disputando a CPU (src/test-utils/jsdom-warm-up.tsx).
@@ -461,6 +465,98 @@ describe("troca do dono do formulário com a tela aberta", () => {
     expect(answerInput()).toHaveProperty("value", "do observado");
     refresh({ existingAnswers: { [DOC]: { q1: "minha" } } });
     expect(answerInput()).toHaveProperty("value", "minha");
+  });
+});
+
+// O mesmo documento salvo em outro aparelho chega pelas props do próximo refresh.
+// Mutação vermelha: voltar a semear as respostas do servidor no reducer.
+describe("o servidor mudou com a tela aberta", () => {
+  it("documento sem edição mostra, e envia, o que o servidor tem agora", async () => {
+    const user = userEvent.setup();
+    const { refresh } = renderPage({ [DOC]: { q1: "antiga" } });
+
+    refresh({
+      existingAnswers: { [DOC]: { q1: "nova" } },
+      existingJustifications: { [DOC]: { _notes: "nota nova" } },
+    });
+
+    expect(answerInput()).toHaveProperty("value", "nova");
+    await user.click(screen.getByRole("button", { name: /enviar/i }));
+    expect(saveResponse).toHaveBeenCalledWith(
+      PROJECT,
+      DOC,
+      { q1: "nova" },
+      expect.objectContaining({ notes: "nota nova" }),
+    );
+  });
+
+  it("documento com edição não enviada mantém o que a pessoa digitou", async () => {
+    const { refresh } = renderPage({ [DOC]: { q1: "antiga" } });
+    replaceAnswer("digitada");
+
+    refresh({ existingAnswers: { [DOC]: { q1: "nova" } } });
+
+    expect(answerInput()).toHaveProperty("value", "digitada");
+    expect(screen.getByText(/alterações não enviadas/i)).toBeTruthy();
+  });
+
+  it("depois do envio, a tela mantém o enviado até o refresh e então segue o servidor", async () => {
+    // Obrigatória em aberto: é o envio que deixa o documento na tela.
+    saveResponse.mockResolvedValue({ success: true, missingRequiredFields: ["outra"] });
+    const user = userEvent.setup();
+    const { refresh } = renderPage({ [DOC]: { q1: "antiga" } });
+    replaceAnswer("enviada");
+    await user.click(screen.getByRole("button", { name: /enviar/i }));
+    await waitFor(() => expect(screen.queryByText(/alterações não enviadas/i)).toBeNull());
+    expect(answerInput()).toHaveProperty("value", "enviada");
+
+    refresh({ existingAnswers: { [DOC]: { q1: "enviada" } } });
+    expect(answerInput()).toHaveProperty("value", "enviada");
+    refresh({ existingAnswers: { [DOC]: { q1: "de outro aparelho" } } });
+    expect(answerInput()).toHaveProperty("value", "de outro aparelho");
+  });
+
+  it("refresh anterior ao envio, que chega com ele em voo, não traz de volta a resposta antiga", async () => {
+    let finish: (value: unknown) => void = () => {};
+    saveResponse.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const { refresh } = renderPage({ [DOC]: { q1: "antiga" } });
+    replaceAnswer("enviada");
+    fireEvent.click(screen.getByRole("button", { name: /enviar/i }));
+    refresh({ existingAnswers: { [DOC]: { q1: "antiga" } } });
+    await act(async () => finish({ success: true, missingRequiredFields: ["outra"] }));
+    expect(answerInput()).toHaveProperty("value", "enviada");
+  });
+
+  it("rascunho que o servidor alcançou sai do slot, e não volta a ser oferecido", async () => {
+    plantDraft({ q1: "nova" }, { q1: "antiga" });
+    const { refresh } = renderPage({ [DOC]: { q1: "antiga" } });
+    expect(await screen.findByRole("button", { name: /retomar rascunho/i })).toBeTruthy();
+    refresh({ existingAnswers: { [DOC]: { q1: "nova" } } });
+    expect(storedDraft()).toBeNull();
+    expect(screen.queryByRole("button", { name: /retomar rascunho/i })).toBeNull();
+  });
+
+  // O baseline do rascunho acompanha a tela. Mutação vermelha: manter o da
+  // abertura — a edição que repete o valor antigo passaria por "nada a enviar".
+  it("voltar ao valor antigo depois do refresh é edição, com cópia local", async () => {
+    const { refresh } = renderPage({ [DOC]: { q1: "antiga" } });
+    refresh({ existingAnswers: { [DOC]: { q1: "nova" } } });
+    replaceAnswer("antiga");
+
+    await waitFor(() => expect(storedDraft()?.draft.answers).toEqual({ q1: "antiga" }));
+    expect(storedDraft()?.base.answers).toEqual({ q1: "nova" });
+  });
+
+  it("a oferta pendente sobrevive ao refresh e à edição de outra parte do formulário", async () => {
+    const user = userEvent.setup();
+    plantDraft({ q1: "do rascunho" }, { q1: "antiga" });
+    const { refresh } = renderPage({ [DOC]: { q1: "antiga" } });
+    refresh({ existingAnswers: { [DOC]: { q1: "nova" } } });
+    await user.click(screen.getByRole("button", { name: /notas e sugestões/i }));
+    await pasteInto(screen.getByPlaceholderText(/anotações, dúvidas/i), "uma nota", user);
+
+    await waitFor(() => expect(storedDraft()?.draft.notes).toBe("uma nota"));
+    expect(storedDraft()?.draft.answers).toEqual({ q1: "do rascunho" });
   });
 });
 
