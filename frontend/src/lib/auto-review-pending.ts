@@ -2,9 +2,7 @@
 // pendências o projeto tem e com quem estão.
 
 import type { PendingSelfReview } from "@/lib/auto-review-computed";
-import { loadAutoReviewQueue } from "@/lib/auto-review-queue";
-import type { SupabaseServerClient } from "@/lib/supabase/server";
-import { errorMessage, groupBy } from "@/lib/utils";
+import { groupBy } from "@/lib/utils";
 
 // Duas unidades porque as duas aparecem no produto: a pendência é por campo,
 // e a fila do revisor conta documentos.
@@ -20,19 +18,6 @@ export interface PendingAutoReviews extends PendingLoad {
 export type PendingAutoReviewsResult =
   | { data: PendingAutoReviews; error: null }
   | { data: null; error: { message: string } };
-
-/** Nunca rejeita: o contador que falha não derruba a gestão de membros. */
-export async function fetchPendingAutoReviews(
-  client: SupabaseServerClient,
-  projectId: string,
-): Promise<PendingAutoReviewsResult> {
-  try {
-    const { pending } = await loadAutoReviewQueue(client, projectId);
-    return { data: summarizePendingAutoReviews(pending), error: null };
-  } catch (error) {
-    return { data: null, error: { message: errorMessage(error) } };
-  }
-}
 
 export function summarizePendingAutoReviews(pending: readonly PendingSelfReview[]): PendingAutoReviews {
   const load = (rows: readonly PendingSelfReview[]): PendingLoad => ({

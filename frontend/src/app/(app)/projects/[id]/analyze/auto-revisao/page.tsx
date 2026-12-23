@@ -1,14 +1,14 @@
 import { Suspense } from "react";
 import { createSupabaseServer, type SupabaseServerClient } from "@/lib/supabase/server";
 import { getProjectAccessContext } from "@/lib/auth";
-import { requirePageAuthUser } from "@/lib/page-auth";
+import { requirePageAuthUser } from "@/lib/auth/page-auth";
 import {
   AutoReviewPage,
   type AutoReviewDoc,
   type AutoReviewQueueOwner,
 } from "@/components/auto-review/AutoReviewPage";
-import { loadAutoReviewQueue, type AutoReviewQueue } from "@/lib/auto-review-queue";
-import { buildReviewQueueDocumentMap, loadReviewQueueDocuments } from "@/lib/review-queue";
+import { loadAutoReviewQueue, type AutoReviewQueue } from "@/lib/server/auto-review-queue";
+import { buildReviewQueueDocumentMap, loadReviewQueueDocuments } from "@/lib/server/review-queue";
 import { requireResolvedProjectAccess } from "@/lib/project-access";
 import { profileFullName } from "@/lib/respondent-names";
 import { fetchAllIn, readAllOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";

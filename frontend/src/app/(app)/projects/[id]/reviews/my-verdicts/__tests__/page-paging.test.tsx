@@ -6,7 +6,7 @@ import type { VerdictItem } from "@/lib/reviews/my-verdicts";
 const captured = vi.hoisted(() => ({ items: null as VerdictItem[] | null }));
 let queryError: { message: string } | undefined;
 
-vi.mock("@/lib/page-auth", () => ({ requirePageAuthUser: async () => ({ id: "u1" }) }));
+vi.mock("@/lib/auth/page-auth", () => ({ requirePageAuthUser: async () => ({ id: "u1" }) }));
 vi.mock("@/lib/auth", () => ({ getProjectAccessContext: async () => null }));
 vi.mock("@/lib/project-access", () => ({
   requireResolvedProjectAccess: () => ({ isCoordinator: false, userId: "u1" }),

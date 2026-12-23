@@ -131,14 +131,17 @@
   },
   // Camadas arquiteturais (ver docs/ARCHITECTURE.md):
   // app -> components/<feature> -> components/shared -> components/ui
-  //     -> hooks -> actions -> lib.
+  //     -> hooks -> actions -> lib-server -> lib-infra -> lib (puro)
+  //                         \-> lib-browser -> lib (puro)
   // Dependencias so apontam para baixo; inversoes sao barradas em erro.
-  // A zona `tests` vem primeiro para que arquivos de teste (que legitimamente
-  // exercitam contratos entre camadas) nao sejam classificados na camada do
-  // diretorio pai, enquanto nenhuma camada produtiva pode importar `tests`.
-  // Pelo mesmo motivo (vale a primeira zona que casa), `ui` e `shared` vem antes
-  // de `components`, cujo `autoDiscover` faz de cada subpasta restante uma zona:
-  // feature nova ja nasce isolada das irmas, sem mexer aqui.
+  // A ordem das zonas importa (primeira que casa vence):
+  // - `tests` vem primeiro para que arquivos de teste (que legitimamente
+  //   exercitam contratos entre camadas) nao sejam classificados na camada do
+  //   diretorio pai, enquanto nenhuma camada produtiva pode importar `tests`;
+  // - `ui` e `shared` vem antes de `components`, cujo `autoDiscover` faz de
+  //   cada subpasta restante uma zona: feature nova ja nasce isolada das irmas;
+  // - `lib-infra`, `lib-server` e `lib-browser` vem antes da zona generica
+  //   `lib` (`src/lib/**`), que representa o dominio puro.
   "boundaries": {
     "zones": [
       {
@@ -151,16 +154,28 @@
       { "name": "components", "autoDiscover": ["src/components/"] },
       { "name": "hooks", "patterns": ["src/hooks/**"] },
       { "name": "actions", "patterns": ["src/actions/**"] },
+      { "name": "lib-infra", "patterns": ["src/lib/supabase/**", "src/lib/auth/**"] },
+      { "name": "lib-server", "patterns": ["src/lib/server/**"] },
+      { "name": "lib-browser", "patterns": ["src/lib/browser/**"] },
       { "name": "lib", "patterns": ["src/lib/**"] }
     ],
     "rules": [
-      { "from": "tests", "allow": ["app", "components", "shared", "ui", "hooks", "actions", "lib"] },
-      { "from": "app", "allow": ["components", "shared", "ui", "hooks", "actions", "lib"] },
-      { "from": "components", "allow": ["shared", "ui", "hooks", "actions", "lib"] },
-      { "from": "shared", "allow": ["ui", "hooks", "actions", "lib"] },
-      { "from": "ui", "allow": ["hooks", "actions", "lib"] },
-      { "from": "hooks", "allow": ["actions", "lib"] },
-      { "from": "actions", "allow": ["lib"] },
+      {
+        "from": "tests",
+        "allow": ["app", "components", "shared", "ui", "hooks", "actions", "lib-server", "lib-infra", "lib-browser", "lib"]
+      },
+      {
+        "from": "app",
+        "allow": ["components", "shared", "ui", "hooks", "actions", "lib-server", "lib-infra", "lib-browser", "lib"]
+      },
+      { "from": "components", "allow": ["shared", "ui", "hooks", "actions", "lib-browser", "lib"] },
+      { "from": "shared", "allow": ["ui", "hooks", "actions", "lib-browser", "lib"] },
+      { "from": "ui", "allow": ["hooks", "actions", "lib-browser", "lib"] },
+      { "from": "hooks", "allow": ["actions", "lib-browser", "lib"] },
+      { "from": "actions", "allow": ["lib-server", "lib-infra", "lib"] },
+      { "from": "lib-server", "allow": ["lib-infra", "lib"] },
+      { "from": "lib-infra", "allow": ["lib"] },
+      { "from": "lib-browser", "allow": ["lib"] },
       { "from": "lib", "allow": [] }
     ]
   },

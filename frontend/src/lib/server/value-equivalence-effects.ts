@@ -1,11 +1,11 @@
 import "server-only";
 
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
-import { loadAutoReviewQueue } from "@/lib/auto-review-queue";
+import { loadAutoReviewQueue } from "@/lib/server/auto-review-queue";
 import { fetchAllIn, rowsOrThrow, writeIn } from "@/lib/supabase/fetch-all-paged";
-import { fetchFieldAnswers, fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
-import { fetchFieldDefinition } from "@/lib/reviews/field-definition";
-import { resyncProjectCompareAssignments } from "@/lib/compare-assignment-sync";
+import { fetchFieldAnswers, fetchProjectValueEquivalences } from "@/lib/server/value-equivalence-query";
+import { fetchFieldDefinition } from "@/lib/server/reviews/field-definition";
+import { resyncProjectCompareAssignments } from "@/lib/server/compare-assignment-sync";
 import { affectedValueKeys, equivalenceValueKey, type ValueEquivalence } from "@/lib/equivalence";
 import { errorMessage } from "@/lib/utils";
 import { PostgrestWriteError } from "@/lib/supabase/rls-guard";

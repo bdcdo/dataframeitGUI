@@ -18,7 +18,7 @@
  */
 
 import type { SupabaseServerClient } from "@/lib/supabase/server";
-import { resyncProjectCompareAssignments } from "@/lib/compare-assignment-sync";
+import { resyncProjectCompareAssignments } from "@/lib/server/compare-assignment-sync";
 import { MISSING_SERVICE_ENV, serviceClientFromEnv } from "../comentarios-relatorio/load-env";
 
 /** Ressincroniza cada projeto, relata as mudanças e devolve o código de saída. */

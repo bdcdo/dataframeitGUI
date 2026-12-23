@@ -37,7 +37,7 @@ const client = () =>
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/supabase/server", () => ({ createSupabaseServer: async () => client() }));
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdmin: () => client() }));
-vi.mock("@/lib/page-auth", () => ({ requirePageAuthUser: async () => ({ id: "u1", email: "ana@x.com", isMaster: true }) }));
+vi.mock("@/lib/auth/page-auth", () => ({ requirePageAuthUser: async () => ({ id: "u1", email: "ana@x.com", isMaster: true }) }));
 vi.mock("@/lib/auth", () => ({
   getAuthUser: async () => ({ id: "u1" }),
   getProjectAccessContext: async () => ({

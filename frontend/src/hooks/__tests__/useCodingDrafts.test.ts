@@ -8,7 +8,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useCodingDrafts, type UseCodingDraftsParams } from "../useCodingDrafts";
-import { MAX_DRAFTS_PER_USER } from "@/lib/coding-draft-storage";
+import { MAX_DRAFTS_PER_USER } from "@/lib/browser/coding-draft-storage";
 import {
   CODING_DRAFT_FORMAT_VERSION,
   codingDraftStorageKey,

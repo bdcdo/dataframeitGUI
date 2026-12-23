@@ -2,7 +2,7 @@ import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { clerkClient } from "@clerk/nextjs/server";
 import { isClerkAPIResponseError } from "@clerk/nextjs/errors";
 import type { User } from "@clerk/nextjs/server";
-import { getVerifiedEmailIdentity } from "@/lib/clerk-primary-email";
+import { getVerifiedEmailIdentity } from "@/lib/auth/clerk-primary-email";
 
 type SupabaseAdmin = ReturnType<typeof createSupabaseAdmin>;
 

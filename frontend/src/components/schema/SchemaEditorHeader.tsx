@@ -22,15 +22,13 @@ export function SchemaEditorHeader({
 }: SchemaEditorHeaderProps) {
   return (
     <div className="flex items-center justify-between border-b px-4 py-2">
-      <div className="flex items-center gap-2">
-        <Badge
-          variant="outline"
-          className="h-6 px-2 font-mono text-xs"
-          title="Versão atual do schema"
-        >
-          v{currentVersion}
-        </Badge>
-      </div>
+      <Badge
+        variant="outline"
+        className="h-6 px-2 font-mono text-xs"
+        title="Versão atual do schema"
+      >
+        v{currentVersion}
+      </Badge>
 
       <div className="flex items-center gap-2">
         {fieldCount > 0 && (

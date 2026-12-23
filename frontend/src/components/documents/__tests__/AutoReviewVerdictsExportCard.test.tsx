@@ -20,7 +20,7 @@ const hoisted = vi.hoisted(() => ({
 vi.mock("@/actions/auto-review-export", () => ({
   getAutoReviewVerdicts: (...a: unknown[]) => hoisted.getAutoReviewVerdicts(...(a as [])),
 }));
-vi.mock("@/lib/download-blob", () => ({
+vi.mock("@/lib/browser/download-blob", () => ({
   downloadBlob: (...a: unknown[]) => hoisted.downloadBlob(...(a as [])),
 }));
 vi.mock("sonner", () => ({

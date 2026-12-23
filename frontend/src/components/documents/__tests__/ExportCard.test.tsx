@@ -7,7 +7,7 @@ import Papa from "papaparse";
 import { ExportCard } from "@/components/documents/ExportCard";
 import type { ExportDataset, ExportSheet } from "@/lib/export/assemble";
 import ExcelJS from "exceljs";
-import * as downloads from "@/lib/download-blob";
+import * as downloads from "@/lib/browser/download-blob";
 import { toast } from "sonner";
 
 const hoisted = vi.hoisted(() => ({

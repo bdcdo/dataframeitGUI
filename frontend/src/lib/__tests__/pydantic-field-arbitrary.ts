@@ -73,9 +73,7 @@ const target = fc.constantFrom<PydanticFieldTarget>("all", "llm_only", "human_on
 // As escolhas independentes que definem um campo. `buildField` descarta as que
 // não fazem sentido para o tipo sorteado (`allow_other` fora de escolha,
 // subcampos fora de texto, opções em texto com subcampos), então todo campo
-// construído está na forma canônica que a GUI grava, e trocar uma escolha só
-// por outra (o que o teste de injetividade faz) continua produzindo um campo
-// válido.
+// construído está na forma canônica que a GUI grava.
 interface FieldSpec {
   id: string;
   name: string;

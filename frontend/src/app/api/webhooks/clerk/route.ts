@@ -5,7 +5,7 @@ import {
   ClerkIdentityConflictError,
   reconcileClerkUserAccess,
   revokeClerkUserAccess,
-} from "@/lib/clerk-sync";
+} from "@/lib/auth/clerk-sync";
 
 export async function POST(request: Request) {
   const secret = process.env.CLERK_WEBHOOK_SECRET;

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   buildReviewQueueDocumentMap,
   loadReviewQueueRows,
-} from "@/lib/review-queue";
+} from "@/lib/server/review-queue";
 import { fetchAllIn } from "@/lib/supabase/fetch-all-paged";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import {

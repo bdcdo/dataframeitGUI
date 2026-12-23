@@ -1,4 +1,4 @@
-import { requireProjectPageAccess } from "@/lib/page-auth";
+import { requireProjectPageAccess } from "@/lib/auth/page-auth";
 import { notFound } from "next/navigation";
 import LlmNav from "@/components/llm/LlmNav";
 

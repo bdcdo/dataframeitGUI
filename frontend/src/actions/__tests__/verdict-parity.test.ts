@@ -16,7 +16,11 @@ vi.mock("@/lib/auth", () => ({ requireCoordinator: async () => ({ ok: true, user
 
 // Carga a frio fora do primeiro teste (eslint-rules/test-cold-imports.mjs).
 beforeAll(async () => {
-  await Promise.all([import("@/actions/export"), import("@/lib/reviews/queries")]);
+  await Promise.all([
+    import("@/actions/export"),
+    import("@/lib/reviews/gabarito"),
+    import("@/lib/server/reviews/queries"),
+  ]);
 }, 30_000);
 
 const HASH = "aaaaaaaaaaaa";
@@ -56,8 +60,10 @@ async function bothOutputs(reviews: Row[], options: { fields?: PydanticField[]; 
       ],
     },
   });
-  const [{ getExportDataset }, { computeReviewedDocuments, fetchReviewBaseData }] = await Promise.all([
-    import("@/actions/export"), import("@/lib/reviews/queries"),
+  const [{ getExportDataset }, { computeReviewedDocuments }, { fetchReviewBaseData }] = await Promise.all([
+    import("@/actions/export"),
+    import("@/lib/reviews/gabarito"),
+    import("@/lib/server/reviews/queries"),
   ]);
   const dataset = await getExportDataset("p1");
   if ("error" in dataset) throw new Error(dataset.error);

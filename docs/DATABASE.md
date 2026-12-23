@@ -10,7 +10,7 @@ A fonte viva é o banco com as migrations aplicadas:
 
 ## Identidade: do Clerk a `clerk_uid()`
 
-A autenticação é do Clerk, e o Supabase Auth só guarda as linhas de `auth.users` que ancoram os `profiles`. O app manda ao PostgREST o session token do Clerk, que carrega o `sub` (id do usuário no Clerk) e dois custom claims: `supabase_uid` (o UUID do profile) e `role: "authenticated"`. O contrato está em `frontend/src/lib/supabase/server.ts`, e a sincronização Clerk↔Supabase em `frontend/src/lib/clerk-sync.ts`.
+A autenticação é do Clerk, e o Supabase Auth só guarda as linhas de `auth.users` que ancoram os `profiles`. O app manda ao PostgREST o session token do Clerk, que carrega o `sub` (id do usuário no Clerk) e dois custom claims: `supabase_uid` (o UUID do profile) e `role: "authenticated"`. O contrato está em `frontend/src/lib/supabase/server.ts`, e a sincronização Clerk↔Supabase em `frontend/src/lib/auth/clerk-sync.ts`.
 
 **Na RLS, a identidade da sessão é sempre `public.clerk_uid()`.** Ela devolve o UUID do profile só quando `clerk_user_mapping` liga aquele `sub` àquele `supabase_uid`, com o mapping sincronizado (`access_sync_version >= 1`) e a conta não excluída no Clerk. Em qualquer outro caso devolve `NULL`, e as policies simplesmente não casam: a falha é fechada e silenciosa, então um claim faltando aparece como "sem permissão", não como erro. Não use `auth.uid()`: ele converte o `sub` para UUID, e o `sub` do Clerk (`user_...`) não é UUID, então a requisição inteira falha com `invalid input syntax for type uuid`. A regra de custo mais abaixo ainda o cita porque a suíte de custo cobre qualquer função de identidade, não porque ele sirva aqui.
 
@@ -148,7 +148,7 @@ O formato de cada item de `projects.pydantic_fields` é o schema Zod `PydanticFi
 |---|---|
 | `documents` | textos a codificar; exclusão é lógica (`excluded_at`) |
 | `assignment_batches` | cada sorteio ou distribuição de atribuições, com os parâmetros usados |
-| `assignments` | tarefa de um membro num documento e numa rodada: codificação, comparação ou arbitragem. A fila da auto-revisão não é tarefa gravada: é calculada em `lib/auto-review-queue.ts` |
+| `assignments` | tarefa de um membro num documento e numa rodada: codificação, comparação ou arbitragem. A fila da auto-revisão não é tarefa gravada: é calculada em `lib/server/auto-review-queue.ts` |
 
 **Respostas e LLM**
 

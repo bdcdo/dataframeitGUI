@@ -13,7 +13,7 @@
  * .env.local (ou SUPABASE_ENV_PATH).
  */
 
-import { runSelfComparisonCli } from "@/lib/self-comparison-assign";
+import { runSelfComparisonCli } from "@/lib/server/self-comparison-assign";
 import { MISSING_SERVICE_ENV, serviceClientFromEnv } from "../comentarios-relatorio/load-env";
 
 if (process.argv[1]?.endsWith("assign.ts")) {

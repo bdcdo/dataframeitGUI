@@ -17,14 +17,14 @@ const reconcileClerkUserAccess = vi.fn<
 // importOriginal preserva a classe REAL de ClerkIdentityConflictError: a action
 // discrimina o motivo terminal por `instanceof`, e uma classe dublê tornaria a
 // asserção vácua — passaria por construção do teste, não pelo código.
-vi.mock("@/lib/clerk-sync", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/clerk-sync")>()),
+vi.mock("@/lib/auth/clerk-sync", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/auth/clerk-sync")>()),
   reconcileClerkUserAccess: (clerkUserId: string) =>
     reconcileClerkUserAccess(clerkUserId),
 }));
 
 import { completeAccess } from "@/actions/complete-access";
-import { ClerkIdentityConflictError } from "@/lib/clerk-sync";
+import { ClerkIdentityConflictError } from "@/lib/auth/clerk-sync";
 
 beforeEach(() => {
   reconcileClerkUserAccess.mockReset();

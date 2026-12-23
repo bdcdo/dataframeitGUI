@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { loadCompareQueue, type CompareQueueIdentity } from "@/lib/compare-queue";
+import { loadCompareQueue, type CompareQueueIdentity } from "@/lib/server/compare-queue";
 import type { PydanticField } from "@/lib/types";
 import { fieldCommentCountOf } from "@/components/compare/compare-page-view";
 import { makeHumanResponse, makeProjectRow } from "@/test-utils/comparison-fixtures";

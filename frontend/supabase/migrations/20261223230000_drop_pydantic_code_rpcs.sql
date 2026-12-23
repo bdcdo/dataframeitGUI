@@ -4,8 +4,7 @@
 -- As colunas ficam, com o que já guardavam: apagá-las não tem volta. O trigger
 -- de revisão deixa de olhar `pydantic_code`, que ninguém mais escreve.
 --
--- Reverter: recriar as duas funções com o corpo de 20260930150000 e o trigger
--- com o de 20260715180000.
+-- Reverter: recriar as duas funções e o trigger com o corpo de 20260715180000.
 
 BEGIN;
 

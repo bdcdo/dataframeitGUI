@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
-import { getScrollBehavior } from "@/lib/scroll";
+import { getScrollBehavior } from "@/lib/browser/scroll";
 import type { PydanticField } from "@/lib/types";
 
 /**

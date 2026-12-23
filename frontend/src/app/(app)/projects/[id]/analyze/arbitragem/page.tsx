@@ -3,19 +3,19 @@ import {
   getProjectAccessContext,
   resolveProjectQueueIdentity,
 } from "@/lib/auth";
-import { requirePageAuthUser } from "@/lib/page-auth";
+import { requirePageAuthUser } from "@/lib/auth/page-auth";
 import { ArbitrationPage } from "@/components/arbitration/ArbitrationPage";
-import { verdictOfSide, type ArbitrationSide } from "@/lib/arbitration-order";
+import { verdictOfSide, type ArbitrationSide } from "@/lib/server/arbitration-order";
 import type { ArbitrationDoc, ArbitrationField } from "@/lib/arbitration-types";
 import {
   openArbitrationAssignmentsQuery,
   pendingArbitrationFieldsQuery,
-} from "@/lib/arbitration-queue";
+} from "@/lib/server/arbitration-queue";
 import { requireResolvedProjectAccess } from "@/lib/project-access";
 import {
   buildReviewQueueDocumentMap,
   loadReviewQueueRows,
-} from "@/lib/review-queue";
+} from "@/lib/server/review-queue";
 import { fetchAllAfterId, fetchAllIn, rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type { PydanticField } from "@/lib/types";
 

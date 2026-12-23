@@ -16,7 +16,7 @@ import {
   type SchemaPersistencePlan,
 } from "@/lib/schema-utils";
 import { updateOrThrow } from "@/lib/supabase/rls-guard";
-import { resyncProjectCompareAssignments } from "@/lib/compare-assignment-sync";
+import { resyncProjectCompareAssignments } from "@/lib/server/compare-assignment-sync";
 import { errorMessage } from "@/lib/utils";
 import { caughtErrorCopy, serverErrorCopy, type ServerError, type ServerErrorCopy } from "@/lib/server-error";
 import {
@@ -108,7 +108,7 @@ async function loadSchemaSaveContext(
   projectId: string,
   expectedBaseline: SchemaBaselineIdentity,
 ): Promise<SchemaContextLoad> {
-  // O snapshot completo também atende a publicação MAJOR, que reapresenta o
+  // O snapshot completo também atende a publicação MAJOR, que reapresenta os
   // mesmos campos à RPC ao alterar somente a versão.
   // `maybeSingle` e não `single`: com `single`, zero linhas é um ERRO
   // (`PGRST116`, 406), então nenhuma leitura conseguiria separar "projeto

@@ -32,7 +32,7 @@ vi.mock("@/lib/auth", () => ({
   getProjectAccessContext: async () => state.access,
 }));
 
-vi.mock("@/lib/page-auth", () => ({
+vi.mock("@/lib/auth/page-auth", () => ({
   requirePageAuthUser: async () => {
     if (!state.user) throw new Error("NEXT_NOT_FOUND");
     return state.user;

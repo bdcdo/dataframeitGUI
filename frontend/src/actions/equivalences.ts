@@ -4,15 +4,15 @@ import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { resolveActor } from "@/lib/auth";
-import { syncCompareAssignment } from "@/lib/compare-sync";
+import { syncCompareAssignment } from "@/lib/server/compare-sync";
 import {
   propagateValueEquivalenceChange,
   type ValueEquivalenceChange,
-} from "@/lib/value-equivalence-effects";
+} from "@/lib/server/value-equivalence-effects";
 import {
   fetchFieldAnswers,
   fetchProjectValueEquivalences,
-} from "@/lib/value-equivalence-query";
+} from "@/lib/server/value-equivalence-query";
 import {
   equivalenceUsageByClass,
   type UsageDocument,
@@ -22,7 +22,7 @@ import { PostgrestWriteError, ZeroRowsError } from "@/lib/supabase/rls-guard";
 import { caughtErrorCopy, UserFacingError, type ServerError } from "@/lib/server-error";
 import type { ResponseSnapshotEntry } from "@/actions/reviews";
 import { copiedVerdictInDomain, OUT_OF_DOMAIN_VOTE_MESSAGE } from "@/lib/review-validity";
-import { fetchFieldDefinition } from "@/lib/reviews/field-definition";
+import { fetchFieldDefinition } from "@/lib/server/reviews/field-definition";
 
 // A equivalência "=" é de VALOR (`value_equivalences`): marcar respostas como
 // equivalentes grava "no campo X, na versão atual da pergunta, estes valores

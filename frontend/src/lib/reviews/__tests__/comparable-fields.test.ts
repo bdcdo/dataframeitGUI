@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { fetchReviewBaseData } from "@/lib/reviews/queries";
+import { fetchReviewBaseData } from "@/lib/server/reviews/queries";
 import { withProvenance } from "@/lib/answer-staleness";
 import { computeDivergentFieldNames } from "@/lib/compare-divergence";
 import { isMeasurableField } from "@/lib/llm-error-metrics";

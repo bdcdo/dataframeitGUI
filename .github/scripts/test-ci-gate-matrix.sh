@@ -177,6 +177,21 @@ ruby -ryaml -e '
   light = jobs.fetch("lint").fetch("steps").map { |step| step["run"].to_s }.find { |text| text.include?("--hook-stage pre-commit --all-files") } or abort("o lint não roda os hooks de pre-commit com --all-files")
   abort("o lint precisa tirar o SKIP de ci-exempt-gates.json") unless light =~ /SKIP="\$\(jq -r .keys \| join\(","\). \.github\/ci-exempt-gates\.json\)"/
 
+  # O build não tem hook de onde derivar a célula: sem esta guarda, apagar o
+  # job (e o nome dele no ci-required) passaria verde.
+  build = jobs["build"] or abort("o ci.yml precisa do job build: sem ele, o next build só roda no deploy, depois do merge")
+  image = build.fetch("steps").find { |step| step["run"].to_s =~ /^\s*docker build / } or abort("o job build precisa rodar o docker build do frontend")
+  abort("o docker build não pode ter `if`: pulado, o job sairia success") if image.key?("if")
+
+  # Com `continue-on-error`, o job vermelho chega ao ci-required como success.
+  refuse_continue = lambda do |file, file_jobs|
+    file_jobs.each do |id, job|
+      loose = [job, *job["steps"]].any? { |node| node.key?("continue-on-error") }
+      abort("#{file}: o job #{id} não pode usar continue-on-error: vermelho, passaria no ci-required") if loose
+    end
+  end
+  refuse_continue.call("ci.yml", jobs)
+
   # As exceções db-tests, llm-runs-contract e gitleaks apontam para os jobs
   # que chamam outro workflow. Workflow chamado que deixe de aceitar a chamada,
   # ou peça permissão que o job não concede, derruba o ci.yml inteiro na
@@ -191,6 +206,7 @@ ruby -ryaml -e '
     abort("#{file} não pode disparar sozinho em #{own.join(", ")}: rodaria duas vezes") unless own.empty?
     abort("#{file} pede permissão diferente da que o job #{id} concede") unless called["permissions"] == job["permissions"]
     abort("#{file} não pode ter concurrency próprio: vale o do ci.yml") if called.key?("concurrency") || called.fetch("jobs").values.any? { |called_job| called_job.key?("concurrency") }
+    refuse_continue.call(file, called.fetch("jobs"))
     [file, called.fetch("jobs").values.flat_map { |called_job| called_job.fetch("steps") }]
   end
   abort("o ci.yml precisa chamar o database-tests.yml e rodar nele o runner (npm run test:db)") unless called_steps.fetch("database-tests.yml", []).any? { |step| step["run"] == "npm run test:db" }
