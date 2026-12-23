@@ -550,6 +550,31 @@ describe("classe de branco de set_error_resolution", () => {
   });
 });
 
+// A faixa da data está escrita duas vezes: em `isPartOutOfRange` e em
+// `error_resolution_value_problem`. As listas da suíte SQL são o contrato
+// comum (#743): lá o banco as cumpre, aqui a tela cumpre as mesmas.
+describe("datas aceitas e recusadas pela suíte SQL", () => {
+  const sql = readFileSync(join(__dirname, "..", "..", "..", "supabase", "tests",
+    "llm_error_decisions.test.sql"), "utf8");
+  const dates = (list: string) => {
+    const body = new RegExp(`${list} CONSTANT TEXT\\[\\] := ARRAY\\[([^\\]]*)\\];`).exec(sql)?.[1] ?? "";
+    return [...body.matchAll(/'([^']*)'/g)].map(([, value]) => value);
+  };
+  const accepted = dates("accepted_dates");
+  const rejected = dates("rejected_dates");
+  const field: PydanticField = { ...text, type: "date", options: ["Sem data"] };
+
+  it("lê as duas listas", () => {
+    expect(accepted).toContain("31/12/2026");
+    expect(rejected).toContain("32/01/2026");
+  });
+
+  it("hasResolutionValue dá o mesmo resultado que o servidor", () => {
+    expect(accepted.filter((value) => !hasResolutionValue(field, value))).toEqual([]);
+    expect(rejected.filter((value) => hasResolutionValue(field, value))).toEqual([]);
+  });
+});
+
 describe("decisionDependsOnSource: decisão que depende do veredito de origem (#758)", () => {
   it.each<[ErrorDecision, boolean]>([
     ["llm_correct", false],

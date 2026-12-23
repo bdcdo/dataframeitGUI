@@ -238,6 +238,22 @@ DECLARE
   c JSONB;
   item RECORD;
   bad JSONB;
+  choice TEXT;
+  date_value TEXT;
+  -- Contrato das datas, um para o servidor e a tela: error-resolution.test.ts
+  -- lê estas duas listas daqui e exige o mesmo de `hasResolutionValue`. Só
+  -- literais entre aspas simples, sem comentário dentro do ARRAY.
+  accepted_dates CONSTANT TEXT[] := ARRAY[
+    '01/02/2026', '31/12/2026', '10/10/1000', '20/09/9999', '30/11/2024', '31/02/2026',
+    'XX/03/2024', '05/XX/2024', '05/03/XXXX', 'XX/XX/2024', '31/XX/XXXX', 'XX/12/XXXX',
+    '5/3/2024', '0/0/2024', '01/01/2', '01/01/20', '01/01/202', '01/01/099',
+    'Sem data', 'Não informada'];
+  rejected_dates CONSTANT TEXT[] := ARRAY[
+    '00/01/2026', '32/01/2026', '40/01/2026', '99/01/2026',
+    '01/00/2026', '01/13/2026', '01/20/2026', '01/99/2026',
+    '01/01/0000', '01/01/0999', '99/99/9999',
+    '32/XX/XXXX', 'XX/13/2024', 'XX/XX/0999', '32/1/2026', '1/13/2026',
+    'XX/XX/XXXX', 'ambiguo', '2026-02-01', '01/2026', ''];
 BEGIN
   -- single
   c := public.llm_error_context(P, D, 's', L, H, 'comparacao', 'a9e00000-0000-0000-0000-000000000011');
@@ -378,20 +394,35 @@ BEGIN
   END LOOP;
   PERFORM public.set_error_resolution(P, D, 'mo', 'researchers_correct', c, NULL, NULL, NULL, '["A","Outro: y"]'::JSONB);
 
-  -- date: formato parcial, sentinela do campo ou a geral; string solta nao.
+  -- date: formato parcial, sentinela do campo ou a geral. String solta e parte
+  -- completa fora da faixa (dia 32, mês 13, ano 0999) não passam (#743). As
+  -- listas ficam no DECLARE.
   c := public.llm_error_context(P, D, 'd', L, H, 'comparacao', 'a9e00000-0000-0000-0000-000000000017');
-  FOREACH bad IN ARRAY ARRAY['"ambiguo"'::JSONB, '"XX/XX/XXXX"'::JSONB, '"2026-02-01"'::JSONB, '""'::JSONB] LOOP
-    BEGIN
-      PERFORM public.set_error_resolution(P, D, 'd', 'researchers_correct', c, NULL, NULL, NULL, bad);
-      RAISE EXCEPTION 'FALHOU: date aceitou %', bad;
-    EXCEPTION WHEN invalid_parameter_value THEN NULL;
-    END;
+  FOREACH choice IN ARRAY ARRAY['researchers_correct', 'all_wrong'] LOOP
+    FOREACH date_value IN ARRAY rejected_dates LOOP
+      BEGIN
+        PERFORM public.set_error_resolution(P, D, 'd', choice, c, NULL, NULL, NULL, to_jsonb(date_value));
+        RAISE EXCEPTION 'FALHOU: % aceitou a data "%"', choice, date_value;
+      EXCEPTION WHEN invalid_parameter_value THEN
+        IF SQLERRM <> 'Informe a data no formato DD/MM/AAAA ou uma das opções.' THEN
+          RAISE EXCEPTION 'FALHOU: % recusou a data "%" por outro motivo: %', choice, date_value, SQLERRM;
+        END IF;
+      END;
+    END LOOP;
+    FOREACH date_value IN ARRAY accepted_dates LOOP
+      BEGIN
+        PERFORM public.set_error_resolution(P, D, 'd', choice, c, NULL, NULL, NULL, to_jsonb(date_value));
+      EXCEPTION WHEN invalid_parameter_value THEN
+        RAISE EXCEPTION 'FALHOU: % recusou a data "%": %', choice, date_value, SQLERRM;
+      END;
+      SELECT * INTO item FROM public.read_error_resolutions(P) WHERE field_name = 'd';
+      IF item.decision IS DISTINCT FROM choice OR item.approved_value IS DISTINCT FROM to_jsonb(date_value) THEN
+        RAISE EXCEPTION 'FALHOU: % não gravou a data "%"', choice, date_value;
+      END IF;
+      -- Reabre, para o próximo valor partir da célula sem decisão.
+      PERFORM public.set_error_resolution(P, D, 'd', NULL, NULL, item.id, item.resolved_at);
+    END LOOP;
   END LOOP;
-  PERFORM public.set_error_resolution(P, D, 'd', 'researchers_correct', c, NULL, NULL, NULL, '"XX/03/2024"'::JSONB);
-  SELECT * INTO item FROM public.read_error_resolutions(P) WHERE field_name = 'd';
-  PERFORM public.set_error_resolution(P, D, 'd', 'researchers_correct', c, item.id, item.resolved_at, NULL, '"Sem data"'::JSONB);
-  SELECT * INTO item FROM public.read_error_resolutions(P) WHERE field_name = 'd';
-  PERFORM public.set_error_resolution(P, D, 'd', 'researchers_correct', c, item.id, item.resolved_at, NULL, '"Não informada"'::JSONB);
   RAISE NOTICE 'OK: Erro do LLM exige e valida o valor por tipo, e o devolve em approved_value';
 END $$;
 RESET ROLE;
