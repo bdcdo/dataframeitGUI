@@ -80,7 +80,7 @@ describe("applyFormEdits", () => {
 
   // O EditFieldDialog não renderiza sem `baseField`, então isto é o contrato do
   // módulo puro para um chamador futuro: sem o campo, não há edição a aplicar.
-  // O que o diálogo grava é o que `compile_pydantic` devolve: o `strip()` do
+  // O diálogo grava o texto como o backend o manda ao LLM: o `strip()` do
   // Python também remove \x1f e \x85 (o `trim()` do JS não) e mantém
   // \ufeff (o JS removia). Gravado diferente, o save era recusado (#525).
   it("apara instruções e prompt de justificativa como o Python", () => {

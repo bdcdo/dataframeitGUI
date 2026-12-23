@@ -66,9 +66,6 @@ function errorInfoForRun(run: LlmRunRecord): LlmErrorInfo {
     message: run.error_message ?? "Erro sem mensagem",
     type: run.error_type,
     traceback: run.error_traceback,
-    line: run.error_line,
-    column: run.error_column,
-    pydanticCode: run.pydantic_code,
   };
 }
 

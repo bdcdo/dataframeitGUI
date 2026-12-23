@@ -14,18 +14,17 @@ from pathlib import Path
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 
 # Camadas ordenadas de baixo (0) para cima (3):
-#   0 — config e compilador puro sem dependencia interna
-#   1 — infraestrutura (Supabase, reconciliacao) e avaliador de condicoes
+#   0 — config, modelo do LLM e avaliador de condicoes, sem dependencia interna
+#   1 — infraestrutura (Supabase, reconciliacao)
 #   2 — orquestracao do LLM
 #   3 — entrada CLI
 MODULE_LAYERS: dict[str, int] = {
     "config": 0,
     "services": 0,
-    "services.pydantic_compiler": 0,
     "services.schema_model": 0,
     "services.supabase_client": 1,
     "services.auto_review_reconciliation": 1,
-    "services.condition_evaluator": 1,
+    "services.condition_evaluator": 0,
     "services.llm_runner": 2,
     "cli": 3,
 }
