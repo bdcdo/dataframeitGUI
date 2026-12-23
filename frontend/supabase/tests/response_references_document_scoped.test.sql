@@ -227,14 +227,14 @@ SELECT is(
   pg_temp.rejected_sqlstate($$
     INSERT INTO public.field_reviews
       (project_id, document_id, field_name, human_response_id, llm_response_id,
-       self_reviewer_id)
+       self_reviewer_id, self_verdict, self_reviewed_at)
     VALUES
       ('62520000-0000-0000-0000-000000000001',
        '62530000-0000-0000-0000-00000000000A',
        'q1',
        '62540000-0000-0000-000b-0000000000aa',
        '62540000-0000-0000-000a-0000000000cc',
-       '62510000-0000-0000-0000-000000000002')
+       '62510000-0000-0000-0000-000000000002', 'admite_erro', now())
   $$),
   'P0001',
   'field_review cruzado é recusado pelo trigger (comportamento vigente)'
@@ -246,14 +246,14 @@ SELECT is(
   pg_temp.rejected_constraint($$
     INSERT INTO public.field_reviews
       (project_id, document_id, field_name, human_response_id, llm_response_id,
-       self_reviewer_id)
+       self_reviewer_id, self_verdict, self_reviewed_at)
     VALUES
       ('62520000-0000-0000-0000-000000000001',
        '62530000-0000-0000-0000-00000000000A',
        'q1',
        '62540000-0000-0000-000b-0000000000aa',
        '62540000-0000-0000-000a-0000000000cc',
-       '62510000-0000-0000-0000-000000000002')
+       '62510000-0000-0000-0000-000000000002', 'admite_erro', now())
   $$),
   'field_reviews_document_human_response_fk',
   'sem o trigger, a FK recusa human_response de outro documento'
@@ -263,14 +263,14 @@ SELECT is(
   pg_temp.rejected_constraint($$
     INSERT INTO public.field_reviews
       (project_id, document_id, field_name, human_response_id, llm_response_id,
-       self_reviewer_id)
+       self_reviewer_id, self_verdict, self_reviewed_at)
     VALUES
       ('62520000-0000-0000-0000-000000000001',
        '62530000-0000-0000-0000-00000000000A',
        'q2',
        '62540000-0000-0000-000a-0000000000aa',
        '62540000-0000-0000-000b-0000000000cc',
-       '62510000-0000-0000-0000-000000000002')
+       '62510000-0000-0000-0000-000000000002', 'admite_erro', now())
   $$),
   'field_reviews_document_llm_response_fk',
   'sem o trigger, a FK recusa llm_response de outro documento'
@@ -282,14 +282,14 @@ SELECT is(
   pg_temp.rejected_constraint($$
     INSERT INTO public.field_reviews
       (project_id, document_id, field_name, human_response_id, llm_response_id,
-       self_reviewer_id)
+       self_reviewer_id, self_verdict, self_reviewed_at)
     VALUES
       ('62520000-0000-0000-0000-000000000001',
        '62530000-0000-0000-0000-00000000000A',
        'q3',
        '62540000-0000-0000-000a-0000000000aa',
        '62540000-0000-0000-000a-0000000000cc',
-       '62510000-0000-0000-0000-000000000002')
+       '62510000-0000-0000-0000-000000000002', 'admite_erro', now())
   $$),
   NULL,
   'field_review com os dois lados do mesmo documento passa'

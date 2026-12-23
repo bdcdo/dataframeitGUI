@@ -16,12 +16,7 @@
 --   (f) remove_value_equivalence: autoridade (dono, coordenacao, criadora e
 --       master sem membership), historico 'manually_removed' e NENHUM veredito
 --       apagado;
---   (g) veredito 'equivalente' da auto-revisao grava a equivalencia de valor
---       com o carimbo do ciclo;
---   (h) enqueue_auto_review_reconciliation_for_documents: so os documentos
---       pedidos, so membro;
---   (i) campo que volta ao schema e ciclo carimbado em outra versao;
---   (j) apagar o projeto nao falha no arquivamento (guarda do cascade).
+--   (g) apagar o projeto nao falha no arquivamento (guarda do cascade).
 --
 -- Quem age como usuario troca tambem a autorizacao da sessao para
 -- `authenticator`: as RPCs liberam `SESSION_USER = 'postgres'` (migrations e
@@ -72,8 +67,7 @@ BEGIN
   IF has_function_privilege('anon', 'public.record_value_equivalences(jsonb)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.remove_value_equivalence(uuid, uuid)', 'EXECUTE')
      OR NOT has_function_privilege('authenticated', 'public.record_value_equivalences(jsonb)', 'EXECUTE')
-     OR NOT has_function_privilege('authenticated', 'public.remove_value_equivalence(uuid, uuid)', 'EXECUTE')
-     OR NOT has_function_privilege('authenticated', 'public.enqueue_auto_review_reconciliation_for_documents(uuid, uuid[])', 'EXECUTE') THEN
+     OR NOT has_function_privilege('authenticated', 'public.remove_value_equivalence(uuid, uuid)', 'EXECUTE') THEN
     RAISE EXCEPTION 'FALHOU: grants das RPCs';
   END IF;
   RAISE NOTICE 'OK: catalogo';
@@ -125,9 +119,6 @@ INSERT INTO public.responses (id, project_id, document_id, respondent_id, respon
   -- Resposta do documento 1 dada a outra versao de `f`.
   ('5e300000-0000-0000-0000-000000000021', '5e100000-0000-0000-0000-000000000001', '5e200000-0000-0000-0000-000000000001',
    '5e000000-0000-0000-0000-000000000004', 'humano', '{"f":"outra versao"}', '{"f":"f0000000000f"}', false, 0, 1, 0);
-
-DELETE FROM public.auto_review_reconciliation_requests
-WHERE project_id IN ('5e100000-0000-0000-0000-000000000001', '5e100000-0000-0000-0000-000000000002');
 
 CREATE FUNCTION pg_temp.pair(p_doc TEXT, p_a TEXT, p_b TEXT, p_reviewer TEXT, p_field TEXT DEFAULT 'f', p_source TEXT DEFAULT 'comparacao')
 RETURNS JSONB LANGUAGE sql AS $$
@@ -237,16 +228,6 @@ BEGIN
   IF EXISTS (SELECT 1 FROM public.value_equivalences
              WHERE project_id = '5e100000-0000-0000-0000-000000000001') THEN
     RAISE EXCEPTION 'FALHOU: equivalencia de outro projeto visivel';
-  END IF;
-  v_failed := false;
-  BEGIN
-    PERFORM public.enqueue_auto_review_reconciliation_for_documents(
-      '5e100000-0000-0000-0000-000000000001', ARRAY['5e200000-0000-0000-0000-000000000001'::UUID]);
-  EXCEPTION WHEN OTHERS THEN
-    v_failed := true;
-  END;
-  IF NOT v_failed THEN
-    RAISE EXCEPTION 'FALHOU: quem nao e do projeto enfileirou reconciliacao';
   END IF;
   RAISE NOTICE 'OK: isolamento entre projetos';
 END;
@@ -430,158 +411,7 @@ BEGIN
 END;
 $$;
 
--- (g) Auto-revisao do documento 2: o veredito 'equivalente' grava a
--- equivalencia de valor com o carimbo do ciclo. A action chama a RPC pelo
--- service role.
-SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
-INSERT INTO public.field_reviews (id, project_id, document_id, field_name, human_response_id, llm_response_id, self_reviewer_id)
-VALUES ('5e400000-0000-0000-0000-000000000001', '5e100000-0000-0000-0000-000000000001', '5e200000-0000-0000-0000-000000000002', 'f',
-        '5e300000-0000-0000-0000-000000000012', '5e300000-0000-0000-0000-000000000002', '5e000000-0000-0000-0000-000000000004');
-
-SELECT public.submit_auto_review_verdicts(
-  '5e100000-0000-0000-0000-000000000001',
-  '5e200000-0000-0000-0000-000000000002',
-  '5e000000-0000-0000-0000-000000000004',
-  '[{"field_review_id":"5e400000-0000-0000-0000-000000000001","field_name":"f","verdict":"equivalente"}]'::JSONB
-);
-
-DO $$
-DECLARE
-  v_row public.value_equivalences%ROWTYPE;
-BEGIN
-  SELECT * INTO v_row FROM public.value_equivalences WHERE project_id = '5e100000-0000-0000-0000-000000000001';
-  IF v_row.id IS NULL OR v_row.source <> 'auto_revisao' OR v_row.field_hash <> 'f00000000001'
-     OR v_row.value_a <> pg_temp.canon_a() OR v_row.value_b <> pg_temp.canon_b()
-     OR v_row.reviewer_id <> '5e000000-0000-0000-0000-000000000004'
-     OR v_row.origin_document_id <> '5e200000-0000-0000-0000-000000000002' THEN
-    RAISE EXCEPTION 'FALHOU: veredito equivalente deveria gravar a equivalencia de valor: %', row_to_json(v_row);
-  END IF;
-  RAISE NOTICE 'OK: veredito equivalente da auto-revisao vira equivalencia de valor';
-END;
-$$;
-
--- (h) Reconciliacao so dos documentos pedidos, por membro.
-DELETE FROM public.auto_review_reconciliation_requests WHERE project_id = '5e100000-0000-0000-0000-000000000001';
-SELECT set_config('request.jwt.claims',
-  '{"sub":"5e000000-0000-0000-0000-000000000004","supabase_uid":"5e000000-0000-0000-0000-000000000004","role":"authenticated"}', true);
-SET LOCAL SESSION AUTHORIZATION authenticator;
-SET LOCAL ROLE authenticated;
-SELECT public.enqueue_auto_review_reconciliation_for_documents(
-  '5e100000-0000-0000-0000-000000000001', ARRAY['5e200000-0000-0000-0000-000000000002'::UUID]);
-RESET ROLE;
-SET LOCAL SESSION AUTHORIZATION postgres;
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM public.auto_review_reconciliation_requests
-                 WHERE document_id = '5e200000-0000-0000-0000-000000000002'
-                   AND llm_response_id = '5e300000-0000-0000-0000-000000000002')
-     OR EXISTS (SELECT 1 FROM public.auto_review_reconciliation_requests
-                WHERE document_id = '5e200000-0000-0000-0000-000000000001') THEN
-    RAISE EXCEPTION 'FALHOU: deveria enfileirar so o documento pedido, com a geracao corrente';
-  END IF;
-  RAISE NOTICE 'OK: enfileira so os documentos pedidos';
-END;
-$$;
-
--- (h2) Reconciliador: confere só as equivalências que o worker usou para o
--- documento. Uma equivalência nova em outro valor não derruba a
--- reconciliação em curso; a usada, desfeita no meio, derruba.
-SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
-CREATE FUNCTION pg_temp.reconcile_doc2(p_expected JSONB) RETURNS JSONB LANGUAGE sql AS $$
-  SELECT public.reconcile_auto_review_cycles(jsonb_build_array(jsonb_build_object(
-    'human_response_id', '5e300000-0000-0000-0000-000000000012',
-    'llm_response_id', '5e300000-0000-0000-0000-000000000002',
-    'field_names', '["f","g"]'::JSONB,
-    'divergent_field_names', '[]'::JSONB,
-    'expected_human_updated_at', (SELECT updated_at FROM public.responses WHERE id = '5e300000-0000-0000-0000-000000000012'),
-    'expected_llm_updated_at', (SELECT updated_at FROM public.responses WHERE id = '5e300000-0000-0000-0000-000000000002'),
-    'expected_project_pydantic_hash', 'schema-v1',
-    'expected_equivalence_ids', p_expected)));
-$$;
-DO $$
-DECLARE
-  v_used JSONB;
-  v_failed BOOLEAN := false;
-BEGIN
-  SELECT jsonb_agg(id::TEXT) INTO v_used FROM public.value_equivalences
-  WHERE project_id = '5e100000-0000-0000-0000-000000000001';
-  -- Outra equivalência do mesmo campo, em valores que o documento não tem.
-  INSERT INTO public.value_equivalences (project_id, field_name, field_hash, value_a, value_b, source)
-  VALUES ('5e100000-0000-0000-0000-000000000001', 'f', 'f00000000001', '"p"', '"q"', 'comparacao');
-  PERFORM pg_temp.reconcile_doc2(v_used);
-
-  DELETE FROM public.value_equivalences WHERE id::TEXT = v_used->>0;
-  BEGIN
-    PERFORM pg_temp.reconcile_doc2(v_used);
-  EXCEPTION WHEN OTHERS THEN
-    v_failed := SQLERRM LIKE '%inputs changed%';
-  END;
-  IF NOT v_failed THEN
-    RAISE EXCEPTION 'FALHOU: equivalência usada e desfeita no meio deveria recusar a reconciliação';
-  END IF;
-  RAISE NOTICE 'OK: reconciliador confere só as equivalências do documento';
-END;
-$$;
-
--- (i) Campo que volta ao schema: só os documentos com resposta igual a um
--- valor de equivalência do histórico daquele nome, e não o projeto inteiro.
-INSERT INTO public.value_equivalences (project_id, field_name, field_hash, value_a, value_b, source)
-VALUES ('5e100000-0000-0000-0000-000000000001', 'g', 'g00000000001', '"w"', '"x"', 'comparacao');
-UPDATE public.projects
-SET pydantic_fields = '[{"id":"5ef00000-0000-4000-8000-000000000001","name":"f","type":"text","target":"all","description":"Data","hash":"f00000000001"}]',
-    schema_revision = schema_revision + 1
-WHERE id = '5e100000-0000-0000-0000-000000000001';
-DELETE FROM public.auto_review_reconciliation_requests WHERE project_id = '5e100000-0000-0000-0000-000000000001';
-UPDATE public.responses SET answers = answers || '{"g":"outro"}' WHERE id = '5e300000-0000-0000-0000-000000000012';
-UPDATE public.responses SET answers = answers || '{"g":"outro"}' WHERE id = '5e300000-0000-0000-0000-000000000002';
-DELETE FROM public.auto_review_reconciliation_requests WHERE project_id = '5e100000-0000-0000-0000-000000000001';
-UPDATE public.projects
-SET pydantic_fields = pydantic_fields || '[{"id":"5ef00000-0000-4000-8000-000000000002","name":"g","type":"text","target":"all","description":"Outra, readicionada","hash":"g00000000002"}]',
-    schema_revision = schema_revision + 1
-WHERE id = '5e100000-0000-0000-0000-000000000001';
-DO $$
-BEGIN
-  -- Documento 1: o humano diz "x" em `g`, um dos valores da equivalência.
-  -- Documento 2: os dois dizem "outro", fora dela.
-  IF NOT EXISTS (SELECT 1 FROM public.auto_review_reconciliation_requests
-                 WHERE document_id = '5e200000-0000-0000-0000-000000000001')
-     OR EXISTS (SELECT 1 FROM public.auto_review_reconciliation_requests
-                WHERE document_id = '5e200000-0000-0000-0000-000000000002') THEN
-    RAISE EXCEPTION 'FALHOU: campo que volta deveria enfileirar só quem tem um dos valores';
-  END IF;
-  RAISE NOTICE 'OK: campo que volta ao schema enfileira só quem usa os valores';
-END;
-$$;
-
--- (i2) Auto-revisão com ciclo carimbado em outra versão da pergunta (o save
--- "por fora" escapou do gatilho): o veredito 'equivalente' não grava a
--- equivalência, que nasceria já morta.
-SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
-DELETE FROM public.value_equivalences WHERE project_id = '5e100000-0000-0000-0000-000000000001';
-INSERT INTO public.field_reviews (id, project_id, document_id, field_name, human_response_id, llm_response_id, self_reviewer_id)
-VALUES ('5e400000-0000-0000-0000-000000000003', '5e100000-0000-0000-0000-000000000001', '5e200000-0000-0000-0000-000000000001', 'f',
-        '5e300000-0000-0000-0000-000000000011', '5e300000-0000-0000-0000-000000000031', '5e000000-0000-0000-0000-000000000003');
-SET LOCAL session_replication_role = replica;
-UPDATE public.projects
-SET pydantic_fields = jsonb_set(pydantic_fields, '{0}', pydantic_fields->0 || '{"description":"Por fora","hash":"f00000000009"}')
-WHERE id = '5e100000-0000-0000-0000-000000000001';
-SET LOCAL session_replication_role = origin;
-SELECT public.submit_auto_review_verdicts(
-  '5e100000-0000-0000-0000-000000000001',
-  '5e200000-0000-0000-0000-000000000001',
-  '5e000000-0000-0000-0000-000000000003',
-  '[{"field_review_id":"5e400000-0000-0000-0000-000000000003","field_name":"f","verdict":"equivalente"}]'::JSONB
-);
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM public.value_equivalences WHERE project_id = '5e100000-0000-0000-0000-000000000001') THEN
-    RAISE EXCEPTION 'FALHOU: ciclo de outra versão da pergunta gravou equivalência';
-  END IF;
-  RAISE NOTICE 'OK: auto-revisão de outra versão da pergunta não grava equivalência';
-END;
-$$;
-
--- (j) Apagar o projeto com equivalencia nao falha no arquivamento. O documento
+-- (g) Apagar o projeto com equivalencia nao falha no arquivamento. O documento
 -- de origem sai no mesmo cascade, que tambem anula `origin_document_id`.
 INSERT INTO public.documents (id, project_id, title, text)
 VALUES ('5e200000-0000-0000-0000-000000000009', '5e100000-0000-0000-0000-000000000002', 'Doc 9', 'Texto');

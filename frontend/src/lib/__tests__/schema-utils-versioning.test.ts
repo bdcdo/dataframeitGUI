@@ -745,8 +745,7 @@ describe("generatePydanticCode: propriedades emitidas", () => {
   });
 
   // `pydantic_hash` é sha256 do texto do código. Emitir a chave no caso default
-  // mudaria o texto, e com ele a trava da reconciliação da auto-revisão, de todo
-  // projeto no próximo save, sem o schema ter mudado. O texto tem que ficar
+  // mudaria o texto, e com ele o hash, de todo projeto no próximo save, sem o schema ter mudado. O texto tem que ficar
   // byte-idêntico para quem não usa campo opcional.
   it("never emits required for the implicit default", () => {
     // Mesmo id explícito nos dois lados: `id` é sempre emitido, então a

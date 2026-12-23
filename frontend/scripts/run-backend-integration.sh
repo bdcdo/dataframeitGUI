@@ -4,7 +4,7 @@
 # Supabase local, com a URL e a service key que o `supabase status` informa.
 #
 # Cobre os contratos do CLI de LLM com o banco (#674): llm_runner (llm_runs,
-# publicação de respostas e outbox da auto-revisão, pydantic_hash). O porquê
+# publicação de respostas, pydantic_hash). O porquê
 # de cada um está no docstring do arquivo em backend/tests/integration/.
 #
 # Fail-closed como as suítes SQL: sem `uv`, ou sem API no `supabase status`,

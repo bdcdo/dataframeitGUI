@@ -52,7 +52,6 @@ const EXPECTED_RUNTIME_IMPORTERS = [
   // A RLS esconde de cada pessoa as decisões das outras, e a fila precisa de
   // todas para não devolver campo já decidido; elas ficam no servidor.
   "lib/auto-review-queue.ts",
-  "lib/auto-review-reconciler.ts",
   "lib/clerk-sync.ts",
   // Propagação pós-commit da equivalência de valor: ressincroniza os
   // documentos do projeto com os mesmos valores; a RLS de quem clicou não
@@ -424,13 +423,12 @@ describe("fronteira do Supabase admin client", () => {
       .toSorted();
     expect(importers).toEqual(EXPECTED_RUNTIME_IMPORTERS);
     // A RPC atômica set_member_arbitration_permission absorveu
-    // releaseArbitrationsFromUser no banco (#433). O
-    // reconciliador interno acrescenta o uso necessário para drenar a outbox.
+    // releaseArbitrationsFromUser no banco (#433).
     // A #545 acrescenta 1: o sync documento-wide pós-unmark precisa alcançar
     // assignments de peers, fora da RLS do chamador. A #648 tira 2: vincular
     // e-mail e unificar membros saíram do app. O fim do gatilho
     // automático de comparação tira 2.
-    expect(adminFactoryCalls).toBe(16);
+    expect(adminFactoryCalls).toBe(15);
   });
 
   it("varre o que o git enxerga e deixa de fora o ignorado", () => {

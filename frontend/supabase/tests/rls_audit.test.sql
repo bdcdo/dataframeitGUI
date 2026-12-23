@@ -82,7 +82,7 @@ BEGIN
 
   -- View sem `security_invoker=true` no PG15 executa com os direitos do dono e
   -- ignora a RLS das tabelas de base — o furo que motivou a correção de
-  -- final_answers e lottery_doc_stats.
+  -- lottery_doc_stats.
   SELECT relation.relname INTO achado
   FROM pg_class AS relation
   WHERE relation.relnamespace = 'public'::regnamespace
@@ -192,8 +192,8 @@ BEGIN
 
   -- Varredura sobre TODAS as views e TODOS os privilégios, não sobre uma lista
   -- de nomes com SELECT. A primeira versão desta asserção checava apenas SELECT
-  -- em `final_answers` e `lottery_doc_stats`, e por isso daria produção por
-  -- limpa: lá, `final_answers` tinha o SELECT revogado mas conservava
+  -- em duas views, e por isso daria produção por limpa: lá, uma delas
+  -- (`final_answers`, removida em 20261223175000) tinha o SELECT revogado mas conservava
   -- INSERT/UPDATE/DELETE para `anon` (ver 20260724140000).
   --
   -- Limitação conhecida: o Supabase local não reproduz os default privileges do

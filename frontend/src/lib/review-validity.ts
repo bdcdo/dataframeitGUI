@@ -169,8 +169,8 @@ export function reviewIsValid(
  * carimbado reprova.
  *
  * A cópia SQL é `field_review_question_current` (migration
- * 20260927130000_judgments_follow_question.sql), usada pela view
- * `final_answers`, pelo reconciliador e pelo gatilho do save do schema.
+ * 20260927130000_judgments_follow_question.sql), usada por
+ * `llm_error_context` e pelo gatilho do save do schema.
  */
 export function fieldReviewIsCurrent(
   fieldHash: string | null,
@@ -230,7 +230,7 @@ function prevails(candidate: OrderableReview, incumbent: OrderableReview): boole
   return candidate.id > incumbent.id;
 }
 
-function cellKey(documentId: string, fieldName: string): string {
+export function cellKey(documentId: string, fieldName: string): string {
   return `${documentId}:${fieldName}`;
 }
 
