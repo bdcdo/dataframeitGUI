@@ -6,7 +6,9 @@
 --   3. reenviar o mesmo lote não muda nada, e outro veredito é recusado;
 --   4. decisão que já não vale (`replaces`) é substituída e vai ao histórico;
 --   5. contestação que sai leva junto a tarefa do árbitro;
---   6. desfazer o "=" devolve o campo decidido como "equivalente".
+--   6. desfazer o "=" devolve o campo decidido como "equivalente";
+--   7. cada substituição do mesmo campo numera um ciclo novo;
+--   8. geração do LLM que deixa de valer leva as decisões ao histórico.
 --
 -- Rodar após `npx supabase db reset`:
 --   npm run test:db -- auto_review_decision
@@ -209,15 +211,65 @@ BEGIN
 END;
 $$;
 
+-- ========== 7. Segunda substituição do mesmo campo ==========
+DO $$
+DECLARE
+  v_doc CONSTANT UUID := 'c5000000-0000-0000-0000-000000000001';
+BEGIN
+  PERFORM pg_temp.submit(jsonb_build_array(jsonb_build_object(
+    'field_name', 'q2', 'field_hash', 'h2', 'human_answer', 'y', 'llm_answer', 'b',
+    'verdict', 'ambiguo', 'justification', 'dúbio',
+    'replaces', (SELECT id FROM public.field_reviews WHERE field_name = 'q2' AND document_id = v_doc))));
+  IF (SELECT pg_catalog.string_agg(cycle_no || ':' || self_verdict, ',' ORDER BY cycle_no)
+      FROM public.field_review_cycle_history_entries WHERE field_name = 'q2' AND document_id = v_doc)
+       IS DISTINCT FROM '1:contesta_llm,2:admite_erro'
+     OR (SELECT cycle_no FROM public.field_reviews WHERE field_name = 'q2' AND document_id = v_doc)
+       IS DISTINCT FROM 3 THEN
+    RAISE EXCEPTION 'FALHOU: a segunda substituição não numerou um ciclo novo';
+  END IF;
+  RAISE NOTICE 'OK 7: ciclos numerados';
+END;
+$$;
+
+-- ========== 8. Geração do LLM que deixa de valer ==========
+DO $$
+DECLARE
+  v_doc CONSTANT UUID := 'c5000000-0000-0000-0000-000000000001';
+  v_ids UUID[] := (SELECT pg_catalog.array_agg(id) FROM public.field_reviews WHERE document_id = v_doc);
+BEGIN
+  IF pg_catalog.cardinality(v_ids) IS DISTINCT FROM 3 THEN
+    RAISE EXCEPTION 'FALHOU: preparação do caso 8';
+  END IF;
+  UPDATE public.responses SET is_latest = false WHERE id = 'd5000000-0000-0000-0000-000000000002';
+  IF EXISTS (SELECT 1 FROM public.field_reviews WHERE document_id = v_doc)
+     OR (SELECT count(*) FROM public.field_review_cycle_history_entries WHERE id = ANY (v_ids)) <> 3 THEN
+    RAISE EXCEPTION 'FALHOU: decisão sobre geração antiga do LLM ficou na operacional ou se perdeu';
+  END IF;
+  RAISE NOTICE 'OK 8: geração antiga leva as decisões ao histórico';
+END;
+$$;
+
 -- ========== Só a service key envia ==========
 DO $$
+DECLARE
+  v_fn TEXT;
 BEGIN
+  FOREACH v_fn IN ARRAY ARRAY[
+    'public.submit_final_review_verdicts(uuid,uuid,uuid,jsonb)',
+    'public.publish_latest_llm_response(jsonb)'
+  ] LOOP
+    IF has_function_privilege('anon', v_fn, 'EXECUTE')
+       OR has_function_privilege('authenticated', v_fn, 'EXECUTE')
+       OR NOT has_function_privilege('service_role', v_fn, 'EXECUTE') THEN
+      RAISE EXCEPTION 'FALHOU: % deixou de ser só da service key', v_fn;
+    END IF;
+  END LOOP;
   IF has_function_privilege('authenticated', 'public.submit_auto_review(uuid,uuid,uuid,uuid,uuid,jsonb)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.submit_auto_review(uuid,uuid,uuid,uuid,uuid,jsonb)', 'EXECUTE')
      OR has_function_privilege('authenticated', 'public.assign_arbitrator(uuid,uuid,uuid,uuid[])', 'EXECUTE') THEN
     RAISE EXCEPTION 'FALHOU: o envio recebe o revisor por parâmetro e não pode ser público';
   END IF;
-  RAISE NOTICE 'OK 7: privilégios';
+  RAISE NOTICE 'OK 9: privilégios';
 END;
 $$;
 
@@ -229,7 +281,7 @@ BEGIN
      'a5000000-0000-0000-0000-000000000001', 'auto_revisao', 'pendente');
   RAISE EXCEPTION 'FALHOU: a fila da auto-revisão voltou a ser tarefa gravada';
 EXCEPTION WHEN check_violation THEN
-  RAISE NOTICE 'OK 8: a fila é calculada, não gravada';
+  RAISE NOTICE 'OK 10: a fila é calculada, não gravada';
 END;
 $$;
 

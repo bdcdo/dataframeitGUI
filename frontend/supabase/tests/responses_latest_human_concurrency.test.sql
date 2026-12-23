@@ -211,7 +211,9 @@ $$;
 -- ========== 3. Respondentes distintos: nem recusa, nem espera ==============
 --
 -- A dupla independente é o método do produto: a gravação de uma pessoa não
--- pode ser recusada nem esperar pela de outra no mesmo documento. Trocar o
+-- pode ser recusada pela de outra no mesmo documento, nem esperar por uma
+-- edição em curso (dois primeiros envios ainda se revezam em
+-- `lock_comparison_document`). Trocar o
 -- índice por um que colidisse entre pessoas distintas (esquecer
 -- `respondent_id` da chave, por exemplo) daria 23505 aqui.
 SELECT extensions.dblink_exec(

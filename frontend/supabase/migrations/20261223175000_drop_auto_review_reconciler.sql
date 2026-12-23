@@ -6,7 +6,17 @@
 -- (20261223110000). O app antes e depois do PR que traz este arquivo lê o banco
 -- do mesmo jeito.
 
+BEGIN;
+
 SET LOCAL lock_timeout = '10s';
+
+-- Tudo de uma vez, na ordem em que os escritores tomam as tabelas (projeto,
+-- documento, resposta, decisão, tarefa). O DROP TABLE da outbox também trava
+-- projects e documents, por causa das FKs: pedi-los só lá, já com responses na
+-- mão, terminaria em deadlock com uma publicação simultânea.
+LOCK TABLE public.projects, public.documents, public.responses,
+  public.field_reviews, public.assignments
+  IN ACCESS EXCLUSIVE MODE;
 
 -- A outbox e quem escrevia nela.
 DROP TRIGGER enqueue_auto_review_reconciliation ON public.responses;
@@ -401,3 +411,5 @@ DELETE FROM public.assignments WHERE type = 'auto_revisao';
 ALTER TABLE public.assignments
   DROP CONSTRAINT assignments_type_check,
   ADD CONSTRAINT assignments_type_check CHECK (type IN ('codificacao', 'comparacao', 'arbitragem'));
+
+COMMIT;

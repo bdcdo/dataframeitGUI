@@ -712,7 +712,7 @@ const invariants: Invariant[] = [
   {
     name: "equivalencia-de-valor-na-versao-atual-da-pergunta",
     motivation:
-      "a equivalência \"=\" é de VALOR dentro da versão da pergunta (value_equivalences, 20261112120000): ela vale enquanto o hash gravado for o hash atual do campo, e o save do schema (archive_question_changed_field_reviews) leva ao histórico toda equivalência cujo campo saiu do schema ou mudou de hash. Equivalência operacional com campo inexistente ou hash diferente = save que escapou do gatilho (ex.: escrita com session_replication_role = replica) ou guarda dropada por migration futura. A leitura em TS já a ignora (currentValueEquivalences), então o FAIL não muda tela — mas o banco ficou incoerente e o próximo save a arquivará e reenfileirará documentos",
+      "a equivalência \"=\" é de VALOR dentro da versão da pergunta (value_equivalences, 20261112120000): ela vale enquanto o hash gravado for o hash atual do campo, e o save do schema (archive_judgments_on_question_change) leva ao histórico toda equivalência cujo campo saiu do schema ou mudou de hash. Equivalência operacional com campo inexistente ou hash diferente = save que escapou do gatilho (ex.: escrita com session_replication_role = replica) ou guarda dropada por migration futura. A leitura em TS já a ignora (currentValueEquivalences), então o FAIL não muda tela — mas o banco ficou incoerente e o próximo save a arquivará",
     run: async () => {
       const [equivalences, projects] = await Promise.all([
         fetchAll<{ id: string; project_id: string; field_name: string; field_hash: string }>(
@@ -1001,7 +1001,7 @@ invariants.push(
   {
     name: "ciclo-operacional-e-da-pergunta-atual",
     motivation:
-      "o save do schema encerra, na mesma transação, todo ciclo de `field_reviews` aberto sob outra versão da pergunta ou de campo renomeado/removido (gatilho archive_judgments_on_question_change). Ciclo operacional de outra versão fica na fila de auto-revisão e de arbitragem, que não conferem o carimbo. FAIL = caminho de escrita de schema que pulou o gatilho",
+      "o save do schema encerra, na mesma transação, todo ciclo de `field_reviews` aberto sob outra versão da pergunta ou de campo renomeado/removido (gatilho archive_judgments_on_question_change). Ciclo operacional de outra versão fica na fila de arbitragem, que não confere o carimbo. FAIL = caminho de escrita de schema que pulou o gatilho",
     run: async () => {
       const [cycles, projects] = await Promise.all([
         fetchAll<{ id: string; project_id: string; document_id: string; field_name: string; field_hash: string | null }>(
