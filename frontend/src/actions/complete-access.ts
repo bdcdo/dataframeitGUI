@@ -28,8 +28,7 @@ export type CompleteAccessResult =
  * o reparo que saiu do render path protegido, onde misturaria autorização com
  * mutação de vínculo. Chamada pelo botão
  * "Tentar novamente" da tela de conclusão de acesso; segura para retry:
- * `reconcileClerkUserAccess` não duplica profiles, mappings, vínculos nem
- * memberships e relê aliases resolvidos por tentativas anteriores.
+ * `reconcileClerkUserAccess` não duplica profiles, mappings nem memberships.
  */
 export async function completeAccess(): Promise<CompleteAccessResult> {
   let clerkUserId: string | null = null;

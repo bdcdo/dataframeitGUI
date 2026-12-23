@@ -129,7 +129,7 @@ describe("webhook Clerk — reconciliação de acesso", () => {
     expect(hoisted.reconcile).toHaveBeenCalledWith("clerk_1");
   });
 
-  it("user.deleted revoga mapping e aliases sem tentar reler a conta", async () => {
+  it("user.deleted revoga o mapping sem tentar reler a conta", async () => {
     hoisted.verify.mockReturnValue(userEvent("user.deleted"));
 
     const response = await POST(webhookRequest());
@@ -150,7 +150,7 @@ describe("webhook Clerk — reconciliação de acesso", () => {
 
   it("falha de resolução ou ativação responde 500 para o provedor repetir", async () => {
     hoisted.reconcile.mockRejectedValueOnce(
-      new Error("falha ao ativar membro canônico"),
+      new Error("falha ao ativar membro"),
     );
 
     const response = await POST(webhookRequest());

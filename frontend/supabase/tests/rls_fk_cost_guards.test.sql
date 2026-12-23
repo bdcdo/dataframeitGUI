@@ -127,11 +127,13 @@ CREATE TABLE public.guarda_custo_filha (
 ALTER TABLE public.guarda_custo_filha ENABLE ROW LEVEL SECURITY;
 CREATE POLICY guarda_por_linha ON public.guarda_custo_filha
   FOR SELECT USING (user_id = public.clerk_uid() OR public.is_master());
+CREATE FUNCTION public.guarda_custo_ids(p_project_id uuid) RETURNS SETOF uuid
+LANGUAGE sql STABLE AS $$ SELECT p_project_id $$;
 CREATE POLICY guarda_correlacionada ON public.guarda_custo_filha
-  FOR UPDATE USING (user_id IN (SELECT public.auth_user_member_identity_ids(project_id)));
+  FOR UPDATE USING (user_id IN (SELECT public.guarda_custo_ids(project_id)));
 CREATE POLICY guarda_from_correlacionada ON public.guarda_custo_filha
   FOR INSERT WITH CHECK (EXISTS (
-    SELECT 1 FROM public.auth_user_member_identity_ids(project_id) AS ids(id)
+    SELECT 1 FROM public.guarda_custo_ids(project_id) AS ids(id)
     WHERE ids.id = user_id
   ));
 CREATE FUNCTION public.guarda_custo_acessa(p_project_id uuid) RETURNS boolean
@@ -155,9 +157,9 @@ BEGIN
   FROM pg_temp.policies_por_linha()
   WHERE tabela = 'guarda_custo_filha';
   IF achados IS DISTINCT FROM
-     'guarda_correlacionada: helper com argumento, avaliado por linha: auth_user_member_identity_ids; '
+     'guarda_correlacionada: helper com argumento, avaliado por linha: guarda_custo_ids; '
      'guarda_direta: helper com argumento, avaliado por linha: guarda_custo_acessa; '
-     'guarda_from_correlacionada: helper com argumento, avaliado por linha: auth_user_member_identity_ids; '
+     'guarda_from_correlacionada: helper com argumento, avaliado por linha: guarda_custo_ids; '
      'guarda_por_linha: chamada fora de (SELECT ...): clerk_uid(), is_master()'
   THEN
     RAISE EXCEPTION 'FALHOU detector de policy: achou %', coalesce(achados, 'nada');
@@ -196,6 +198,7 @@ $$;
 DROP TABLE public.guarda_custo_filha;
 DROP TABLE public.guarda_custo_pai;
 DROP FUNCTION public.guarda_custo_acessa(uuid);
+DROP FUNCTION public.guarda_custo_ids(uuid);
 
 -- ========== Invariantes do schema real ==========
 -- Num bloco só, para que o vermelho liste de uma vez tudo o que falta.

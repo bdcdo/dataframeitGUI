@@ -748,7 +748,7 @@ describe("saveResponse — unicidade da resposta corrente (#609)", () => {
   });
 
   it("UPDATE que não afeta linha nenhuma cai para INSERT, mesmo com existing lido", async () => {
-    // A linha foi demovida entre a leitura e a escrita (unificação de membros,
+    // A linha foi demovida entre a leitura e a escrita (dedup de documentos,
     // por exemplo). O rowcount é a autoridade, não o `existing`.
     state.existingResponse = { id: "resp-1", is_partial: true };
     state.responseUpdateMatchedRows = () => false;

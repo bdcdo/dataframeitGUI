@@ -541,11 +541,10 @@ export async function getDocumentForCoding(
   };
 
   // O filtro is_latest e o maybeSingle espelham fetchSaveContext em
-  // actions/responses.ts: depois de uma unificação de membros, o conjunto
-  // fundido pode ter respostas antigas (is_latest=false) do mesmo respondente
-  // no mesmo documento. Sem o filtro, .single() erra com múltiplas linhas e o
-  // formulário abriria em branco — e o save seguinte gravaria o branco por
-  // cima da resposta vigente.
+  // actions/responses.ts: a mesma pessoa pode ter respostas antigas
+  // (is_latest=false) no mesmo documento. Sem o filtro, .single() erra com
+  // múltiplas linhas e o formulário abriria em branco — e o save seguinte
+  // gravaria o branco por cima da resposta vigente.
   const { data: response, error: responseError } = await supabase
     .from("responses")
     .select("answers, justifications")

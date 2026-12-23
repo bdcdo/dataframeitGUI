@@ -40,6 +40,8 @@ As 8 substituições preservam a fonte de autorização na policy. Em particular
 
 ## Inventário restante no runtime Next
 
+> Desde 12/2026 não existem mais `member_email_links` nem `unify_project_members` (`20261223210000_drop_member_email_links.sql`): o vínculo por e-mail e a unificação de membros, citados acima e abaixo, saíram do app e do banco.
+
 | Arquivo | Chamadas | Superfície | Classificação e justificativa |
 |---|---:|---|---|
 | `actions/members.ts` | 5 standalone; 4 com #450 | Server Actions | 4 obrigatórias: busca global/pré-registro, Auth Admin, vínculo por e-mail e RPC `unify_project_members`; a #450 elimina o débito de `removeMember` ao concentrar a mutação numa RPC transacional autenticada |

@@ -221,7 +221,7 @@ describe("mutations com projectId explícito — gate canônico", () => {
 });
 
 describe("removeMember", () => {
-  it("remove membership, pendências e aliases por uma RPC atômica", async () => {
+  it("remove membership e pendências por uma RPC atômica", async () => {
     serverRpcResults.remove_project_member = {
       data: { project_id: "p-canonical" },
     };
@@ -251,12 +251,12 @@ describe("removeMember", () => {
 
   it("falha transacional → propaga erro e não invalida cache", async () => {
     serverRpcResults.remove_project_member = {
-      error: { message: "falha ao revogar alias" },
+      error: { message: "falha ao liberar pendências" },
     };
     const remove = await loadRemove();
 
     expect(await remove("member-1")).toEqual({
-      error: "falha ao revogar alias",
+      error: "falha ao liberar pendências",
     });
     expect(hoisted.revalidatePath).not.toHaveBeenCalled();
   });

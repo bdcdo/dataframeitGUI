@@ -69,9 +69,9 @@ describe("completeAccess — idempotência e falha segura", () => {
     expect(result).toEqual({ ok: false, reason: "unknown-recoverable" });
   });
 
-  it("erro ao resolver alias ou ativar membro canônico não declara sucesso", async () => {
+  it("erro ao ativar o membro não declara sucesso", async () => {
     reconcileClerkUserAccess.mockRejectedValueOnce(
-      new Error("falha ao resolver alias"),
+      new Error("falha ao ativar membro"),
     );
 
     const result = await completeAccess();

@@ -65,8 +65,8 @@ function selectVerifiedEmailIdentity(
 
 /**
  * Resolve a identidade de e-mail da sessão Clerk: o primário verificado cria
- * a identidade Supabase; todos os endereços verificados podem resolver aliases
- * pendentes da mesma conta.
+ * a identidade Supabase; os demais endereços verificados identificam a conta
+ * quando alguém a convida por um deles.
  */
 export function getVerifiedEmailIdentity(
   user: RuntimeUserEmailIdentity,

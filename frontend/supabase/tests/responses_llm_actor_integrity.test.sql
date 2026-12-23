@@ -5,7 +5,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
-SELECT plan(22);
+SELECT plan(21);
 
 CREATE OR REPLACE FUNCTION pg_temp.rejected_sqlstate(statement TEXT)
 RETURNS TEXT
@@ -43,8 +43,7 @@ INSERT INTO auth.users (id, email) VALUES
   ('48310000-0000-0000-0000-000000000002', 'researcher-483@example.test'),
   ('48310000-0000-0000-0000-000000000003', 'creator-483@example.test'),
   ('48310000-0000-0000-0000-000000000004', 'master-483@example.test'),
-  ('48310000-0000-0000-0000-000000000005', 'outsider-483@example.test'),
-  ('48310000-0000-0000-0000-000000000006', 'alias-483@example.test');
+  ('48310000-0000-0000-0000-000000000005', 'outsider-483@example.test');
 
 INSERT INTO public.clerk_user_mapping
   (clerk_user_id, supabase_user_id, access_sync_version)
@@ -73,20 +72,6 @@ INSERT INTO public.project_members (project_id, user_id, role) VALUES
 INSERT INTO public.master_users (user_id) VALUES
   ('48310000-0000-0000-0000-000000000004');
 
-INSERT INTO public.member_email_links (
-  project_id,
-  member_user_id,
-  email,
-  linked_user_id,
-  created_by
-) VALUES (
-  '48320000-0000-0000-0000-000000000001',
-  '48310000-0000-0000-0000-000000000002',
-  'alias-483@example.test',
-  '48310000-0000-0000-0000-000000000006',
-  '48310000-0000-0000-0000-000000000003'
-);
-
 INSERT INTO public.documents (id, project_id, title, text, text_hash) VALUES
   (
     '48330000-0000-0000-0000-000000000001',
@@ -97,11 +82,6 @@ INSERT INTO public.documents (id, project_id, title, text, text_hash) VALUES
     '48330000-0000-0000-0000-000000000002',
     '48320000-0000-0000-0000-000000000001',
     'human response', 'texto', 'hash-483-2'
-  ),
-  (
-    '48330000-0000-0000-0000-000000000003',
-    '48320000-0000-0000-0000-000000000001',
-    'alias response', 'texto', 'hash-483-3'
   ),
   (
     '48330000-0000-0000-0000-000000000004',
@@ -273,27 +253,6 @@ SELECT is(
   ),
   '42501',
   'outsider não grava resposta humana em projeto alheio'
-);
-RESET ROLE;
-
-SELECT set_config(
-  'request.jwt.claims',
-  '{"sub":"48310000-0000-0000-0000-000000000006","supabase_uid":"48310000-0000-0000-0000-000000000006"}',
-  true
-);
-SET LOCAL ROLE authenticated;
-SELECT lives_ok(
-  $sql$
-    INSERT INTO public.responses (
-      project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch
-    ) VALUES (
-      '48320000-0000-0000-0000-000000000001',
-      '48330000-0000-0000-0000-000000000003',
-      '48310000-0000-0000-0000-000000000002',
-      'humano', '{"q1":"alias"}', 0, 1, 0
-    )
-  $sql$,
-  'conta-alias grava com a identidade canônica do projeto'
 );
 RESET ROLE;
 

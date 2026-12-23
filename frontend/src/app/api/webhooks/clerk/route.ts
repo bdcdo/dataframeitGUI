@@ -63,8 +63,8 @@ export async function POST(request: Request) {
       await revokeClerkUserAccess(clerkUserId);
     } else {
       // O evento assinado autoriza apenas o ID. O estado de e-mails e metadata
-      // é relido do Clerk para que um webhook atrasado não recupere um alias que
-      // a conta já removeu.
+      // é relido do Clerk para que um webhook atrasado não recupere um e-mail
+      // que a conta já removeu.
       await reconcileClerkUserAccess(clerkUserId);
     }
   } catch (error) {

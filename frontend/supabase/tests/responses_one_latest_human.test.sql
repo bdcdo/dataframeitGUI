@@ -13,9 +13,7 @@
 --
 -- Cobre os dois lados da restrição, que é onde mora o risco de um índice mal
 -- escrito: o que ele DEVE recusar (mesma pessoa duas vezes) e o que ele NÃO
--- pode passar a recusar (dupla independente, histórico, LLM). O cenário 9
--- guarda o achado que a issue não previu: unify_project_members construía o
--- estado proibido antes de desfazê-lo.
+-- pode passar a recusar (dupla independente, histórico, LLM).
 
 BEGIN;
 
@@ -86,7 +84,7 @@ BEGIN
 END;
 $$;
 
--- ============ 2. Promover histórica do mesmo autor (caminho do unify) ======
+-- ============ 2. Promover histórica do mesmo autor (demover antes) ===========
 INSERT INTO public.responses
   (id, project_id, document_id, respondent_id, respondent_type,
    respondent_name, answers, is_latest, is_partial, schema_version_major, schema_version_minor, schema_version_patch)
@@ -200,60 +198,6 @@ BEGIN
      '{"campo": "doc B"}'::jsonb, true, false, 0, 1, 0);
 
   RAISE NOTICE 'OK 4-8: dupla independente, histórico, LLM e outro doc seguem permitidos';
-END;
-$$;
-
--- ============ 9. unify_project_members não colide com a restrição ==========
--- Ana e Bruno têm, cada um, resposta corrente no Doc A (casos 1 e 4). Unificar
--- Bruno em Ana faz a RPC repontar respondent_id — o statement que, na ordem
--- anterior, produzia duas correntes da mesma pessoa e estouraria 23505.
-DO $$
-DECLARE
-  v_current_count INTEGER;
-  v_winner UUID;
-BEGIN
-  -- Source e target são memberships terminais; a própria RPC remove a
-  -- membership do source e registra o alias no fim. Por isso o vínculo NÃO é
-  -- inserido aqui: `linked_user_id` que ainda seja membro é recusado pelo
-  -- guard `enforce_terminal_member_email_alias`.
-  PERFORM public.unify_project_members(
-    '60900000-0000-0000-0000-000000000001',
-    '60910000-0000-0000-0000-000000000003',  -- source: Bruno
-    '60910000-0000-0000-0000-000000000002',  -- target: Ana
-    '60910000-0000-0000-0000-000000000003',  -- a conta do source vira o alias
-    'issue609-bruno@example.test',
-    '60910000-0000-0000-0000-000000000001',
-    0
-  );
-
-  SELECT pg_catalog.count(*) INTO v_current_count
-  FROM public.responses
-  WHERE document_id = '60920000-0000-0000-0000-000000000001'
-    AND respondent_type = 'humano'
-    AND is_latest;
-
-  IF v_current_count <> 1 THEN
-    RAISE EXCEPTION
-      'FALHOU: unificação deixou % respostas humanas correntes no Doc A (esperado 1)',
-      v_current_count;
-  END IF;
-
-  -- O vencedor tem de ser o mesmo que a ordem antiga elegia: a mais recente
-  -- por COALESCE(updated_at, created_at) DESC, id DESC. Bruno foi inserido
-  -- depois de Ana, então a linha dele prevalece — só que agora sob Ana.
-  SELECT id INTO v_winner
-  FROM public.responses
-  WHERE document_id = '60920000-0000-0000-0000-000000000001'
-    AND respondent_type = 'humano'
-    AND is_latest;
-
-  IF v_winner <> '60930000-0000-0000-0000-000000000003' THEN
-    RAISE EXCEPTION
-      'FALHOU: unificação elegeu vencedor % (esperado a linha mais recente)',
-      v_winner;
-  END IF;
-
-  RAISE NOTICE 'OK 9: unificação convive com a restrição e mantém o mesmo vencedor';
 END;
 $$;
 
