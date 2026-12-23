@@ -17,7 +17,6 @@ vi.mock("@/actions/members", () => ({
   changeRole: vi.fn(),
   setCanArbitrate: vi.fn(),
   setCanResolve: vi.fn(),
-  setCanCompare: vi.fn(),
 }));
 
 vi.mock("sonner", () => ({
@@ -34,7 +33,6 @@ const targetMember: MemberRow = {
   role: "pesquisador",
   can_arbitrate: false,
   can_resolve: false,
-  can_compare: false,
   accessState: "ready",
   profiles: {
     id: "user-target",

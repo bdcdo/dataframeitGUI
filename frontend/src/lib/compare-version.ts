@@ -24,14 +24,14 @@ export const VERSION_FILTER_LATEST_MAJOR = "latest_major";
 //   1. a página (compareDefaultsForMode, via compare/page.tsx);
 //   2. o filtro do cliente (CompareFilters.effectiveDefaults, via prop
 //      defaultVersion plumbada por page → ComparePage → CompareNav);
-//   3. o fecho do parecer (compare-assignment-sync.ts) e o gatilho (auto-comparison.ts),
-//      ambos via `defaultMinVersion` abaixo.
+//   3. o fecho do parecer (compare-assignment-sync.ts), via `defaultMinVersion`
+//      abaixo.
 // É distinto de DEFAULT_COMPARE_FILTERS.version ("all"), a base para
 // callers/testes que NÃO derivam do automation_mode. Vive aqui (e é
 // re-exportado por compare-filters.ts) para que `defaultMinVersion` o use sem import
 // circular — o VALOR é o sentinela canônico VERSION_FILTER_LATEST_MAJOR (mesma
 // string que `resolveMinVersion` casa e que o `SelectItem` do filtro usa), então
-// trocar o default não dessincroniza fila/filtro/gatilho/fecho (ver #247, e o
+// trocar o default não dessincroniza fila/filtro/fecho (ver #247, e o
 // acoplamento visão==fecho do #217/#218).
 export const COMPARE_DEFAULT_VERSION = VERSION_FILTER_LATEST_MAJOR;
 
@@ -180,9 +180,8 @@ export function projectSchemaVersion(project: ProjectVersionRow): SchemaVersion 
 }
 
 // Piso de versão do estado DEFAULT da fila, resolvido de
-// `COMPARE_DEFAULT_VERSION` ("latest_major"). O gatilho (auto-comparison.ts) e
-// o fecho (compare-assignment-sync.ts) usam ESTE helper, o que mantém o acoplamento
-// gatilho==fila==fecho do #247. A página resolve o piso a partir da URL, que
+// `COMPARE_DEFAULT_VERSION` ("latest_major"). O fecho (compare-assignment-sync.ts)
+// usa ESTE helper, o que mantém o acoplamento fila==fecho do #247. A página resolve o piso a partir da URL, que
 // pode ser uma lente manual.
 export function defaultMinVersion(project: ProjectVersionRow): SchemaVersion | null {
   return resolveMinVersion(COMPARE_DEFAULT_VERSION, projectSchemaVersion(project));

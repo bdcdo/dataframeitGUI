@@ -27,10 +27,11 @@ Três regras de identidade que o banco impõe:
 - **Master** é quem está em `master_users` (`is_master()`). Não há bypass automático: o master só alcança a tabela cuja policy traz `OR (SELECT public.is_master())`, e cada policy decide se o traz.
 - **Flags de membro** em `project_members`:
   - `can_resolve`: resolve pendências (erros do LLM, notas, dificuldades, comentários). Entra na RLS via `auth_user_resolver_project_ids()`;
-  - `can_arbitrate` e `can_compare`: tornam o membro elegível para arbitragem e para o sorteio de comparação. Não entram em policy, e sim nas RPCs que atribuem a tarefa ou gravam o veredito (`assign_arbitration_cycles_if_eligible`, `assign_comparison_if_eligible`, `submit_auto_review_verdicts`; ver as regras abaixo);
+  - `can_arbitrate`: torna o membro elegível para arbitragem. Não entra em policy, e sim nas RPCs que atribuem a tarefa ou gravam o veredito (`assign_arbitration_cycles_if_eligible`, `submit_auto_review_verdicts`; ver as regras abaixo);
+  - `can_compare`: sem leitor no app desde que a Comparação passou a nascer só do sorteio ou de atribuição manual; a coluna ficou no banco;
   - `assignment_weight` e `assignment_cap`: peso e teto do membro no sorteio de atribuições. O banco só guarda; quem grava é `frontend/src/actions/assignments.ts`, e o default e a aplicação no sorteio ficam em `frontend/src/lib/lottery-utils.ts`.
 
-  As flags `can_arbitrate` e `can_compare` mudam pelas RPCs `set_member_*_permission`, e quem gere o projeto pode mexer nas flags da própria linha. Duas coisas ninguém faz sobre a própria linha de membro, salvo o master: mudar o próprio papel (trigger `enforce_project_members_column_guard_trigger`) e apagar a própria linha (policy restritiva "Members cannot remove their own identity").
+  A flag `can_arbitrate` muda pela RPC `set_member_arbitration_permission`, e quem gere o projeto pode mexer nas flags da própria linha. Duas coisas ninguém faz sobre a própria linha de membro, salvo o master: mudar o próprio papel (trigger `enforce_project_members_column_guard_trigger`) e apagar a própria linha (policy restritiva "Members cannot remove their own identity").
 
 ## Helpers de policy
 
@@ -90,7 +91,6 @@ O PostgREST corta toda resposta em `max_rows` (1.000, em `frontend/supabase/conf
 
 **Limites conhecidos**
 
-- `frontend/src/lib/auto-comparison.ts` está fora da regra, com cinco leituras por corrigir, até o [#999](https://github.com/bdcdo/dataframeitGUI/pull/999) mesclar.
 - A regra não vê embed para-muitos com mais de 1.000 filhos por linha (hoje o único é `responses(count)`, que volta agregado) nem RPC de linhas sem o prefixo `read_`.
 - Páginas são statements separados, sem snapshot: linha que muda de estado entre duas páginas pode sair no estado antigo. Para as respostas vigentes, `fetchLatestResponses` trata a troca.
 - O CLI de LLM (`backend/services/llm_runner.py`) pagina por conta própria e não passa pela regra.
@@ -115,7 +115,6 @@ O supabase-js **não rejeita a promise** quando a query falha: devolve `{ data: 
 - A regra confere que o `error` é lido, e não o que se faz com ele.
 - Função que devolve o resultado inteiro (`return supabase.from(...)`) passa, e o `error` ignorado por quem a chama não é visto, salvo se o nome terminar em `Query`. Na varredura por tipos de 22/12/2026 não havia nenhum caso.
 - `.in(...)` de escrita fora de `writeIn` não é reprovado. O único que resta (`deleteAssignmentsOrThrow`) recebe as atribuições de um par documento e pessoa.
-- `frontend/src/lib/auto-comparison.ts` está fora desta regra também.
 - As filas de `/analyze` ficam sem a aba quando a leitura que a decide falha: derrubar o layout tiraria também Codificar.
 
 ## Tabelas e views

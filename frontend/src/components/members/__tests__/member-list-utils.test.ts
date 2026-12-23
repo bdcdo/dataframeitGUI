@@ -47,7 +47,6 @@ describe("identificação do membro na confirmação de remoção", () => {
       role: "pesquisador",
       can_arbitrate: false,
       can_resolve: false,
-      can_compare: false,
       accessState: "ready",
       profiles: profile,
     };

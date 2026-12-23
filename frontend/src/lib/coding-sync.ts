@@ -3,7 +3,6 @@ import "server-only";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import { isCodingComplete } from "@/lib/coding-completeness";
 import { drainAutoReviewReconciliationRequests } from "@/lib/auto-review-reconciler";
-import { createAutoComparisonIfDiverges } from "@/lib/auto-comparison";
 import type { PydanticField } from "@/lib/types";
 import { serverErrorScope, type ServerError } from "@/lib/server-error";
 
@@ -24,38 +23,22 @@ async function drainAutoReviewForProject(projectId: string): Promise<void> {
   }
 }
 
-async function runCodingAutomation(
-  mode: string | null | undefined,
-  projectId: string,
-  documentId: string,
-  // Falso positivo: `userId` só restringe SELECT/UPDATE pelas policies RLS;
-  // a automação chamada abaixo já audita as escritas via admin client.
-  // react-doctor-disable-next-line react-doctor/supabase-client-owned-authz-field
-  userId: string,
+// Primeiro envio completo em projeto de auto-revisão: materializa a fila de quem
+// codificou. Falha não bloqueia o submit, porque o pedido continua na fila de
+// reconciliação e o coordenador pode regenerar o backlog
+// (regenerateAutoReviewBacklog).
+async function startAutoReview(
+  params: Pick<SyncCodingAssignmentParams, "projectId" | "documentId" | "userId">,
 ): Promise<void> {
-  // Dispara a automacao do projeto ao submeter, conforme automation_mode.
-  // Falhas nao bloqueiam o submit do pesquisador — o coordenador pode
-  // regenerar o backlog manualmente (regenerateAutoReviewBacklog /
-  // retryPendingComparisons). "none" nao dispara nada.
   try {
-    if (mode === "auto_review_llm") {
-      await drainAutoReviewForProject(projectId);
-    } else if (mode === "compare_humans") {
-      await createAutoComparisonIfDiverges(projectId, documentId, "compare_humans");
-    } else if (mode === "compare_llm") {
-      await createAutoComparisonIfDiverges(projectId, documentId, "compare_llm");
-    }
+    await drainAutoReviewForProject(params.projectId);
   } catch (err) {
-    // Log estruturado JSON — mesmo formato dos demais eventos das libs de
-    // automacao, facilita grep "[auto-review]" / "[auto-compare]" nos logs.
-    const prefix = mode === "auto_review_llm" ? "[auto-review]" : "[auto-compare]";
     console.error(
-      `${prefix} ${JSON.stringify({
+      `[auto-review] ${JSON.stringify({
         event: "inline_call_failed",
-        mode,
-        projectId,
-        documentId,
-        userId,
+        projectId: params.projectId,
+        documentId: params.documentId,
+        userId: params.userId,
         error: err instanceof Error ? err.message : String(err),
       })}`,
     );
@@ -99,23 +82,6 @@ async function completeCodingAssignment(
   supabase: SupabaseServerClient,
   params: SyncCodingAssignmentParams,
 ): Promise<{ error?: string }> {
-  // O primeiro envio pode ter gravado a response e falhado neste UPDATE. No
-  // retry, is_partial já é false, mas o assignment ainda não foi concluído:
-  // usar só hadCompletedResponse pularia a automação para sempre.
-  let alreadyCompleted = params.hadCompletedResponse;
-  if (params.hadCompletedResponse) {
-    const { data: assignment, error: readError } = await supabase
-      .from("assignments")
-      .select("status")
-      .eq("project_id", params.projectId)
-      .eq("document_id", params.documentId)
-      .eq("user_id", params.userId)
-      .eq("type", "codificacao")
-      .eq("round_id", params.roundId)
-      .maybeSingle();
-    if (readError) return { error: syncError("leitura do assignment", readError) };
-    alreadyCompleted = assignment?.status === "concluido";
-  }
   const { error } = await supabase
     .from("assignments")
     .update({ status: "concluido", completed_at: new Date().toISOString() })
@@ -126,13 +92,11 @@ async function completeCodingAssignment(
     .eq("round_id", params.roundId);
   if (error) return { error: syncError("conclusão do assignment", error) };
 
-  if (!alreadyCompleted) {
-    await runCodingAutomation(
-      params.automationMode,
-      params.projectId,
-      params.documentId,
-      params.userId,
-    );
+  // Reenvio não passa por aqui: syncCodingAssignmentStatus já drenou a fila
+  // antes, inclusive quando o primeiro envio gravou a resposta e falhou no
+  // UPDATE acima.
+  if (!params.hadCompletedResponse && params.automationMode === "auto_review_llm") {
+    await startAutoReview(params);
   }
   return {};
 }
@@ -165,7 +129,7 @@ async function keepCodingAssignmentInProgress(
 }
 
 // Recalcula o status do assignment de "codificacao" logo depois de um save:
-// conclui (e dispara a automação do projeto) quando todo campo está
+// conclui (e inicia a auto-revisão, se for o modo) quando todo campo está
 // respondido; caso contrário regride para em_andamento — mas nunca para fora
 // de concluido. Mesma forma "recalcula + atualiza assignment" já estabelecida
 // por syncCompareAssignment (compare-sync.ts) para o tipo "comparacao".

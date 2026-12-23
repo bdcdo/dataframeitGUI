@@ -1,6 +1,5 @@
 // Mock chainable filter-aware do client Supabase, compartilhado pelos testes
-// do cluster retry/comparison (arbitration-retry, comparisons-retry,
-// auto-comparison, compare-sync, entre outros). Extraído dos mocks duplicados
+// do cluster retry/comparison (arbitration-retry, compare-sync, entre outros). Extraído dos mocks duplicados
 // desses arquivos (#387). Não é coletado pelo vitest (include cobre apenas
 // *.test.ts). A direção registrada (#686) é migrar os testes que usam mocks
 // cegos a filtro para este motor, um arquivo por vez.
