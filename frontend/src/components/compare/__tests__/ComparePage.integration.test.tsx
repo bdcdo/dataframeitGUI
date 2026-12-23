@@ -57,7 +57,7 @@ vi.mock("@/actions/suggestions", () => ({
 }));
 vi.mock("sonner", () => ({ toast: compareMocks.toast }));
 vi.mock("@/actions/compare-document-text", () => ({ getCompareDocumentTexts: vi.fn() }));
-vi.mock("@/components/coding/DocumentReader", () => ({
+vi.mock("@/components/shared/DocumentReader", () => ({
   DocumentReader: ({ text }: { text: string }) => (
     <div data-testid="doc-reader">{text}</div>
   ),

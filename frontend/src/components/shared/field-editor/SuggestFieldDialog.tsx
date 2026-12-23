@@ -14,7 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Loader2 } from "lucide-react";
-import { OptionsEditor } from "@/components/schema/OptionsEditor";
+import { OptionsEditor } from "@/components/shared/field-editor/OptionsEditor";
 import { createSchemaSuggestion } from "@/actions/suggestions";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";

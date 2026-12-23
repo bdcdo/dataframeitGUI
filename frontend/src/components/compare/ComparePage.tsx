@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback } from "react";
-import { FullscreenNav } from "../coding/FullscreenNav";
+import { FullscreenNav } from "@/components/shared/FullscreenNav";
 import { CompareNav } from "./CompareNav";
 import type { CompareQueueScope } from "./CompareQueueTabs";
 import { CompareDocList } from "./CompareDocList";

@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { LlmErrorCard } from "./LlmErrorCard";
-import { EditFieldDialog } from "./EditFieldDialog";
+import { EditFieldDialog } from "@/components/shared/field-editor/EditFieldDialog";
 import { ErrorStatsCards } from "./ErrorStatsCards";
 import { ErrorFiltersToolbar } from "./ErrorFiltersToolbar";
 import { ErrorDecisionDialog, type PendingErrorDecision } from "./ErrorDecisionDialog";

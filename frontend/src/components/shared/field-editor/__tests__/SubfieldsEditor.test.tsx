@@ -8,7 +8,7 @@ import userEvent from "@testing-library/user-event";
 import {
   SubfieldsEditor,
   type SubfieldsPatch,
-} from "@/components/schema/SubfieldsEditor";
+} from "@/components/shared/field-editor/SubfieldsEditor";
 import type { SubfieldDef } from "@/lib/types";
 
 // Exigido pela regra test-jsdom-warm-up (eslint-rules/test-jsdom-warm-up.mjs).

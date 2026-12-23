@@ -6,9 +6,9 @@ import {
   ResizableHandle,
 } from "@/components/ui/resizable";
 import { Button } from "@/components/ui/button";
-import { DocumentReader } from "./DocumentReader";
+import { DocumentReader } from "@/components/shared/DocumentReader";
 import { QuestionsPanel, type QuestionsPanelProps } from "./QuestionsPanel";
-import { FullscreenNav } from "./FullscreenNav";
+import { FullscreenNav } from "@/components/shared/FullscreenNav";
 import { CodingEmptyStates } from "./CodingEmptyStates";
 import type { RoundFilterData } from "./CodingPage";
 import type { AssignedDoc } from "@/lib/types";

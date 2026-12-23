@@ -35,7 +35,7 @@ vi.mock("next/link", () => ({
   ),
 }));
 
-vi.mock("@/components/llm/LlmRunningBadge", () => ({
+vi.mock("@/components/shell/LlmRunningBadge", () => ({
   LlmRunningBadge: () => null,
 }));
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ProgressDots } from "../coding/ProgressDots";
+import { ProgressDots } from "@/components/shared/ProgressDots";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { verdictRequiresJustification } from "@/lib/auto-review-decided";
 import { formatAnswerDisplay } from "@/lib/format-answer";

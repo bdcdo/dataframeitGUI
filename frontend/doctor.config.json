@@ -102,7 +102,7 @@
       {
         "files": [
           "src/components/assignments/AssignmentTable.tsx",
-          "src/components/schema/OptionsEditor.tsx",
+          "src/components/shared/field-editor/OptionsEditor.tsx",
           "src/components/schema/ValidationErrorPanel.tsx",
           "src/components/stats/ExportPanel.tsx"
         ],

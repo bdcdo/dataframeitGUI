@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { FieldRenderer } from "@/components/coding/FieldRenderer";
+import { FieldRenderer } from "@/components/shared/FieldRenderer";
 import {
   ERROR_DECISION_LABELS, blankAnswerFor, choosesValue, effectiveErrorResolution, hasResolutionValue, isBlankAnswer, isConditionalField, llmAnswersBlank, llmValueIsBlank,
   prefillFromValue, prefillFromVerdict, prefillLosesItems, startsBlank,

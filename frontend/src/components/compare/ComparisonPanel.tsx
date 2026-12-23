@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef } from "react";
-import { ProgressDots } from "../coding/ProgressDots";
+import { ProgressDots } from "@/components/shared/ProgressDots";
 import {
   CompareFieldReview,
   type ComparisonResponse,

@@ -12,7 +12,7 @@ import {
   applyInstructionChoices,
   type InstructionChangeChoices,
 } from "@/lib/question-revision";
-import { useInstructionChangeGuard } from "./useInstructionChangeGuard";
+import { useInstructionChangeGuard } from "@/components/shared/field-editor/useInstructionChangeGuard";
 import type {
   PydanticField,
   SchemaBaselineIdentity,
