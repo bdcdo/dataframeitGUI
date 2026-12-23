@@ -493,6 +493,15 @@ describe("assembleExport — inteiro teor só na aba Documentos", () => {
     ).toBe(false);
   });
 
+  it("texto de PDF sai em document_text, ao lado do texto do CSV", () => {
+    const d = run({
+      documents: [doc("csv", { columns: ["teor"], row: { teor: "do CSV" }, textColumn: "teor" }), doc("pdf"), doc("escaneado")],
+      pdfTexts: new Map([["pdf", "do PDF"], ["escaneado", ""]]),
+    });
+    const text = Object.fromEntries(d.documents.rows.map((row) => [row[0], row[idx(d.documents, "document_text")]]));
+    expect(text).toEqual({ csv: "do CSV", pdf: "do PDF", escaneado: "" });
+  });
+
   it("valor não textual em original_row sai como texto (o jsonb não garante string)", () => {
     const row = { ano: 2024, vazio: null, teor: 123 } as unknown as Record<string, string>;
     const d = run({ documents: [doc("d1", { columns: ["ano", "vazio", "teor"], row, textColumn: "teor" })] });

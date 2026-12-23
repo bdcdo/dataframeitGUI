@@ -65,6 +65,7 @@ export async function getExportDataset(
   const [
     { data: project, error: projectError },
     { data: documents, error: documentsError },
+    { data: pdfTexts, error: pdfTextsError },
     { data: responses, error: responsesError },
     { data: reviews, error: reviewsError },
     { data: errorResolutions, error: resolutionsError },
@@ -87,6 +88,15 @@ export async function getExportDataset(
         .from("documents")
         .select("id, external_id, title, created_at, metadata")
         .eq("project_id", projectId)
+        .is("excluded_at", null),
+    ),
+    // O texto do CSV já vem em `metadata`; o do PDF só existe em `text`.
+    fetchAllAfterId<{ id: string; text: string }>(() =>
+      supabase
+        .from("documents")
+        .select("id, text")
+        .eq("project_id", projectId)
+        .not("pdf_hash", "is", null)
         .is("excluded_at", null),
     ),
     // `is_partial` marca o rascunho (`AssembleInput.includeDrafts`); sem a
@@ -117,6 +127,7 @@ export async function getExportDataset(
   const error = [
     projectError,
     documentsError,
+    pdfTextsError,
     responsesError,
     reviewsError,
     resolutionsError,
@@ -144,6 +155,7 @@ export async function getExportDataset(
     fields,
     minResponses: project.min_responses_for_comparison || 2,
     documents,
+    pdfTexts: new Map(pdfTexts.map(({ id, text }) => [id, text])),
     // A mesma pessoa saía sob dois nomes (e-mail e nome) conforme a data de
     // cada gravação (#622).
     responses: withProfileNames(responses, profileNames),

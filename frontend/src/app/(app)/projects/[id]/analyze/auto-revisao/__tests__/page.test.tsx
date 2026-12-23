@@ -54,6 +54,7 @@ const document = (id: string) => ({
   title: "Documento",
   external_id: "EXT-1",
   text: `Texto de ${id}`,
+  pdf_hash: "abc",
   excluded_at: null,
   exclusion_pending_at: null,
 });
@@ -224,6 +225,7 @@ describe("AutoReviewRoute — o que chega à tela", () => {
         title: "Documento",
         externalId: "EXT-1",
         text: "Texto de doc-1",
+        pdfUrl: "/api/projects/project-1/documents/doc-1/pdf",
         fields: [
           {
             fieldName: "outcome",

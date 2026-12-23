@@ -474,3 +474,14 @@ def test_escopo_pequeno_segue_em_lote_mesmo_acima_do_limiar():
     assert [d["id"] for d in loaded] == pending
     assert _text_requests(sb) == 1
     assert sorted(_texts_read(sb)) == pending
+
+
+def test_pdf_sem_texto_nao_ocupa_vaga_da_amostra():
+    docs = _documents(20)
+    for doc in docs[:10]:
+        doc["text"] = ""
+
+    loaded = _load(_supabase(docs), filter_mode="random_sample", sample_size=10)
+
+    assert len(loaded) == 10
+    assert all(d["text"] for d in loaded)

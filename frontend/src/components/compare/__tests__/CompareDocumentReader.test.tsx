@@ -16,7 +16,7 @@ vi.mock("@/components/shared/DocumentReader", () => ({
 }));
 
 const fetchTexts = vi.mocked(getCompareDocumentTexts);
-const row = (id: string) => ({ id, text: `Texto ${id}` });
+const row = (id: string) => ({ id, text: `Texto ${id}`, pdfUrl: null });
 const documents = Array.from({ length: 51 }, (_, index) => doc(String(index + 1)));
 const props = {
   projectId: "projeto", showingAll: true, documents, docIndex: 1,
@@ -46,7 +46,7 @@ describe("CompareDocumentReader", () => {
   });
 
   it("não dispara leituras para uma fila de um item, mesmo com texto vazio", () => {
-    render(<CompareDocumentReader {...props} documents={[doc("2")]} docIndex={0} initialText={{ id: "2", text: "" }} />);
+    render(<CompareDocumentReader {...props} documents={[doc("2")]} docIndex={0} initialText={{ id: "2", text: "", pdfUrl: null }} />);
     expect(screen.getByTestId("reader").textContent).toBe("");
     expect(fetchTexts).not.toHaveBeenCalled();
   });
@@ -56,7 +56,7 @@ describe("CompareDocumentReader", () => {
     await act(async () => {});
     rerender(<CompareDocumentReader {...props} documents={documents.slice(0, 2)} />);
     expect(fetchTexts).toHaveBeenCalledTimes(1);
-    fetchTexts.mockResolvedValueOnce([{ id: "3", text: "Reintegrado" }]);
+    fetchTexts.mockResolvedValueOnce([{ id: "3", text: "Reintegrado", pdfUrl: null }]);
     rerender(<CompareDocumentReader {...props} documents={documents.slice(0, 3)} docIndex={2} />);
     expect(screen.queryByTestId("reader")).toBeNull();
     expect((await screen.findByTestId("reader")).textContent).toBe("Reintegrado");
@@ -69,11 +69,11 @@ describe("CompareDocumentReader", () => {
     const { rerender } = render(<CompareDocumentReader {...props} />);
     rerender(<CompareDocumentReader {...props} documents={documents.slice(0, 2)} />);
     rerender(<CompareDocumentReader {...props} documents={documents.slice(0, 3)} docIndex={2} />);
-    await act(async () => first.resolve([row("1"), { id: "3", text: "Anterior" }]));
+    await act(async () => first.resolve([row("1"), { id: "3", text: "Anterior", pdfUrl: null }]));
     expect(screen.queryByTestId("reader")).toBeNull();
     expect(screen.getByRole("status").textContent).toContain("Carregando");
     expect(fetchTexts.mock.calls[1][0].documentIds).toEqual(["3"]);
-    await act(async () => latest.resolve([{ id: "3", text: "Reintegrado" }]));
+    await act(async () => latest.resolve([{ id: "3", text: "Reintegrado", pdfUrl: null }]));
     expect(screen.getByTestId("reader").textContent).toBe("Reintegrado");
   });
 

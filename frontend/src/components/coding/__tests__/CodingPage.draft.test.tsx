@@ -629,7 +629,7 @@ describe("envio confirmado", () => {
   // faixa junto. Mutação vermelha: só deixar de avançar, sem abrir em Explorar.
   it("enviar com a oferta pendente mantém o documento e a oferta quando ele sai da fila", async () => {
     getDocumentForCoding.mockResolvedValue({
-      document: { ...assignedDoc(DOC), text: "texto", exclusionPending: null },
+      document: { ...assignedDoc(DOC), text: "texto", pdfUrl: null, exclusionPending: null },
       existingAnswers: { q1: "nova" },
       existingJustifications: null,
     });

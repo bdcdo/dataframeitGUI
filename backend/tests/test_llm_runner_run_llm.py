@@ -158,6 +158,10 @@ class _FakeQuery:
         self._filters.append(("eq", column, value))
         return self
 
+    def neq(self, column, value):
+        self._filters.append(("neq", column, value))
+        return self
+
     def in_(self, column, values):
         self._filters.append(("in", column, values))
         return self
@@ -212,6 +216,8 @@ class _FakeQuery:
     def _matches(row: dict, filters) -> bool:
         for op, column, value in filters:
             if op == "eq" and row.get(column) != value:
+                return False
+            if op == "neq" and row.get(column) == value:
                 return False
             if op == "in" and row.get(column) not in value:
                 return False
@@ -1622,6 +1628,50 @@ def test_run_llm_skips_documents_pending_exclusion(monkeypatch):
     assert _jobs[JOB_ID]["status"] == "completed"
     inserts = _published_responses(sb)
     assert {row["document_id"] for row in inserts} == {"doc-0", "doc-1"}
+
+
+def _scanned_pdf(doc_id: str) -> dict:
+    return {
+        "id": doc_id,
+        "project_id": PROJECT_ID,
+        "text": "",
+        "title": "PDF escaneado",
+        "external_id": None,
+    }
+
+
+def test_run_llm_le_o_texto_do_pdf_e_pula_o_pdf_sem_texto_dizendo_por_que(monkeypatch):
+    docs = [*_docs(2), _scanned_pdf("doc-escaneado")]
+    row_specs = {
+        d["id"]: {"campo_a": "a", "campo_b": "b", "campo_c": "c"} for d in docs
+    }
+    sb = _build_supabase(_project_row(), docs)
+
+    _run_llm_sync(monkeypatch, sb, row_specs)
+
+    assert _jobs[JOB_ID]["status"] == "completed"
+    assert _jobs[JOB_ID]["total"] == 2
+    assert {r["document_id"] for r in _published_responses(sb)} == {"doc-0", "doc-1"}
+    completion = _last_update_where(sb.table("llm_runs"), status="completed")
+    assert completion is not None
+    assert (
+        completion["error_message"]
+        == "1 documento(s) sem texto ficaram fora da execução: o LLM não tem como lê-los."
+    )
+
+
+def test_run_llm_so_com_pdf_sem_texto_termina_sem_chamar_o_llm(monkeypatch):
+    dataframeit_calls: list[dict] = []
+    sb = _build_supabase(_project_row(), [_scanned_pdf("doc-escaneado")])
+
+    _run_llm_sync(monkeypatch, sb, row_specs={}, dataframeit_calls=dataframeit_calls)
+
+    assert dataframeit_calls == []
+    assert _published_responses(sb) == []
+    assert _jobs[JOB_ID]["skipped_without_text"] == 1
+    completion = _last_update_where(sb.table("llm_runs"), status="completed")
+    assert completion is not None
+    assert "1 documento(s) sem texto" in completion["error_message"]
 
 
 def test_run_llm_partial_run_does_not_fail(monkeypatch):

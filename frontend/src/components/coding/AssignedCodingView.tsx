@@ -23,6 +23,7 @@ interface AssignedCodingViewProps
    *  modo Explorar, e um cache local morreria junto (espelha o par
    *  `browseDocLoading`/`onRetryDoc` de `BrowseCodingView`). */
   text: string | undefined;
+  pdfUrl: string | null;
   textLoading: boolean;
   textError: boolean;
   onRetryText: () => void;
@@ -52,6 +53,7 @@ interface AssignedCodingViewProps
 export function AssignedCodingView({
   doc,
   text,
+  pdfUrl,
   textLoading,
   textError,
   onRetryText,
@@ -131,7 +133,7 @@ export function AssignedCodingView({
               </Button>
             </div>
           ) : (
-            <DocumentReader text={text ?? ""} />
+            <DocumentReader key={doc.id} text={text ?? ""} pdfUrl={pdfUrl} />
           )}
         </ResizablePanel>
         <ResizableHandle withHandle />

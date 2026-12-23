@@ -173,6 +173,8 @@ Numa segunda passada (2026-11-14), o scan foi de 25 para 16 warnings:
 
 Ficam em aberto, porque pedem refatoração maior de componente ou decisão de UI: `no-high-complexity-react-function` (9: as páginas de atribuições e codificação, `LotteryDialog`, `CodingPage`, `FieldRenderer`, `VerdictsList`, `ProjectTabs`, `CommentCard` e `SuggestFieldDialog`), `no-giant-component` em `CodingPage.tsx` e `FieldRenderer.tsx` (mais de 600 linhas cada, no centro da codificação), e `radio-input-missing-name` no gabarito de `AnswerCard.tsx` (um `name` comum mudaria a navegação por setas entre os cards).
 
+O gate aponta a complexidade na função inteira, então qualquer linha nova em `CodingPageInner` o reprovava. Por isso a função tem supressão pontual de `no-high-complexity-react-function` no próprio arquivo, a ser retirada junto com a refatoração. `iframe-missing-sandbox` também é suprimida no ponto, em `DocumentReader.tsx`: com `sandbox`, o leitor de PDF do Chrome não abre, e o bucket só aceita `application/pdf`, servido de outra origem.
+
 ## `js-set-map-lookups` suprimida em `clerk-sync.ts` e `schema-utils.ts`
 
 A regra acusa `array.includes()` dentro de laço e pede um `Set`. Ela pressupõe que o array pesquisado é **compartilhado** entre as iterações — é aí que a troca paga. Dos 11 disparos da 0.7.8, oito eram desse tipo e viraram `Set` de fato. Os três suprimidos aqui não são:

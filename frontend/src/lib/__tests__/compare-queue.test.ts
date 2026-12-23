@@ -254,7 +254,7 @@ describe("loadCompareQueue: a fila final", () => {
     // 2 delas já foram revisadas: sobra 1 pendente, contra 2 de `high`.
     expect(ids(props)).toEqual(["high", "low"]);
     expect(props.documents[0]).toEqual({ id: "high", title: "T-high", external_id: null });
-    expect(props.initialText).toEqual({ id: "high", text: "texto high" });
+    expect(props.initialText).toEqual({ id: "high", text: "texto high", pdfUrl: null });
     expect(props.divergentFields).toEqual({ low: ["a", "b", "c"], high: ["a", "b"] });
     expect(props.coverageByDoc).toEqual({
       low: {
@@ -308,7 +308,7 @@ describe("loadCompareQueue: a fila final", () => {
       comments: [{ document_id: "doc2", field_name: "a", resolved_at: null }],
     }, { searchParams: { ...ALL_QUEUE, doc: "doc2" } });
     expect(ids(props)).toEqual(["doc1"]);
-    expect(props.initialText).toEqual({ id: "doc1", text: "texto do doc1" });
+    expect(props.initialText).toEqual({ id: "doc1", text: "texto do doc1", pdfUrl: null });
     expect(props.responses.doc2).toBeUndefined();
     expect(props.divergentFields.doc2).toBeUndefined();
     expect(props.coverageByDoc.doc2).toBeUndefined();
@@ -342,7 +342,7 @@ describe("loadCompareQueue: a fila final", () => {
   it("falha na leitura do texto inicial não vira exclusão silenciosa", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const result = await load({ responses: divergentPair("doc1") }, {
-      queryErrors: { "documents:select:id, text": { message: "falha de rede", code: "XX000" } },
+      queryErrors: { "documents:select:id, text, pdf_hash": { message: "falha de rede", code: "XX000" } },
     });
     expect(result).toEqual({ ok: false, error: copyWithRef("Erro ao carregar a fila de comparação. Tente novamente.") });
   });
@@ -355,7 +355,7 @@ describe("loadCompareQueue: a fila final", () => {
       searchParams: { ...ALL_QUEUE, doc: "doc2" },
       identity: { ...COORDINATOR, isCoordinator: false },
     });
-    expect(props.initialText).toEqual({ id: "doc1", text: "texto doc1" });
+    expect(props.initialText).toEqual({ id: "doc1", text: "texto doc1", pdfUrl: null });
   });
 
   it("agrupa as respostas por documento; resposta sem o join `documents` não leva o documento à fila", async () => {
@@ -805,7 +805,7 @@ describe("loadCompareQueue: leituras completas, acima do teto do PostgREST", () 
     const props = await loadProps(big, { searchParams: { ...MINE, doc: "doc0427" }, readCalls });
     expect(ids(props)).toEqual(docIds);
     expect(props.documents.some((doc) => "text" in doc)).toBe(false);
-    expect(props.initialText).toEqual({ id: "doc0427", text: "texto doc0427" });
+    expect(props.initialText).toEqual({ id: "doc0427", text: "texto doc0427", pdfUrl: null });
     const textReads = readCalls.filter((call) => /\btext\b/.test(call.columns));
     expect(textReads).toHaveLength(1);
     expect(textReads[0].filters).toContainEqual(["in", "id", ["doc0427"]]);

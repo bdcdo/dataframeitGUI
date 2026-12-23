@@ -209,6 +209,16 @@ def _persist_run_snapshot(sb, job_id: str, project: dict, doc_count: int) -> Non
     ).eq("job_id", job_id).execute()
 
 
+def without_text_notice(count: int) -> str | None:
+    """O aviso do CLI e da aba Execuções sobre os documentos que a run pulou."""
+    if not count:
+        return None
+    return (
+        f"{count} documento(s) sem texto ficaram fora da execução: "
+        "o LLM não tem como lê-los."
+    )
+
+
 def _persist_run_completion(
     sb,
     job_id: str,
@@ -216,6 +226,7 @@ def _persist_run_completion(
     total: int,
     warnings: list[str] | None = None,
     counters: dict | None = None,
+    notice: str | None = None,
 ) -> None:
     """Mark the run as completed. Errors here are logged but do not re-raise.
 
@@ -242,10 +253,15 @@ def _persist_run_completion(
         # Persistir warnings de cobertura parcial reutilizando error_message
         # (evita migration). Motivo: llm_runs.error_message é o único campo
         # livre para texto diagnóstico pós-completion.
+        messages = [notice] if notice else []
         if warnings:
-            payload["error_message"] = "Warnings ({} doc(s)): {}".format(
-                len(warnings), " | ".join(warnings[:20])
+            messages.append(
+                "Warnings ({} doc(s)): {}".format(
+                    len(warnings), " | ".join(warnings[:20])
+                )
             )
+        if messages:
+            payload["error_message"] = "\n".join(messages)
         sb.table("llm_runs").update(payload).eq("job_id", job_id).execute()
     except Exception:
         logger.exception("Failed to UPDATE llm_runs completion for job %s", job_id)
@@ -843,6 +859,38 @@ def _prepare_llm_model(
     )
 
 
+def _documents_in_scope(sb, project_id: str, columns: str):
+    """A consulta dos documentos do projeto que uma run pode processar.
+
+    O escopo são os dois filtros juntos, e não só o soft delete: `excluded_at` é
+    a exclusão já aprovada pelo coordenador, e `exclusion_pending_at` é o pedido
+    do pesquisador ainda em revisão, derivado por trigger de project_comments
+    (20260702190000_documents_exclusion_pending). Toda leitura de documents para
+    processamento aplica os dois, inclusive a segunda fase: um documento
+    excluído entre as fases sai da run. A tela LLM -> Configurar conta pelos dois
+    campos, e um filtro a menos aqui faz a run processar mais documentos do que a
+    tela anunciou.
+    """
+    return (
+        sb.table("documents")
+        .select(columns)
+        .eq("project_id", project_id)
+        .is_("excluded_at", "null")
+        .is_("exclusion_pending_at", "null")
+    )
+
+
+def _count_documents_without_text(
+    sb, project_id: str, document_ids: list[str] | None
+) -> int:
+    """Documentos no escopo que o LLM não tem como ler: PDF sem texto."""
+
+    def without_text():
+        return _documents_in_scope(sb, project_id, "id").eq("text", "")
+
+    return len(_select_all(without_text, document_ids))
+
+
 def _load_documents_for_run(
     sb,
     project_id: str,
@@ -863,23 +911,10 @@ def _load_documents_for_run(
     descarta o resto (ver `_SCOPE_READ_MIN_FRACTION`).
     """
 
-    # O escopo de um documento são os dois filtros juntos, e não só o soft
-    # delete: `excluded_at` é a exclusão já aprovada pelo coordenador, e
-    # `exclusion_pending_at` é o pedido do pesquisador ainda em revisão,
-    # derivado por trigger de project_comments
-    # (20260702190000_documents_exclusion_pending). Toda leitura de documents
-    # para processamento aplica os dois, inclusive a segunda fase: um
-    # documento excluído entre as fases sai da run. A tela LLM -> Configurar
-    # conta pelos dois campos, e um filtro a menos aqui faz a run processar
-    # mais documentos do que a tela anunciou.
+    # PDF escaneado, sem texto extraído (#1100): fora já da escolha, para não
+    # ocupar vaga da amostra nem virar resposta vazia.
     def in_scope(columns: str):
-        return (
-            sb.table("documents")
-            .select(columns)
-            .eq("project_id", project_id)
-            .is_("excluded_at", "null")
-            .is_("exclusion_pending_at", "null")
-        )
+        return _documents_in_scope(sb, project_id, columns).neq("text", "")
 
     full_documents = partial(in_scope, "id, text, title, external_id")
     if filter_mode == "all":
@@ -1364,6 +1399,8 @@ def init_job(job_id: str, project_id: str, filter_mode: str) -> None:
         "processed_complete": 0,
         "processed_partial": 0,
         "processed_empty": 0,
+        # Pulados por não terem texto (PDF escaneado).
+        "skipped_without_text": 0,
         # Throttle do _persist_run_progress (atualiza a cada 2s).
         "last_progress_persist": 0.0,
     }
@@ -2156,12 +2193,15 @@ def run_llm(
             sample_seed=job_id,
         )
 
+        without_text = _count_documents_without_text(sb, project_id, document_ids)
+        notice = without_text_notice(without_text)
+        _jobs[job_id]["skipped_without_text"] = without_text
         _jobs[job_id]["total"] = len(docs)
         _persist_run_snapshot(sb, job_id, project, len(docs))
 
         if not docs:
             _jobs[job_id]["status"] = "completed"
-            _persist_run_completion(sb, job_id, 0, 0)
+            _persist_run_completion(sb, job_id, 0, 0, notice=notice)
             return
 
         # Chave ausente conta como ligada, porque é isso que o DEFAULT da coluna
@@ -2219,6 +2259,7 @@ def run_llm(
             _jobs[job_id]["total"],
             warnings=outcome.partial_warnings or None,
             counters=_jobs[job_id],
+            notice=notice,
         )
 
     except Exception as e:

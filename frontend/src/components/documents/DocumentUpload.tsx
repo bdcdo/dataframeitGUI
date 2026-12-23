@@ -1,7 +1,7 @@
 "use client";
 
 import { DuplicateAnalysis } from "./DuplicateAnalysis";
-import { CsvDropzone } from "./CsvDropzone";
+import { FileDropzone } from "./FileDropzone";
 import { MappingStep } from "./MappingStep";
 import { useDocumentUpload } from "@/hooks/useDocumentUpload";
 
@@ -27,7 +27,14 @@ export function DocumentUpload({ projectId }: DocumentUploadProps) {
   return (
     <div className="space-y-4">
       {phase.kind !== "analysis" && (
-        <CsvDropzone onFile={(file) => void handleFile(file)} />
+        <FileDropzone
+          prompt="Arraste um CSV ou clique para selecionar"
+          label="Selecionar arquivo CSV"
+          accept=".csv"
+          onFiles={([file]) => {
+            if (file) void handleFile(file);
+          }}
+        />
       )}
 
       {phase.kind === "mapping" && csv && csv.columns.length > 0 && (

@@ -64,6 +64,14 @@ A aba "Configurar LLM" guarda o prompt complementar e o modelo do projeto, mas n
 
 O motivo é reduzir o que se mantém: só o coordenador principal roda LLM, e a API FastAPI no Fly existia para servir esse disparo, com autenticação, limite de taxa, keepalive de Machine e polling de progresso. Com ela saíram o cartão de progresso ao vivo e a prévia do prompt final. A prévia não foi portada para TypeScript porque seria uma segunda cópia da montagem do prompt do runner, sujeita a divergir; o CLI mostra o prompt montado. O desenvolvimento ligado a LLM pode trazer o disparo de volta depois, sem a camada HTTP atual.
 
+## O documento com PDF pode ser lido em PDF ou em texto
+
+Quem lê escolhe entre o PDF original e o texto extraído, em toda tela que mostra o documento. Começa no PDF, que tem paginação, tabelas e carimbos, e a última escolha fica lembrada no navegador. O LLM lê sempre o texto (#1100).
+
+O PDF abre no visualizador do próprio navegador, e não numa biblioteca: ele já traz busca, zoom, impressão e leitor de tela. O preço é que, com o foco dentro do PDF, os atalhos de teclado da tela não respondem até a pessoa clicar fora dele.
+
+Documento só de texto não mostra a escolha. PDF sem texto extraído (digitalização) mostra "Texto" desativado e diz por quê.
+
 ## Onde procurar o que este arquivo não descreve
 
 - **Mapeamento entre tipo de campo e controle de formulário** (incluindo campos de data, grupos de subcampos e a opção "Outro"): `frontend/src/components/shared/FieldRenderer.tsx` — é a fonte única, e reproduzi-lo em prosa apenas criaria uma cópia para divergir.

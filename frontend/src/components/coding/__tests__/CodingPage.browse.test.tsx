@@ -186,7 +186,7 @@ function browseDoc(id: string, responseCount = 0, userAlreadyResponded = false) 
 
 function codingResult(id: string, answers: Record<string, unknown> | null) {
   return {
-    document: { id, external_id: `ext-${id}`, title: `Doc ${id}`, text: `texto-${id}`, exclusionPending: null },
+    document: { id, external_id: `ext-${id}`, title: `Doc ${id}`, text: `texto-${id}`, pdfUrl: null, exclusionPending: null },
     existingAnswers: answers,
     existingJustifications: null,
   };

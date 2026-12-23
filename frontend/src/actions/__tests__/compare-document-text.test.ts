@@ -28,12 +28,12 @@ const access = {
 };
 const request = { projectId, documentIds: [first, second, third], showingAll: false };
 const active = {
-  id: first, text: "A", project_id: projectId, excluded_at: null, exclusion_pending_at: null,
+  id: first, text: "A", pdf_hash: "abc", project_id: projectId, excluded_at: null, exclusion_pending_at: null,
   "assignments.project_id": projectId, "assignments.type": "comparacao", "assignments.user_id": member,
 };
 const documents = [
   active,
-  { ...active, id: second, text: "B", "assignments.user_id": other },
+  { ...active, id: second, text: "B", pdf_hash: null, "assignments.user_id": other },
   { ...active, id: third, text: "C", "assignments.type": "codificacao" },
 ];
 const readCalls: ReadCall[] = [];
@@ -51,7 +51,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("getCompareDocumentTexts", () => {
   it("restringe a atribuições de comparação da própria conta, mesmo com Todos forjado", async () => {
-    expect(await getCompareDocumentTexts({ ...request, showingAll: true })).toEqual([{ id: first, text: "A" }]);
+    expect(await getCompareDocumentTexts({ ...request, showingAll: true })).toEqual([{ id: first, text: "A", pdfUrl: `/api/projects/${projectId}/documents/${first}/pdf` }]);
     expect(getProjectAccessContext).toHaveBeenCalledWith(projectId, { id: member });
     expect(readCalls).toHaveLength(1);
     expect(readCalls[0].columns).toContain("assignments!inner");
@@ -62,14 +62,14 @@ describe("getCompareDocumentTexts", () => {
     getProjectAccessContext.mockResolvedValue({ ...access, isCoordinator: true });
     expect(await getCompareDocumentTexts(asOther)).toEqual([]);
     getProjectAccessContext.mockResolvedValue({ ...access, isCoordinator: true, isMaster: true });
-    expect(await getCompareDocumentTexts(asOther)).toEqual([{ id: second, text: "B" }]);
+    expect(await getCompareDocumentTexts(asOther)).toEqual([{ id: second, text: "B", pdfUrl: null }]);
   });
 
   it("permite ao coordenador sair das atribuições só em Todos e só para os ids pedidos", async () => {
     getProjectAccessContext.mockResolvedValue({ ...access, isCoordinator: true });
     const selected = { ...request, documentIds: [second] };
     expect(await getCompareDocumentTexts(selected)).toEqual([]);
-    expect(await getCompareDocumentTexts({ ...selected, showingAll: true })).toEqual([{ id: second, text: "B" }]);
+    expect(await getCompareDocumentTexts({ ...selected, showingAll: true })).toEqual([{ id: second, text: "B", pdfUrl: null }]);
   });
 
   it("não devolve arquivados, exclusões pendentes ou documentos de outro projeto", async () => {

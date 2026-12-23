@@ -30,7 +30,7 @@ const { confirmEquivalentVerdict, unmarkEquivalencePair } = vi.hoisted(() => ({
 
 vi.mock("@/actions/reviews", () => ({ submitVerdict }));
 vi.mock("@/actions/compare-document-text", () => ({
-  getCompareDocumentTexts: vi.fn(async () => [{ id: "d2", text: "Texto do documento 2" }]),
+  getCompareDocumentTexts: vi.fn(async () => [{ id: "d2", text: "Texto do documento 2", pdfUrl: null }]),
 }));
 vi.mock("@/components/shared/DocumentReader", () => ({
   DocumentReader: ({ text }: { text: string }) => <span>{text}</span>,
@@ -323,7 +323,7 @@ function makeProps(existingReviews: ReviewsByDoc = {}) {
   return {
     projectId: "p1",
     documents,
-    initialText: { id: "d1", text: "Texto do documento 1" },
+    initialText: { id: "d1", text: "Texto do documento 1", pdfUrl: null },
     responses,
     divergentFields,
     fields,
@@ -492,7 +492,7 @@ describe("ComparePage — navegação e filtro", () => {
 
   it("abre o link direto sem espera e mantém o documento após reordenação", async () => {
     const props = makeProps();
-    const { rerender } = render(<ComparePage {...props} initialText={{ id: "d2", text: "Texto inicial" }} />);
+    const { rerender } = render(<ComparePage {...props} initialText={{ id: "d2", text: "Texto inicial", pdfUrl: null }} />);
     expect(text("doc-text")).toBe("Texto inicial");
     expect(text("nav-doc-index")).toBe("1");
     rerender(<ComparePage {...props} documents={[documents[1], documents[0]]} />);
@@ -503,8 +503,8 @@ describe("ComparePage — navegação e filtro", () => {
   it("descarta o cache e as respostas da identidade anterior na impersonação", async () => {
     const user = userEvent.setup();
     const props = makeProps();
-    const previous = deferred<{ id: string; text: string }[]>();
-    const latest = deferred<{ id: string; text: string }[]>();
+    const previous = deferred<{ id: string; text: string; pdfUrl: null }[]>();
+    const latest = deferred<{ id: string; text: string; pdfUrl: null }[]>();
     const fetchTexts = vi.mocked(getCompareDocumentTexts);
     fetchTexts.mockReturnValueOnce(previous.promise).mockReturnValueOnce(latest.promise);
     const { rerender } = render(<ComparePage {...props} />);
@@ -513,9 +513,9 @@ describe("ComparePage — navegação e filtro", () => {
     expect(fetchTexts).toHaveBeenLastCalledWith({
       projectId: "p1", documentIds: ["d2"], showingAll: false, viewAsUser: "outro",
     });
-    await act(async () => previous.resolve([{ id: "d2", text: "Sessão anterior" }]));
+    await act(async () => previous.resolve([{ id: "d2", text: "Sessão anterior", pdfUrl: null }]));
     expect(text("doc-text")).toBe("Carregando documento…");
-    await act(async () => latest.resolve([{ id: "d2", text: "Outra identidade" }]));
+    await act(async () => latest.resolve([{ id: "d2", text: "Outra identidade", pdfUrl: null }]));
     expect(text("doc-text")).toBe("Outra identidade");
   });
 

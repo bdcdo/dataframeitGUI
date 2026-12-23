@@ -16,7 +16,7 @@ interface ReaderProps {
   initialText: CompareDocumentText | null;
 }
 
-type Entry = { status: "ready"; text: string } | { status: "unavailable" | "error" };
+type Entry = { status: "ready"; text: string; pdfUrl: string | null } | { status: "unavailable" | "error" };
 type TextCache = Map<string, Entry>;
 
 function entriesFor(cache: TextCache, ids: ReadonlySet<string>) {
@@ -28,7 +28,7 @@ async function loadWindow(request: Parameters<typeof getCompareDocumentTexts>[0]
   try {
     const rows = await withActionTimeout(getCompareDocumentTexts(request));
     for (const id of request.documentIds) entries.set(id, { status: "unavailable" });
-    for (const { id, text } of rows) entries.set(id, { status: "ready", text });
+    for (const { id, text, pdfUrl } of rows) entries.set(id, { status: "ready", text, pdfUrl });
   } catch (error) {
     if (error instanceof ActionTimeoutError) return null;
     for (const id of request.documentIds) entries.set(id, { status: "error" });
@@ -77,9 +77,11 @@ export function CompareDocumentReader({
   }, [projectId, showingAll, viewAsUser, wanted, cache, timedOut]);
 
   const current = initialText?.id === documentId
-    ? { status: "ready" as const, text: initialText.text }
+    ? { status: "ready" as const, text: initialText.text, pdfUrl: initialText.pdfUrl }
     : cache.get(documentId);
-  if (current?.status === "ready") return <DocumentReader key={documentId} text={current.text} />;
+  if (current?.status === "ready") {
+    return <DocumentReader key={documentId} text={current.text} pdfUrl={current.pdfUrl} />;
+  }
   if (timedOut) return <p role="alert" className="p-6 text-sm">{ACTION_TIMEOUT_MESSAGE}</p>;
   if (!current) {
     return <p role="status" className="p-6 text-sm text-muted-foreground">Carregando documento…</p>;

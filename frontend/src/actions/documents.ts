@@ -22,6 +22,8 @@ export type { DuplicateMatch, UploadDoc, UploadOptions };
 import { serverErrorCopy, serverErrorScope, type ServerError } from "@/lib/server-error";
 import { fetchAllAfterId, fetchAllIn, rowOrThrow, rowsOrThrow, writeIn } from "@/lib/supabase/fetch-all-paged";
 import { byUploadOrder } from "@/lib/document-order";
+import { documentPdfUrl } from "@/lib/document-pdf";
+import { removeDocumentPdfs } from "@/lib/server/document-pdfs";
 
 // Erro do Postgres ou PostgREST: o texto vai para o log, e o toast recebe a
 // copy pt-BR do fluxo (#502). A guarda de `replace_and_add_documents` sobre o
@@ -479,7 +481,7 @@ export interface DocumentExclusionPending {
 export async function getDocumentForCoding(
   projectId: string,
   documentId: string
-): Promise<{ document: { id: string; external_id: string | null; title: string | null; text: string; exclusionPending: DocumentExclusionPending | null }; existingAnswers: Record<string, unknown> | null; existingJustifications: Record<string, unknown> | null }> {
+): Promise<{ document: { id: string; external_id: string | null; title: string | null; text: string; pdfUrl: string | null; exclusionPending: DocumentExclusionPending | null }; existingAnswers: Record<string, unknown> | null; existingJustifications: Record<string, unknown> | null }> {
   const [supabase, actor] = await Promise.all([
     createSupabaseServer(),
     resolveActor(),
@@ -494,7 +496,7 @@ export async function getDocumentForCoding(
     await Promise.all([
       supabase
         .from("documents")
-        .select("id, external_id, title, text, exclusion_pending_at")
+        .select("id, external_id, title, text, pdf_hash, exclusion_pending_at")
         .eq("id", documentId)
         .eq("project_id", projectId)
         .is("excluded_at", null)
@@ -537,6 +539,7 @@ export async function getDocumentForCoding(
     external_id: rawDoc.external_id,
     title: rawDoc.title,
     text: rawDoc.text,
+    pdfUrl: documentPdfUrl(projectId, rawDoc.id, rawDoc.pdf_hash),
     exclusionPending,
   };
 
@@ -578,7 +581,7 @@ export async function getDocumentForCoding(
 export async function getDocumentText(
   projectId: string,
   documentId: string,
-): Promise<{ text: string; title: string } | null> {
+): Promise<{ text: string; title: string; pdfUrl: string | null } | null> {
   const supabase = await createSupabaseServer();
   // Busca o texto de um doc por id (RLS aplica). Nao filtra excluded_at de
   // proposito: a visibilidade de soft-deleted e decidida nas queries de lista
@@ -586,7 +589,7 @@ export async function getDocumentText(
   // fetch de texto por id. Quem chega a pedir o texto ja escolheu o doc na lista.
   const { data, error } = await supabase
     .from("documents")
-    .select("title, text")
+    .select("title, text, pdf_hash")
     .eq("id", documentId)
     .eq("project_id", projectId)
     .maybeSingle();
@@ -597,7 +600,11 @@ export async function getDocumentText(
     throw error;
   }
   if (!data) return null;
-  return { text: data.text, title: data.title || documentId };
+  return {
+    text: data.text,
+    title: data.title || documentId,
+    pdfUrl: documentPdfUrl(projectId, documentId, data.pdf_hash),
+  };
 }
 
 // Escrita em lotes comum à exclusão, à restauração e ao apagar: "selecionar
@@ -623,10 +630,11 @@ async function mutateDocuments(
   return {
     error: serverErrorCopy("[documents] alteração dos documentos falhou", error, {
       generic: `${done} Tente novamente${processed > 0 ? " para concluir os demais" : ""}.`,
-      // documents_project_external_id_active_uniq, só alcançável ao restaurar.
+      // documents_project_external_id_active_uniq ou
+      // documents_project_pdf_hash_active_uniq, só alcançáveis ao restaurar.
       // Repetir não resolve: o lote esbarra sempre no mesmo documento.
       byCode: {
-        "23505": `${done} Há documento na seleção com o mesmo identificador de outro já ativo no projeto. Tire-o da seleção ou exclua o ativo antes de restaurar.`,
+        "23505": `${done} Há documento na seleção com o mesmo identificador ou o mesmo PDF de outro já ativo no projeto. Tire-o da seleção ou exclua o ativo antes de restaurar.`,
       },
     }),
   };
@@ -684,7 +692,8 @@ export async function restoreDocuments(
   );
 }
 
-// Hard delete: remove DB permanente (CASCADE em responses/reviews/assignments).
+// Hard delete: remove DB permanente (CASCADE em responses/reviews/assignments)
+// e o PDF no Storage.
 // So usar quando coordenador confirma que o doc nao deve voltar nem manter
 // historico — tipicamente apos soft delete + revisao.
 export async function hardDeleteDocuments(
@@ -699,7 +708,11 @@ export async function hardDeleteDocuments(
 
   const supabase = await createSupabaseServer();
 
-  return mutateDocuments(projectId, documentIds, (chunk) =>
-    supabase.from("documents").delete().eq("project_id", projectId).in("id", chunk),
-  );
+  // O arquivo sai antes da linha: se ele falhar, o documento continua na lista
+  // e apagar de novo resolve. Na ordem inversa, sobraria um PDF sem documento.
+  return mutateDocuments(projectId, documentIds, async (chunk) => {
+    const error = await removeDocumentPdfs(projectId, chunk);
+    if (error) return { data: null, error };
+    return supabase.from("documents").delete().eq("project_id", projectId).in("id", chunk);
+  });
 }

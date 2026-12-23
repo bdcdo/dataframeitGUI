@@ -17,7 +17,7 @@ afterEach(() => {
 
 describe("useDocumentText", () => {
   it("busca o texto e expõe loading durante o fetch", async () => {
-    mockGet.mockResolvedValue({ text: "conteúdo", title: "t" });
+    mockGet.mockResolvedValue({ text: "conteúdo", title: "t", pdfUrl: null });
     const { result } = renderHook(() => useDocumentText("p1", "d1"));
 
     expect(result.current.loading).toBe(true);
@@ -30,7 +30,7 @@ describe("useDocumentText", () => {
   });
 
   it("usa cache: não re-busca um doc já carregado", async () => {
-    mockGet.mockImplementation(async (_p, id) => ({ text: `txt-${id}`, title: id }));
+    mockGet.mockImplementation(async (_p, id) => ({ text: `txt-${id}`, title: id, pdfUrl: null }));
     const { result, rerender } = renderHook(
       ({ id }) => useDocumentText("p1", id),
       { initialProps: { id: "d1" } },
@@ -68,7 +68,7 @@ describe("useDocumentText", () => {
     // Fica parado no doc que falhou: retry() limpa a marca de falha (destrava o
     // loading) e re-busca imperativamente; o sucesso passa a exibir o texto.
     let d1Calls = 0;
-    let resolveSecond: ((v: { text: string; title: string }) => void) | null =
+    let resolveSecond: ((v: { text: string; title: string; pdfUrl: string | null }) => void) | null =
       null;
     mockGet.mockImplementation(() => {
       d1Calls += 1;
@@ -93,7 +93,7 @@ describe("useDocumentText", () => {
 
     // Resolve a 2ª busca → texto recuperado, sem erro.
     await act(async () => {
-      resolveSecond!({ text: "d1-recuperado", title: "d1" });
+      resolveSecond!({ text: "d1-recuperado", title: "d1", pdfUrl: null });
     });
     await waitFor(() => expect(result.current.text).toBe("d1-recuperado"));
     expect(result.current.error).toBe(false);
@@ -108,9 +108,9 @@ describe("useDocumentText", () => {
       if (id === "d1") {
         d1Calls += 1;
         if (d1Calls === 1) throw new Error("blip");
-        return { text: "d1-recuperado", title: "d1" };
+        return { text: "d1-recuperado", title: "d1", pdfUrl: null };
       }
-      return { text: `txt-${id}`, title: id };
+      return { text: `txt-${id}`, title: id, pdfUrl: null };
     });
 
     const { result, rerender } = renderHook(

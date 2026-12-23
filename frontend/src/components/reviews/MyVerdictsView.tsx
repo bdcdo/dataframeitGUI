@@ -152,7 +152,7 @@ function MyVerdictsViewInner({
 
   const currentGroup = docGroups[docIndex];
   const currentDocId = currentGroup?.docId;
-  const { text: currentText, loading: loadingText } = useDocumentText(
+  const { text: currentText, pdfUrl, loading: loadingText } = useDocumentText(
     projectId,
     currentDocId,
   );
@@ -235,12 +235,12 @@ function MyVerdictsViewInner({
       ) : (
         <ResizablePanelGroup className="flex-1">
           <ResizablePanel defaultSize="55%" minSize="25%">
-            {loadingText || !currentText ? (
+            {loadingText || currentText === undefined ? (
               <div className="flex h-full items-center justify-center">
                 <Loader2 className="size-5 animate-spin text-muted-foreground" />
               </div>
             ) : (
-              <DocumentReader text={currentText} />
+              <DocumentReader key={currentDocId} text={currentText} pdfUrl={pdfUrl} />
             )}
           </ResizablePanel>
           <ResizableHandle withHandle />

@@ -97,6 +97,8 @@ export interface AssembleInput {
   fields: PydanticField[];
   minResponses: number;
   documents: ExportDocument[];
+  /** id do documento -> texto extraído do PDF, que não está em `metadata`. */
+  pdfTexts?: ReadonlyMap<string, string>;
   responses: ExportResponse[];
   reviews: ExportReview[];
   /** id do revisor -> nome do perfil, para a coluna de divergência. */
@@ -789,6 +791,18 @@ function countedResponses(responses: ExportResponse[], includeDrafts: boolean): 
   return includeDrafts ? responses : responses.filter(isSubmittedResponse);
 }
 
+/** O inteiro teor de cada documento, do CSV ou do PDF; `null` se nenhum tem de onde tirá-lo. */
+function fullTexts(documents: ExportDocument[], pdfTexts?: ReadonlyMap<string, string>): Map<string, string> | null {
+  const texts = new Map<string, string>();
+  for (const { id, metadata } of documents) {
+    const text = metadata?.text_column
+      ? formatExportValue(metadata.original_row?.[metadata.text_column])
+      : pdfTexts?.get(id);
+    if (metadata?.text_column || text) texts.set(id, text ?? "");
+  }
+  return texts.size > 0 ? texts : null;
+}
+
 export function assembleExport(input: AssembleInput): ExportDataset {
   const { projectName, fields, documents, responses, reviews } = input;
   const fillFromLlm = input.fillFromLlm === true;
@@ -820,10 +834,9 @@ export function assembleExport(input: AssembleInput): ExportDataset {
   // um nome entra no header auxiliar se ao menos um documento o usa como coluna
   // auxiliar, mesmo que outro documento use o mesmo nome como inteiro teor.
   const auxiliaryColumns = new Set<string>();
-  let hasText = false;
+  const texts = fullTexts(baseDocs, input.pdfTexts);
   for (const d of baseDocs) {
     const metadata = d.metadata;
-    if (metadata?.text_column) hasText = true;
     for (const col of metadata?.original_columns ?? []) {
       if (col !== metadata?.text_column) auxiliaryColumns.add(col);
     }
@@ -842,7 +855,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
   // auxiliar homônima vira `original_document_text` e o header dedicado do texto
   // fica garantidamente único. Sem texto, nenhuma coluna dedicada é criada e uma
   // auxiliar chamada `document_text` mantém seu nome.
-  const auxReserved = hasText ? new Set([...reserved, "document_text"]) : reserved;
+  const auxReserved = texts ? new Set([...reserved, "document_text"]) : reserved;
   const auxHeaders = resolveOriginalHeaders(auxRaw, auxReserved);
   // `original_row` é jsonb: documento gravado por script pode trazer número, e as
   // abas são `string[][]`.
@@ -851,11 +864,6 @@ export function assembleExport(input: AssembleInput): ExportDataset {
     return auxRaw.map((col) =>
       col === metadata?.text_column ? "" : formatExportValue(metadata?.original_row[col])
     );
-  };
-  // Texto do documento (uma vez por doc, só na aba Documentos).
-  const documentText = (docId: string): string => {
-    const meta = docById.get(docId)?.metadata;
-    return meta?.text_column ? formatExportValue(meta.original_row?.[meta.text_column]) : "";
   };
 
   // Filtragem à base: descarta respostas/reviews de docs fora dela.
@@ -911,7 +919,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
       "document_id",
       "document_title",
       ...auxHeaders,
-      ...(hasText ? ["document_text"] : []),
+      ...(texts ? ["document_text"] : []),
     ],
     rows: baseDocs.map((d) => {
       const info = identity.get(d.id)!;
@@ -919,7 +927,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
         info.displayId,
         info.title,
         ...auxCells(d.id),
-        ...(hasText ? [documentText(d.id)] : []),
+        ...(texts ? [texts.get(d.id) ?? ""] : []),
       ];
     }),
   };

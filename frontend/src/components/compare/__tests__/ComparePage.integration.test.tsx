@@ -121,7 +121,7 @@ function resp(
 const props = {
   projectId: "p1",
   documents,
-  initialText: { id: "d1", text: "Texto do documento 1" },
+  initialText: { id: "d1", text: "Texto do documento 1", pdfUrl: null },
   responses: {
     d1: [
       resp("r1", "humano", "Ana", { campoA: "Deferido", campoB: "Sim" }),

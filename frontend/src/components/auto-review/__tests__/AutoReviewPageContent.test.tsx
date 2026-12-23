@@ -75,6 +75,7 @@ const doc: AutoReviewDoc = {
   title: "Doc",
   externalId: null,
   text: "texto",
+  pdfUrl: null,
   fields: [
     {
       fieldName: "q1",
