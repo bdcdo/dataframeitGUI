@@ -46,6 +46,18 @@ function positionOf(docs: AssignedDoc[], open: OpenDoc): number {
   return found >= 0 ? found : Math.max(0, Math.min(open.index, docs.length - 1));
 }
 
+/** O próximo documento que ainda espera envio: primeiro os seguintes ao aberto,
+ *  depois, do começo, os que foram pulados. -1 quando não falta nenhum. */
+function nextWaitingIndex(
+  docs: AssignedDoc[],
+  from: number,
+  isWaiting: (docId: string) => boolean,
+): number {
+  const waiting = (d: AssignedDoc, i: number) => i !== from && isWaiting(d.id);
+  const ahead = docs.findIndex((d, i) => i > from && waiting(d, i));
+  return ahead >= 0 ? ahead : docs.findIndex(waiting);
+}
+
 interface AssignedState {
   open: OpenDoc;
   /** Só os documentos editados nesta página. Os demais são lidos das props, que
@@ -129,6 +141,9 @@ interface UseAssignedCodingParams extends ServerCoding {
   fields: PydanticField[];
   sortedDocuments: AssignedDoc[];
   codedAtByDoc: Record<string, string>;
+  /** Documentos que a própria pessoa sinalizou como fora do escopo: o formulário
+   *  fica bloqueado até o coordenador decidir, então não há o que enviar. */
+  pendingExclusionByDoc: Record<string, string>;
   initialDocIndex: number;
   setSubmitting: (value: boolean) => void;
   markDirty: (docId: string) => void;
@@ -168,6 +183,7 @@ export function useAssignedCoding({
   codedAtByDoc,
   existingAnswers,
   existingJustifications,
+  pendingExclusionByDoc,
   initialDocIndex,
   setSubmitting,
   markDirty,
@@ -205,10 +221,14 @@ export function useAssignedCoding({
   // salvo com o snapshot antigo e seriam descartadas na navegação.
   const savingRef = useRef(false);
 
+  // Concluídos que ainda estão na lista porque o refresh do envio não chegou.
+  const submittedRef = useRef(new Set<string>());
+
   // Até aqui a tela segurou o que foi enviado, para não piscar as respostas antigas.
   // Com o envio ainda em voo o documento está sujo, e um refresh pedido antes dele
   // não o descarta.
   useEffect(() => {
+    submittedRef.current.clear();
     dispatch({ type: "serverChanged", isDirty });
   }, [server, isDirty]);
 
@@ -298,6 +318,7 @@ export function useAssignedCoding({
       // pergunta: o veredito trafega pelo retorno do handler, não por um estado
       // paralelo que precisaria ser mantido em sincronia (#608).
       if (result.missingRequiredFields.length) return result.missingRequiredFields;
+      submittedRef.current.add(currentDoc.id);
       // Concluído, o documento sai da fila no refresh que o próprio envio dispara, e
       // a faixa que oferece o que sobrou do rascunho iria junto (#633). Explorar é
       // onde documento fora da fila abre.
@@ -306,8 +327,12 @@ export function useAssignedCoding({
         openInBrowse(currentDoc.id);
         return;
       }
-      if (docIndex < sortedDocuments.length - 1) {
-        const nextIndex = docIndex + 1;
+      const nextIndex = nextWaitingIndex(
+        sortedDocuments,
+        docIndex,
+        (id) => !submittedRef.current.has(id) && pendingExclusionByDoc[id] === undefined,
+      );
+      if (nextIndex >= 0) {
         dispatch({ type: "open", open: openAt(sortedDocuments, nextIndex) });
         // Mantem a URL em sincronia com o doc exibido — sem isso, um refresh
         // apos enviar cai no doc recem-enviado (que no modo "recent" pula para
@@ -333,6 +358,7 @@ export function useAssignedCoding({
     currentRoundId,
     docIndex,
     sortedDocuments,
+    pendingExclusionByDoc,
     updateDocParam,
     markClean,
     submitConfirmed,

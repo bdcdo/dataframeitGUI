@@ -310,6 +310,7 @@ function CodingPageInner({
     codedAtByDoc,
     existingAnswers,
     existingJustifications,
+    pendingExclusionByDoc,
     initialDocIndex: initial.docIndex,
     setSubmitting,
     markDirty,
