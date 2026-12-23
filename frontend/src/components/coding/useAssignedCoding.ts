@@ -29,8 +29,25 @@ export function serverSnapshot(
   };
 }
 
+/** O documento aberto. A posição sozinha não serve: o refresh que todo envio
+ *  dispara tira o concluído da fila e reordena o resto. Ela só vale quando o
+ *  próprio documento saiu da fila. */
+interface OpenDoc {
+  id: string | undefined;
+  index: number;
+}
+
+function openAt(docs: AssignedDoc[], index: number): OpenDoc {
+  return { id: docs[index]?.id, index };
+}
+
+function positionOf(docs: AssignedDoc[], open: OpenDoc): number {
+  const found = docs.findIndex((d) => d.id === open.id);
+  return found >= 0 ? found : Math.max(0, Math.min(open.index, docs.length - 1));
+}
+
 interface AssignedState {
-  docIndex: number;
+  open: OpenDoc;
   /** Só os documentos editados nesta página. Os demais são lidos das props, que
    *  podem trazer o que foi salvo em outro aparelho. */
   edits: Record<string, CodingSnapshot>;
@@ -62,7 +79,7 @@ type AssignedAction =
   | { type: "notes"; docId: string; server: ServerCoding; notes: string }
   // Chegaram respostas novas do servidor: o que já foi enviado volta a sair das props.
   | { type: "serverChanged"; isDirty: (docId: string) => boolean }
-  | { type: "index"; index: number }
+  | { type: "open"; open: OpenDoc }
   | { type: "allDone"; value: boolean }
   // Aplicação EXPLÍCITA de um rascunho local (#608), nunca em silêncio: a faixa
   // oferece, a pesquisadora decide.
@@ -91,12 +108,12 @@ function reducer(state: AssignedState, action: AssignedAction): AssignedState {
       const pending = Object.entries(state.edits).filter(([docId]) => action.isDirty(docId));
       return { ...state, edits: Object.fromEntries(pending) };
     }
-    case "index":
-      // Zerar `allDone` ao mudar de índice é intencional: navegar (◀ ▶) ou
+    case "open":
+      // Zerar `allDone` ao trocar de documento é intencional: navegar (◀ ▶) ou
       // trocar a ordenação a partir da tela "Parabéns!" sai dela e reabre o
       // doc para edição (no fluxo antigo o usuário ficava preso até clicar
       // "Explorar mais documentos").
-      return { ...state, docIndex: action.index, allDone: false };
+      return { ...state, open: action.open, allDone: false };
     case "allDone":
       return { ...state, allDone: action.value };
     case "restoreDraft":
@@ -164,12 +181,13 @@ export function useAssignedCoding({
   setParams,
 }: UseAssignedCodingParams) {
   const [state, dispatch] = useReducer(reducer, undefined, () => ({
-    docIndex: initialDocIndex,
+    open: openAt(sortedDocuments, initialDocIndex),
     edits: {},
     allDone: false,
   }));
 
-  const { docIndex, edits, allDone } = state;
+  const { open, edits, allDone } = state;
+  const docIndex = positionOf(sortedDocuments, open);
   const currentDoc = sortedDocuments[docIndex];
   const server = useMemo(
     () => ({ existingAnswers, existingJustifications }),
@@ -290,7 +308,7 @@ export function useAssignedCoding({
       }
       if (docIndex < sortedDocuments.length - 1) {
         const nextIndex = docIndex + 1;
-        dispatch({ type: "index", index: nextIndex });
+        dispatch({ type: "open", open: openAt(sortedDocuments, nextIndex) });
         // Mantem a URL em sincronia com o doc exibido — sem isso, um refresh
         // apos enviar cai no doc recem-enviado (que no modo "recent" pula para
         // o topo da lista), nao no proximo.
@@ -333,7 +351,7 @@ export function useAssignedCoding({
         0,
         Math.min(newIndex, sortedDocuments.length - 1),
       );
-      dispatch({ type: "index", index: clampedIndex });
+      dispatch({ type: "open", open: openAt(sortedDocuments, clampedIndex) });
       updateDocParam(sortedDocuments[clampedIndex]?.id ?? null);
     },
     [sortedDocuments, updateDocParam],
@@ -353,7 +371,7 @@ export function useAssignedCoding({
       const targetIndex = targetId
         ? nextDocs.findIndex((d) => d.id === targetId)
         : 0;
-      dispatch({ type: "index", index: Math.max(0, targetIndex) });
+      dispatch({ type: "open", open: openAt(nextDocs, Math.max(0, targetIndex)) });
 
       const updates: Record<string, string | null> = {
         sort: nextSort === "default" ? "default" : null,
