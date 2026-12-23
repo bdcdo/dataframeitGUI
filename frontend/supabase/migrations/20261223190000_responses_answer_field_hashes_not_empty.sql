@@ -11,7 +11,7 @@
 -- anterior manda `{}` em projeto sem perguntas. Por isso a RPC de publicação
 -- passa a gravar NULL nesse caso: recusar faria a execução inteira falhar por
 -- uma diferença que não muda o significado da resposta. É a única mudança em
--- relação à definição de 20260827160000.
+-- relação à definição de 20261223175000.
 --
 -- Em 22/12/2026 nenhuma das 3.860 respostas de produção tinha `{}`. A migration
 -- não converte linhas: se aparecer alguma, ela falha inteira e nada muda. A
@@ -25,13 +25,12 @@ BEGIN;
 
 SET LOCAL lock_timeout = '10s';
 
-CREATE OR REPLACE FUNCTION public.publish_latest_llm_response(
-  p_response jsonb
-) RETURNS uuid
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = ''
-AS $$
+CREATE OR REPLACE FUNCTION public.publish_latest_llm_response(p_response jsonb)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
 DECLARE
   v_project_id uuid;
   v_document_id uuid;
@@ -90,9 +89,6 @@ BEGIN
     RAISE EXCEPTION 'LLM response document does not belong to project';
   END IF;
 
-  DELETE FROM public.auto_review_reconciliation_requests AS request
-  WHERE request.document_id = v_document_id;
-
   -- Sem `round_id` no predicado: o alvo é o que o índice proíbe, que é mais de
   -- uma resposta LLM viva no par (project_id, document_id), de qualquer rodada.
   UPDATE public.responses AS response
@@ -125,7 +121,7 @@ BEGIN
 
   RETURN v_response_id;
 END;
-$$;
+$function$;
 
 REVOKE ALL ON FUNCTION public.publish_latest_llm_response(jsonb)
   FROM PUBLIC, anon, authenticated;
