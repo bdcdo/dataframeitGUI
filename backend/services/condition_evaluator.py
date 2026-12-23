@@ -15,12 +15,6 @@ invisíveis na UI de coding).
 
 from typing import Any
 
-from services.pydantic_compiler import (
-    CONDITION_OPERATORS,
-    extract_json_schema_extra,
-    visibility_condition,
-)
-
 
 def _get_nested(data: dict, path: str) -> Any:
     if not path:
@@ -90,20 +84,15 @@ def _eval_exists(value: Any, condition: dict) -> bool:
     return exists == bool(condition["exists"])
 
 
-# Ordem importa: replica a prioridade do antigo if/elif quando mais de uma
-# chave de operador aparece no mesmo dict de condicao (nao deveria acontecer,
-# mas a primeira chave presente ganha, igual antes). A ordem vem de
-# CONDITION_OPERATORS (pydantic_compiler.py) para não manter uma segunda
-# lista independente do mesmo vocabulário de operadores (achado da revisão
-# do PR #379).
-_HANDLER_BY_OPERATOR = {
+# A ordem é a prioridade quando a condição traz mais de um operador (não deveria
+# acontecer): o primeiro presente ganha.
+_CONDITION_HANDLERS = {
     "equals": _eval_equals,
     "not_equals": _eval_not_equals,
     "in": _eval_in,
     "not_in": _eval_not_in,
     "exists": _eval_exists,
 }
-_CONDITION_HANDLERS = {op: _HANDLER_BY_OPERATOR[op] for op in CONDITION_OPERATORS}
 
 
 def evaluate_condition(condition: Any, field_data: dict, field_name: str = "") -> bool:
@@ -153,18 +142,3 @@ def hidden_conditionals(answers: dict, field_conditions: dict) -> set[str]:
         for field_name, condition in field_conditions.items()
         if not evaluate_condition(condition, view, field_name)
     }
-
-
-def extract_field_conditions(model_class) -> dict:
-    """Lê condições do modelo Pydantic compilado.
-
-    Fonte de verdade: a condição de visibilidade no ``json_schema_extra`` do
-    campo, que ``build_model_from_fields`` (``schema_model``) preenche.
-    """
-    result: dict = {}
-    for field_name, field_info in model_class.model_fields.items():
-        extra = extract_json_schema_extra(field_info)
-        cond = visibility_condition(extra)
-        if isinstance(cond, dict):
-            result[field_name] = cond
-    return result

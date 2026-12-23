@@ -1,69 +1,88 @@
-"""Monta a classe Pydantic do schema a partir de `projects.pydantic_fields`.
+"""Monta, de `projects.pydantic_fields`, a classe Pydantic que vai ao LLM.
 
-A classe só existe para a chamada do LLM: o `dataframeit` lê nela os nomes, as
-anotações e as descrições, e o runner lê no `json_schema_extra` o que decide a
-run (`target`, condição de visibilidade e prompt de justificativa). O resto do
-campo (id, obrigatoriedade, revisão da pergunta) não chega ao LLM.
+A classe leva só o que o modelo deve ler: nomes, anotações e descrições. O que
+decide a run (`target`, condição de visibilidade, prompt de justificativa) o
+runner lê direto do JSON.
 """
 
 from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field, create_model
 
-VISIBILITY_KEY = "visible_if"
-"""Chave de `json_schema_extra` com a condição de visibilidade do campo.
+SUBFIELD_SEPARATOR = "__"
+"""Separa pergunta e subcampo no nome achatado (`doc__part_a`).
 
-A biblioteca `dataframeit` usa `condition` em `json_schema_extra` com outro
-sentido (execução condicional na busca por campo) e recusa o modelo que a traz
-fora desse modo; por isso a visibilidade tem nome próprio no modelo.
+Dois underscores minimizam a colisão com nomes de campo reais (`q2_id_...`).
 """
 
 
 def build_model_from_fields(fields: list[dict[str, Any]]) -> type[BaseModel]:
-    """A classe `Analysis` com um atributo por campo, na ordem do schema."""
-    definitions: dict[str, Any] = {
-        field["name"]: _field_definition(field) for field in fields
-    }
+    """A classe `Analysis`, na ordem do schema, com cada subcampo no topo.
+
+    Os subcampos vão achatados porque alguns providers (Gemini em especial)
+    achatam em silêncio o objeto aninhado: com subcampos opcionais, o Pydantic
+    aceitava o grupo vazio e a resposta era gravada quase sem campo real.
+    `subfield_map` diz como remontar o grupo depois.
+    """
+    definitions: dict[str, Any] = {}
+    for field in fields:
+        subfields = _subfields(field)
+        if subfields:
+            for subfield in subfields:
+                definitions[_flat_name(field, subfield)] = _attribute(
+                    str, subfield["label"], _subfield_is_required(field, subfield)
+                )
+        else:
+            # Pergunta condicional pode não ter resposta: o LLM precisa poder
+            # omiti-la.
+            definitions[field["name"]] = _attribute(
+                _annotation(field), _description(field), not field.get("condition")
+            )
     return create_model("Analysis", **definitions)
 
 
-def _field_definition(field: dict[str, Any]) -> tuple[Any, Any]:
-    annotation = _annotation(field)
-    options: dict[str, Any] = {"description": _description(field)}
-    extra = _extra(field)
-    if extra:
-        options["json_schema_extra"] = extra
-    # Campo condicional pode não ter resposta: o LLM precisa poder omiti-lo.
-    if field.get("condition"):
-        return Optional[annotation], Field(default=None, **options)
-    return annotation, Field(**options)
+def subfield_map(fields: list[dict[str, Any]]) -> dict[str, list[tuple[str, str]]]:
+    """`{pergunta: [(nome achatado, chave do subcampo)]}` das compostas."""
+    return {
+        field["name"]: [(_flat_name(field, s), s["key"]) for s in _subfields(field)]
+        for field in fields
+        if _subfields(field)
+    }
+
+
+def _flat_name(field: dict[str, Any], subfield: dict[str, Any]) -> str:
+    return f"{field['name']}{SUBFIELD_SEPARATOR}{subfield['key']}"
+
+
+def _attribute(annotation: Any, description: str, required: bool) -> tuple[Any, Any]:
+    if required:
+        return annotation, Field(description=description)
+    return Optional[annotation], Field(default=None, description=description)
+
+
+def _is_choice(field: dict[str, Any]) -> bool:
+    return field["type"] in ("single", "multi") and bool(field.get("options"))
+
+
+def _subfields(field: dict[str, Any]) -> list[dict[str, Any]]:
+    return [] if _is_choice(field) else field.get("subfields") or []
+
+
+def _subfield_is_required(field: dict[str, Any], subfield: dict[str, Any]) -> bool:
+    """Sob "pelo menos um", nenhum é obrigatório sozinho; sob condição, também
+    não: um grupo oculto obrigaria o LLM a inventar o valor."""
+    return (
+        bool(subfield.get("required"))
+        and field.get("subfield_rule") != "at_least_one"
+        and not field.get("condition")
+    )
 
 
 def _annotation(field: dict[str, Any]) -> Any:
-    choices = field.get("options")
-    if choices and field["type"] == "single":
-        return Literal[tuple(choices)]
-    if choices and field["type"] == "multi":
-        return list[Literal[tuple(choices)]]  # type: ignore[misc]
-    if field.get("subfields"):
-        return _subfields_model(field)
-    return str
-
-
-def _subfields_model(field: dict[str, Any]) -> type[BaseModel]:
-    """O grupo de subcampos. Sob "pelo menos um", nenhum é obrigatório sozinho."""
-    any_is_enough = field.get("subfield_rule") == "at_least_one"
-    definitions: dict[str, Any] = {}
-    for subfield in field["subfields"]:
-        label = subfield["label"]
-        if subfield.get("required") and not any_is_enough:
-            definitions[subfield["key"]] = (str, Field(description=label))
-        else:
-            definitions[subfield["key"]] = (
-                Optional[str],
-                Field(default=None, description=label),
-            )
-    return create_model(f"_{field['name']}_fields", **definitions)
+    if not _is_choice(field):
+        return str
+    choices: Any = Literal[tuple(field["options"])]
+    return choices if field["type"] == "single" else list[choices]
 
 
 def _description(field: dict[str, Any]) -> str:
@@ -80,16 +99,3 @@ def _description(field: dict[str, Any]) -> str:
     if help_text:
         description += f". Instrucoes: {help_text}"
     return description
-
-
-def _extra(field: dict[str, Any]) -> dict[str, Any]:
-    """Só o que o runner lê; ausência é o default de cada chave."""
-    extra: dict[str, Any] = {}
-    if field.get("target") and field["target"] != "all":
-        extra["target"] = field["target"]
-    if field.get("condition"):
-        extra[VISIBILITY_KEY] = field["condition"]
-    justification_prompt = (field.get("justification_prompt") or "").strip()
-    if justification_prompt:
-        extra["justification_prompt"] = justification_prompt
-    return extra

@@ -9,17 +9,15 @@ import hashlib
 import logging
 import math
 import random
-import re
 import threading
 import time
 import traceback
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from copy import copy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import partial
-from typing import Any, Optional, Union, get_args, get_origin
+from typing import Any
 
 import pandas as pd
 
@@ -33,15 +31,13 @@ from supabase import PostgrestAPIError
 
 from services.condition_evaluator import (
     evaluate_condition,
-    extract_field_conditions,
     hidden_conditionals,
 )
-from services.pydantic_compiler import (
-    extract_json_schema_extra,
-    field_target,
-    unwrap_optional,
+from services.schema_model import (
+    SUBFIELD_SEPARATOR,
+    build_model_from_fields,
+    subfield_map,
 )
-from services.schema_model import build_model_from_fields
 from services.supabase_client import get_supabase
 
 logger = logging.getLogger(__name__)
@@ -65,24 +61,6 @@ _ROUND_CHANGED_SQLSTATE = "P0R01"
 # round-trips condenados quando a causa é da run inteira, que produziriam N
 # cópias da mesma mensagem no lugar de um diagnóstico.
 _MAX_CONSECUTIVE_PUBLISH_FAILURES = 5
-
-
-def _extract_pydantic_location(
-    exc: Exception, tb: str
-) -> tuple[int | None, int | None]:
-    """Best-effort line/column inside pydantic_code where the error originated."""
-    if isinstance(exc, SyntaxError) and exc.filename in (None, "<pydantic_schema>"):
-        return exc.lineno, exc.offset
-    # build_model_from_code envolve erros de sintaxe num SchemaError e carrega
-    # lineno/offset nele (o `compile`/exec antigo expunha um SyntaxError direto,
-    # caminho que não existe mais). getattr evita acoplar o import do SchemaError.
-    lineno = getattr(exc, "lineno", None)
-    if isinstance(lineno, int):
-        return lineno, getattr(exc, "offset", None)
-    m = re.search(r'File "<pydantic_schema>", line (\d+)', tb)
-    if m:
-        return int(m.group(1)), None
-    return None, None
 
 
 def _persist_run_insert(sb, job_id: str, project_id: str, filter_mode: str) -> None:
@@ -282,10 +260,9 @@ def _persist_run_error(
     counters: dict | None = None,
     *,
     only_if_running: bool = False,
-) -> tuple[int | None, int | None]:
+) -> None:
     """Fecha a run como erro. `only_if_running` não sobrescreve run já fechada
     (o CLI interrompido depois da conclusão ou do erro gravado)."""
-    line, col = _extract_pydantic_location(exc, tb)
     try:
         payload: dict = {
             "status": "error",
@@ -293,8 +270,6 @@ def _persist_run_error(
             "error_message": str(exc),
             "error_type": type(exc).__name__,
             "error_traceback": tb,
-            "error_line": line,
-            "error_column": col,
             "completed_at": datetime.now(timezone.utc).isoformat(),
         }
         if counters:
@@ -311,7 +286,6 @@ def _persist_run_error(
         query.execute()
     except Exception:
         logger.exception("Failed to UPDATE llm_runs error for job %s", job_id)
-    return line, col
 
 
 def _answers_have_content(answers: dict) -> bool:
@@ -451,8 +425,8 @@ class _RunMetadata:
 class _PreparedLlmModel:
     model_class: object
     nested_field_map: dict
-    # Lidas antes do achatamento: o pai de um composto condicional some do
-    # modelo achatado, mas é por ele que a resposta reconstruída é podada.
+    # Por pergunta, inclusive a composta, que no modelo só existe achatada: é
+    # por ela que a resposta remontada é podada.
     field_conditions: dict
 
 
@@ -557,23 +531,20 @@ def _generated_justification_fields(model_class) -> frozenset[str]:
     return getattr(model_class, _GENERATED_JUSTIFICATION_FIELDS_ATTR, frozenset())
 
 
-def _extend_model_with_justifications(model_class):
+def _extend_model_with_justifications(model_class, prompts: dict[str, str]):
     """Add a justification field for each existing field in the model.
 
-    O texto-base do prompt da justificativa vem de
-    ``json_schema_extra['justification_prompt']`` quando o coordenador o
-    configurou no schema (ver #88); caso contrário usa
+    O texto-base do prompt da justificativa vem de ``prompts``, por nome de
+    campo, quando o coordenador o configurou no schema (ver #88); caso contrário usa
     ``DEFAULT_JUSTIFICATION_PROMPT``, que exige citação textual do trecho do
     documento. O placeholder ``{name}`` é substituído pelo nome do campo.
     """
     from pydantic import Field, create_model
 
     extra_fields = {}
-    for name, info in model_class.model_fields.items():
-        extra = extract_json_schema_extra(info)
-        custom = extra.get("justification_prompt")
-        if isinstance(custom, str) and custom.strip():
-            base = custom.strip()
+    for name in model_class.model_fields:
+        base = prompts.get(name, "").strip()
+        if base:
             # Permite {name} no texto custom; se o coordenador usou outras
             # chaves (ou chaves não intencionais), cai no texto literal.
             try:
@@ -600,206 +571,6 @@ def _extend_model_with_justifications(model_class):
         frozenset(extra_fields),
     )
     return extended_model
-
-
-# Chaves de `json_schema_extra` que a biblioteca dataframeit lê com sentido
-# próprio. Cópia de `_LIBRARY_EXTRA_KEYS` em `dataframeit/agent.py`, que é
-# privado; o teste de paridade em test_llm_schema_extra.py acusa a divergência
-# quando a biblioteca for atualizada.
-_DATAFRAMEIT_EXTRA_KEYS = frozenset(
-    {
-        "condition",
-        "depends_on",
-        "prompt",
-        "prompt_replace",
-        "prompt_append",
-        "search_depth",
-        "max_results",
-        "max_search_calls",
-    }
-)
-
-
-def _strip_internal_schema_extra(model_class):
-    """Tira do modelo que vai ao provider as chaves internas de `json_schema_extra`.
-
-    O provider serializa o JSON Schema inteiro do modelo, e `json_schema_extra`
-    entra inline em cada propriedade. As chaves que o gerador grava ali (`id`,
-    `help_text`, `visible_if`, `target`, `options`...) são metadado de produto,
-    lido por nós antes e depois da chamada; no schema enviado só inflam o
-    payload (#697). O que o modelo deve ler está em `description`, que fica.
-
-    Ficam apenas as chaves que a própria biblioteca dataframeit lê
-    (`_DATAFRAMEIT_EXTRA_KEYS`): ela as consome e as tira do schema por conta
-    própria, e removê-las aqui desligaria em silêncio a configuração de busca
-    de um código escrito à mão.
-
-    Tem de ser a última etapa de `_prepare_llm_model`: a leitura das condições
-    e de `justification_prompt` depende das chaves que saem aqui. O
-    `pydantic_fields` não é tocado — o filtro vale só
-    para a classe montada para a chamada. Como em `_filter_model_for_llm`, a
-    classe é refeita sobre `BaseModel`: só campos e anotações sobrevivem.
-    """
-    from pydantic import BaseModel, create_model
-
-    fields: dict = {}
-    changed = False
-    for name, info in model_class.model_fields.items():
-        annotation = _strip_annotation(info.annotation)
-        extra = extract_json_schema_extra(info)
-        kept = {k: v for k, v in extra.items() if k in _DATAFRAMEIT_EXTRA_KEYS}
-        if len(kept) != len(extra):
-            changed = True
-            original = info
-            info = copy(original)
-            info.json_schema_extra = kept or None
-            # copy() compartilha `_attributes_set`, de onde o Pydantic remonta
-            # o campo no create_model; sem ajustar, as chaves voltariam por ali.
-            attributes = dict(getattr(original, "_attributes_set", {}))
-            if kept:
-                attributes["json_schema_extra"] = kept
-            else:
-                attributes.pop("json_schema_extra", None)
-            info._attributes_set = attributes
-        changed = changed or annotation != info.annotation
-        fields[name] = (annotation, info)
-
-    if not changed:
-        return model_class
-
-    stripped = create_model(model_class.__name__, __base__=BaseModel, **fields)
-    setattr(
-        stripped,
-        _GENERATED_JUSTIFICATION_FIELDS_ATTR,
-        _generated_justification_fields(model_class),
-    )
-    return stripped
-
-
-def _strip_annotation(annotation):
-    """A anotação com os submodelos limpos por `_strip_internal_schema_extra`.
-
-    O achatamento só expande `BaseModel` direto ou `Optional[BaseModel]`; o
-    submodelo dentro de lista, que código escrito à mão pode trazer, segue para
-    o provider em `$defs` com o `json_schema_extra` dos seus campos.
-    """
-    from pydantic import BaseModel
-
-    origin = get_origin(annotation)
-    if origin is list:
-        return list[_strip_annotation(get_args(annotation)[0])]
-    if origin is Union:
-        return Union[tuple(_strip_annotation(a) for a in get_args(annotation))]  # type: ignore[misc]
-    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
-        return _strip_internal_schema_extra(annotation)
-    return annotation
-
-
-# Separador usado para achatar nested BaseModels em top-level (ver
-# _flatten_nested_basemodels abaixo). Dois underscores minimizam colisão com
-# nomes de campo reais (q2_id_..., q24a_...).
-_NESTED_FLATTEN_SEP = "__"
-
-
-def _flatten_nested_basemodels(model_class):
-    """Expande fields cujo tipo é um BaseModel em campos top-level.
-
-    Motivação: alguns providers (Gemini em especial) achatam silenciosamente
-    subfields de BaseModel aninhado no topo do JSON de saída. Como os
-    subfields desses modelos costumam ter defaults (Optional[str]=None),
-    o Pydantic aceita o dict vazio para o BaseModel pai sem erro, e a
-    resposta é persistida com quase nenhum campo real. Achatar antes de
-    enviar ao LLM elimina essa classe de falha silenciosa.
-
-    Retorna (FlatModel, field_map) onde field_map[original_name] é uma
-    lista de (flat_name, sub_name) usada para reconstruir o dict aninhado
-    após o parse. Quando nenhum field é BaseModel, retorna o próprio
-    model_class com field_map vazio.
-    """
-    from pydantic import BaseModel, create_model
-
-    flat_fields: dict = {}
-    field_map: dict[str, list[tuple[str, str]]] = {}
-
-    for name, info in model_class.model_fields.items():
-        # Campo composto com condição sai do gerador como
-        # `Optional[_<nome>_fields] = None` (#525).
-        ann = unwrap_optional(info.annotation)
-        if (
-            isinstance(ann, type)
-            and issubclass(ann, BaseModel)
-            and ann is not BaseModel
-        ):
-            parent_optional = ann is not info.annotation
-            field_map[name] = []
-            for sub_name, sub_info in ann.model_fields.items():
-                flat_name = f"{name}{_NESTED_FLATTEN_SEP}{sub_name}"
-                flat_fields[flat_name] = (
-                    _optional_field(sub_info)
-                    if parent_optional and sub_info.is_required()
-                    else (sub_info.annotation, sub_info)
-                )
-                field_map[name].append((flat_name, sub_name))
-        else:
-            flat_fields[name] = (info.annotation, info)
-
-    if not field_map:
-        return model_class, field_map
-
-    flat_model = create_model(
-        f"{model_class.__name__}Flat",
-        __base__=BaseModel,
-        **flat_fields,
-    )
-    return flat_model, field_map
-
-
-def _optional_field(info):
-    """`(Optional[X], info com default None)`, sem tocar o FieldInfo original.
-
-    O pai opcional podia vir nulo inteiro do LLM. Achatado, cada subcampo
-    herda essa opção: um subcampo `str` obrigatório de um pai oculto obrigaria
-    o provider a inventar um valor que a poda condicional jogaria fora.
-    """
-    optional_info = copy(info)
-    optional_info.default = None
-    return Optional[info.annotation], optional_info
-
-
-def _filter_model_for_llm(model_class):
-    """Return a model class excluding fields that should not be sent to the LLM.
-
-    A field is excluded when its ``target`` is either ``"none"`` (hidden from
-    everyone) or ``"human_only"``. Returns the
-    original ``model_class`` unchanged when no fields need to be excluded.
-
-    Note: the filtered model is created with ``__base__=BaseModel``, so any
-    custom ``model_config`` or validators on the original class are not
-    preserved. This is acceptable because ``dataframeit`` only inspects the
-    schema (fields + annotations). If custom validators become relevant,
-    switch to ``__base__=model_class`` and drop excluded fields differently.
-    """
-    from pydantic import BaseModel, create_model
-
-    excluded_names = {
-        name
-        for name, info in model_class.model_fields.items()
-        if field_target(extract_json_schema_extra(info)) in ("none", "human_only")
-    }
-    if not excluded_names:
-        return model_class
-
-    kept: dict = {}
-    for name, info in model_class.model_fields.items():
-        if name in excluded_names:
-            continue
-        kept[name] = (info.annotation, info)
-
-    return create_model(
-        f"{model_class.__name__}ForLLM",
-        __base__=BaseModel,
-        **kept,
-    )
 
 
 def _build_prompt(
@@ -1060,17 +831,19 @@ def _prepare_llm_model(
 ) -> _PreparedLlmModel:
     if not fields:
         raise RuntimeError("O projeto não tem perguntas no schema.")
-    model_class = build_model_from_fields(fields)
-    model_class = _filter_model_for_llm(model_class)
-    field_conditions = extract_field_conditions(model_class)
-    model_class, nested_field_map = _flatten_nested_basemodels(model_class)
+    llm_fields = [f for f in fields if f.get("target") not in ("none", "human_only")]
+    model_class = build_model_from_fields(llm_fields)
     if include_justifications:
-        model_class = _extend_model_with_justifications(model_class)
-    model_class = _strip_internal_schema_extra(model_class)
+        model_class = _extend_model_with_justifications(
+            model_class,
+            {f["name"]: f.get("justification_prompt") or "" for f in llm_fields},
+        )
     return _PreparedLlmModel(
         model_class=model_class,
-        nested_field_map=nested_field_map,
-        field_conditions=field_conditions,
+        nested_field_map=subfield_map(llm_fields),
+        field_conditions={
+            f["name"]: f["condition"] for f in llm_fields if f.get("condition")
+        },
     )
 
 
@@ -1162,8 +935,8 @@ def _expected_llm_fields(model_class) -> set[str]:
     for name in model_class.model_fields:
         if name in generated_justification_fields:
             continue
-        if _NESTED_FLATTEN_SEP in name:
-            expected_llm_fields.add(name.split(_NESTED_FLATTEN_SEP, 1)[0])
+        if SUBFIELD_SEPARATOR in name:
+            expected_llm_fields.add(name.split(SUBFIELD_SEPARATOR, 1)[0])
         else:
             expected_llm_fields.add(name)
     return expected_llm_fields
@@ -1235,7 +1008,7 @@ def _field_group_key(model_class, name: str) -> str:
       justificativa numa chamada em que a resposta correspondente não foi
       decidida — justificaria uma resposta que ele não deu;
     - subcampos achatados de um mesmo pai (`pai__sub`), que são uma pergunta
-      só, quebrada em colunas por `_flatten_nested_basemodels`.
+      só, quebrada em colunas por `build_model_from_fields`.
 
     A justificativa é reconhecida pelo conjunto que o próprio
     `_extend_model_with_justifications` registrou, não pelo sufixo: um campo
@@ -1243,7 +1016,7 @@ def _field_group_key(model_class, name: str) -> str:
     """
     if name in _generated_justification_fields(model_class):
         name = name[: -len(_JUSTIFICATION_FIELD_SUFFIX)]
-    return name.split(_NESTED_FLATTEN_SEP, 1)[0]
+    return name.split(SUBFIELD_SEPARATOR, 1)[0]
 
 
 def _field_groups(model_class) -> list[list[str]]:
@@ -1588,9 +1361,6 @@ def init_job(job_id: str, project_id: str, filter_mode: str) -> None:
         "eta_seconds": None,
         "error_traceback": None,
         "error_type": None,
-        "error_line": None,
-        "error_column": None,
-        "pydantic_code": None,
         # Counters atualizados a cada documento publicado para o frontend
         # mostrar feedback ao vivo de quantos documentos saíram completos /
         # parciais / vazios (ver LlmConfigurePane). Classificação espelha
@@ -2391,7 +2161,6 @@ def run_llm(
         )
 
         _jobs[job_id]["total"] = len(docs)
-        _jobs[job_id]["pydantic_code"] = project["pydantic_code"]
         _persist_run_snapshot(sb, job_id, project, len(docs))
 
         if not docs:
@@ -2463,12 +2232,10 @@ def run_llm(
         # mesmo quando a run falha mid-loop. Sem isso, o último _persist_run_progress
         # poderia ter ficado até 2s atrás.
         counters = _jobs.get(job_id) or {}
-        line, col = _persist_run_error(sb, job_id, e, tb, counters=counters)
+        _persist_run_error(sb, job_id, e, tb, counters=counters)
         _jobs[job_id]["status"] = "error"
         _jobs[job_id]["phase"] = "error"
         _jobs[job_id]["errors"].append(str(e))
         _jobs[job_id]["error_type"] = type(e).__name__
         _jobs[job_id]["error_traceback"] = tb
-        _jobs[job_id]["error_line"] = line
-        _jobs[job_id]["error_column"] = col
         logger.exception("LLM run %s failed", job_id)

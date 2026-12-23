@@ -25,12 +25,10 @@ describe("suítes do hook", () => {
     for (const expected of [
       "src/lib/__tests__/model-registry.test.ts",
       "src/lib/__tests__/pydantic-field-names.test.ts",
-      "src/lib/__tests__/schema-roundtrip.property.test.ts",
       "src/lib/__tests__/error-resolution-cycle.test.ts",
       // Fora da lista à mão: liam migration ou JSON do backend sem rodar no push.
       "src/lib/__tests__/error-resolution.test.ts",
       "src/lib/__tests__/upload-chunking.test.ts",
-      "src/lib/__tests__/schema-utils-versioning.test.ts",
     ]) {
       expect(suites).toContain(expected);
     }
