@@ -129,12 +129,16 @@
     "policy-violation": "error",
     "boundary-violation": "error"
   },
-  // Camadas arquiteturais de topo (Fase 1, ver docs/ARCHITECTURE.md):
-  // app -> components -> hooks -> actions -> lib.
+  // Camadas arquiteturais (ver docs/ARCHITECTURE.md):
+  // app -> components/<feature> -> components/shared -> components/ui
+  //     -> hooks -> actions -> lib.
   // Dependencias so apontam para baixo; inversoes sao barradas em erro.
   // A zona `tests` vem primeiro para que arquivos de teste (que legitimamente
   // exercitam contratos entre camadas) nao sejam classificados na camada do
   // diretorio pai, enquanto nenhuma camada produtiva pode importar `tests`.
+  // Pelo mesmo motivo (vale a primeira zona que casa), `ui` e `shared` vem antes
+  // de `components`, cujo `autoDiscover` faz de cada subpasta restante uma zona:
+  // feature nova ja nasce isolada das irmas, sem mexer aqui.
   "boundaries": {
     "zones": [
       {
@@ -142,15 +146,19 @@
         "patterns": ["src/**/__tests__/**", "src/**/*.test.ts", "src/**/*.test.tsx"]
       },
       { "name": "app", "patterns": ["src/app/**"] },
-      { "name": "components", "patterns": ["src/components/**"] },
+      { "name": "ui", "patterns": ["src/components/ui/**"] },
+      { "name": "shared", "patterns": ["src/components/shared/**"] },
+      { "name": "components", "autoDiscover": ["src/components/"] },
       { "name": "hooks", "patterns": ["src/hooks/**"] },
       { "name": "actions", "patterns": ["src/actions/**"] },
       { "name": "lib", "patterns": ["src/lib/**"] }
     ],
     "rules": [
-      { "from": "tests", "allow": ["app", "components", "hooks", "actions", "lib"] },
-      { "from": "app", "allow": ["components", "hooks", "actions", "lib"] },
-      { "from": "components", "allow": ["hooks", "actions", "lib"] },
+      { "from": "tests", "allow": ["app", "components", "shared", "ui", "hooks", "actions", "lib"] },
+      { "from": "app", "allow": ["components", "shared", "ui", "hooks", "actions", "lib"] },
+      { "from": "components", "allow": ["shared", "ui", "hooks", "actions", "lib"] },
+      { "from": "shared", "allow": ["ui", "hooks", "actions", "lib"] },
+      { "from": "ui", "allow": ["hooks", "actions", "lib"] },
       { "from": "hooks", "allow": ["actions", "lib"] },
       { "from": "actions", "allow": ["lib"] },
       { "from": "lib", "allow": [] }

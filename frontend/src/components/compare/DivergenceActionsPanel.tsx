@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { Lightbulb } from "lucide-react";
 import { AddNoteButton } from "@/components/shared/AddNoteButton";
-import { SuggestFieldDialog } from "@/components/stats/SuggestFieldDialog";
+import { SuggestFieldDialog } from "@/components/shared/field-editor/SuggestFieldDialog";
 import { formatVerdictDisplay } from "@/lib/verdict-display";
 import { INVALID_VERDICT_LABELS } from "@/lib/review-validity";
 import type { StaleVerdictInfo, VerdictInfo } from "@/lib/compare-reviews";

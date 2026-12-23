@@ -5,7 +5,7 @@ import { useState } from "react";
 import { render, screen, cleanup, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-import { OptionsEditor } from "@/components/schema/OptionsEditor";
+import { OptionsEditor } from "@/components/shared/field-editor/OptionsEditor";
 
 // O primeiro teste deste arquivo pagava o carregamento a frio de React DOM,
 // Testing Library, user-event e Radix e estourava os 5 s com a suíte

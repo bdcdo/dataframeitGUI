@@ -13,7 +13,11 @@ Enforced por `boundaries` + `"boundary-violation": "error"` em `frontend/.fallow
 ```
 app/          (rotas RSC, layouts, app/api)
   ↓
-components/   (UI, views e componentes de feature)
+components/<feature>/   (telas; uma feature não importa a outra)
+  ↓
+components/shared/      (o que duas ou mais features usam)
+  ↓
+components/ui/          (primitivas shadcn)
   ↓
 hooks/        (estado de cliente e chamadas a Server Actions)
   ↓
@@ -24,6 +28,8 @@ lib/          (domínio puro, tipos compartilhados, clientes Supabase e serviço
 
 Regras efetivas:
 - Nenhuma camada pode importar de uma camada acima (ex.: `lib` não importa `actions` nem `components`; `hooks` não importa `components`; `components` não importa `app`).
+- Cada subpasta de `components/`, fora `shared` e `ui`, é uma feature isolada, inclusive as que forem criadas depois. Quando uma segunda feature precisar de um componente, ele sobe para `components/shared/`. `shared` não importa feature.
+- Os diálogos de edição e sugestão de pergunta, com os editores de que são feitos, ficam em `components/shared/field-editor/`: a aba Schema, Comentários, LLM Insights e Comparação usam os mesmos.
 - Arquivos de teste (`**/__tests__/**`, `*.test.ts`, `*.test.tsx`) ficam numa zona própria (`tests`) que pode importar qualquer camada para testar contratos; nenhuma camada produtiva pode importar de `tests`.
 - A fronteira de segurança de `lib/supabase/admin.ts` continua garantida à parte por `frontend/src/lib/__tests__/supabase-admin-boundary.test.ts`.
 
@@ -44,9 +50,8 @@ Antes de criar módulos novos ou mover lógica entre pastas:
 1. Declare em qual camada cada arquivo novo entra e de quais camadas ele depende.
 2. Se uma função ou tipo precisar ser compartilhado por camadas diferentes, coloque-o na camada mais baixa comum (em geral `frontend/src/lib/` para tipos/regras puras) em vez de importar de cima.
 
-## Próximas fases (planejadas)
+## Próxima fase (planejada)
 
-As fases abaixo foram separadas da Fase 1 para evitar conflitos de rename/move com PRs e worktrees em andamento em `lib/` e `components/coding/`:
+Separada da Fase 1 para evitar conflitos de rename/move com PRs e worktrees em andamento em `lib/`:
 
 - **Fase 2 ([#1064](https://github.com/bdcdo/dataframeitGUI/issues/1064)) — Fatiar `frontend/src/lib/`:** separar código de domínio puro (sem I/O, framework ou DOM) de infra (`lib/supabase`, `auth`), serviços/queries `server-only` (`lib/server`) e helpers de browser/DOM (`lib/browser`), travando no `fallow` que domínio puro não importa Supabase, Next nem DOM.
-- **Fase 3 ([#1063](https://github.com/bdcdo/dataframeitGUI/issues/1063)) — Isolar features em `frontend/src/components/`:** promover componentes compartilhados entre múltiplas telas (`DocumentReader`, `FieldRenderer`, e consolidar a fronteira dos diálogos de schema) para `components/shared/` e ativar isolamento entre features irmãs via `autoDiscover`.

@@ -32,7 +32,7 @@ vi.mock("@/actions/reviews", () => ({ submitVerdict }));
 vi.mock("@/actions/compare-document-text", () => ({
   getCompareDocumentTexts: vi.fn(async () => [{ id: "d2", text: "Texto do documento 2" }]),
 }));
-vi.mock("@/components/coding/DocumentReader", () => ({
+vi.mock("@/components/shared/DocumentReader", () => ({
   DocumentReader: ({ text }: { text: string }) => <span>{text}</span>,
 }));
 vi.mock("@/actions/equivalences", () => ({
@@ -235,7 +235,7 @@ vi.mock("@/components/compare/CompareNav", () => ({
   ),
 }));
 
-vi.mock("@/components/coding/FullscreenNav", () => ({
+vi.mock("@/components/shared/FullscreenNav", () => ({
   FullscreenNav: ({ title }: { title: string }) => (
     <div data-testid="fullscreen-nav">{title}</div>
   ),

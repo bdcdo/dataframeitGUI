@@ -6,7 +6,7 @@ import {
   ResizablePanel,
   ResizableHandle,
 } from "@/components/ui/resizable";
-import { DocumentReader } from "@/components/coding/DocumentReader";
+import { DocumentReader } from "@/components/shared/DocumentReader";
 import { Loader2 } from "lucide-react";
 import { useDocumentText } from "@/hooks/useDocumentText";
 import { useDocGroupNavigation } from "./useDocGroupNavigation";

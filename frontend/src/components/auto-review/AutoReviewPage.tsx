@@ -7,7 +7,7 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
-import { DocumentReader } from "@/components/coding/DocumentReader";
+import { DocumentReader } from "@/components/shared/DocumentReader";
 import {
   ReviewQueueDocList,
   type ReviewQueueDocListEntry,

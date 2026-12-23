@@ -220,7 +220,7 @@ describe("useAssignedCoding", () => {
   });
 
   // Regressão da mudança de comportamento intencional: sair da tela "Parabéns!"
-  // ao navegar ou trocar a ordenação (o `case "index"` do reducer zera allDone).
+  // ao navegar ou trocar a ordenação (o `case "open"` do reducer zera allDone).
   it("handleDocNavigate zera allDone (sai da tela Parabéns ao navegar)", async () => {
     const { view } = setup();
     act(() => view.result.current.handleDocNavigate(2)); // vai para d3 (último)
