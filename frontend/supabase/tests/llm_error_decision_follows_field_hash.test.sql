@@ -54,11 +54,11 @@ INSERT INTO public.projects (id, name, created_by, automation_mode, pydantic_fie
      {"id":"dec50000-0000-4000-8000-000000000008","name":"q7","type":"text","description":"Condicional trocada, respondida","condition":{"field":"g0","equals":"Sim"},"hash":"q70000000001"}]');
 INSERT INTO public.documents (id, project_id, title, text) VALUES
   ('dec20000-0000-0000-0000-000000000001', 'dec10000-0000-0000-0000-000000000001', 'Documento', 'Texto');
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, is_latest, answers) VALUES
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, is_latest, answers, schema_version_major, schema_version_minor, schema_version_patch) VALUES
   ('dec30000-0000-0000-0000-000000000001', 'dec10000-0000-0000-0000-000000000001', 'dec20000-0000-0000-0000-000000000001', NULL, 'llm', true,
-   '{"g0":"Sim","q":"A","q2":"A","q4":"Outro: C","q5":["A","Outro: C"],"q7":"Do LLM"}'),
+   '{"g0":"Sim","q":"A","q2":"A","q4":"Outro: C","q5":["A","Outro: C"],"q7":"Do LLM"}', 0, 1, 0),
   ('dec30000-0000-0000-0000-000000000002', 'dec10000-0000-0000-0000-000000000001', 'dec20000-0000-0000-0000-000000000001', 'dec00000-0000-0000-0000-000000000001', 'humano', true,
-   '{"g0":"Sim","q":"B","q2":"B","q3":"Texto","q4":"B","q5":["B"],"q6":"Texto","q7":"Texto"}');
+   '{"g0":"Sim","q":"B","q2":"B","q3":"Texto","q4":"B","q5":["B"],"q6":"Texto","q7":"Texto"}', 0, 1, 0);
 INSERT INTO public.reviews (id, project_id, document_id, field_name, reviewer_id, verdict, chosen_response_id) VALUES
   ('dec40000-0000-0000-0000-000000000001', 'dec10000-0000-0000-0000-000000000001', 'dec20000-0000-0000-0000-000000000001', 'q',
    'dec00000-0000-0000-0000-000000000001', 'B', 'dec30000-0000-0000-0000-000000000002'),

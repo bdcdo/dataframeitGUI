@@ -14,19 +14,31 @@ O motivo é a natureza do material: a ordem em que as informações aparecem var
 
 Não reabrir sem novo levantamento com os pesquisadores que usam a plataforma.
 
-## O código Pydantic é gerado pela GUI e somente-leitura
+## O schema só tem o editor visual
 
-O schema é editado pelo editor visual; o código Pydantic correspondente é gerado a partir dele e exibido sem permitir edição manual, decisão tomada no PR [#197](https://github.com/bdcdo/dataframeitGUI/pull/197).
+A aba Schema não mostra código Pydantic. Até dezembro de 2026 havia um modo "Código", somente leitura desde o PR [#197](https://github.com/bdcdo/dataframeitGUI/pull/197), que exibia um texto gerado dos campos. Ninguém o editava nem o executava: a fonte de verdade é o JSON do schema (`projects.pydantic_fields`), e o modelo do LLM é montado dele. Manter o texto obrigava cada propriedade nova de pergunta a ser emitida em dois formatos.
 
-É uma decisão de segurança, não de conveniência: a compilação de código Python editável por usuário no backend é superfície de ataque a eliminar, e a direção registrada no `CLAUDE.md` é migrar a representação canônica do schema para JSON declarativo. Enquanto essa migração não ocorre, permitir edição manual do código ampliaria justamente a superfície que se pretende reduzir.
-
-A completude do código gerado continua sendo exigida por outro motivo — o round-trip `UI → pydantic_code → compile_pydantic → UI` e a reconstrução do modelo pelo `llm_runner`. As regras estão no `CLAUDE.md`, na seção de convenções.
+Aceitar código Python escrito pelo usuário continua fora de questão, por segurança.
 
 ## O veredito da Comparação exige confirmação em dois passos
 
 Escolher uma resposta na tela de comparação não grava o veredito: a escolha fica pendente e só é efetivada por uma confirmação explícita. O modelo anterior gravava e avançava no mesmo gesto.
 
 A mudança veio de perda silenciosa observada em produção ([#417](https://github.com/bdcdo/dataframeitGUI/issues/417), [#430](https://github.com/bdcdo/dataframeitGUI/issues/430), corrigida no PR [#434](https://github.com/bdcdo/dataframeitGUI/pull/434)): com gravação implícita, uma navegação que acontecesse antes de a escrita concluir descartava o veredito sem que nada na tela indicasse a falha. O passo de confirmação existe para que o gesto de decidir e o de gravar sejam o mesmo evento, observável pelo usuário.
+
+## Veredito do coordenador prevalece, e a divergência aparece
+
+Quando mais de um revisor deu veredito na mesma célula, vale o do coordenador e, entre revisores do mesmo papel, a decisão mais recente, inclusive uma rearbitragem ([#489](https://github.com/bdcdo/dataframeitGUI/issues/489)). O papel que conta é o do momento da decisão: promover ou rebaixar alguém depois não muda o Gabarito. Os vereditos anteriores à migration `20261223105000_reviews_decision_stamp.sql` são a exceção, porque o papel não era guardado: usam o que o revisor tinha quando ela foi aplicada.
+
+"Pular" é a exceção à precedência: só vale quando ninguém deu outro veredito na célula, seja quem for que pulou e quando. Quem pula não diz qual é a resposta, e deixar o "Pular" do coordenador prevalecer apagaria do Gabarito a resposta de quem decidiu. O aviso de divergência continua mostrando quem pulou.
+
+O Gabarito e o export mostram o veredito que vale e avisam quando outro revisor decidiu diferente, com autor, papel e data. A alternativa de só aplicar a regra foi descartada: a plataforma existe para expor divergência, e antes dela um veredito podia substituir outro sem que nenhuma tela o dissesse. Vereditos marcados como equivalentes ("=") não contam como divergência. "Ambos corretos", do LLM Insights, é sobre um veredito: se passa a valer outro, a decisão perde a validade e o caso volta à triagem, porque ninguém comparou o novo com o LLM.
+
+## Texto acima do limite do Excel continua em outra coluna
+
+O Excel recusa o XLSX que tem célula acima de 32.767 caracteres: avisa que há um problema no conteúdo e oferece recuperá-lo. Os dois exports em XLSX dividem esse texto em colunas "(continuação 2)", "(continuação 3)" etc., no fim da aba, e a tela diz quantas células foram divididas. A regra está em `lib/export/xlsx-cell-limit.ts`.
+
+Cortar no limite, com aviso, foi descartado porque o texto não teria outra saída: o inteiro teor só vai no XLSX, e o export de vereditos não tem CSV. As colunas novas só existem quando alguma célula passa do limite, e as demais ficam na mesma posição.
 
 ## A equivalência "=" é de valor, e desfazê-la não apaga veredito
 
@@ -54,7 +66,7 @@ O motivo é reduzir o que se mantém: só o coordenador principal roda LLM, e a 
 
 ## Onde procurar o que este arquivo não descreve
 
-- **Mapeamento entre tipo de campo e controle de formulário** (incluindo campos de data, grupos de subcampos e a opção "Outro"): `frontend/src/components/coding/FieldRenderer.tsx` — é a fonte única, e reproduzi-lo em prosa apenas criaria uma cópia para divergir.
+- **Mapeamento entre tipo de campo e controle de formulário** (incluindo campos de data, grupos de subcampos e a opção "Outro"): `frontend/src/components/shared/FieldRenderer.tsx` — é a fonte única, e reproduzi-lo em prosa apenas criaria uma cópia para divergir.
 - **Atalhos de teclado da Comparação**: implementados em `frontend/src/components/compare/useCompareKeyboard.ts` (o caminho de campo `multi` tem tratamento próprio em `MultiOptionReview.tsx`). `KeyboardHints.tsx` é a ajuda exibida ao usuário; as duas listas não são mantidas em sincronia por nenhum gate, então a implementação é que decide.
 - **Mapa de telas**: a árvore de rotas em `frontend/src/app/(app)/projects/[id]/`, agrupada por área (`analyze/`, `config/`, `llm/`, `reviews/`).
 - **Arquitetura, fluxos de dados e responsabilidades de cada camada**: `CLAUDE.md`.

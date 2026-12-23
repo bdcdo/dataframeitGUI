@@ -8,13 +8,6 @@ import type { VersionedResponse } from "@/lib/compare-version";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import type { SaveResponseOpts } from "@/actions/responses";
 
-const drainAutoReviewReconciliationRequests = vi.hoisted(() => vi.fn(async () => ({
-  processed: 1,
-  stale: 0,
-  failed: 0,
-  remaining: 0,
-})));
-const createAutoComparisonIfDiverges = vi.hoisted(() => vi.fn(async () => {}));
 
 // Mocks precisam ser declarados antes do import dinamico do modulo sob teste.
 vi.mock("next/cache", () => ({
@@ -27,10 +20,6 @@ vi.mock("@/lib/auth", () => ({
     user: { id: "user-1", email: "u@test.com" },
   })),
 }));
-vi.mock("@/lib/auto-review-reconciler", () => ({
-  drainAutoReviewReconciliationRequests,
-}));
-vi.mock("@/lib/auto-comparison", () => ({ createAutoComparisonIfDiverges }));
 
 interface State {
   responseInsertPayload: Record<string, unknown> | null;
@@ -70,7 +59,6 @@ interface State {
   // Erros do PostgREST na leitura do documento e do perfil de quem grava.
   documentError: { message: string } | null;
   profileError: { message: string } | null;
-  automationMode: string | null;
   // Linha de `profiles` de quem grava; `null` = leitura sem linha.
   profile: { first_name: string | null; last_name: string | null; email?: string } | null;
 }
@@ -99,12 +87,9 @@ beforeEach(() => {
     documentExcludedAt: null,
     documentError: null,
     profileError: null,
-    automationMode: null,
     profile: { first_name: "Test", last_name: "User" },
   };
   vi.mocked(revalidatePath).mockClear();
-  drainAutoReviewReconciliationRequests.mockClear();
-  createAutoComparisonIfDiverges.mockClear();
 });
 
 // Builder generico awaitable: usado quando o resultado final eh `{ error: null }`
@@ -138,14 +123,12 @@ vi.mock("@/lib/supabase/server", () => ({
             eq: () => ({
               single: async () => ({
                 data: {
-                  pydantic_hash: "hash-1",
                   pydantic_fields: state.pydanticFields,
                   schema_version_major: state.schemaVersion.major,
                   schema_version_minor: state.schemaVersion.minor,
                   schema_version_patch: state.schemaVersion.patch,
                   round_strategy: "schema_version",
                   current_round_id: "round-1",
-                  automation_mode: state.automationMode,
                 },
                 error: null,
               }),
@@ -269,20 +252,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "a" });
     expect(state.responseInsertPayload?.is_partial).toBe(false);
-  });
-
-  it("editar uma response já submetida invalida imediatamente a auto-revisão", async () => {
-    state.existingResponse = { id: "resp-1", is_partial: false };
-    state.currentAssignmentStatus = "concluido";
-    state.automationMode = "compare_humans";
-    const saveResponse = await loadSaveResponse();
-
-    const result = await saveResponse("proj-1", "doc-1", { q1: "b" });
-
-    expect(result.success).toBe(true);
-    expect(drainAutoReviewReconciliationRequests).toHaveBeenCalledWith({
-      projectId: "proj-1",
-    });
   });
 
   it("envio sobre response parcial sobrescreve is_partial: true -> false (UPDATE)", async () => {
@@ -462,25 +431,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     expect(state.responseUpdatePayload).not.toHaveProperty("answer_field_hashes");
   });
 
-  it("legado gravado como {} nao vira NULL no save: o hash das decisoes de erro le o valor cru (#654)", async () => {
-    state.pydanticFields = [
-      { name: "q1", type: "single", required: true, options: ["a", "b"], hash: "h1" },
-      { name: "q2", type: "text", required: true, hash: "h2" },
-    ];
-    state.existingResponse = {
-      id: "resp-1",
-      is_partial: true,
-      answers: { q1: "a" },
-      answer_field_hashes: {},
-    };
-
-    const saveResponse = await loadSaveResponse();
-    await saveResponse("proj-1", "doc-1", { q1: "a" });
-
-    expect(state.responseUpdatePayload?.answers).toEqual({ q1: "a" });
-    expect(state.responseUpdatePayload).not.toHaveProperty("answer_field_hashes");
-  });
-
   it("codificacao nova estampa o schema atual inteiro (INSERT)", async () => {
     state.pydanticFields = [
       { name: "q1", type: "single", required: true, options: ["a", "b"], hash: "h1" },
@@ -498,8 +448,8 @@ describe("saveResponse — gravação pelo envio explícito", () => {
 
   it("response legacy preserva a proveniencia de schema ja gravada (#520)", async () => {
     // Conservar o legado (NULL) joga a leitura de staleness no fallback do
-    // schema inteiro (`isFieldStale`), que compara `pydantic_hash`. Promover a
-    // coluna no mesmo save tornaria esse fallback permissivo — a codificacao
+    // schema inteiro (`isFieldStale`), que compara a versao. Promover as
+    // colunas no mesmo save tornaria esse fallback permissivo — a codificacao
     // antiga passaria a ser lida como feita contra o schema de hoje, e nenhum
     // campo apareceria stale. Omitir as colunas preserva o que esta na linha.
     //
@@ -521,7 +471,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     await saveResponse("proj-1", "doc-1", { q1: "b" });
 
     const payload = state.responseUpdatePayload ?? {};
-    expect(payload).not.toHaveProperty("pydantic_hash");
     expect(payload).not.toHaveProperty("schema_version_major");
     expect(payload).not.toHaveProperty("schema_version_minor");
     expect(payload).not.toHaveProperty("schema_version_patch");
@@ -535,7 +484,7 @@ describe("saveResponse — gravação pelo envio explícito", () => {
 
   it("response com proveniencia per-campo promove as colunas ao REVISAR um valor", async () => {
     // Com o mapa herdado nao vazio, a leitura de staleness usa o snapshot
-    // per-campo (nao `pydantic_hash`), entao promover as colunas de versao aqui
+    // per-campo (nao a versao), entao promover as colunas de versao aqui
     // e seguro. E `q1` mudou de "a" para "b": houve revisao real, entao as
     // colunas avancam para o schema de hoje.
     state.pydanticFields = [
@@ -551,7 +500,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "b" });
 
-    expect(state.responseUpdatePayload?.pydantic_hash).toBe("hash-1");
     expect(state.responseUpdatePayload?.schema_version_major).toBe(1);
     expect(state.responseUpdatePayload?.version_inferred_from).toBe("live_save");
   });
@@ -579,7 +527,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     await saveResponse("proj-1", "doc-1", { q1: "a" });
 
     const payload = state.responseUpdatePayload ?? {};
-    expect(payload).not.toHaveProperty("pydantic_hash");
     expect(payload).not.toHaveProperty("schema_version_major");
     expect(payload).not.toHaveProperty("schema_version_minor");
     expect(payload).not.toHaveProperty("schema_version_patch");
@@ -597,7 +544,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     await saveResponse("proj-1", "doc-1", {});
 
     expect(state.responseInsertPayload).not.toHaveProperty("answer_field_hashes");
-    expect(state.responseInsertPayload?.pydantic_hash).toBe("hash-1");
     expect(state.responseInsertPayload?.schema_version_major).toBe(1);
     expect(state.responseInsertPayload?.version_inferred_from).toBe("live_save");
   });
@@ -606,9 +552,9 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     // Critério de aceite da #548, acoplando saveResponse a
     // responseQualifiesForVersion: uma response legacy (sentinela) recodificada
     // por inteiro num submit explícito precisa (a) estampar a proveniência
-    // corrente, (b) promover pydantic_hash + schema_version e (c) voltar a
+    // corrente, (b) promover schema_version e (c) voltar a
     // qualificar para o piso `latest_major`. Antes do #548 o mapa saía vazio, as
-    // colunas eram omitidas e o gate curto-circuitava em `pydantic_hash === null`.
+    // colunas eram omitidas e a linha ficava abaixo do piso.
     state.pydanticFields = [
       { name: "q1", type: "single", required: true, options: ["a", "b"], hash: "h1" },
     ];
@@ -626,7 +572,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     // (a) proveniência corrente estampada — deixa de ser o sentinela.
     expect(state.responseUpdatePayload?.answer_field_hashes).toEqual({ q1: "h1" });
     // (b) colunas de versão promovidas.
-    expect(state.responseUpdatePayload?.pydantic_hash).toBe("hash-1");
     expect(state.responseUpdatePayload?.schema_version_major).toBe(1);
     expect(state.responseUpdatePayload?.version_inferred_from).toBe("live_save");
 
@@ -640,7 +585,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
       // predicado (#678). Fixar `false` aqui tornaria a asserção vácua quanto
       // a isso.
       is_partial: payload.is_partial as boolean,
-      pydantic_hash: payload.pydantic_hash as string,
       schema_version_major: payload.schema_version_major as number,
       schema_version_minor: payload.schema_version_minor as number,
       schema_version_patch: payload.schema_version_patch as number,
@@ -649,7 +593,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
       responseQualifiesForVersion(
         versioned,
         { major: 1, minor: 0, patch: 0 },
-        { pydanticHash: "hash-1", version: { major: 1, minor: 0, patch: 0 } },
       ),
     ).toBe(true);
   });
@@ -799,7 +742,7 @@ describe("saveResponse — unicidade da resposta corrente (#609)", () => {
   });
 
   it("UPDATE que não afeta linha nenhuma cai para INSERT, mesmo com existing lido", async () => {
-    // A linha foi demovida entre a leitura e a escrita (unificação de membros,
+    // A linha foi demovida entre a leitura e a escrita (dedup de documentos,
     // por exemplo). O rowcount é a autoridade, não o `existing`.
     state.existingResponse = { id: "resp-1", is_partial: true };
     state.responseUpdateMatchedRows = () => false;
@@ -1027,8 +970,7 @@ describe("saveResponse — falha ao sincronizar o assignment de codificação", 
     expect(revalidatePath).toHaveBeenCalledWith("/projects/proj-1/analyze/code");
   });
 
-  it("segundo envio conclui o assignment e dispara comparação após falha no primeiro UPDATE", async () => {
-    state.automationMode = "compare_humans";
+  it("segundo envio conclui o assignment após falha no primeiro UPDATE", async () => {
     state.assignmentUpdateError = { message: "falha temporária", code: "57014" };
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const saveResponse = await loadSaveResponse();
@@ -1036,7 +978,6 @@ describe("saveResponse — falha ao sincronizar o assignment de codificação", 
     const first = await saveResponse("proj-1", "doc-1", { q1: "a" });
     expect(first.success).toBe(false);
     expect(state.responseInsertPayload?.is_partial).toBe(false);
-    expect(createAutoComparisonIfDiverges).not.toHaveBeenCalled();
 
     state.existingResponse = {
       id: "resp-1", is_partial: false, answers: { q1: "a" }, answer_field_hashes: null,
@@ -1046,11 +987,6 @@ describe("saveResponse — falha ao sincronizar o assignment de codificação", 
 
     expect(second.success).toBe(true);
     expect(state.assignmentUpdatePayload?.status).toBe("concluido");
-    expect(createAutoComparisonIfDiverges).toHaveBeenCalledTimes(1);
-    state.currentAssignmentStatus = "concluido";
-    const third = await saveResponse("proj-1", "doc-1", { q1: "a" });
-    expect(third.success).toBe(true);
-    expect(createAutoComparisonIfDiverges).toHaveBeenCalledTimes(1);
     consoleError.mockRestore();
   });
 

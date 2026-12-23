@@ -27,9 +27,8 @@ export const DEFAULT_COMPARE_FILTERS: CompareFiltersValue = {
 // Default VIVO de versão da aba Comparar (compareDefaultsForMode o aplica). É
 // distinto de DEFAULT_COMPARE_FILTERS.version ("all"), a base para callers/testes
 // que NÃO derivam do automation_mode. Re-exportado de compare-version.ts (sua
-// fonte única, ao lado do `versionGate` que o consome) para que os importadores
-// existentes — compare-sync.ts, auto-comparison.ts, testes — não precisem mudar
-// o caminho de import (importado no topo). Ver o comentário em compare-version.ts
+// fonte única, ao lado do `defaultMinVersion` que o consome) para que os importadores
+// existentes não precisem mudar o caminho de import (importado no topo). Ver o comentário em compare-version.ts
 // (#247, #217/#218).
 export { COMPARE_DEFAULT_VERSION };
 
@@ -62,11 +61,9 @@ export function readCompareFilters(
 }
 
 // Defaults da aba Comparar derivados do modo de automação do projeto
-// (projects.automation_mode). O piso de "mín. humanos" espelha o gatilho que
-// cria o assignment de comparação (createAutoComparisonIfDiverges em
-// lib/auto-comparison.ts), para a lista da página não divergir de quando uma
-// comparação é de fato materializada (mesmo princípio anti-drift de
-// compare-version.ts / #217–#218):
+// (projects.automation_mode). O piso de "mín. humanos" é o mesmo do sorteio de
+// comparação (filterComparisonEligible em lib/lottery-utils.ts), para a lista
+// da página mostrar os documentos que o sorteio distribui:
 //   - compare_llm    → 1 humano completo (a 2ª resposta exigida por minTotal=2
 //                      é, na prática, o LLM)
 //   - compare_humans → min_responses_for_comparison humanos

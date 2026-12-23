@@ -40,8 +40,8 @@ pytestmark = pytest.mark.integration
 
 RUN_COLUMNS = (
     "status, phase, filter_mode, progress, total, heartbeat_at, completed_at, "
-    "llm_provider, llm_model, document_count, pydantic_code, round_id, "
-    "error_message, error_type, error_traceback, error_line, error_column, "
+    "llm_provider, llm_model, document_count, round_id, "
+    "error_message, error_type, error_traceback, "
     "processed_complete, processed_partial, processed_empty"
 )
 
@@ -110,15 +110,12 @@ def test_snapshot_writes_config_and_captured_round(sb, project):
         .execute()
         .data[0]["id"]
     )
-    code = "class Analysis(BaseModel):\n    x: str\n"
-
     _persist_run_snapshot(
         sb,
         job_id,
         {
             "llm_provider": "google_genai",
             "llm_model": "gemini-test",
-            "pydantic_code": code,
             "current_round_id": other_round,
         },
         doc_count=7,
@@ -132,7 +129,6 @@ def test_snapshot_writes_config_and_captured_round(sb, project):
         document_count=7,
         # O total do cartão sai junto, uma vez: o progresso não o regrava.
         total=7,
-        pydantic_code=code,
         round_id=other_round,
     )
 
@@ -185,25 +181,22 @@ def test_completion_writes_final_state_and_warnings(sb, project, caplog):
 
 def test_error_writes_diagnostics(sb, project, caplog):
     job_id = _new_run(sb, project["id"])
-    exc = SyntaxError("invalid syntax", ("<pydantic_schema>", 4, 7, "x ="))
+    exc = ValueError("resposta fora do schema")
     tb = "Traceback (most recent call last): ..."
 
-    line, col = _persist_run_error(
+    _persist_run_error(
         sb, job_id, exc, tb, counters={"processed_complete": 1, "processed_empty": 2}
     )
 
     _assert_nothing_swallowed(caplog)
-    assert (line, col) == (4, 7)
     row = _assert_run(
         sb,
         job_id,
         status="error",
         phase="error",
-        error_message="invalid syntax (<pydantic_schema>, line 4)",
-        error_type="SyntaxError",
+        error_message="resposta fora do schema",
+        error_type="ValueError",
         error_traceback=tb,
-        error_line=4,
-        error_column=7,
         processed_complete=1,
         processed_partial=0,
         processed_empty=2,

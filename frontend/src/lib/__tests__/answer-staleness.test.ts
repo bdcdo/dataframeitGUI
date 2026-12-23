@@ -66,10 +66,10 @@ describe("fieldExistedWhenCoded", () => {
 
 describe("isFieldStale", () => {
   const base = {
-    pydanticHash: "p1",
+    responseVersion: { major: 0, minor: 2, patch: 0 },
     fieldName: "q",
     currentFieldHashes: { q: "h1" },
-    projectPydanticHash: "p1",
+    projectVersion: { major: 0, minor: 2, patch: 0 },
   };
 
   it("compara hashes conhecidos", () => {
@@ -80,7 +80,7 @@ describe("isFieldStale", () => {
   it("um hash próprio prevalece sobre o schema, mesmo com nome do protótipo", () => {
     const input = {
       ...base,
-      pydanticHash: "p-old",
+      responseVersion: { major: 0, minor: 1, patch: 0 },
       fieldName: "constructor",
       provenance: parseAnswerProvenance({ constructor: "hc" }),
     };
@@ -100,13 +100,15 @@ describe("isFieldStale", () => {
     ).toBe(true);
   });
 
-  it("null e objeto vazio usam o fallback do schema inteiro", () => {
+  it("null e objeto vazio usam o fallback da versão do schema inteiro", () => {
+    expect(
+      isFieldStale({ ...base, provenance: parseAnswerProvenance(null), responseVersion: null }),
+    ).toBe(true);
     expect(
       isFieldStale({
         ...base,
         provenance: parseAnswerProvenance(null),
-        pydanticHash: "p-old",
-        projectPydanticHash: "p-new",
+        responseVersion: { major: 0, minor: 1, patch: 3 },
       }),
     ).toBe(true);
     expect(isFieldStale({ ...base, provenance: parseAnswerProvenance({}) })).toBe(false);
@@ -114,8 +116,7 @@ describe("isFieldStale", () => {
       isFieldStale({
         ...base,
         provenance: parseAnswerProvenance({}),
-        pydanticHash: "p-old",
-        projectPydanticHash: "p-new",
+        responseVersion: { major: 0, minor: 1, patch: 3 },
       }),
     ).toBe(true);
   });

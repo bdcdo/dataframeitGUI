@@ -50,7 +50,7 @@ vi.mock("@/lib/supabase/server", () => ({
 const { mockSyncCompareAssignment } = vi.hoisted(() => ({
   mockSyncCompareAssignment: vi.fn(async () => {}),
 }));
-vi.mock("@/lib/compare-sync", () => ({
+vi.mock("@/lib/server/compare-sync", () => ({
   syncCompareAssignment: mockSyncCompareAssignment,
 }));
 

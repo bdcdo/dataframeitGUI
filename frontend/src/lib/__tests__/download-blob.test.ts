@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { downloadBlob } from "@/lib/download-blob";
+import { downloadBlob } from "@/lib/browser/download-blob";
 
 afterEach(() => {
   vi.unstubAllGlobals();

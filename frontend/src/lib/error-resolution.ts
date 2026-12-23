@@ -292,6 +292,23 @@ function llmCorrectResolution(row: ErrorResolutionRow, context: ErrorResolutionC
   return blank === undefined || conditionChanged(row) ? { status: "stale" } : { status: "approved", value: blank, isLlmError: false };
 }
 
+/**
+ * A decisão como ela vale diante do veredito que vale na célula (#489).
+ * "Ambos corretos" sem valor próprio diz que aquele veredito e o LLM estão
+ * certos: se passou a valer o de outro revisor, ninguém julgou o novo, e a
+ * decisão perde a validade (`stale`). As que gravam valor não dependem dele, e
+ * "Em discussão" é sobre a célula. O contexto não acusa a troca, porque os
+ * vereditos seguem os mesmos e só mudou qual deles prevalece.
+ */
+export function decisionUnderVerdict(
+  row: ErrorResolutionRow, winner: { verdict: string } | undefined,
+): ErrorResolutionRow {
+  const source = row.context?.source;
+  const overruled = row.decision === "both_correct" && !hasApprovedValue(row) &&
+    source?.kind === "comparacao" && winner !== undefined && source.verdict !== winner.verdict;
+  return overruled ? { ...row, current_context: null } : row;
+}
+
 export function effectiveErrorResolution(row: ErrorResolutionRow | undefined): EffectiveErrorResolution {
   if (!row) return { status: "open" };
   if (row.decision === null) return { status: "legacy" };
@@ -468,16 +485,18 @@ function isAllowedOption(field: PydanticField, value: unknown): boolean {
 /**
  * Se o valor do seletor basta para ir ao gabarito. Segue a validação de
  * `set_error_resolution` e, fora das duas regras do último parágrafo, é igual
- * a ela ou mais restritiva. É mais restritiva em quatro pontos:
+ * a ela ou mais restritiva. É mais restritiva em três pontos:
  * - grupo de subcampos: a RPC aceita qualquer texto não vazio no lugar do
  *   registro, e aqui só entram o registro de subcampos ou `NOT_INFORMED`
  *   (`hasGroupValue`);
  * - texto simples: "Outro: " sem complemento não conta como preenchido, e a
  *   RPC o aceita;
  * - branco: aqui se mede pelo `trim()` do JS, que tira também tabulação e
- *   NBSP, e o `btrim` da RPC só tira o espaço comum;
- * - data: parte completa fora do intervalo, como dia 32, mês 13 ou ano 0999,
- *   fica de fora (`arePartsValid`), e a RPC a aceita.
+ *   NBSP, e o `btrim` da RPC só tira o espaço comum.
+ *
+ * A faixa da data (dia 32, mês 13 ou ano 0999 ficam de fora) é a mesma dos dois
+ * lados, `arePartsValid` aqui e `error_resolution_value_problem` no banco. As
+ * listas de datas de `llm_error_decisions.test.sql` prendem as duas.
  *
  * Duas regras da RPC não moram aqui. A data só de dígitos (até 2/2/4) é
  * garantida pelo controle de data do FieldRenderer: um valor pré-carregado

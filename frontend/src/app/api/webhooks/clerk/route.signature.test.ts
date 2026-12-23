@@ -17,8 +17,8 @@ const hoisted = vi.hoisted(() => ({
   revoke: vi.fn(),
 }));
 
-vi.mock("@/lib/clerk-sync", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/clerk-sync")>()),
+vi.mock("@/lib/auth/clerk-sync", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/auth/clerk-sync")>()),
   reconcileClerkUserAccess: (...args: unknown[]) => hoisted.reconcile(...args),
   revokeClerkUserAccess: (...args: unknown[]) => hoisted.revoke(...args),
 }));

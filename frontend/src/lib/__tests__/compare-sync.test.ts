@@ -6,7 +6,7 @@ import {
   type QueryError,
   type WriteCall,
 } from "@/test-utils/supabase-mock";
-import { CURRENT_HASH, makeEquivalenceRow } from "@/test-utils/comparison-fixtures";
+import { makeEquivalenceRow } from "@/test-utils/comparison-fixtures";
 
 // compare-sync.ts abre com `import "server-only"`, que LANÇA fora de um Server
 // Component. Mocká-lo para no-op deixa o módulo importável no Vitest (node).
@@ -71,7 +71,6 @@ const resp = (
   respondent_type: "humano",
   is_latest: true,
   is_partial: false,
-  pydantic_hash: CURRENT_HASH,
   schema_version_major: 2,
   schema_version_minor: 0,
   schema_version_patch: 0,
@@ -83,7 +82,6 @@ const resp = (
 const projectRow = (over: Record<string, unknown> = {}) => ({
   id: "p1",
   pydantic_fields: FIELDS,
-  pydantic_hash: CURRENT_HASH,
   schema_version_major: 2,
   schema_version_minor: 0,
   schema_version_patch: 0,
@@ -118,12 +116,12 @@ afterEach(() => {
 });
 
 async function loadLib() {
-  return import("@/lib/compare-sync");
+  return import("@/lib/server/compare-sync");
 }
 
 // Carga a frio fora do primeiro teste (eslint-rules/test-cold-imports.mjs).
 beforeAll(async () => {
-  await import("@/lib/compare-sync");
+  await import("@/lib/server/compare-sync");
 }, 30_000);
 
 describe("syncCompareAssignment — piso de versão latest_major (#247/#286)", () => {
@@ -138,7 +136,6 @@ describe("syncCompareAssignment — piso de versão latest_major (#247/#286)", (
       resp("a", "proc"), // major 2 (corrente)
       resp("b", "proc"), // major 2 (corrente) — concordam
       resp("c", "improc", {
-        pydantic_hash: "hash-antigo",
         schema_version_major: 1,
       }), // major 1 → abaixo do piso, descartada
     ];
@@ -246,7 +243,7 @@ describe("syncCompareAssignment — guarda de <2 respostas qualificadas (#286)",
     const { syncCompareAssignment } = await loadLib();
     tableData.responses = [
       resp("a", "proc"), // corrente, qualifica
-      resp("b", "proc", { pydantic_hash: null, schema_version_major: null }), // pré-versionamento → descartada
+      resp("b", "proc", { schema_version_major: null }), // pré-versionamento → descartada
     ];
     const client = makeClient();
     await syncCompareAssignment(client as never, "p1", "doc1", "rev1");
@@ -256,8 +253,8 @@ describe("syncCompareAssignment — guarda de <2 respostas qualificadas (#286)",
   it("doc só com codificações pré-versionamento → 0 qualificam → não fecha", async () => {
     const { syncCompareAssignment } = await loadLib();
     tableData.responses = [
-      resp("a", "proc", { pydantic_hash: null, schema_version_major: null }),
-      resp("b", "improc", { pydantic_hash: null, schema_version_major: null }),
+      resp("a", "proc", { schema_version_major: null }),
+      resp("b", "improc", { schema_version_major: null }),
     ];
     const client = makeClient();
     await syncCompareAssignment(client as never, "p1", "doc1", "rev1");

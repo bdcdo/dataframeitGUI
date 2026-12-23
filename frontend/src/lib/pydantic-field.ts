@@ -37,11 +37,9 @@ const pydanticFieldTargetSchema = z.enum([
 const pydanticSubfieldRuleSchema = z.enum(["all", "at_least_one"]);
 
 // Forma canonica do `id`: hifens e minusculas, sem exigir versao nem variante.
-// E a mesma regex da CHECK projects_pydantic_fields_shape, e a mesma forma que
-// `_parse_field_id` aceita no compilador Python (por ida e volta em
-// uuid.UUID). `z.uuid()` divergia dos dois nos dois sentidos (aceitava caixa
-// alta e recusava UUID fora do padrao RFC), e um id valido para o banco
-// deixava o editor sem abrir.
+// E a mesma regex da CHECK projects_pydantic_fields_shape. `z.uuid()` divergia
+// dela nos dois sentidos (aceitava caixa alta e recusava UUID fora do padrao
+// RFC), e um id valido para o banco deixava o editor sem abrir.
 export const FIELD_ID_PATTERN = /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 
 // Este schema e a fonte runtime e estatica unica de PydanticField.
@@ -147,16 +145,10 @@ export const pydanticFieldsSchema =
 // caminho JSON em queries do PostgREST (value-equivalence-query.ts).
 export const PYTHON_IDENTIFIER = /^[a-z_][a-z0-9_]*$/;
 
-// Nomes que casam com PYTHON_IDENTIFIER mas com que o código gerado não
-// compila, como campo e como subcampo. É o conjunto exato que
-// `compile_pydantic` recusa: `backend/tests/test_field_names.py` confere, pelo
-// arquivo `reserved_field_names.json`, que o backend recusa estes nomes e
-// aceita todos os outros candidatos (palavras-chave leves do Python e atributos
-// do `BaseModel`), então uma versão nova do Python ou do Pydantic que reserve
-// mais um nome reprova lá (#525).
+// Nomes que casam com PYTHON_IDENTIFIER mas não servem para campo nem subcampo.
 //
-// Palavra reservada do Python: `class: str` é erro de sintaxe. As palavras-
-// chave leves (`match`, `case`, `type`) compilam e ficam de fora.
+// Palavra reservada do Python: o modelo montado do JSON a aceita, e a recusa vem
+// de quando o schema também virava código Python. As palavras-chave leves (`match`, `case`, `type`) servem.
 export const PYTHON_KEYWORDS: readonly string[] = Object.freeze([
   "and", "as", "assert", "async", "await", "break", "class", "continue", "def",
   "del", "elif", "else", "except", "finally", "for", "from", "global", "if",
@@ -165,6 +157,8 @@ export const PYTHON_KEYWORDS: readonly string[] = Object.freeze([
 ]);
 // Membros do `BaseModel` que o Pydantic recusa como nome de campo. Os demais
 // atributos dele (`json`, `copy`, `model_fields`...) só geram aviso.
+// `backend/tests/test_field_names.py` confere os dois sentidos com o modelo que
+// vai ao LLM, pelo arquivo `reserved_field_names.json` (#525).
 export const PYDANTIC_RESERVED_NAMES: readonly string[] = Object.freeze([
   "model_config", "model_dump", "model_dump_json", "model_validate",
   "model_validate_json", "model_validate_strings",
@@ -174,8 +168,7 @@ const RESERVED_NAMES = new Map<string, PydanticFieldNameIssue>([
   ...PYDANTIC_RESERVED_NAMES.map((name) => [name, "pydantic"] as const),
 ]);
 
-// "private": o Pydantic recusa nome com `_` inicial, o que inclui os dunders
-// (`__class__`) que a allowlist do compilador também barra por segurança.
+// "private": o Pydantic recusa nome com `_` inicial, o que inclui os dunders.
 export type PydanticFieldNameIssue =
   | "invalid"
   | "private"
@@ -199,13 +192,10 @@ export const RESERVED_NAME_REASON = {
 } as const satisfies Record<Exclude<PydanticFieldNameIssue, "invalid" | null>, string>;
 
 // O que é espaço em branco nas bordas de um texto do schema: o `str.strip()` do
-// Python, que é como `compile_pydantic` apara `help_text` e
-// `justification_prompt` ao ler o código de volta (P7: o Pydantic é a fonte de
-// verdade). O `trim()` do JS discorda dele nos dois sentidos — não remove
-// `\x1c`–`\x1f` nem `\x85`, e remove `\ufeff`, que o Python mantém —, e com
-// um desses na borda o texto gravado e o recuperado divergiam, a ponto de o
-// sufixo ". Instrucoes:" se acumular na description a cada recuperação (#525).
-// A lista é a de `str.isspace()`, a mesma no Python 3.11 e 3.12.
+// Python, que é como o backend apara `help_text` e `justification_prompt` antes
+// de mandá-los ao LLM. O `trim()` do JS discorda dele nos dois sentidos — não
+// remove `\x1c`–`\x1f` nem `\x85`, e remove `\ufeff`, que o Python mantém
+// (#525). A lista é a de `str.isspace()`, a mesma no Python 3.11 e 3.12.
 const PYTHON_WHITESPACE =
   /[\t\n\v\f\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
 
@@ -297,10 +287,8 @@ function validateOptions(
   });
 }
 
-// `help_text` e `justification_prompt` saem aparados no código e voltam
-// aparados de `compile_pydantic` (`stripLikePython`, acima): gravados com
-// branco na borda, ou só com branco, o campo recuperado era diferente do salvo
-// e a recuperação acusava mudança. O editor os apara ao sair do campo; a
+// `help_text` e `justification_prompt` chegam ao LLM aparados
+// (`stripLikePython`, acima), e é aparados que ficam gravados. O editor os apara ao sair do campo; a
 // validação barra o que chega ao save sem passar por ele, em vez de reescrever
 // o texto: validar nunca reescreve o que a tela mostra (#525).
 const TRIMMED_TEXTS = [
@@ -326,7 +314,7 @@ function validateTrimmedTexts(
 }
 
 // Texto que o banco não grava: `pydantic_fields` é `jsonb`, que recusa
-// `\u0000` e surrogate isolado, e este também quebra o `compile()` do Python.
+// `\u0000` e surrogate isolado.
 // Sem esta regra o save passava na validação e falhava na RPC (#525).
 function isStorableText(text: string): boolean {
   return !text.includes("\0") && text.isWellFormed();
@@ -463,7 +451,7 @@ export type SubfieldDef = z.infer<typeof subfieldDefSchema>;
 //
 //   - `snapshotOf` normalizava `?? null` e `classifyChange` normalizava
 //     `?? "all"`, entao um campo legado sem `target` e um recuperado por
-//     `compile_pydantic` (que sempre grava `target: "all"`) eram iguais para o
+//     codigo Pydantic (com `target: "all"` explicito) eram iguais para o
 //     versionamento e diferentes para `sameFieldContent` — conflito de merge
 //     fabricado, o mesmo sintoma que o `hash` ja causou.
 //   - o diff de historico usava `Boolean(...)`, e `Boolean(null)` e `false`
@@ -487,28 +475,25 @@ export function resolveAllowOther(value: boolean | null | undefined): boolean {
   return value ?? false;
 }
 
-// `options`: lista vazia e ausente são o mesmo campo. O gerador só emite a lista
-// não vazia e o hash do campo trata a vazia como ausente (`if options` do
-// Python), mas `snapshotOf` as distinguia: trocar `null` por `[]` num campo de
-// texto ou de data gravava versão nova e entrada de histórico sem mudar um byte
-// do código.
+// `options`: lista vazia e ausente são o mesmo campo. O hash do campo trata a
+// vazia como ausente (`if options` do Python), mas `snapshotOf` as distinguia:
+// trocar `null` por `[]` num campo de texto ou de data gravava versão nova e
+// entrada de histórico sem o campo ter mudado.
 export function resolveOptions(
   value: readonly string[] | null | undefined,
 ): string[] | null {
   return value?.length ? [...value] : null;
 }
 
-// `help_text` e `justification_prompt`: vazio e ausente são o mesmo campo, porque
-// o gerador não emite texto vazio. Normalizar de dois jeitos deixava o editor
+// `help_text` e `justification_prompt`: vazio e ausente são o mesmo campo: o
+// LLM não recebe instrução vazia. Normalizar de dois jeitos deixava o editor
 // sujo para sempre com `""` persistido, e o save sem diff não gravava nada (#503).
 export function resolveOptionalText(value: string | null | undefined): string | null {
   return value || null;
 }
 
-// A quarta, e a que faltava: `_assemble_field_dict` grava `subfield_rule or "all"`
-// sempre que ha subcampos, o `EditFieldDialog` promove `?? "all"` ao salvar, e o
-// gerador omite a chave quando e "all" — tres consumidores concordando que ausente
-// significa "all", enquanto `snapshotOf` normalizava para `null`. Bastava um
+// A quarta, e a que faltava: o `EditFieldDialog` promove `?? "all"` ao salvar,
+// enquanto `snapshotOf` normalizava ausente para `null`. Bastava um
 // coordenador corrigir a descricao de um campo legado pela aba Comentarios para o
 // default virar explicito e o save inteiro ser classificado como MINOR, com
 // entrada de auditoria de uma mudanca que ninguem fez.
@@ -523,8 +508,8 @@ export function resolveSubfieldRule(
 }
 
 // Default de subcampo é `false` — o OPOSTO do `required` de campo
-// (`resolveRequired`, acima, resolve para `true`). O gerador e o
-// `FieldRenderer` sempre trataram ausente como opcional; o `SubfieldsEditor`
+// (`resolveRequired`, acima, resolve para `true`). O
+// `FieldRenderer` sempre tratou ausente como opcional; o `SubfieldsEditor`
 // cria subcampos com `required: true` explícito, então `undefined` só existe
 // em dado legado (issue #491).
 //
@@ -541,9 +526,8 @@ export function resolveSubfieldRequired(value: boolean | undefined): boolean {
 // pontos que decidem se dois campos sao "o mesmo campo".
 //
 // Sem ela, `subfields` era a unica propriedade estrutural comparada crua,
-// enquanto `_extract_subfields` no backend SEMPRE grava a chave `required`:
-// um subcampo legado `{key,label}` no banco e o mesmo recuperado por
-// `compile_pydantic` (`{key,label,required:false}`) serializavam diferente,
+// e ha campos gravados com e sem a chave `required`: um subcampo legado
+// `{key,label}` e o mesmo com `required: false` explicito serializavam diferente,
 // gerando bump minor sem mudanca nenhuma e conflito de merge fabricado em
 // `mergeFieldProperties`, que indexa por `snapshotOf`. Mesma classe que
 // `hash`, `target` e `subfield_rule` ja causaram — a quarta rodada.

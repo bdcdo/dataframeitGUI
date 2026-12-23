@@ -99,7 +99,7 @@ function isSubfieldGroupAnswered(field: PydanticField, value: unknown): boolean 
   );
 }
 
-// Subcampo é sempre texto livre no gerador (`str`/`Optional[str]`), então só
+// Subcampo é sempre texto livre, também no modelo do LLM, então só
 // espaço em branco é vazio — mesma normalização que `_normalize_optional_str`
 // aplica no backend ao ler o valor de volta.
 function isSubfieldFilled(value: unknown): boolean {
@@ -133,9 +133,9 @@ export function missingRequiredHumanFields(
 
 // True quando todos os campos obrigatórios e visíveis para o humano estão
 // respondidos. Fonte única da regra de "codificação completa", espelhada pelo
-// gate inline de saveResponse (promoção a "concluido") e pelo backlog de
-// auto-revisão (regenerateAutoReviewBacklog). Ver issue #174: sem esse gate, o
-// backlog varria codificações em andamento (parciais) para a arbitragem, onde
+// gate inline de saveResponse (promoção a "concluido") e pela fila de
+// auto-revisão (auto-review-computed.ts). Ver issue #174: sem esse gate, a
+// fila levava codificações em andamento (parciais) para a arbitragem, onde
 // apareciam como "(vazio)" em diversos campos. Puro/client-safe — usado tanto
 // em server actions quanto em testes Vitest.
 //
@@ -144,7 +144,7 @@ export function missingRequiredHumanFields(
 // rebaixa uma codificação que estava completa à época, porque o carimbo prova
 // quais campos existiam (ver fieldExistedWhenCoded). Dois consumidores passam o
 // snapshot:
-//   • a avaliação RETROATIVA (backlog de auto-revisão, reconciliação) contra o
+//   • a avaliação RETROATIVA (fila de auto-revisão) contra o
 //     schema atual, que sem isso marcaria toda codificação anterior a um bump de
 //     schema como falsamente incompleta;
 //   • o gate de `is_partial` em saveResponse, que avalia contra o snapshot da

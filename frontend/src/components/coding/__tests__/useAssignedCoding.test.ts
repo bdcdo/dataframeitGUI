@@ -34,17 +34,21 @@ function setup(overrides?: {
   existingJustifications?: Record<string, Record<string, unknown>>;
   dirty?: Set<string>;
   fields?: PydanticField[];
+  documents?: AssignedDoc[];
+  pendingExclusionByDoc?: Record<string, string>;
 }) {
   const dirty = overrides?.dirty ?? new Set<string>();
+  const documents = overrides?.documents ?? DOCS;
   const params = {
     projectId: "p1",
     currentRoundId: "round-1",
-    documents: DOCS,
+    documents,
     fields: overrides?.fields ?? [],
-    sortedDocuments: DOCS,
+    sortedDocuments: documents,
     codedAtByDoc: {},
     existingAnswers: overrides?.existingAnswers ?? {},
     existingJustifications: overrides?.existingJustifications ?? {},
+    pendingExclusionByDoc: overrides?.pendingExclusionByDoc ?? {},
     initialDocIndex: 0,
     setSubmitting: vi.fn(),
     markDirty: vi.fn((id: string) => dirty.add(id)),
@@ -53,11 +57,20 @@ function setup(overrides?: {
     recordDraft: vi.fn(),
     restoreDraft: vi.fn(() => null),
     submitConfirmed: vi.fn(),
+    openInBrowse: vi.fn(),
     updateDocParam: vi.fn(),
     setParams: vi.fn(),
   };
   const view = renderHook(() => useAssignedCoding(params));
   return { view, params, dirty };
+}
+
+async function submitAt(view: ReturnType<typeof setup>["view"], index: number) {
+  act(() => view.result.current.handleDocNavigate(index));
+  act(() => view.result.current.handleAnswer("q1", "sim"));
+  await act(async () => {
+    await view.result.current.handleSubmit();
+  });
 }
 
 afterEach(() => {
@@ -69,7 +82,7 @@ beforeEach(() => {
 });
 
 describe("useAssignedCoding", () => {
-  it("semeia respostas e notas das props (sem derived-useState)", () => {
+  it("lê respostas e notas das props", () => {
     const { view } = setup({
       existingAnswers: { d1: { q: "a" } },
       existingJustifications: { d1: { _notes: "nota d1" } },
@@ -169,11 +182,41 @@ describe("useAssignedCoding", () => {
 
   it("handleSubmit marca allDone no último documento", async () => {
     const { view } = setup();
-    act(() => view.result.current.handleDocNavigate(2)); // vai para d3 (último)
-    act(() => view.result.current.handleAnswer("q1", "sim"));
-    await act(async () => {
-      await view.result.current.handleSubmit();
-    });
+    await submitAt(view, 0);
+    await submitAt(view, 1);
+    await submitAt(view, 2);
+    expect(view.result.current.allDone).toBe(true);
+  });
+
+  it("enviar o último com documento pulado abre o pulado, e só depois conclui", async () => {
+    const { view, params } = setup();
+    await submitAt(view, 0);
+    await submitAt(view, 2); // d2 ficou para trás
+    expect(view.result.current.allDone).toBe(false);
+    expect(view.result.current.currentDoc?.id).toBe("d2");
+    expect(params.updateDocParam).toHaveBeenLastCalledWith("d2");
+
+    // d1 e d3 seguem na lista até o refresh, mas já foram enviados.
+    await submitAt(view, 1);
+    expect(view.result.current.allDone).toBe(true);
+  });
+
+  it("documento enviado com obrigatória em aberto conta como pulado", async () => {
+    const { view } = setup({ documents: [doc("d1"), doc("d2")] });
+    mockSave.mockResolvedValueOnce({ success: true, missingRequiredFields: ["q2"] });
+    await submitAt(view, 0);
+    await submitAt(view, 1);
+    expect(view.result.current.allDone).toBe(false);
+    expect(view.result.current.currentDoc?.id).toBe("d1");
+  });
+
+  // O formulário dele está bloqueado: abri-lo prenderia a pessoa num documento
+  // que ela não tem como enviar.
+  it("documento sinalizado como fora do escopo não impede a conclusão", async () => {
+    const { view } = setup({ pendingExclusionByDoc: { d2: "não é decisão" } });
+    await submitAt(view, 0);
+    expect(view.result.current.currentDoc?.id).toBe("d3");
+    await submitAt(view, 2);
     expect(view.result.current.allDone).toBe(true);
   });
 
@@ -219,14 +262,12 @@ describe("useAssignedCoding", () => {
   });
 
   // Regressão da mudança de comportamento intencional: sair da tela "Parabéns!"
-  // ao navegar ou trocar a ordenação (o `case "index"` do reducer zera allDone).
+  // ao navegar ou trocar a ordenação (o `case "open"` do reducer zera allDone).
   it("handleDocNavigate zera allDone (sai da tela Parabéns ao navegar)", async () => {
     const { view } = setup();
-    act(() => view.result.current.handleDocNavigate(2)); // vai para d3 (último)
-    act(() => view.result.current.handleAnswer("q1", "sim"));
-    await act(async () => {
-      await view.result.current.handleSubmit();
-    });
+    await submitAt(view, 0);
+    await submitAt(view, 1);
+    await submitAt(view, 2);
     expect(view.result.current.allDone).toBe(true);
 
     act(() => view.result.current.handleDocNavigate(0)); // ◀ reabre o doc
@@ -236,11 +277,9 @@ describe("useAssignedCoding", () => {
 
   it("handleSortChange zera allDone (sai da tela Parabéns ao reordenar)", async () => {
     const { view } = setup();
-    act(() => view.result.current.handleDocNavigate(2)); // vai para d3 (último)
-    act(() => view.result.current.handleAnswer("q1", "sim"));
-    await act(async () => {
-      await view.result.current.handleSubmit();
-    });
+    await submitAt(view, 0);
+    await submitAt(view, 1);
+    await submitAt(view, 2);
     expect(view.result.current.allDone).toBe(true);
 
     act(() => view.result.current.handleSortChange("recent"));

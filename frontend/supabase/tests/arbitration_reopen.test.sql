@@ -1,19 +1,8 @@
--- Contrato da reabertura da fila de arbitragem (issue #582, migration
--- 20260724110000): assignment 'concluido' reabre quando nova contestação é
--- atribuída ao mesmo árbitro, e o fecho adquire o advisory lock por
--- (project, document). O cenário 4 (caminho de retry) é garantido pela
--- 20260724100100 — este contrato o cobre para que uma redefinição futura de
--- assign_arbitration_cycles_if_eligible não regrida a reabertura de novo.
+-- Contrato da reabertura da fila de arbitragem (issue #582): a tarefa
+-- 'concluido' reabre quando nova contestação é atribuída ao mesmo árbitro, e o
+-- fecho toma a trava do documento, a mesma de `assign_arbitrator`.
 --
--- field_reviews tem UM ciclo operacional por (document, field_name)
--- (field_reviews_unique); o cenário real da issue é uma contestação de OUTRO
--- campo (ou um ciclo novo do mesmo campo) chegando depois de o árbitro ter
--- concluído o assignment do documento.
---
--- Como rodar (após `npx supabase start` e `npx supabase db reset`):
---   bash scripts/run-sql-test.sh supabase/tests/arbitration_reopen.test.sql
---
--- Validar pelo exit code, não por contar OKs na saída.
+-- Rodar: npm run test:db -- arbitration_reopen
 -- Roda inteiro em BEGIN ... ROLLBACK; não deixa fixtures no banco local.
 
 BEGIN;
@@ -52,17 +41,17 @@ VALUES
    '82a00000-0000-0000-0000-000000000003', 'pesquisador', true);
 
 INSERT INTO public.responses
-  (id, project_id, document_id, respondent_id, respondent_type, answers)
+  (id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch)
 VALUES
   ('82d00000-0000-0000-0000-000000000001', '82b00000-0000-0000-0000-000000000001',
    '82c00000-0000-0000-0000-000000000001', '82a00000-0000-0000-0000-000000000001',
-   'humano', '{"q1":"a","q2":"a","q3":"a"}'),
+   'humano', '{"q1":"a","q2":"a","q3":"a"}', 0, 1, 0),
   ('82d00000-0000-0000-0000-000000000003', '82b00000-0000-0000-0000-000000000001',
    '82c00000-0000-0000-0000-000000000001', NULL,
-   'llm', '{"q1":"llm","q2":"llm","q3":"llm"}');
+   'llm', '{"q1":"llm","q2":"llm","q3":"llm"}', 0, 1, 0);
 
 -- fr1 (q1): contestação com o voto cego do modelo de duas fases e sem final — é
--- o ciclo que X vai fechar, com voto diferente do cego. fr2 (q2): auto-revisão ainda sem veredito próprio.
+-- o ciclo que X vai fechar, com voto diferente do cego.
 INSERT INTO public.field_reviews
   (id, project_id, document_id, field_name, human_response_id, llm_response_id,
    self_reviewer_id, self_verdict, self_reviewed_at, self_justification,
@@ -72,21 +61,13 @@ VALUES
    '82c00000-0000-0000-0000-000000000001', 'q1',
    '82d00000-0000-0000-0000-000000000001', '82d00000-0000-0000-0000-000000000003',
    '82a00000-0000-0000-0000-000000000001', 'contesta_llm', now(), 'difere',
-   '82a00000-0000-0000-0000-000000000003', 'llm', '2026-01-01T00:00:00Z'),
-  ('82f00000-0000-0000-0000-000000000002', '82b00000-0000-0000-0000-000000000001',
-   '82c00000-0000-0000-0000-000000000001', 'q2',
-   '82d00000-0000-0000-0000-000000000001', '82d00000-0000-0000-0000-000000000003',
-   '82a00000-0000-0000-0000-000000000001', NULL, NULL, NULL,
-   NULL, NULL, NULL);
+   '82a00000-0000-0000-0000-000000000003', 'llm', '2026-01-01T00:00:00Z');
 
 INSERT INTO public.assignments (id, project_id, document_id, user_id, type, status)
 VALUES
   ('82e00000-0000-0000-0000-000000000001', '82b00000-0000-0000-0000-000000000001',
    '82c00000-0000-0000-0000-000000000001', '82a00000-0000-0000-0000-000000000003',
-   'arbitragem', 'pendente'),
-  ('82e00000-0000-0000-0000-000000000002', '82b00000-0000-0000-0000-000000000001',
-   '82c00000-0000-0000-0000-000000000001', '82a00000-0000-0000-0000-000000000001',
-   'auto_revisao', 'pendente');
+   'arbitragem', 'pendente');
 
 -- ========== 1. Fecho da arbitragem adquire o advisory lock e conclui ==========
 SELECT public.submit_final_review_verdicts(
@@ -99,8 +80,8 @@ SELECT public.submit_final_review_verdicts(
 
 DO $$
 DECLARE
-  v_key TEXT;
-  v_hash BIGINT;
+  v_hash CONSTANT BIGINT := hashtextextended(
+    '82b00000-0000-0000-0000-000000000001:82c00000-0000-0000-0000-000000000001', 0);
 BEGIN
   IF (SELECT status FROM public.assignments
       WHERE id = '82e00000-0000-0000-0000-000000000001') <> 'concluido' THEN
@@ -118,51 +99,38 @@ BEGIN
   -- pg_locks. Os locks são identificados pela CHAVE (classid = 32 bits altos
   -- do hash, objid = 32 bits baixos) e não por existência, porque outros
   -- triggers da transação seguram advisory locks próprios.
-  --
-  -- São DUAS chaves porque há dois criadores de contestação com quem o fecho
-  -- precisa excluir-se mutuamente (ver o comentário na migration):
-  --   1. submit_auto_review_verdicts    -> 'project:document'
-  --   2. assign_arbitration_cycles_if_eligible (retry, via
-  --      lock_arbitration_assignment) -> 'arbitration-assignment:p:d:user'
-  -- Faltando qualquer uma, a corrida da #582 volta por aquele caminho.
-  FOREACH v_key IN ARRAY ARRAY[
-    '82b00000-0000-0000-0000-000000000001:82c00000-0000-0000-0000-000000000001',
-    'arbitration-assignment:82b00000-0000-0000-0000-000000000001'
-      || ':82c00000-0000-0000-0000-000000000001'
-      || ':82a00000-0000-0000-0000-000000000003'
-  ]
-  LOOP
-    v_hash := hashtextextended(v_key, 0);
-    -- O `& 4294967295` nos DOIS campos não é decorativo: hashtextextended
-    -- devolve bigint COM SINAL e pg_locks guarda classid/objid como uint32.
-    -- Para hash negativo, `>> 32` propaga o sinal e o cast estoura com "OID
-    -- out of range" — a asserção morreria com erro em vez de comparar. A chave
-    -- 'arbitration-assignment:...' cai justamente nesse caso.
-    IF NOT EXISTS (
-      SELECT 1 FROM pg_locks
-      WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
-        AND classid = ((v_hash >> 32) & 4294967295)::oid
-        AND objid = (v_hash & 4294967295)::oid
-    ) THEN
-      RAISE EXCEPTION
-        'FALHOU: submit_final_review_verdicts não adquiriu o advisory lock da chave %',
-        v_key;
-    END IF;
-  END LOOP;
-  RAISE NOTICE 'OK 1: fecho conclui o assignment sob os dois advisory locks';
+  -- `& 4294967295` porque o hash tem sinal e classid/objid são uint32.
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_locks
+    WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
+      AND classid = ((v_hash >> 32) & 4294967295)::oid
+      AND objid = (v_hash & 4294967295)::oid
+  ) THEN
+    RAISE EXCEPTION 'FALHOU: submit_final_review_verdicts não tomou a trava do documento';
+  END IF;
+  RAISE NOTICE 'OK 1: fecho conclui o assignment sob a trava do documento';
 END $$;
 
 -- ========== 2. Nova contestação REABRE o assignment concluído ==========
--- É o cenário da issue #582: A contesta outro campo depois de X ter
--- concluído; X é o único elegível e é reescolhido. Na versão outbox
--- (DO NOTHING) o assignment fica 'concluido' e a contestação nunca aparece
--- na fila de X (a página filtra status <> 'concluido').
-SELECT public.submit_auto_review_verdicts(
+-- O cenário da #582: A contesta outro campo depois de X ter concluído, e X é o
+-- único elegível. Vale para o envio e para o retry, que usam a mesma RPC.
+INSERT INTO public.field_reviews
+  (id, project_id, document_id, field_name, human_response_id, llm_response_id,
+   self_reviewer_id, self_verdict, self_reviewed_at, self_justification)
+VALUES
+  ('82f00000-0000-0000-0000-000000000002', '82b00000-0000-0000-0000-000000000001',
+   '82c00000-0000-0000-0000-000000000001', 'q2',
+   '82d00000-0000-0000-0000-000000000001', '82d00000-0000-0000-0000-000000000003',
+   '82a00000-0000-0000-0000-000000000001', 'contesta_llm', now(), 'difere q2'),
+  ('82f00000-0000-0000-0000-000000000003', '82b00000-0000-0000-0000-000000000001',
+   '82c00000-0000-0000-0000-000000000001', 'q3',
+   '82d00000-0000-0000-0000-000000000001', '82d00000-0000-0000-0000-000000000003',
+   '82a00000-0000-0000-0000-000000000001', 'contesta_llm', now(), 'difere q3');
+SELECT public.assign_arbitrator(
   '82b00000-0000-0000-0000-000000000001',
   '82c00000-0000-0000-0000-000000000001',
   '82a00000-0000-0000-0000-000000000001',
-  '[{"field_review_id":"82f00000-0000-0000-0000-000000000002",
-     "field_name":"q2","verdict":"contesta_llm","justification":"difere do llm"}]'::jsonb
+  ARRAY['82f00000-0000-0000-0000-000000000002', '82f00000-0000-0000-0000-000000000003']::uuid[]
 );
 
 DO $$
@@ -225,38 +193,14 @@ BEGIN
   RAISE NOTICE 'OK 3: voto único grava, não exige sugestão e não troca';
 END $$;
 
--- ========== 4. retry (assign_arbitration_cycles_if_eligible) também reabre ==========
-INSERT INTO public.field_reviews
-  (id, project_id, document_id, field_name, human_response_id, llm_response_id,
-   self_reviewer_id, self_verdict, self_reviewed_at, self_justification)
-VALUES
-  ('82f00000-0000-0000-0000-000000000003', '82b00000-0000-0000-0000-000000000001',
-   '82c00000-0000-0000-0000-000000000001', 'q3',
-   '82d00000-0000-0000-0000-000000000001', '82d00000-0000-0000-0000-000000000003',
-   '82a00000-0000-0000-0000-000000000001', 'contesta_llm', now(), 'difere q3');
-
-UPDATE public.assignments
-SET status = 'concluido', completed_at = now()
-WHERE id = '82e00000-0000-0000-0000-000000000001';
-
+-- ========== 4. Fecho parcial não conclui: q3 ainda espera ==========
 DO $$
-DECLARE
-  v_assigned INTEGER;
 BEGIN
-  SELECT public.assign_arbitration_cycles_if_eligible(
-    '82b00000-0000-0000-0000-000000000001',
-    '82c00000-0000-0000-0000-000000000001',
-    '82a00000-0000-0000-0000-000000000003',
-    ARRAY['82f00000-0000-0000-0000-000000000003']::uuid[]
-  ) INTO v_assigned;
-  IF v_assigned <> 1 THEN
-    RAISE EXCEPTION 'FALHOU: retry não atribuiu a contestação (assigned=%)', v_assigned;
-  END IF;
   IF (SELECT status FROM public.assignments
       WHERE id = '82e00000-0000-0000-0000-000000000001') <> 'pendente' THEN
-    RAISE EXCEPTION 'FALHOU: retry não reabriu o assignment concluído';
+    RAISE EXCEPTION 'FALHOU: fecho concluiu a tarefa com contestação pendente';
   END IF;
-  RAISE NOTICE 'OK 4: retry de arbitragem reabre o assignment concluído';
+  RAISE NOTICE 'OK 4: a tarefa segue aberta enquanto resta contestação';
 END $$;
 
 -- ========== 5. Fecho volta a concluir quando tudo é decidido ==========

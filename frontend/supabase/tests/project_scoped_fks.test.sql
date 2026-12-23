@@ -144,9 +144,9 @@ INSERT INTO public.assignment_batches (id, project_id) VALUES
   ('60330000-0000-0000-0000-000000000001', '60310000-0000-0000-0000-000000000001'),
   ('60330000-0000-0000-0000-000000000002', '60310000-0000-0000-0000-000000000002');
 
-INSERT INTO public.responses (id, project_id, document_id, respondent_type, respondent_name, answers) VALUES
+INSERT INTO public.responses (id, project_id, document_id, respondent_type, respondent_name, answers, schema_version_major, schema_version_minor, schema_version_patch) VALUES
   ('60340000-0000-0000-0000-000000000002', '60310000-0000-0000-0000-000000000002',
-   '60320000-0000-0000-0000-000000000002', 'llm', 'escopo/teste', '{}');
+   '60320000-0000-0000-0000-000000000002', 'llm', 'escopo/teste', '{}', 0, 1, 0);
 
 INSERT INTO public.project_comments (id, project_id, author_id, body) VALUES
   ('60350000-0000-0000-0000-000000000002', '60310000-0000-0000-0000-000000000002',
@@ -167,10 +167,9 @@ INSERT INTO cruzados VALUES
        '60330000-0000-0000-0000-000000000002')$q$,
    'assignments_project_batch_fk'),
   ('responses.document_id',
-   -- Humana: a do LLM já era recusada por validate_auto_review_reconciliation_request.
-   $q$INSERT INTO public.responses (project_id, document_id, respondent_type, respondent_id, answers) VALUES
+   $q$INSERT INTO public.responses (project_id, document_id, respondent_type, respondent_id, answers, schema_version_major, schema_version_minor, schema_version_patch) VALUES
       ('60310000-0000-0000-0000-000000000001', '60320000-0000-0000-0000-000000000002', 'humano',
-       '60300000-0000-0000-0000-000000000001', '{}')$q$,
+       '60300000-0000-0000-0000-000000000001', '{}', 0, 1, 0)$q$,
    'responses_project_document_fk'),
   ('reviews.document_id',
    $q$INSERT INTO public.reviews (project_id, document_id, field_name, reviewer_id, verdict) VALUES

@@ -24,14 +24,14 @@ export const VERSION_FILTER_LATEST_MAJOR = "latest_major";
 //   1. a página (compareDefaultsForMode, via compare/page.tsx);
 //   2. o filtro do cliente (CompareFilters.effectiveDefaults, via prop
 //      defaultVersion plumbada por page → ComparePage → CompareNav);
-//   3. o fecho do parecer (compare-sync.ts) e o gatilho (auto-comparison.ts),
-//      ambos via `versionGate` abaixo.
+//   3. o fecho do parecer (compare-assignment-sync.ts), via `defaultMinVersion`
+//      abaixo.
 // É distinto de DEFAULT_COMPARE_FILTERS.version ("all"), a base para
 // callers/testes que NÃO derivam do automation_mode. Vive aqui (e é
-// re-exportado por compare-filters.ts) para que `versionGate` o use sem import
+// re-exportado por compare-filters.ts) para que `defaultMinVersion` o use sem import
 // circular — o VALOR é o sentinela canônico VERSION_FILTER_LATEST_MAJOR (mesma
 // string que `resolveMinVersion` casa e que o `SelectItem` do filtro usa), então
-// trocar o default não dessincroniza fila/filtro/gatilho/fecho (ver #247, e o
+// trocar o default não dessincroniza fila/filtro/fecho (ver #247, e o
 // acoplamento visão==fecho do #217/#218).
 export const COMPARE_DEFAULT_VERSION = VERSION_FILTER_LATEST_MAJOR;
 
@@ -55,7 +55,6 @@ export interface VersionedResponse {
   respondent_type: "humano" | "llm";
   is_latest: boolean;
   is_partial: boolean;
-  pydantic_hash: string | null;
   schema_version_major: number | null;
   schema_version_minor: number | null;
   schema_version_patch: number | null;
@@ -79,17 +78,14 @@ export function parseVersionStr(s: string): SchemaVersion | null {
 }
 
 // O rótulo "X.Y.Z" de uma versão. Fonte única do formato (#503): a fila, o
-// filtro, as rodadas, as métricas do LLM e o backfill montam a string daqui.
+// filtro, as rodadas e as métricas do LLM montam a string daqui.
 export function formatVersion(v: SchemaVersion): string {
   return `${v.major}.${v.minor}.${v.patch}`;
 }
 
 // Versão gravada em três colunas que podem vir nulas (`schema_version_*` de
-// responses, `version_*` do schema_change_log), na leitura estrita: só existe
-// com as três. É a regra da fila de versões, das métricas do LLM e das
-// rodadas. A Comparação e o backfill leem de outro jeito
-// (`lenientStoredVersion`), e a versão do PROJETO tem default próprio
-// (`deriveProjectVersionContext`).
+// responses, `version_*` do schema_change_log): só existe com as três. A versão
+// do PROJETO tem default próprio (`projectSchemaVersion`).
 export function storedVersion(
   major: number | null | undefined,
   minor: number | null | undefined,
@@ -99,50 +95,25 @@ export function storedVersion(
   return { major, minor, patch };
 }
 
-// A mesma versão em três colunas, na leitura tolerante: o major decide se há
-// versão, e minor/patch ausentes valem 0. É a regra da Comparação (gate e
-// rótulo do card) e do backfill do schema_change_log, que sempre leram assim.
-export function lenientStoredVersion(
-  major: number | null,
-  minor: number | null,
-  patch: number | null,
-): SchemaVersion | null {
-  if (major === null) return null;
-  return { major, minor: minor ?? 0, patch: patch ?? 0 };
-}
-
-// A versão de uma resposta como a Comparação a lê, no gate de qualificação
-// (`responseQualifiesForVersion`) e no rótulo do card.
-function comparisonResponseVersion(
-  r: Pick<VersionedResponse, "schema_version_major" | "schema_version_minor" | "schema_version_patch">,
-): SchemaVersion | null {
-  return lenientStoredVersion(
-    r.schema_version_major,
-    r.schema_version_minor,
-    r.schema_version_patch,
-  );
-}
-
-// O rótulo do card da Comparação, que segue o gate.
-export function comparisonResponseVersionLabel(
-  r: Pick<VersionedResponse, "schema_version_major" | "schema_version_minor" | "schema_version_patch">,
-): string | null {
-  const v = comparisonResponseVersion(r);
-  return v ? formatVersion(v) : null;
-}
-
-// O rótulo da versão em que uma resposta foi gravada, na leitura estrita, ou
-// null sem ela.
-export function responseVersionLabel(row: {
+// A versão do schema contra a qual a resposta foi dada. Toda resposta vigente
+// tem uma, e nenhuma tem versão pela metade: o banco recusa os dois casos
+// (`responses_latest_has_schema_version_check`). null é resposta antiga, que não
+// é mais a vigente.
+export function responseVersion(row: {
   schema_version_major?: number | null;
   schema_version_minor?: number | null;
   schema_version_patch?: number | null;
-}): string | null {
-  const v = storedVersion(
+}): SchemaVersion | null {
+  return storedVersion(
     row.schema_version_major,
     row.schema_version_minor,
     row.schema_version_patch,
   );
+}
+
+// O rótulo "X.Y.Z" de `responseVersion`, ou null sem ela.
+export function responseVersionLabel(row: Parameters<typeof responseVersion>[0]): string | null {
+  const v = responseVersion(row);
   return v ? formatVersion(v) : null;
 }
 
@@ -186,58 +157,34 @@ export function resolveMinVersion(
   return parseVersionStr(filter);
 }
 
-// Contexto de versão do projeto, necessário para o fallback por hash abaixo.
-export interface ProjectVersionContext {
-  pydanticHash: string | null;
-  version: SchemaVersion;
-}
-
-// Linha de `projects` reduzida ao mínimo para derivar o contexto de versão.
+// Linha de `projects` reduzida ao mínimo para derivar a versão do schema.
 export interface ProjectVersionRow {
-  pydantic_hash?: string | null;
   schema_version_major?: number | null;
   schema_version_minor?: number | null;
   schema_version_patch?: number | null;
 }
 
-// Deriva o `SchemaVersion` corrente do projeto e o `ProjectVersionContext` a
-// partir de uma linha de `projects`, com os fallbacks canônicos
-// {major 0, minor 1, patch 0}. FONTE ÚNICA dessa derivação, consumida por
-// compare/page.tsx, compare-sync.ts e auto-comparison.ts — antes ela vivia
-// copiada (verbatim) nos três, e o fallback `minor: 1` é load-bearing
-// (`latestMajorAnchor` ancora em {0,minor,0} para projetos 0.x): uma cópia
-// "corrigida" para `minor: 0` num só lugar dessincronizaria gatilho/fila/fecho,
-// a exata classe de drift que este módulo existe para evitar (ver cabeçalho e
-// #247). Cada caller resolve seu próprio `minVersion`: a página a partir da URL
-// (`filters.version`), o fecho/gatilho a partir de `COMPARE_DEFAULT_VERSION`.
-export function deriveProjectVersionContext(project: ProjectVersionRow): {
-  version: SchemaVersion;
-  ctx: ProjectVersionContext;
-} {
-  const version: SchemaVersion = {
+// A versão corrente do schema do projeto, com os fallbacks canônicos
+// {major 0, minor 1, patch 0}. FONTE ÚNICA dessa derivação: o fallback
+// `minor: 1` é load-bearing (`latestMajorAnchor` ancora em {0,minor,0} para
+// projetos 0.x), e uma cópia "corrigida" para `minor: 0` num só lugar
+// dessincronizaria gatilho, fila e fecho (#247). Cada caller resolve o próprio
+// piso: a página a partir da URL (`filters.version`), o fecho e o gatilho por
+// `defaultMinVersion`.
+export function projectSchemaVersion(project: ProjectVersionRow): SchemaVersion {
+  return {
     major: project.schema_version_major ?? 0,
     minor: project.schema_version_minor ?? 1,
     patch: project.schema_version_patch ?? 0,
   };
-  return {
-    version,
-    ctx: { pydanticHash: project.pydantic_hash ?? null, version },
-  };
 }
 
-// Gate de versão do estado DEFAULT da fila: deriva o contexto do projeto e
-// resolve o piso a partir de `COMPARE_DEFAULT_VERSION` ("latest_major"). FONTE
-// ÚNICA do par {minVersion, ctx} aplicado fora da página — o gatilho
-// (auto-comparison.ts) e o fecho (compare-sync.ts) usam ESTE helper, mantendo o
-// acoplamento gatilho==fila==fecho do #247. A página NÃO usa `versionGate`: ela
-// resolve `minVersion` a partir da URL (`filters.version`, que pode ser uma
-// lente manual), mas a partir do MESMO `deriveProjectVersionContext`.
-export function versionGate(project: ProjectVersionRow): {
-  minVersion: SchemaVersion | null;
-  ctx: ProjectVersionContext;
-} {
-  const { version, ctx } = deriveProjectVersionContext(project);
-  return { minVersion: resolveMinVersion(COMPARE_DEFAULT_VERSION, version), ctx };
+// Piso de versão do estado DEFAULT da fila, resolvido de
+// `COMPARE_DEFAULT_VERSION` ("latest_major"). O fecho (compare-assignment-sync.ts)
+// usa ESTE helper, o que mantém o acoplamento fila==fecho do #247. A página resolve o piso a partir da URL, que
+// pode ser uma lente manual.
+export function defaultMinVersion(project: ProjectVersionRow): SchemaVersion | null {
+  return resolveMinVersion(COMPARE_DEFAULT_VERSION, projectSchemaVersion(project));
 }
 
 // Regra 2 de `responseQualifiesForVersion`, sozinha: a resposta foi entregue,
@@ -253,7 +200,7 @@ export function isSubmittedResponse(r: Pick<VersionedResponse, "is_partial">): b
 // Regras, nesta ordem:
 //   1. respostas superseded (is_latest=false) ficam de fora — humanas OU LLM.
 //      Após o PR #213, uma codificação humana rebaixada (ao promover uma versão
-//      mais recente no dedup de documentos, ou após unificação de membros) tem
+//      mais recente no dedup de documentos) tem
 //      is_latest=false e não deve reaparecer como segundo card / inflar a
 //      contagem. Antes a cláusula mantinha humano por engano;
 //   2. codificações parciais (is_partial=true) ficam de fora. Para humano,
@@ -272,33 +219,17 @@ export function isSubmittedResponse(r: Pick<VersionedResponse, "is_partial">): b
 //      caso como parcial, para que o esquecimento esvazie a comparação em vez
 //      de voltar a contar rascunho em silêncio;
 //   3. sem filtro de versão (minVersion null = filtro "all"), qualifica;
-//   4. respostas pré-versionamento (pydantic_hash NULL, gravadas antes da
-//      migration 20260420) são descartadas com filtro ativo — não há como
-//      situá-las;
-//   5. com semver gravado (fonte de verdade), a versão da resposta precisa ser
-//      >= o piso;
-//   6. SEM semver gravado: as respostas LLM nascem com schema_version NULL
-//      porque o backend não popula esses campos no insert (o B1 deste PR passa
-//      a popular, mas só nos inserts futuros; as respostas legadas seguem NULL
-//      até um backfill). Para não esvaziar a comparação, usamos o
-//      `pydantic_hash` — que é sempre gravado — como proxy: se bate com o hash
-//      atual do projeto, a resposta é da versão corrente e qualifica sob
-//      qualquer piso <= corrente; senão é de um schema anterior e é descartada.
+//   4. com piso, a versão gravada na resposta precisa ser >= ele, e resposta
+//      sem versão fica de fora.
 // NÃO inclui os filtros efêmeros de UI (`since`, `respondent`): esses são
 // aplicados só na página, não na decisão de conclusão do assignment.
 export function responseQualifiesForVersion(
   r: VersionedResponse,
   minVersion: SchemaVersion | null,
-  project: ProjectVersionContext,
 ): boolean {
   if (!r.is_latest) return false;
   if (!isSubmittedResponse(r)) return false;
   if (!minVersion) return true;
-  if (r.pydantic_hash === null) return false;
-  const rv = comparisonResponseVersion(r);
-  if (rv) return versionGte(rv, minVersion);
-  if (project.pydanticHash !== null && r.pydantic_hash === project.pydanticHash) {
-    return versionGte(project.version, minVersion);
-  }
-  return false;
+  const version = responseVersion(r);
+  return version !== null && versionGte(version, minVersion);
 }

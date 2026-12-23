@@ -13,11 +13,7 @@ import { useUnsavedWorkGuard } from "@/hooks/useUnsavedWorkGuard";
 import { UnsavedWorkDialog } from "./UnsavedWorkDialog";
 import { useCodingDrafts } from "@/hooks/useCodingDrafts";
 import { useCodingDraftWiring } from "./useCodingDraftWiring";
-import {
-  CodingDraftBanner,
-  CodingDraftUnavailableBanner,
-  UnsentChangesBadge,
-} from "./CodingDraftBanner";
+import { CodingDraftNotices } from "./CodingDraftBanner";
 import { CodingHeader, type DocSection } from "./CodingHeader";
 import { CodingEmptyStates } from "./CodingEmptyStates";
 import { AssignedCodingView } from "./AssignedCodingView";
@@ -25,7 +21,6 @@ import { BrowseCodingView } from "./BrowseCodingView";
 import { useAssignedCoding } from "./useAssignedCoding";
 import { useBrowseCoding } from "./useBrowseCoding";
 import type { OutOfScopeConfig } from "./QuestionsPanel";
-import type { CodingDraftRecovery } from "@/lib/coding-draft";
 
 /** Quantos textos de doc atribuído ficam em cache por sessão. Espelha o
  *  `MAX_CACHED_DOCS` do modo Explorar: a fila é percorrida em sequência, então
@@ -33,8 +28,6 @@ import type { CodingDraftRecovery } from "@/lib/coding-draft";
  *  da fila inteira no heap — 145 docs a ~16 KB na maior fila medida. */
 const MAX_CACHED_ASSIGNED_TEXTS = 5;
 
-/** O que a faixa de rascunho recebe em fullscreen, onde ela não se aplica. */
-const NO_RECOVERY: CodingDraftRecovery = { kind: "none" };
 import type {
   PydanticField,
   AssignedDoc,
@@ -191,6 +184,9 @@ interface CodingPageProps {
   hasAssignments?: boolean;
   readOnly?: boolean;
   roundFilter?: RoundFilterData;
+  /** De quem é a fila exibida (`queueUserId`). Difere de `userId` sob "visualizar
+   *  como"; omitido, é o próprio. */
+  viewedUserId?: string;
   /** projects.out_of_scope_enabled — mostra a pergunta "fora do escopo?". */
   outOfScopeEnabled?: boolean;
   /** Sinalizações pendentes DO PRÓPRIO usuário (docId → justificativa) nos
@@ -201,9 +197,18 @@ interface CodingPageProps {
 export function CodingPage(props: CodingPageProps) {
   // useSearchParams precisa de boundary de Suspense (react-doctor
   // nextjs-no-use-search-params-without-suspense).
+  //
+  // Formulário e rascunhos em memória pertencem a um usuário, vendo uma fila, num
+  // projeto e numa rodada (#633). Trocar qualquer um deles só troca as props, sem
+  // desmontar a tela: outra conta que entra em outra aba (o refresh do Clerk) veria
+  // e gravaria no próprio slot as respostas não enviadas de quem saiu, e sair de
+  // "visualizar como" deixaria as respostas do outro no formulário já editável.
+  const { userId, viewedUserId = userId, projectId, roundFilter } = props;
+  const { selected, currentRoundKey } = roundFilter ?? {};
+  const owner = [userId, viewedUserId, projectId, selected, currentRoundKey].join(":");
   return (
     <Suspense fallback={null}>
-      <CodingPageInner {...props} />
+      <CodingPageInner key={owner} {...props} />
     </Suspense>
   );
 }
@@ -248,7 +253,7 @@ function CodingPageInner({
   const [mode, setMode] = useState<"assigned" | "browse">(initial.mode);
   const [submitting, setSubmitting] = useState(false);
 
-  const { isFullscreen, exitedAt: exitedFullscreenAt, toggleFullscreen } = useFullscreen();
+  const { isFullscreen, toggleFullscreen } = useFullscreen();
 
   // Ordem custom de perguntas do pesquisador (debounce/flush/guard no hook).
   const { fieldOrder, handleReorder } = useFieldOrder(projectId);
@@ -268,6 +273,14 @@ function CodingPageInner({
       setParams({ doc: docId }, { scroll: false });
     },
     [setParams],
+  );
+
+  const openInBrowse = useCallback(
+    (docId: string) => {
+      setMode("browse");
+      updateDocParam(docId);
+    },
+    [updateDocParam],
   );
 
   // Rede local (#608). Instanciado ANTES dos hooks de modo porque eles precisam
@@ -297,6 +310,7 @@ function CodingPageInner({
     codedAtByDoc,
     existingAnswers,
     existingJustifications,
+    pendingExclusionByDoc,
     initialDocIndex: initial.docIndex,
     setSubmitting,
     markDirty,
@@ -305,6 +319,7 @@ function CodingPageInner({
     recordDraft: drafts.recordDraft,
     restoreDraft: drafts.restoreDraft,
     submitConfirmed: drafts.submitConfirmed,
+    openInBrowse,
     updateDocParam,
     setParams,
   });
@@ -386,6 +401,7 @@ function CodingPageInner({
     useUnsavedWorkGuard(unsentDocsCount > 0, describeUnsentWork);
 
   const {
+    recovery,
     activeDocUnsent,
     handleRestoreDraft,
     handleDiscardDraft,
@@ -397,6 +413,7 @@ function CodingPageInner({
     drafts,
     dirtyDocs,
     markDirty,
+    markClean,
     restoreAssignedDraft: assigned.handleRestoreDraft,
     browseDocId: browse.browseDocId,
     browseDoc: browse.browseDoc,
@@ -515,31 +532,16 @@ function CodingPageInner({
         onStay={cancelLeave}
       />
 
-      {/* Faixas do rascunho local (#608), abaixo do header e acima das duas
-          views: a oferta de recuperação e o aviso de que a cópia local não está
-          funcionando. Nenhuma das duas se aplica em fullscreen, onde o header
-          também não aparece. */}
-      {/* Um único indicador para os dois modos, junto das faixas do rascunho:
-          permanente enquanto houver pendência, some quando o envio é
-          confirmado. Fica aqui — e não dentro do painel de perguntas — porque o
-          sinal é da PÁGINA (o documento aberto), e porque duplicá-lo por modo
-          obrigava cada view a repassá-lo. */}
-      <UnsentChangesBadge visible={!isFullscreen && activeDocUnsent} />
-      {/* Em fullscreen a faixa fica sem oferta, mas montada: sair do
-          fullscreen é uma chegada, e a região live dela tem de existir antes
-          (#635). */}
-      <CodingDraftBanner
-        recovery={isFullscreen ? NO_RECOVERY : drafts.recovery}
-        offeredAt={Math.max(drafts.recoveryAt, exitedFullscreenAt)}
+      <CodingDraftNotices
+        drafts={drafts}
+        unsent={activeDocUnsent}
+        recovery={recovery}
+        offeredAt={drafts.recoveryAt}
         fields={fields}
+        disabled={submitting}
         onRestore={handleRestoreDraft}
         onDiscard={handleDiscardDraft}
       />
-      {!isFullscreen && (
-        <CodingDraftUnavailableBanner
-          visible={!drafts.storageAvailable && activeDocUnsent}
-        />
-      )}
 
       {mode === "assigned" && (
         <AssignedCodingView

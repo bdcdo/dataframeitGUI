@@ -3,14 +3,12 @@
   // CLI chamado pelo wrapper shell; declarar o entry point mantém o grafo
   // correto sem ignorar o arquivo nem fingir um import JavaScript inexistente.
   "entry": ["scripts/worktree-env/bootstrap.mjs", "vitest.db.config.ts", "integration/**/*.test.ts"],
-  // scripts/comentarios-relatorio/* (skill local, ver #352),
+  // scripts/comentarios-relatorio/* (skill local, ver #352) e
   // scripts/invariants/* (checker de invariantes de banco, `npm run
-  // invariants`) e scripts/auto-review-parallel/* (comparacao da auto-revisao
-  // calculada com a gravada) rodam manualmente via tsx, fora da árvore do Next.
+  // invariants`) rodam manualmente via tsx, fora da árvore do Next.
   "ignorePatterns": [
     "scripts/comentarios-relatorio/**",
-    "scripts/invariants/**",
-    "scripts/auto-review-parallel/**"
+    "scripts/invariants/**"
   ],
   "ignoreExports": [
     // Primitivas shadcn/Radix exportam a API completa do primitive kit por
@@ -52,21 +50,19 @@
   // achado herdado barraria o push de quem tocasse um desses arquivos. Tipo que
   // ninguem usa, nem o proprio arquivo, continua acusado.
   "ignoreExportsUsedInFile": { "type": true, "interface": true },
-  // shadcn e tailwindcss disparam dev-dependencies-in-production como
-  // falso-positivo: nenhum dos dois e importado por codigo de runtime. O
-  // tailwindcss entra so via `@import "tailwindcss"` no globals.css (build-time,
-  // resolvido pelo @tailwindcss/postcss) e o shadcn e o CLI gerador, sem import
-  // algum no src/. Ambos estao corretos em devDependencies. Sao os dois unicos
-  // achados de regra warn no projeto hoje; sem esta supressao a regra em error
-  // (abaixo) barraria todo push, porque achado HERDADO tambem barra quando a
-  // regra e error (ver comentario do bloco "rules").
+  // tailwindcss dispara dev-dependencies-in-production como falso-positivo: nao
+  // e importado por codigo de runtime, entra so via `@import "tailwindcss"` no
+  // globals.css (build-time, resolvido pelo @tailwindcss/postcss), e esta
+  // correto em devDependencies. Sem esta supressao a regra em error (abaixo)
+  // barraria todo push, porque achado HERDADO tambem barra quando a regra e
+  // error (ver comentario do bloco "rules").
   //
-  // Escopo: ignoreDependencies e por pacote, nao por regra — silencia estes
-  // dois em TODAS as regras de dependencia, inclusive unused-dev-dependencies
+  // Escopo: ignoreDependencies e por pacote, nao por regra — silencia o
+  // tailwindcss em TODAS as regras de dependencia, inclusive unused-dev-dependencies
   // (que tambem esta em error aqui). Se o tailwindcss um dia sair do
   // globals.css, o gate nao avisa. E o preco de suprimir por pacote, que e o
   // unico eixo que a config oferece.
-  "ignoreDependencies": ["shadcn", "tailwindcss"],
+  "ignoreDependencies": ["tailwindcss"],
   // Severidade fixada em error.
   //
   // O fallow distribui estas regras em warn por design (adocao gradual; a doc
@@ -123,8 +119,8 @@
     "unused-optional-dependencies": "error",
     "type-only-dependencies": "error",
     "test-only-dependencies": "error",
-    // O projeto usa `overrides` no package.json (react-is, postcss, dompurify,
-    // uuid) — override apontando para pacote que saiu da arvore vira mentira
+    // O projeto usa `overrides` no package.json (react-is, postcss,
+    // postcss-selector-parser, unzipper, uuid) — override apontando para pacote que saiu da arvore vira mentira
     // silenciosa (ver o drift do react-is no #285).
     "unused-dependency-overrides": "error",
     "re-export-cycle": "error",
@@ -133,12 +129,19 @@
     "policy-violation": "error",
     "boundary-violation": "error"
   },
-  // Camadas arquiteturais de topo (Fase 1, ver docs/ARCHITECTURE.md):
-  // app -> components -> hooks -> actions -> lib.
+  // Camadas arquiteturais (ver docs/ARCHITECTURE.md):
+  // app -> components/<feature> -> components/shared -> components/ui
+  //     -> hooks -> actions -> lib-server -> lib-infra -> lib (puro)
+  //                         \-> lib-browser -> lib (puro)
   // Dependencias so apontam para baixo; inversoes sao barradas em erro.
-  // A zona `tests` vem primeiro para que arquivos de teste (que legitimamente
-  // exercitam contratos entre camadas) nao sejam classificados na camada do
-  // diretorio pai, enquanto nenhuma camada produtiva pode importar `tests`.
+  // A ordem das zonas importa (primeira que casa vence):
+  // - `tests` vem primeiro para que arquivos de teste (que legitimamente
+  //   exercitam contratos entre camadas) nao sejam classificados na camada do
+  //   diretorio pai, enquanto nenhuma camada produtiva pode importar `tests`;
+  // - `ui` e `shared` vem antes de `components`, cujo `autoDiscover` faz de
+  //   cada subpasta restante uma zona: feature nova ja nasce isolada das irmas;
+  // - `lib-infra`, `lib-server` e `lib-browser` vem antes da zona generica
+  //   `lib` (`src/lib/**`), que representa o dominio puro.
   "boundaries": {
     "zones": [
       {
@@ -146,17 +149,33 @@
         "patterns": ["src/**/__tests__/**", "src/**/*.test.ts", "src/**/*.test.tsx"]
       },
       { "name": "app", "patterns": ["src/app/**"] },
-      { "name": "components", "patterns": ["src/components/**"] },
+      { "name": "ui", "patterns": ["src/components/ui/**"] },
+      { "name": "shared", "patterns": ["src/components/shared/**"] },
+      { "name": "components", "autoDiscover": ["src/components/"] },
       { "name": "hooks", "patterns": ["src/hooks/**"] },
       { "name": "actions", "patterns": ["src/actions/**"] },
+      { "name": "lib-infra", "patterns": ["src/lib/supabase/**", "src/lib/auth/**"] },
+      { "name": "lib-server", "patterns": ["src/lib/server/**"] },
+      { "name": "lib-browser", "patterns": ["src/lib/browser/**"] },
       { "name": "lib", "patterns": ["src/lib/**"] }
     ],
     "rules": [
-      { "from": "tests", "allow": ["app", "components", "hooks", "actions", "lib"] },
-      { "from": "app", "allow": ["components", "hooks", "actions", "lib"] },
-      { "from": "components", "allow": ["hooks", "actions", "lib"] },
-      { "from": "hooks", "allow": ["actions", "lib"] },
-      { "from": "actions", "allow": ["lib"] },
+      {
+        "from": "tests",
+        "allow": ["app", "components", "shared", "ui", "hooks", "actions", "lib-server", "lib-infra", "lib-browser", "lib"]
+      },
+      {
+        "from": "app",
+        "allow": ["components", "shared", "ui", "hooks", "actions", "lib-server", "lib-infra", "lib-browser", "lib"]
+      },
+      { "from": "components", "allow": ["shared", "ui", "hooks", "actions", "lib-browser", "lib"] },
+      { "from": "shared", "allow": ["ui", "hooks", "actions", "lib-browser", "lib"] },
+      { "from": "ui", "allow": ["hooks", "actions", "lib-browser", "lib"] },
+      { "from": "hooks", "allow": ["actions", "lib-browser", "lib"] },
+      { "from": "actions", "allow": ["lib-server", "lib-infra", "lib"] },
+      { "from": "lib-server", "allow": ["lib-infra", "lib"] },
+      { "from": "lib-infra", "allow": ["lib"] },
+      { "from": "lib-browser", "allow": ["lib"] },
       { "from": "lib", "allow": [] }
     ]
   },

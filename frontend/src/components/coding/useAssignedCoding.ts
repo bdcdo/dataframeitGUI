@@ -4,28 +4,98 @@ import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { sortByRecent } from "@/lib/coding-sort";
 import { saveCodingResponse } from "@/hooks/coding-save";
 import { clearHiddenConditionalAnswers } from "@/lib/conditional";
-import { notifySaved } from "@/lib/coding-save-feedback";
+import { notifyDraftRemains, notifySaved } from "@/lib/browser/coding-save-feedback";
 import type { CodingSnapshot } from "@/lib/coding-draft";
 import { toast } from "sonner";
 import type { CodingSortMode } from "./CodingPage";
 import type { AssignedDoc, PydanticField } from "@/lib/types";
 
+/** O que o servidor entregou para a fila, por documento. */
+interface ServerCoding {
+  existingAnswers: Record<string, Record<string, unknown>>;
+  existingJustifications: Record<string, Record<string, unknown>>;
+}
+
+const NO_ANSWERS: Record<string, unknown> = {};
+
+export function serverSnapshot(
+  { existingAnswers, existingJustifications }: ServerCoding,
+  docId: string,
+): CodingSnapshot {
+  const notes = existingJustifications[docId]?._notes;
+  return {
+    answers: existingAnswers[docId] ?? NO_ANSWERS,
+    notes: typeof notes === "string" ? notes : "",
+  };
+}
+
+/** O documento aberto. A posição sozinha não serve: o refresh que todo envio
+ *  dispara tira o concluído da fila e reordena o resto. Ela só vale quando o
+ *  próprio documento saiu da fila. */
+interface OpenDoc {
+  id: string | undefined;
+  index: number;
+}
+
+function openAt(docs: AssignedDoc[], index: number): OpenDoc {
+  return { id: docs[index]?.id, index };
+}
+
+function positionOf(docs: AssignedDoc[], open: OpenDoc): number {
+  const found = docs.findIndex((d) => d.id === open.id);
+  return found >= 0 ? found : Math.max(0, Math.min(open.index, docs.length - 1));
+}
+
+/** O próximo documento que ainda espera envio: primeiro os seguintes ao aberto,
+ *  depois, do começo, os que foram pulados. -1 quando não falta nenhum. */
+function nextWaitingIndex(
+  docs: AssignedDoc[],
+  from: number,
+  isWaiting: (docId: string) => boolean,
+): number {
+  const waiting = (d: AssignedDoc, i: number) => i !== from && isWaiting(d.id);
+  const ahead = docs.findIndex((d, i) => i > from && waiting(d, i));
+  return ahead >= 0 ? ahead : docs.findIndex(waiting);
+}
+
 interface AssignedState {
-  docIndex: number;
-  allAnswers: Record<string, Record<string, unknown>>;
-  allNotes: Record<string, string>;
+  open: OpenDoc;
+  /** Só os documentos editados nesta página. Os demais são lidos das props, que
+   *  podem trazer o que foi salvo em outro aparelho. */
+  edits: Record<string, CodingSnapshot>;
   allDone: boolean;
 }
 
+/** O que o formulário do documento mostra: a edição desta página ou o servidor. */
+function shownSnapshot(
+  edits: AssignedState["edits"],
+  server: ServerCoding,
+  docId: string,
+): CodingSnapshot {
+  return edits[docId] ?? serverSnapshot(server, docId);
+}
+
+function withEdit(state: AssignedState, docId: string, edit: CodingSnapshot): AssignedState {
+  return { ...state, edits: { ...state.edits, [docId]: edit } };
+}
+
 type AssignedAction =
-  | { type: "answer"; docId: string; field: string; value: unknown; fields: PydanticField[] }
-  | { type: "notes"; docId: string; notes: string }
-  | { type: "index"; index: number }
+  | {
+      type: "answer";
+      docId: string;
+      server: ServerCoding;
+      field: string;
+      value: unknown;
+      fields: PydanticField[];
+    }
+  | { type: "notes"; docId: string; server: ServerCoding; notes: string }
+  // Chegaram respostas novas do servidor: o que já foi enviado volta a sair das props.
+  | { type: "serverChanged"; isDirty: (docId: string) => boolean }
+  | { type: "open"; open: OpenDoc }
   | { type: "allDone"; value: boolean }
-  // Aplicação EXPLÍCITA de um rascunho local (#608). Nunca entra pelo seed do
-  // reducer: semear a partir do rascunho seria aplicá-lo em silêncio, e o
-  // requisito é o oposto — a faixa oferece, a pesquisadora decide.
-  | { type: "restoreDraft"; docId: string; answers: Record<string, unknown>; notes: string };
+  // Aplicação EXPLÍCITA de um rascunho local (#608), nunca em silêncio: a faixa
+  // oferece, a pesquisadora decide.
+  | { type: "restoreDraft"; docId: string; draft: CodingSnapshot };
 
 function reducer(state: AssignedState, action: AssignedAction): AssignedState {
   switch (action.type) {
@@ -35,53 +105,35 @@ function reducer(state: AssignedState, action: AssignedAction): AssignedState {
       // filho (ver #252). `fields` viaja na action para o reducer continuar
       // puro; `clearHiddenConditionalAnswers` preserva a identidade quando
       // nada muda.
-      const updated = {
-        ...state.allAnswers[action.docId],
-        [action.field]: action.value,
-      };
-      return {
-        ...state,
-        allAnswers: {
-          ...state.allAnswers,
-          [action.docId]: clearHiddenConditionalAnswers(action.fields, updated),
-        },
-      };
+      const { answers, notes } = shownSnapshot(state.edits, action.server, action.docId);
+      const updated = { ...answers, [action.field]: action.value };
+      return withEdit(state, action.docId, {
+        answers: clearHiddenConditionalAnswers(action.fields, updated),
+        notes,
+      });
     }
-    case "notes":
-      return {
-        ...state,
-        allNotes: { ...state.allNotes, [action.docId]: action.notes },
-      };
-    case "index":
-      // Zerar `allDone` ao mudar de índice é intencional: navegar (◀ ▶) ou
+    case "notes": {
+      const { answers } = shownSnapshot(state.edits, action.server, action.docId);
+      return withEdit(state, action.docId, { answers, notes: action.notes });
+    }
+    case "serverChanged": {
+      const pending = Object.entries(state.edits).filter(([docId]) => action.isDirty(docId));
+      return { ...state, edits: Object.fromEntries(pending) };
+    }
+    case "open":
+      // Zerar `allDone` ao trocar de documento é intencional: navegar (◀ ▶) ou
       // trocar a ordenação a partir da tela "Parabéns!" sai dela e reabre o
       // doc para edição (no fluxo antigo o usuário ficava preso até clicar
       // "Explorar mais documentos").
-      return { ...state, docIndex: action.index, allDone: false };
+      return { ...state, open: action.open, allDone: false };
     case "allDone":
       return { ...state, allDone: action.value };
     case "restoreDraft":
-      return {
-        ...state,
-        allAnswers: { ...state.allAnswers, [action.docId]: action.answers },
-        allNotes: { ...state.allNotes, [action.docId]: action.notes },
-      };
+      return withEdit(state, action.docId, action.draft);
   }
 }
 
-function notesFromJustifications(
-  existingJustifications: Record<string, Record<string, unknown>>,
-): Record<string, string> {
-  const notes: Record<string, string> = {};
-  for (const [docId, justifications] of Object.entries(existingJustifications)) {
-    if (typeof justifications?._notes === "string") {
-      notes[docId] = justifications._notes;
-    }
-  }
-  return notes;
-}
-
-interface UseAssignedCodingParams {
+interface UseAssignedCodingParams extends ServerCoding {
   projectId: string;
   currentRoundId?: string;
   documents: AssignedDoc[];
@@ -89,8 +141,9 @@ interface UseAssignedCodingParams {
   fields: PydanticField[];
   sortedDocuments: AssignedDoc[];
   codedAtByDoc: Record<string, string>;
-  existingAnswers: Record<string, Record<string, unknown>>;
-  existingJustifications: Record<string, Record<string, unknown>>;
+  /** Documentos que a própria pessoa sinalizou como fora do escopo: o formulário
+   *  fica bloqueado até o coordenador decidir, então não há o que enviar. */
+  pendingExclusionByDoc: Record<string, string>;
   initialDocIndex: number;
   setSubmitting: (value: boolean) => void;
   markDirty: (docId: string) => void;
@@ -102,8 +155,10 @@ interface UseAssignedCodingParams {
   /** Devolve o rascunho oferecido para aplicação explícita. */
   restoreDraft: (docId: string) => CodingSnapshot | null;
   /** Chamado quando o servidor confirmou a ESCRITA, inclusive com obrigatória
-   *  em aberto — ver `submitConfirmed`. */
-  submitConfirmed: (docId: string, saved: CodingSnapshot) => void;
+   *  em aberto. Devolve se sobrou rascunho não enviado — ver `CodingDraftsApi`. */
+  submitConfirmed: (docId: string, saved: CodingSnapshot) => boolean;
+  /** Reabre em Explorar um documento que saiu da fila. */
+  openInBrowse: (docId: string) => void;
   updateDocParam: (docId: string | null) => void;
   setParams: (
     updates: Record<string, string | null>,
@@ -114,11 +169,6 @@ interface UseAssignedCodingParams {
 /**
  * Estado e handlers do modo Atribuídos. Vive no container (chamado por
  * `CodingPage`), então sobrevive à troca de modo Atribuídos↔Explorar.
- *
- * Consolida `docIndex`/`allAnswers`/`allNotes`/`allDone` num `useReducer` com
- * init lazy semeado das props — zera `prefer-useReducer` e `no-derived-useState`
- * (que disparavam com os `useState` separados, em especial
- * `useState(existingAnswers)`).
  *
  * Nenhum handler daqui grava sozinho. Até o #608, navegar ou trocar a ordenação
  * autosalvava o doc sujo (#28); a gravação saiu e o que protege a edição agora é
@@ -133,6 +183,7 @@ export function useAssignedCoding({
   codedAtByDoc,
   existingAnswers,
   existingJustifications,
+  pendingExclusionByDoc,
   initialDocIndex,
   setSubmitting,
   markDirty,
@@ -141,23 +192,24 @@ export function useAssignedCoding({
   recordDraft,
   restoreDraft,
   submitConfirmed,
+  openInBrowse,
   updateDocParam,
   setParams,
 }: UseAssignedCodingParams) {
   const [state, dispatch] = useReducer(reducer, undefined, () => ({
-    docIndex: initialDocIndex,
-    allAnswers: existingAnswers,
-    allNotes: notesFromJustifications(existingJustifications),
+    open: openAt(sortedDocuments, initialDocIndex),
+    edits: {},
     allDone: false,
   }));
 
-  const { docIndex, allAnswers, allNotes, allDone } = state;
+  const { open, edits, allDone } = state;
+  const docIndex = positionOf(sortedDocuments, open);
   const currentDoc = sortedDocuments[docIndex];
-  const docAnswers = useMemo(
-    () => allAnswers[currentDoc?.id] || {},
-    [allAnswers, currentDoc?.id],
+  const server = useMemo(
+    () => ({ existingAnswers, existingJustifications }),
+    [existingAnswers, existingJustifications],
   );
-  const docNotes = allNotes[currentDoc?.id] ?? "";
+  const { answers: docAnswers, notes: docNotes } = shownSnapshot(edits, server, currentDoc?.id);
 
   // Guarda de reentrância dos saves: liga antes do await e desliga no `finally`.
   // Espelha o `browseSavingRef` do modo Explorar, mas serve a dois
@@ -169,12 +221,23 @@ export function useAssignedCoding({
   // salvo com o snapshot antigo e seriam descartadas na navegação.
   const savingRef = useRef(false);
 
+  // Concluídos que ainda estão na lista porque o refresh do envio não chegou.
+  const submittedRef = useRef(new Set<string>());
+
+  // Até aqui a tela segurou o que foi enviado, para não piscar as respostas antigas.
+  // Com o envio ainda em voo o documento está sujo, e um refresh pedido antes dele
+  // não o descarta.
+  useEffect(() => {
+    submittedRef.current.clear();
+    dispatch({ type: "serverChanged", isDirty });
+  }, [server, isDirty]);
+
   // O rascunho local é registrado a partir do estado já reduzido, não de dentro
   // dos handlers: `handleAnswer` despacha e não vê o resultado, e recompor o
   // valor novo no call site duplicaria `clearHiddenConditionalAnswers` — a
   // limpeza de condicionais órfãs (#252) que o reducer faz. O guard de sujeira é
   // o que impede que abrir um documento limpo registre o conteúdo do servidor
-  // como se fosse edição (o que apagaria um rascunho ainda não retomado).
+  // como se fosse edição.
   const docId = currentDoc?.id;
   useEffect(() => {
     // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent
@@ -188,10 +251,10 @@ export function useAssignedCoding({
       if (savingRef.current) return;
       const docId = currentDoc?.id;
       if (!docId) return;
-      dispatch({ type: "answer", docId, field: fieldName, value, fields });
+      dispatch({ type: "answer", docId, server, field: fieldName, value, fields });
       markDirty(docId);
     },
-    [currentDoc?.id, markDirty, fields],
+    [currentDoc?.id, server, markDirty, fields],
   );
 
   const handleNotesChange = useCallback(
@@ -199,10 +262,10 @@ export function useAssignedCoding({
       if (savingRef.current) return;
       const docId = currentDoc?.id;
       if (!docId) return;
-      dispatch({ type: "notes", docId, notes });
+      dispatch({ type: "notes", docId, server, notes });
       markDirty(docId);
     },
-    [currentDoc?.id, markDirty],
+    [currentDoc?.id, server, markDirty],
   );
 
   // Aplica o rascunho oferecido pela faixa. Marca sujo porque o conteúdo passa a
@@ -213,12 +276,7 @@ export function useAssignedCoding({
     if (!id) return;
     const restored = restoreDraft(id);
     if (!restored) return;
-    dispatch({
-      type: "restoreDraft",
-      docId: id,
-      answers: restored.answers,
-      notes: restored.notes,
-    });
+    dispatch({ type: "restoreDraft", docId: id, draft: restored });
     markDirty(id);
   }, [currentDoc?.id, restoreDraft, markDirty]);
 
@@ -244,7 +302,10 @@ export function useAssignedCoding({
       // A escrita aconteceu: o rascunho local virou redundante e o baseline
       // passa a ser o que foi gravado. Vem ANTES do early-return abaixo de
       // propósito — um envio que deixou obrigatória em aberto também gravou.
-      submitConfirmed(currentDoc.id, { answers: docAnswers, notes: docNotes });
+      const draftRemains = submitConfirmed(currentDoc.id, {
+        answers: docAnswers,
+        notes: docNotes,
+      });
       notifySaved(result.missingRequiredFields, fields);
       // Save com obrigatórias em aberto mantém o pesquisador NO documento:
       // avançar tiraria a tela de baixo do aviso que acabou de pedir para
@@ -257,9 +318,22 @@ export function useAssignedCoding({
       // pergunta: o veredito trafega pelo retorno do handler, não por um estado
       // paralelo que precisaria ser mantido em sincronia (#608).
       if (result.missingRequiredFields.length) return result.missingRequiredFields;
-      if (docIndex < sortedDocuments.length - 1) {
-        const nextIndex = docIndex + 1;
-        dispatch({ type: "index", index: nextIndex });
+      submittedRef.current.add(currentDoc.id);
+      // Concluído, o documento sai da fila no refresh que o próprio envio dispara, e
+      // a faixa que oferece o que sobrou do rascunho iria junto (#633). Explorar é
+      // onde documento fora da fila abre.
+      if (draftRemains) {
+        notifyDraftRemains();
+        openInBrowse(currentDoc.id);
+        return;
+      }
+      const nextIndex = nextWaitingIndex(
+        sortedDocuments,
+        docIndex,
+        (id) => !submittedRef.current.has(id) && pendingExclusionByDoc[id] === undefined,
+      );
+      if (nextIndex >= 0) {
+        dispatch({ type: "open", open: openAt(sortedDocuments, nextIndex) });
         // Mantem a URL em sincronia com o doc exibido — sem isso, um refresh
         // apos enviar cai no doc recem-enviado (que no modo "recent" pula para
         // o topo da lista), nao no proximo.
@@ -284,9 +358,11 @@ export function useAssignedCoding({
     currentRoundId,
     docIndex,
     sortedDocuments,
+    pendingExclusionByDoc,
     updateDocParam,
     markClean,
     submitConfirmed,
+    openInBrowse,
     setSubmitting,
   ]);
 
@@ -301,7 +377,7 @@ export function useAssignedCoding({
         0,
         Math.min(newIndex, sortedDocuments.length - 1),
       );
-      dispatch({ type: "index", index: clampedIndex });
+      dispatch({ type: "open", open: openAt(sortedDocuments, clampedIndex) });
       updateDocParam(sortedDocuments[clampedIndex]?.id ?? null);
     },
     [sortedDocuments, updateDocParam],
@@ -321,7 +397,7 @@ export function useAssignedCoding({
       const targetIndex = targetId
         ? nextDocs.findIndex((d) => d.id === targetId)
         : 0;
-      dispatch({ type: "index", index: Math.max(0, targetIndex) });
+      dispatch({ type: "open", open: openAt(nextDocs, Math.max(0, targetIndex)) });
 
       const updates: Record<string, string | null> = {
         sort: nextSort === "default" ? "default" : null,

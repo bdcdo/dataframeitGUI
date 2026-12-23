@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  fetchProfileNames,
   profileDisplayName,
   profileFullName,
-  readProfileNames,
   respondentDisplayName,
   withProfileNames,
 } from "@/lib/respondent-names";
+import {
+  fetchProfileNames,
+  readProfileNames,
+} from "@/lib/server/respondent-names";
 import { makeFilterAwareSupabaseMock } from "@/test-utils/supabase-mock";
 
 // #622: a autoria exibida ficava congelada no que o perfil tinha no dia da

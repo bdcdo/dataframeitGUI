@@ -2,7 +2,7 @@
 //
 // Semântica própria deste fluxo, intencionalmente distinta das outras variantes
 // do codebase — por isso NÃO são intercambiáveis:
-//   - `formatAnswer` (@/lib/reviews/queries): null → "", objeto separado por
+//   - `formatAnswer` (@/lib/reviews/gabarito): null → "", objeto separado por
 //     "; ", recursivo.
 //   - `formatAnswerDisplay` (@/lib/format-answer): null/vazio → "(vazio)",
 //     objeto via JSON.stringify.

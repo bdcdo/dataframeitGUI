@@ -55,7 +55,7 @@ function review(overrides: Partial<MetricsReview> = {}): MetricsReview {
     verdict: "sim",
     chosen_response_id: "rh",
     comment: null,
-    created_at: "2026-02-01T00:00:00Z",
+    reviewer_role: null, decided_at: "2026-02-01T00:00:00Z",
     field_hash: null,
     ...overrides,
   };
@@ -77,6 +77,7 @@ function decision(overrides: Partial<AutoReviewDecision> = {}): AutoReviewDecisi
     final_verdict: "humano",
     final_decided_at: "2026-03-01T00:00:00Z",
     arbitrator_comment: null,
+    self_justification: null,
     ...overrides,
   };
 }
@@ -91,6 +92,7 @@ function cell(overrides: Partial<AutoReviewCell> = {}): AutoReviewCell {
     answer: null,
     llmResponseId: overrides.documentId === "doc2" ? "rllm2" : "rllm",
     decision: null,
+    lapsedDecisionId: null,
     awaiting: [],
     ...overrides,
   };
@@ -567,7 +569,7 @@ describe("computeLlmErrorMetrics — deduplicação entre as fontes", () => {
     const { errors, reviewedEntries } = run({
       responses: [llmResp, humanResp],
       // Comparação decidiu em fevereiro que o LLM errou...
-      reviews: [review({ verdict: "N/A", created_at: "2026-02-01T00:00:00Z" })],
+      reviews: [review({ verdict: "N/A", decided_at: "2026-02-01T00:00:00Z" })],
       // ...e a arbitragem decidiu em março que o LLM estava certo.
       autoReviewCells: [
         cell({
@@ -591,11 +593,11 @@ describe("computeLlmErrorMetrics — deduplicação entre as fontes", () => {
       responses: [llmResp, humanResp],
       reviews: [
         // Dois revisores, o mesmo (documento, campo): o mais recente decide.
-        review({ verdict: "N/A", created_at: "2026-02-01T00:00:00Z" }),
+        review({ verdict: "N/A", decided_at: "2026-02-01T00:00:00Z" }),
         review({
           verdict: "NI",
           chosen_response_id: "rllm",
-          created_at: "2026-02-10T00:00:00Z",
+          decided_at: "2026-02-10T00:00:00Z",
         }),
       ],
     });

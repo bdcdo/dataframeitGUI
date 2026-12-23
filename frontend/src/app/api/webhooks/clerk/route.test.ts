@@ -9,8 +9,8 @@ const hoisted = vi.hoisted(() => ({
 // importOriginal preserva a classe REAL de ClerkIdentityConflictError: a rota
 // decide o status por `instanceof`, então uma classe dublê faria a checagem
 // passar por construção do teste, sem provar nada sobre o código.
-vi.mock("@/lib/clerk-sync", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/clerk-sync")>()),
+vi.mock("@/lib/auth/clerk-sync", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/auth/clerk-sync")>()),
   reconcileClerkUserAccess: (...args: unknown[]) => hoisted.reconcile(...args),
   revokeClerkUserAccess: (...args: unknown[]) => hoisted.revoke(...args),
 }));
@@ -22,7 +22,7 @@ vi.mock("@clerk/nextjs/webhooks", () => ({
 }));
 
 import { POST } from "@/app/api/webhooks/clerk/route";
-import { ClerkIdentityConflictError } from "@/lib/clerk-sync";
+import { ClerkIdentityConflictError } from "@/lib/auth/clerk-sync";
 
 function userEvent(
   type: "user.created" | "user.updated" | "user.deleted" = "user.created",
@@ -122,7 +122,7 @@ describe("webhook Clerk — reconciliação de acesso", () => {
     expect(hoisted.reconcile).toHaveBeenCalledWith("clerk_1");
   });
 
-  it("user.deleted revoga mapping e aliases sem tentar reler a conta", async () => {
+  it("user.deleted revoga o mapping sem tentar reler a conta", async () => {
     const event = userEvent("user.deleted");
 
     const response = await POST(webhookRequest(event));
@@ -143,7 +143,7 @@ describe("webhook Clerk — reconciliação de acesso", () => {
 
   it("falha de resolução ou ativação responde 500 para o provedor repetir", async () => {
     hoisted.reconcile.mockRejectedValueOnce(
-      new Error("falha ao ativar membro canônico"),
+      new Error("falha ao ativar membro"),
     );
 
     const response = await POST(webhookRequest());

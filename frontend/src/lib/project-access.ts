@@ -1,4 +1,4 @@
-import type { ProjectAccessContext } from "@/lib/auth";
+import type { ProjectAccessContext } from "@/lib/auth-types";
 
 // Mensagem única do fail-closed de identidade: a resolução não conclui se a
 // identidade no projeto não pôde ser confirmada, e tanto o guard de página

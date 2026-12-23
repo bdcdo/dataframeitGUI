@@ -3,7 +3,6 @@ import { computeAnalyzeTabVisibility } from "@/lib/analyze-tabs";
 
 const base = {
   isCoordinator: false,
-  hasPendingAutoReview: false,
   hasPendingArbitragem: false,
   hasComparacaoAssignment: false,
 };
@@ -78,12 +77,13 @@ describe("computeAnalyzeTabVisibility — pesquisador vê o trabalho ativo", () 
     expect(v.showCompare).toBe(true);
   });
 
-  it("tem ciclo ativo de auto-revisão → vê a aba mesmo em modo de comparação", () => {
-    const v = computeAnalyzeTabVisibility({
-      ...base,
-      mode: "compare_humans",
-      hasPendingAutoReview: true,
+  // A pendência é calculada das respostas do projeto, pesado demais para o
+  // layout: a aba aparece no modo que tem auto-revisão, com ou sem fila.
+  it("auto_review_llm → vê Auto-revisão, sem Arbitragem nem Comparar", () => {
+    expect(computeAnalyzeTabVisibility({ ...base, mode: "auto_review_llm" })).toEqual({
+      showAutoReview: true,
+      showArbitragem: false,
+      showCompare: false,
     });
-    expect(v.showAutoReview).toBe(true);
   });
 });

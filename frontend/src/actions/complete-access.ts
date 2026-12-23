@@ -4,7 +4,7 @@ import { auth } from "@clerk/nextjs/server";
 import {
   ClerkIdentityConflictError,
   reconcileClerkUserAccess,
-} from "@/lib/clerk-sync";
+} from "@/lib/auth/clerk-sync";
 
 // Resultado da conclusão de acesso. `type` é apagado na compilação, então não
 // vira export síncrono proibido em arquivo "use server" (lição do #412).
@@ -28,8 +28,7 @@ export type CompleteAccessResult =
  * o reparo que saiu do render path protegido, onde misturaria autorização com
  * mutação de vínculo. Chamada pelo botão
  * "Tentar novamente" da tela de conclusão de acesso; segura para retry:
- * `reconcileClerkUserAccess` não duplica profiles, mappings, vínculos nem
- * memberships e relê aliases resolvidos por tentativas anteriores.
+ * `reconcileClerkUserAccess` não duplica profiles, mappings nem memberships.
  */
 export async function completeAccess(): Promise<CompleteAccessResult> {
   let clerkUserId: string | null = null;

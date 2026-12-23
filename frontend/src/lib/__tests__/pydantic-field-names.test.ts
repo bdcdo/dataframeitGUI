@@ -7,12 +7,10 @@ import {
   pydanticFieldNameIssue,
 } from "@/lib/pydantic-field";
 
-// Contrato com o backend, no mesmo formato de `field_hash_parity_cases.json`:
-// o arquivo é a cópia das listas daqui que `backend/tests/test_field_names.py`
-// confere contra o `compile_pydantic` real — os nomes listados não compilam, e
-// todo outro candidato (palavra-chave leve, atributo do BaseModel) compila.
-// Mudou a lista aqui, atualize o arquivo; mudou o que o backend recusa, a suíte
-// de lá reprova (#525).
+// Contrato com o backend: o arquivo é a cópia das listas daqui, e
+// `backend/tests/test_field_names.py` confere com ele que o Pydantic recusa os
+// nomes listados e aceita todo outro atributo do BaseModel. Mudou a lista aqui,
+// atualize o arquivo; mudou o que o Pydantic recusa, a suíte de lá reprova (#525).
 interface ReservedFieldNames {
   python_keywords: string[];
   pydantic_reserved: string[];
@@ -28,7 +26,7 @@ const RESERVED = JSON.parse(
   ),
 ) as ReservedFieldNames;
 
-describe("nomes que o código gerado não compila: paridade com o backend", () => {
+describe("nomes reservados: paridade com o backend", () => {
   it("as listas são as do arquivo que o backend confere", () => {
     expect([...PYTHON_KEYWORDS]).toEqual(RESERVED.python_keywords);
     expect([...PYDANTIC_RESERVED_NAMES]).toEqual(RESERVED.pydantic_reserved);

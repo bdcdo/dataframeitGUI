@@ -291,11 +291,14 @@ describe("getExportDataset — monta o dataset a partir das queries", () => {
 
   // Sem os nomes do perfil a planilha sairia com a mesma pessoa sob dois
   // nomes, sem aviso: a exportação falha como nas demais leituras.
-  it("falha na leitura dos nomes do perfil não gera planilha com autoria misturada", async () => {
+  it.each(["project_members", "profiles"])("falha na leitura dos nomes em %s não gera planilha com autoria errada", async (table) => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     server = {
-      tableData: withOthers({ projects: [projectRow()] }),
-      queryErrors: { "project_members:select": { message: "boom nos membros" } },
+      tableData: withOthers({
+        projects: [projectRow()],
+        reviews: [{ id: "rv1", project_id: "proj-1", document_id: "d1", field_name: "campo", reviewer_id: "ana" }],
+      }),
+      queryErrors: { [`${table}:select`]: { message: "boom nos nomes" } },
     };
     const getExportDataset = await loadAction();
     expect(await getExportDataset("proj-1")).toEqual({

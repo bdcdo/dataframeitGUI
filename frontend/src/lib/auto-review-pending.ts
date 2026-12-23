@@ -1,19 +1,11 @@
 // Contador da fila de auto-revisão para o coordenador (#681): quantas
-// pendências o projeto tem e com quem estão. Sem isto o único sinal era a aba
-// "Auto-revisão" aparecer ou sumir.
+// pendências o projeto tem e com quem estão.
 
-import { fetchAllAfterId } from "@/lib/supabase/fetch-all-paged";
-import type { SupabaseServerClient } from "@/lib/supabase/server";
+import type { PendingSelfReview } from "@/lib/auto-review-computed";
 import { groupBy } from "@/lib/utils";
 
-interface PendingRow {
-  id: string;
-  document_id: string;
-  self_reviewer_id: string;
-}
-
-// Duas unidades porque as duas aparecem no produto: a pendência é por campo
-// (uma linha de field_reviews), e a fila do revisor conta documentos.
+// Duas unidades porque as duas aparecem no produto: a pendência é por campo,
+// e a fila do revisor conta documentos.
 export interface PendingLoad {
   fields: number;
   documents: number;
@@ -27,64 +19,19 @@ export type PendingAutoReviewsResult =
   | { data: PendingAutoReviews; error: null }
   | { data: null; error: { message: string } };
 
-// A regra de "pendente", num lugar só: revisão corrente, sem veredito próprio,
-// de documento que não foi excluído nem está com exclusão pendente. A aba
-// (analyze/layout.tsx), a fila do revisor (analyze/auto-revisao/page.tsx) e o
-// contador abaixo partem todos daqui; cada um só acrescenta o dono e o
-// recorte. A projeção é fixa (literal) para o postgrest-js tipar a linha.
-// `loadReviewQueueRows` (lib/review-queue.ts) repete o filtro de exclusão ao
-// carregar os documentos: entre a leitura dos ids e a dos documentos, um deles
-// pode ter sido excluído.
-export function pendingAutoReviewsQuery(
-  client: SupabaseServerClient,
-  projectId: string,
-) {
-  return client
-    .from("field_reviews")
-    .select(
-      "id, document_id, self_reviewer_id, documents!inner(excluded_at, exclusion_pending_at)",
-    )
-    .eq("project_id", projectId)
-    .is("superseded_at", null)
-    .is("self_verdict", null)
-    .is("documents.excluded_at", null)
-    .is("documents.exclusion_pending_at", null);
-}
-
-// Lê só o dono e o documento de cada linha e agrega aqui: agregar no banco
-// pediria função SQL nova, e uma contagem por membro seria uma requisição para
-// cada um. A RLS do coordenador enxerga o projeto inteiro.
-export async function fetchPendingAutoReviews(
-  client: SupabaseServerClient,
-  projectId: string,
-): Promise<PendingAutoReviewsResult> {
-  const { data, error } = await fetchAllAfterId<PendingRow>(() =>
-    pendingAutoReviewsQuery(client, projectId),
-  );
-  if (error) return { data: null, error };
-
-  const distinctDocuments = (rows: readonly PendingRow[]) =>
-    new Set(rows.map((row) => row.document_id)).size;
+export function summarizePendingAutoReviews(pending: readonly PendingSelfReview[]): PendingAutoReviews {
+  const load = (rows: readonly PendingSelfReview[]): PendingLoad => ({
+    fields: rows.length,
+    documents: new Set(rows.map((row) => row.documentId)).size,
+  });
+  // A pendência sem dono (só diverge quem saiu do projeto) entra no total e em
+  // nenhum revisor. O total de documentos não é a soma dos de cada um: campos
+  // de um mesmo documento podem estar com pessoas diferentes.
   const byReviewer = new Map<string, PendingLoad>();
-  for (const [reviewerId, rows] of groupBy(
-    data,
-    (row) => row.self_reviewer_id,
-  )) {
-    byReviewer.set(reviewerId, {
-      fields: rows.length,
-      documents: distinctDocuments(rows),
-    });
+  for (const [reviewerId, rows] of groupBy(pending, (row) => row.human?.respondent_id ?? "")) {
+    if (reviewerId) byReviewer.set(reviewerId, load(rows));
   }
-  // Campos diferentes de um mesmo documento podem estar com revisores
-  // diferentes, então o total de documentos não é a soma dos de cada um.
-  return {
-    data: {
-      fields: data.length,
-      documents: distinctDocuments(data),
-      byReviewer,
-    },
-    error: null,
-  };
+  return { ...load(pending), byReviewer };
 }
 
 // Membros com pendência, do mais carregado para o menos, e os campos pendentes

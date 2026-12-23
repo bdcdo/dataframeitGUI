@@ -5,12 +5,12 @@ Este arquivo guarda **o modelo e as regras** do banco: como a identidade chega �
 A fonte viva é o banco com as migrations aplicadas:
 
 - **Migrations**: `frontend/supabase/migrations/`, em ordem. O comentário no topo de cada uma explica o porquê da mudança.
-- **Contratos**: as suítes de `frontend/supabase/tests/`, que rodam no `npm run test:db` e no CI. As de RLS são `rls_audit` (catálogo inteiro), `canonical_project_identity_rls` (identidade e alias), `rls_fk_cost_guards` (custo) e `member_permission_rpcs` (flags).
+- **Contratos**: as suítes de `frontend/supabase/tests/`, que rodam no `npm run test:db` e no CI. As de RLS são `rls_audit` (catálogo inteiro), `canonical_project_identity_rls` (o que cada papel alcança por projeto), `rls_fk_cost_guards` (custo) e `member_permission_rpcs` (flags).
 - **Schema de uma tabela, policies e helpers**: com o Supabase local de pé (`npx supabase start`), `docker exec -it supabase_db_frontend psql -U postgres` e então `\d public.<tabela>`, `SELECT * FROM pg_policies WHERE tablename = '<tabela>'` ou `\sf public.<função>`.
 
 ## Identidade: do Clerk a `clerk_uid()`
 
-A autenticação é do Clerk, e o Supabase Auth só guarda as linhas de `auth.users` que ancoram os `profiles`. O app manda ao PostgREST o session token do Clerk, que carrega o `sub` (id do usuário no Clerk) e dois custom claims: `supabase_uid` (o UUID do profile) e `role: "authenticated"`. O contrato está em `frontend/src/lib/supabase/server.ts`, e a sincronização Clerk↔Supabase em `frontend/src/lib/clerk-sync.ts`.
+A autenticação é do Clerk, e o Supabase Auth só guarda as linhas de `auth.users` que ancoram os `profiles`. O app manda ao PostgREST o session token do Clerk, que carrega o `sub` (id do usuário no Clerk) e dois custom claims: `supabase_uid` (o UUID do profile) e `role: "authenticated"`. O contrato está em `frontend/src/lib/supabase/server.ts`, e a sincronização Clerk↔Supabase em `frontend/src/lib/auth/clerk-sync.ts`.
 
 **Na RLS, a identidade da sessão é sempre `public.clerk_uid()`.** Ela devolve o UUID do profile só quando `clerk_user_mapping` liga aquele `sub` àquele `supabase_uid`, com o mapping sincronizado (`access_sync_version >= 1`) e a conta não excluída no Clerk. Em qualquer outro caso devolve `NULL`, e as policies simplesmente não casam: a falha é fechada e silenciosa, então um claim faltando aparece como "sem permissão", não como erro. Não use `auth.uid()`: ele converte o `sub` para UUID, e o `sub` do Clerk (`user_...`) não é UUID, então a requisição inteira falha com `invalid input syntax for type uuid`. A regra de custo mais abaixo ainda o cita porque a suíte de custo cobre qualquer função de identidade, não porque ele sirva aqui.
 
@@ -18,7 +18,7 @@ Três regras de identidade que o banco impõe:
 
 - **O vínculo Clerk↔profile é permanente.** O trigger de `clerk_user_mapping` recusa trocar qualquer dos dois lados; excluir a conta no Clerk marca `clerk_deleted`, revoga o acesso e não libera o UUID para outra conta.
 - **Membro convidado existe antes da conta.** Adicionar alguém por e-mail cria, pela service key, um usuário em `auth.users` e o profile placeholder dele (`activated_at` nulo). No primeiro login, `claim_clerk_supabase_identity` liga a conta Clerk a esse UUID pelo e-mail verificado, e nunca reatribui um profile já ativado.
-- **Conta-alias está em retirada.** `member_email_links` ligaria uma segunda conta (`linked_user_id`) a um membro (`member_user_id`) num projeto. A tabela está vazia, e o app não cria nem lê vínculo: a conta logada é a única identidade. As funções e policies do banco ainda resolvem o vínculo (`20260716155000_canonical_project_identity_rls.sql`), o que, sem linhas, devolve sempre a própria conta.
+- **Uma pessoa, uma conta por projeto.** A conta logada é a única identidade: nenhuma conta age como outra. O vínculo de uma segunda conta a um membro, a conta-alias, nunca foi usado e saiu em `20261223210000_drop_member_email_links.sql`.
 
 ## Papéis e flags
 
@@ -27,42 +27,42 @@ Três regras de identidade que o banco impõe:
 - **Master** é quem está em `master_users` (`is_master()`). Não há bypass automático: o master só alcança a tabela cuja policy traz `OR (SELECT public.is_master())`, e cada policy decide se o traz.
 - **Flags de membro** em `project_members`:
   - `can_resolve`: resolve pendências (erros do LLM, notas, dificuldades, comentários). Entra na RLS via `auth_user_resolver_project_ids()`;
-  - `can_arbitrate` e `can_compare`: tornam o membro elegível para arbitragem e para o sorteio de comparação. Não entram em policy, e sim nas RPCs que atribuem a tarefa ou gravam o veredito (`assign_arbitration_cycles_if_eligible`, `assign_comparison_if_eligible`, `submit_auto_review_verdicts`; ver as regras abaixo);
+  - `can_arbitrate`: torna o membro elegível para arbitragem. Não entra em policy, e sim nas RPCs que atribuem a tarefa ou gravam o veredito (`assign_arbitrator`, `submit_final_review_verdicts`; ver as regras abaixo);
+  - `can_compare`: sem leitor no app desde que a Comparação passou a nascer só do sorteio ou de atribuição manual; a coluna ficou no banco;
   - `assignment_weight` e `assignment_cap`: peso e teto do membro no sorteio de atribuições. O banco só guarda; quem grava é `frontend/src/actions/assignments.ts`, e o default e a aplicação no sorteio ficam em `frontend/src/lib/lottery-utils.ts`.
 
-  As flags `can_arbitrate` e `can_compare` mudam pelas RPCs `set_member_*_permission`, e quem gere o projeto pode mexer nas flags da própria linha. Duas coisas ninguém faz sobre a própria identidade de membro, nem por alias, salvo o master: mudar o próprio papel (trigger `enforce_project_members_column_guard_trigger`) e apagar a própria linha (policy restritiva "Members cannot remove their own identity").
+  A flag `can_arbitrate` muda pela RPC `set_member_arbitration_permission`, e quem gere o projeto pode mexer nas flags da própria linha. Duas coisas ninguém faz sobre a própria linha de membro, salvo o master: mudar o próprio papel (trigger `enforce_project_members_column_guard_trigger`) e apagar a própria linha (policy restritiva "Members cannot remove their own identity").
 
 ## Helpers de policy
 
-Os helpers são funções `SECURITY DEFINER STABLE` com `search_path` vazio. O `SECURITY DEFINER` deixa o helper ler `project_members` sem passar pela RLS dela, o que quebra a recursão de uma policy de `project_members` que consulta a própria tabela (origem: `003_fix_rls_recursion.sql`). Os `auth_user_*` derivam de `clerk_uid()` e já incluem as identidades de alias; `clerk_uid()` e `is_master()` olham só a conta bruta, então uma conta-alias não herda o master de ninguém.
+Os helpers são funções `SECURITY DEFINER STABLE` com `search_path` vazio. O `SECURITY DEFINER` deixa o helper ler `project_members` sem passar pela RLS dela, o que quebra a recursão de uma policy de `project_members` que consulta a própria tabela (origem: `003_fix_rls_recursion.sql`). Os `auth_user_*` derivam de `clerk_uid()`.
 
 | Helper | Devolve | Uso em policy |
 |---|---|---|
 | `clerk_uid()` | UUID do profile da sessão, ou `NULL` | autoria global: `author_id`, `suggested_by`, `changed_by`, `resolved_by`, `created_by` |
 | `is_master()` | se a sessão é master | `OR (SELECT public.is_master())` onde o master deve entrar |
-| `auth_user_project_memberships()` | uma linha por identidade de membro da sessão, própria ou via alias, com papel e flags | linha que pertence a um membro, na forma de tupla (ver o custo abaixo) |
+| `auth_user_project_memberships()` | uma linha por projeto em que a sessão é membro, com papel e flags | linha que pertence a um membro, na forma de tupla (ver o custo abaixo) |
 | `auth_user_project_ids()` | projetos em que a sessão é membro | leitura restrita a membros, sem o criador que não é membro |
 | `auth_user_accessible_project_ids()` | projetos em que é membro mais os que criou | **padrão para ler** dado de projeto |
 | `auth_user_coordinator_project_ids()` | projetos em que é coordenador | coordenação sem o criador |
 | `auth_user_coordinator_or_creator_project_ids()` | projetos em que é coordenador mais os que criou | **padrão para gerir** (`FOR ALL`, `UPDATE`, `DELETE`) |
 | `auth_user_resolver_project_ids()` | projetos em que tem `can_resolve` | resolver pendências |
-| `auth_user_member_identity_ids(project_id)` | identidades de membro da sessão num projeto | **não usar em policy**: recebe coluna da linha (ver o custo abaixo). Serve a RPCs e triggers |
 
 ## Regras para tabela e policy novas
 
 - **RLS na mesma migration que cria a tabela**, com policies por papel e índice nas colunas que elas usam (regra do `CLAUDE.md`). A suíte `rls_audit` reprova, sem lista de nomes: tabela de `public` sem RLS, tabela sem policy que ainda dá privilégio a `anon`/`authenticated`, policy `USING (true)`, view sem `security_invoker`, função `SECURITY DEFINER` sem `search_path` vazio e função de trigger executável pelo cliente.
-- **Coluna de membro e coluna de autoria pedem helpers diferentes.** Coluna que aponta um membro do projeto (`respondent_id`, `reviewer_id`, `user_id` de atribuição, `self_reviewer_id`, `arbitrator_id`) → tupla com `auth_user_project_memberships()`; coluna de autoria → `clerk_uid()`. Comparar a coluna de membro com `clerk_uid()` deixa de fora a conta-alias; usar o helper de membro numa coluna de autoria atribuiria à conta-alias o que a conta bruta escreveu.
+- **Coluna de membro e coluna de autoria pedem helpers diferentes.** Coluna que aponta um membro do projeto (`respondent_id`, `reviewer_id`, `user_id` de atribuição, `self_reviewer_id`, `arbitrator_id`) → tupla com `auth_user_project_memberships()`; coluna de autoria → `clerk_uid()`. Comparar a coluna de membro só com `clerk_uid()` deixaria passar quem já saiu do projeto; usar o helper de membro numa coluna de autoria esconderia de quem criou o projeto sem ser membro o que essa pessoa mesma escreveu.
 - **Escrita que depende de flag ou de invariante entre linhas vai por RPC `SECURITY DEFINER`**, que revalida sob lock e grava na mesma transação, em vez de policy. A policy cuida de quem vê e de quem mexe na própria linha.
 - **Tabela sem nenhuma policy nega tudo ao cliente** e só é lida ou escrita por RPC ou pela service key. É o desenho deliberado das tabelas de infraestrutura, marcadas "sem policy" no mapa abaixo. O uso da service key segue a regra de segurança do `CLAUDE.md` e o inventário de `supabase-admin-boundary.test.ts`.
 - **FK entre tabelas com `project_id` leva o `project_id` junto**: `FOREIGN KEY (project_id, document_id) REFERENCES documents (project_id, id)`. Só com o id, uma linha poderia apontar para outro projeto. As colunas de escopo são `NOT NULL`, porque FK composta não confere nada quando uma delas é nula. Referência a `responses` presa ao documento, `(document_id, id)`, também vale, porque o documento já está preso ao projeto. Ao trocar uma FK, a antiga sai no mesmo `ALTER TABLE`: duas entre as mesmas tabelas fazem o PostgREST devolver `PGRST201` nos embeds. Quem cobra é a suíte `project_scoped_fks` (#603).
-- **Teste em par**: a suíte SQL da policy nova prova o que cada papel consegue e o que não consegue, inclusive a conta-alias. Uma asserção só de acesso permitido passa por vácuo.
+- **Teste em par**: a suíte SQL da policy nova prova o que cada papel consegue e o que não consegue. Uma asserção só de acesso permitido passa por vácuo.
 
 ### Custo de RLS e índices de FK
 
 A policy roda em toda linha que a query varre, então o que ela chama por linha se multiplica pelo tamanho da tabela. Toda migration segue três regras, e a suíte `supabase/tests/rls_fk_cost_guards.test.sql` (no `test:db`) reprova quem as quebrar:
 
 - **Função chamada numa policy vai em `(SELECT ...)`.** `OR public.is_master()` é reavaliado linha a linha; `OR (SELECT public.is_master())` vira InitPlan e roda uma vez por query, com o mesmo resultado (as funções de identidade são `STABLE` e não dependem da linha). Vale para `is_master()`, `clerk_uid()`, `auth.uid()`, `auth.jwt()` e qualquer outra função sem argumento. Os helpers de conjunto já seguem a forma `project_id IN (SELECT public.auth_user_accessible_project_ids())`.
-- **Helper do app (função de `public` ou `auth`) não recebe coluna da linha numa policy.** `user_id IN (SELECT public.auth_user_member_identity_ids(project_id))` correlaciona a subquery e reexecuta o helper por linha (~9x medido em `20260716155000`); chamado solto (`public.fn(project_id)`) ou em `FROM fn(col)`, idem. A forma equivalente sem correlação é a tupla: `(project_id, user_id) IN (SELECT m.project_id, m.user_id FROM public.auth_user_project_memberships() AS m)`.
+- **Helper do app (função de `public` ou `auth`) não recebe coluna da linha numa policy.** `user_id IN (SELECT public.fn(project_id))` correlaciona a subquery e reexecuta o helper por linha (~9x medido em `20260716155000`); chamado solto (`public.fn(project_id)`) ou em `FROM fn(col)`, idem. A forma equivalente sem correlação é a tupla: `(project_id, user_id) IN (SELECT m.project_id, m.user_id FROM public.auth_user_project_memberships() AS m)`.
 - **Toda FK tem índice que comece pelas colunas dela** (em qualquer ordem), criado na mesma migration da FK. Sem ele, cada `DELETE` na tabela referenciada varre a tabela filha inteira para checar o `CASCADE`/`NO ACTION`. Índice parcial só conta se o filtro for `<coluna da FK> IS NOT NULL`. Em FK composta com `document_id`/`project_id`, a coluna seletiva vai na frente. As tabelas são pequenas, então `CREATE INDEX` comum dentro da migration; `CONCURRENTLY` não roda dentro da transação dela.
 
 Exceção a qualquer das três só com justificativa escrita na própria suíte (listas `excecoes_*`). Origem: issue #708, itens 1 a 3.
@@ -91,7 +91,6 @@ O PostgREST corta toda resposta em `max_rows` (1.000, em `frontend/supabase/conf
 
 **Limites conhecidos**
 
-- `frontend/src/lib/auto-comparison.ts` está fora da regra, com cinco leituras por corrigir, até o [#999](https://github.com/bdcdo/dataframeitGUI/pull/999) mesclar.
 - A regra não vê embed para-muitos com mais de 1.000 filhos por linha (hoje o único é `responses(count)`, que volta agregado) nem RPC de linhas sem o prefixo `read_`.
 - Páginas são statements separados, sem snapshot: linha que muda de estado entre duas páginas pode sair no estado antigo. Para as respostas vigentes, `fetchLatestResponses` trata a troca.
 - O CLI de LLM (`backend/services/llm_runner.py`) pagina por conta própria e não passa pela regra.
@@ -116,7 +115,6 @@ O supabase-js **não rejeita a promise** quando a query falha: devolve `{ data: 
 - A regra confere que o `error` é lido, e não o que se faz com ele.
 - Função que devolve o resultado inteiro (`return supabase.from(...)`) passa, e o `error` ignorado por quem a chama não é visto, salvo se o nome terminar em `Query`. Na varredura por tipos de 22/12/2026 não havia nenhum caso.
 - `.in(...)` de escrita fora de `writeIn` não é reprovado. O único que resta (`deleteAssignmentsOrThrow`) recebe as atribuições de um par documento e pessoa.
-- `frontend/src/lib/auto-comparison.ts` está fora desta regra também.
 - As filas de `/analyze` ficam sem a aba quando a leitura que a decide falha: derrubar o layout tiraria também Codificar.
 
 ## Tabelas e views
@@ -131,15 +129,14 @@ Mapa do que existe e para que serve, conferido contra as migrations por `fronten
 | `clerk_user_mapping` | vínculo permanente conta Clerk ↔ profile, lido por `clerk_uid()`; sem policy |
 | `master_users` | quem é master; sem policy |
 | `project_members` | papel e flags de cada membro em cada projeto |
-| `member_email_links` | contas-alias: outra conta que age como um membro num projeto; vazia e em retirada, porque o app não cria nem lê vínculo |
 
 **Projeto, schema e rodadas**
 
 | Tabela | Para que serve |
 |---|---|
-| `projects` | configuração do projeto: schema (`pydantic_code` é a fonte de verdade, `pydantic_fields` o JSON derivado para a UI), prompt, LLM, regras de comparação e automação, versão do schema |
+| `projects` | configuração do projeto: schema (`pydantic_fields` é a fonte de verdade; `pydantic_code` e `pydantic_hash` estão congeladas, sem uso), prompt, LLM, regras de comparação e automação, versão do schema |
 | `schema_change_log` | histórico versionado das mudanças de schema (ver `CLAUDE.md`, regras do schema) |
-| `schema_suggestions` | sugestões de mudança numa pergunta, feitas por membros e decididas pela coordenação |
+| `schema_suggestions` | sugestões de mudança numa pergunta, feitas por membros e decididas pela coordenação; numa sessão de usuário, `resolved_by` só muda para o próprio usuário, por gatilho |
 | `researcher_field_orders` | ordem das perguntas escolhida por cada pesquisador |
 | `rounds` | rodadas de codificação de um projeto; `projects.current_round_id` aponta a atual |
 
@@ -151,20 +148,20 @@ O formato de cada item de `projects.pydantic_fields` é o schema Zod `PydanticFi
 |---|---|
 | `documents` | textos a codificar; exclusão é lógica (`excluded_at`) |
 | `assignment_batches` | cada sorteio ou distribuição de atribuições, com os parâmetros usados |
-| `assignments` | tarefa de um membro num documento e numa rodada: codificação, comparação, auto-revisão ou arbitragem |
+| `assignments` | tarefa de um membro num documento e numa rodada: codificação, comparação ou arbitragem. A fila da auto-revisão não é tarefa gravada: é calculada em `lib/server/auto-review-queue.ts` |
 
 **Respostas e LLM**
 
 | Tabela | Para que serve |
 |---|---|
-| `responses` | respostas de humanos e do LLM por documento; `is_latest` marca a vigente, e `answer_field_hashes` a versão de cada pergunta respondida |
+| `responses` | respostas de humanos e do LLM por documento; `is_latest` marca a vigente, `answer_field_hashes` a versão de cada pergunta respondida (NULL quando não se sabe; o banco recusa `{}`), e `schema_version_*` a versão do schema inteiro, obrigatória na vigente |
 | `llm_runs` | execuções do CLI de LLM (status, progresso, erro) |
 
 **Comparação**
 
 | Tabela | Para que serve |
 |---|---|
-| `reviews` | veredito da Comparação por documento, campo e revisor, preso à versão da pergunta (`field_hash`) |
+| `reviews` | veredito da Comparação por documento, campo e revisor, preso à versão da pergunta (`field_hash`); `reviewer_role` e `decided_at` são o papel do revisor e a data da última decisão, carimbados por gatilho, e decidem qual veredito vale quando há mais de um |
 | `verdict_acknowledgments` | ciência ou contestação do respondente diante de um veredito |
 | `value_equivalences` | equivalência "=" entre valores de um campo, no projeto inteiro (ver `docs/UI.md`) |
 | `value_equivalence_history_entries` | equivalências de valor desfeitas ou superadas |
@@ -176,9 +173,8 @@ A divergência que põe um documento na fila da Comparação não é query: é c
 
 | Tabela | Para que serve |
 |---|---|
-| `field_reviews` | auto-revisão (humano diante do LLM) e arbitragem em voto único (`blind_*` só nos vereditos do modelo antigo, de duas fases), uma linha por documento e campo divergente. Só as RPCs escrevem |
+| `field_reviews` | decisões da auto-revisão (humano diante do LLM) e da arbitragem em voto único (`blind_*` só nos vereditos do modelo antigo, de duas fases), uma linha por documento e campo divergente. Só as RPCs escrevem |
 | `field_review_cycle_history_entries` | ciclos de `field_reviews` superados |
-| `auto_review_reconciliation_requests` | fila de reconciliação da auto-revisão após nova resposta do LLM; sem policy |
 
 **Pendências e resoluções**
 
@@ -193,7 +189,6 @@ A divergência que põe um documento na fila da Comparação não é query: é c
 
 | View | Para que serve |
 |---|---|
-| `final_answers` | gabarito por documento e campo, com a proveniência (consenso, auto-corrigido, arbitrado etc.). O app não a lê mais: export e LLM Insights calculam em `lib/auto-review-computed.ts`, e a view sai junto com o reconciliador |
 | `lottery_doc_stats` | situação de cada documento na rodada atual (codificações, resposta do LLM, atribuições abertas), para o sorteio |
 | `lottery_round_work_counts` | atribuições abertas por rodada e tipo, para o sorteio |
 | `auto_review_cycle_history` | ciclos de auto-revisão, vigentes e superados |

@@ -63,7 +63,6 @@ export async function updateProject(
     min_responses_for_comparison?: number;
     allow_researcher_review?: boolean;
     automation_mode?: AutomationMode;
-    comparison_includes_llm?: boolean;
     out_of_scope_enabled?: boolean;
   }
 ): Promise<{ error?: string }> {

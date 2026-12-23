@@ -9,7 +9,7 @@
 // revisor ("Nenhuma correta") com o hash atual vale mesmo fora das opções: as
 // opções entram no hash, então o hash igual prova que o texto foi digitado sob
 // as opções atuais. O copiado fora das opções é resposta recodificada depois
-// sob outra versão, que o backfill pode ter carimbado com o hash novo. A
+// sob outra versão, que o backfill do hash pode ter carimbado com o novo. A
 // rodada não entra na regra, e editar a resposta escolhida depois da
 // arbitragem não invalida o veredito.
 //
@@ -25,7 +25,7 @@
 import { resolveAllowOther } from "@/lib/pydantic-field";
 import { parseExistingMultiVerdict } from "@/lib/compare-multi-choices";
 import { groupBy } from "@/lib/utils";
-import type { PydanticField } from "@/lib/types";
+import type { ProjectMember, PydanticField } from "@/lib/types";
 
 /** As colunas de `reviews` de que a regra precisa. */
 export interface ValidatableReview {
@@ -169,8 +169,8 @@ export function reviewIsValid(
  * carimbado reprova.
  *
  * A cópia SQL é `field_review_question_current` (migration
- * 20260927130000_judgments_follow_question.sql), usada pela view
- * `final_answers`, pelo reconciliador e pelo gatilho do save do schema.
+ * 20260927130000_judgments_follow_question.sql), usada por
+ * `llm_error_context` e pelo gatilho do save do schema.
  */
 export function fieldReviewIsCurrent(
   fieldHash: string | null,
@@ -180,59 +180,86 @@ export function fieldReviewIsCurrent(
   return fieldHash === null || fieldHash === field.hash;
 }
 
+/** O papel de quem decidiu, carimbado pelo banco (`reviews.reviewer_role`). */
+export type ReviewerRole = ProjectMember["role"];
+
 /** O que `pickCellReview` precisa para desempatar. */
 export interface OrderableReview {
   id: string;
-  created_at: string;
+  verdict: string;
+  /**
+   * `null` é papel desconhecido: veredito anterior ao carimbo, de revisor que
+   * já tinha saído do projeto. Não prevalece sobre ninguém, e disputa com o do
+   * pesquisador pela data.
+   */
+  reviewer_role: ReviewerRole | null;
+  /**
+   * `reviews.decided_at`: a data da última decisão, que anda na rearbitragem.
+   * Em veredito anterior ao carimbo é a da primeira, a única que havia.
+   */
+  decided_at: string;
 }
 
 /**
- * A review que vale por (documento, campo) quando há mais de uma: a mais
- * recente por `created_at`, e entre iguais a de maior `id`. Recebe só reviews
- * válidas de UMA célula; filtrar é trabalho do chamador (ou de
- * `pickValidCellReviews`).
+ * A review que vale por (documento, campo) quando há mais de uma: "Pular" só
+ * vale se ninguém deu outro veredito, porque não diz qual é a resposta; entre
+ * as demais, a do coordenador prevalece; no mesmo papel, a decisão mais recente; e no mesmo
+ * instante a de maior `id`. Recebe só reviews válidas de UMA célula; filtrar é
+ * trabalho do chamador (ou de `resolveValidCells`).
  *
- * `created_at` é a data da primeira gravação do revisor na célula: o upsert de
- * rearbitragem de `submitVerdict` não a move. Entre dois revisores, vence quem
- * arbitrou a célula pela primeira vez mais tarde, e não quem a rearbitrou por
- * último; `reviews` não tem coluna que registre a rearbitragem.
+ * O papel e a data são carimbo do banco (migration
+ * 20261223105000_reviews_decision_stamp.sql).
  */
 export function pickCellReview<R extends OrderableReview>(reviews: readonly R[]): R | undefined {
   let winner: R | undefined;
   for (const review of reviews) {
-    if (!winner || isNewer(review, winner)) winner = review;
+    if (!winner || prevails(review, winner)) winner = review;
   }
   return winner;
 }
 
-function isNewer(candidate: OrderableReview, incumbent: OrderableReview): boolean {
+function prevails(candidate: OrderableReview, incumbent: OrderableReview): boolean {
+  const skipped = candidate.verdict === "pular";
+  if (skipped !== (incumbent.verdict === "pular")) return !skipped;
+  const byCoordinator = candidate.reviewer_role === "coordenador";
+  if (byCoordinator !== (incumbent.reviewer_role === "coordenador")) return byCoordinator;
   // Por instante, não pelo texto: o PostgREST e as fixtures não serializam o
   // timestamptz sempre com o mesmo fuso e a mesma precisão.
-  const byTime = Date.parse(candidate.created_at) - Date.parse(incumbent.created_at);
+  const byTime = Date.parse(candidate.decided_at) - Date.parse(incumbent.decided_at);
   if (byTime !== 0) return byTime > 0;
   return candidate.id > incumbent.id;
 }
 
-function cellKey(documentId: string, fieldName: string): string {
+export function cellKey(documentId: string, fieldName: string): string {
   return `${documentId}:${fieldName}`;
 }
 
+/** A decisão de uma célula: a review que vale e as demais válidas. */
+export interface CellDecision<R> {
+  field: PydanticField;
+  review: R;
+  /** Da que mais pesaria à que menos, inclusive as que concordam. */
+  others: R[];
+}
+
+type CellReview = ValidatableReview & OrderableReview & { document_id: string };
+
 /**
- * Uma review válida por (documento, campo), escolhida por `pickCellReview`,
- * indexada por `cellKey`. Célula cujas reviews são todas inválidas fica de
- * fora: ela volta ao consenso ou à Comparação.
+ * A decisão de cada (documento, campo) com alguma review válida, indexada por
+ * `cellKey`. Célula cujas reviews são todas inválidas fica de fora: ela volta
+ * ao consenso ou à Comparação. Se as demais divergem da que vale é pergunta de
+ * `verdictDivergence`.
  */
-export function pickValidCellReviews<
-  R extends ValidatableReview & OrderableReview & { document_id: string },
->(
+export function resolveValidCells<R extends CellReview>(
   reviews: readonly R[] | null | undefined,
   fieldByName: ReadonlyMap<string, PydanticField>,
-): Map<string, R> {
-  const validByCell = groupBy(
-    (reviews ?? []).filter((review) => reviewIsValid(review, fieldByName.get(review.field_name))),
-    (review) => cellKey(review.document_id, review.field_name),
-  );
-  const picked = new Map<string, R>();
-  for (const [key, bucket] of validByCell) picked.set(key, pickCellReview(bucket)!);
-  return picked;
+): Map<string, CellDecision<R>> {
+  const valid = (reviews ?? []).filter((review) => reviewIsValid(review, fieldByName.get(review.field_name)));
+  const decisions = new Map<string, CellDecision<R>>();
+  for (const [key, bucket] of groupBy(valid, (review) => cellKey(review.document_id, review.field_name))) {
+    const review = pickCellReview(bucket)!;
+    const others = bucket.filter((other) => other !== review).sort((a, b) => (prevails(a, b) ? -1 : 1));
+    decisions.set(key, { field: fieldByName.get(review.field_name)!, review, others });
+  }
+  return decisions;
 }

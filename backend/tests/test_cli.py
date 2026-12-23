@@ -20,7 +20,6 @@ class _Calls:
         self.init: list[tuple] = []
         self.run: list[tuple] = []
         self.errors: list[tuple] = []
-        self.wakes = 0
         self.alive = 0
 
 
@@ -31,12 +30,6 @@ def calls(monkeypatch) -> _Calls:
     # Os handlers de sinal do `run` não podem vazar para o processo do pytest.
     monkeypatch.setattr(cli.signal, "signal", lambda *args: None)
     monkeypatch.setattr(cli, "_running_run_count", lambda sb, project: recorded.alive)
-
-    def wake(*args, **kwargs):
-        recorded.wakes += 1
-        return True
-
-    monkeypatch.setattr(cli, "wake_auto_review_reconciliation", wake)
 
     def mark_stale(sb, project_id):
         recorded.stale.append(project_id)
@@ -121,13 +114,12 @@ def test_run_com_erro_sai_com_1_e_mostra_a_mensagem(calls, monkeypatch, capsys):
     assert "deu errado" in capsys.readouterr().err
 
 
-def test_ctrl_c_fecha_a_run_como_erro_e_drena_a_fila(calls, monkeypatch):
+def test_ctrl_c_fecha_a_run_como_erro(calls, monkeypatch):
     _fake_run(calls, monkeypatch, raises=KeyboardInterrupt())
 
     assert cli.main(["run", "--project", PROJECT]) == 130
     assert len(calls.errors) == 1
     assert calls.errors[0][1] == "Execução interrompida no CLI."
-    assert calls.wakes == 1
 
 
 def test_interrupcao_so_fecha_run_ainda_aberta_no_banco(calls, monkeypatch):
@@ -138,16 +130,6 @@ def test_interrupcao_so_fecha_run_ainda_aberta_no_banco(calls, monkeypatch):
     cli.main(["run", "--project", PROJECT])
 
     assert calls.errors[0][2] is True
-
-
-@pytest.mark.parametrize(("status", "code"), [("completed", 0), ("error", 1)])
-def test_drena_a_fila_uma_vez_ao_fim_qualquer_que_seja_o_status(
-    calls, monkeypatch, status, code
-):
-    _fake_run(calls, monkeypatch, status=status)
-
-    assert cli.main(["run", "--project", PROJECT]) == code
-    assert calls.wakes == 1
 
 
 def test_instala_sigterm_e_sighup_como_interrupcao(calls, monkeypatch):
@@ -245,18 +227,12 @@ def test_prompt_imprime_o_prompt_final_do_projeto(monkeypatch, capsys):
     )
 
 
-@pytest.mark.parametrize(("woke", "code"), [(True, 0), (False, 1)])
-def test_reconcile_sai_conforme_o_sinal(monkeypatch, woke, code):
-    monkeypatch.setattr(cli, "wake_auto_review_reconciliation", lambda: woke)
-    assert cli.main(["reconcile"]) == code
-
-
 @pytest.mark.parametrize("name", ["httpx", "httpx2"])
 def test_requisicoes_http_nao_encobrem_o_progresso(monkeypatch, name) -> None:
-    monkeypatch.setattr(cli, "wake_auto_review_reconciliation", lambda: True)
+    monkeypatch.setattr(cli, "prompt", lambda args: 0)
     logger = logging.getLogger(name)
     monkeypatch.setattr(logger, "level", logging.NOTSET)
 
-    cli.main(["reconcile"])
+    cli.main(["prompt", "--project", PROJECT])
 
     assert logger.level == logging.WARNING

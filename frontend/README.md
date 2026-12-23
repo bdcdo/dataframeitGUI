@@ -32,7 +32,7 @@ A execução completa de `npm run test:db` inclui essa suíte, os testes SQL e a
 
 ### Verificação manual de login
 
-Antes de publicar mudanças no Clerk, em `proxy.ts`, `lib/auth.ts` ou `lib/clerk-sync.ts`, confira o login no ambiente de prévia ou em produção.
+Antes de publicar mudanças no Clerk, em `proxy.ts`, `lib/auth/index.ts` ou `lib/auth/clerk-sync.ts`, confira o login no ambiente de prévia ou em produção.
 
 1. **Coordenador** — login com a conta de coordenador → confirmar que cai em
    `/dashboard` com "Meus Projetos" (sem voltar para `/auth/login`).

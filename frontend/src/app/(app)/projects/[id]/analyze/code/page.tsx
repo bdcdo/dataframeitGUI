@@ -4,7 +4,7 @@ import {
   getProjectAccessContext,
   resolveProjectQueueIdentity,
 } from "@/lib/auth";
-import { requirePageAuthUser } from "@/lib/page-auth";
+import { requirePageAuthUser } from "@/lib/auth/page-auth";
 import { requireResolvedProjectAccess } from "@/lib/project-access";
 import { CodingPage } from "@/components/coding/CodingPage";
 import { sanitizeStoredAnswers } from "@/lib/response-snapshot";
@@ -91,8 +91,8 @@ function splitPendingExclusions(
 }
 
 // Por documento, a resposta e quando ela foi salva (`updated_at`), que alimenta a
-// ordenação "codificados recentemente" (#108). A unificação de membros pode
-// deixar duas respostas do mesmo documento na rodada: vale a mais recente, e não
+// ordenação "codificados recentemente" (#108). Dado antigo pode ter
+// duas respostas do mesmo documento na rodada: vale a mais recente, e não
 // a de maior id.
 function indexResponses(
   responses: Awaited<ReturnType<typeof loadCodingQueue>>["responses"],
@@ -276,6 +276,7 @@ export default async function CodePage({
       <CodingPage
         projectId={id}
         userId={ownMemberUserId}
+        viewedUserId={queueUserId}
         documents={filteredDocuments}
         codedAtByDoc={codedAtByDoc}
         statusByDoc={statusByDoc}

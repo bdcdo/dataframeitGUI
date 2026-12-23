@@ -1,22 +1,18 @@
 import { describe, it, expect } from "vitest";
 import {
   comparisonSet,
-  minimumHumansToTrigger,
   type ComparisonCandidate,
-  type TriggerRule,
 } from "@/lib/comparison-set";
 import { groupValueEquivalencesByField, type ValueEquivalence } from "@/lib/equivalence";
-import { versionGate } from "@/lib/compare-version";
+import { defaultMinVersion } from "@/lib/compare-version";
 import type { PydanticField } from "@/lib/types";
 
-const HASH = "hash-atual";
 const project = {
-  pydantic_hash: HASH,
   schema_version_major: 1,
   schema_version_minor: 0,
   schema_version_patch: 0,
 };
-const { minVersion, ctx: versionCtx } = versionGate(project);
+const minVersion = defaultMinVersion(project);
 
 const q1: PydanticField = { id: "00000000-0000-4000-8000-000000000001", name: "q1", type: "text", options: null, description: "", required: true, hash: "q1-hash" };
 const q2: PydanticField = { id: "00000000-0000-4000-8000-000000000002", name: "q2", type: "text", options: null, description: "", required: true };
@@ -30,7 +26,6 @@ function human(id: string, answers: Record<string, unknown>, over: Partial<Compa
     is_partial: false,
     answers,
     answer_field_hashes: null,
-    pydantic_hash: HASH,
     schema_version_major: 1,
     schema_version_minor: 0,
     schema_version_patch: 0,
@@ -47,12 +42,9 @@ function setOf(responses: ComparisonCandidate[], fields: PydanticField[] = [q1],
     fields,
     responses,
     minVersion,
-    versionCtx,
     equivalencesByField: equivalences ? groupValueEquivalencesByField(equivalences) : undefined,
   });
 }
-
-const humansRule: TriggerRule = { mode: "compare_humans", minResponsesForComparison: 2, comparisonIncludesLlm: false };
 
 describe("comparisonSet: respostas que contam", () => {
   it("codificação parcial fica fora; a completa no envio conta mesmo sem a obrigatória criada depois", () => {
@@ -65,7 +57,6 @@ describe("comparisonSet: respostas que contam", () => {
     expect(set.counted.map((r) => r.id)).toEqual(["r-ana", "r-beto"]);
     // q2 não diverge: Ana respondeu antes de q2 existir.
     expect(set.toResolve).toEqual(["q1"]);
-    expect(set.trigger(humansRule)).toEqual({ kind: "divergent", divergentFields: ["q1"] });
   });
 
   it("resposta abaixo do piso de versão não conta, humana ou LLM", () => {
@@ -81,43 +72,24 @@ describe("comparisonSet: respostas que contam", () => {
 
     expect(set.counted).toHaveLength(2);
     expect(set.humanRespondentCount).toBe(1);
-    expect(set.trigger(humansRule)).toMatchObject({ kind: "insufficient", reason: "few_humans", humans: 1, minHumans: 2 });
   });
 });
 
-describe("comparisonSet: disparo e resolução", () => {
-  it("com o LLM fora do disparo, a divergência só do LLM não abre, mas fica para resolver", () => {
+describe("comparisonSet: divergência a resolver", () => {
+  it("divergência só do LLM também fica para resolver", () => {
     const set = setOf([human("ana", { q1: "A" }), human("beto", { q1: "A" }), llm({ q1: "X" })]);
 
     expect(set.toResolve).toEqual(["q1"]);
-    expect(set.trigger(humansRule)).toEqual({ kind: "consensus" });
-    expect(set.trigger({ ...humansRule, comparisonIncludesLlm: true })).toEqual({
-      kind: "divergent",
-      divergentFields: ["q1"],
-    });
   });
 
-  it("compare_llm exige LLM que conta e basta 1 humano", () => {
-    const rule: TriggerRule = { mode: "compare_llm", minResponsesForComparison: 5, comparisonIncludesLlm: false };
-    const semLlm = setOf([human("ana", { q1: "A" })]);
-    const llmParcial = setOf([human("ana", { q1: "A" }), llm({ q1: "X" }, { is_partial: true })]);
-    const comLlm = setOf([human("ana", { q1: "A" }), llm({ q1: "X" })]);
+  it("LLM parcial não conta, e uma resposta só não tem par para divergir", () => {
+    const set = setOf([human("ana", { q1: "A" }), llm({ q1: "X" }, { is_partial: true })]);
 
-    expect(semLlm.trigger(rule)).toMatchObject({ kind: "insufficient", reason: "no_llm" });
-    expect(llmParcial.trigger(rule)).toMatchObject({ kind: "insufficient", reason: "no_llm" });
-    expect(comLlm.trigger(rule)).toEqual({ kind: "divergent", divergentFields: ["q1"] });
+    expect(set.counted.map((r) => r.id)).toEqual(["r-ana"]);
+    expect(set.toResolve).toEqual([]);
   });
 
-  it("mínimo de 1 humano sem LLM não tem par para comparar", () => {
-    const set = setOf([human("ana", { q1: "A" })]);
-
-    expect(set.trigger({ ...humansRule, minResponsesForComparison: 1 })).toMatchObject({
-      kind: "insufficient",
-      reason: "needs_two_responses",
-    });
-  });
-
-  it("equivalência registrada funde a divergência no disparo e na resolução", () => {
+  it("equivalência registrada funde a divergência", () => {
     const ana = human("ana", { q1: "não informado" });
     const beto = human("beto", { q1: "NI" });
     const equivalence: ValueEquivalence = {
@@ -132,14 +104,5 @@ describe("comparisonSet: disparo e resolução", () => {
     expect(setOf([ana, beto]).toResolve).toEqual(["q1"]);
     const fundido = setOf([ana, beto], [q1], [equivalence]);
     expect(fundido.toResolve).toEqual([]);
-    expect(fundido.trigger(humansRule)).toEqual({ kind: "consensus" });
-  });
-});
-
-describe("minimumHumansToTrigger", () => {
-  it("compare_humans usa o mínimo do projeto, com 2 por padrão; compare_llm pede 1", () => {
-    expect(minimumHumansToTrigger({ mode: "compare_humans", minResponsesForComparison: 3 })).toBe(3);
-    expect(minimumHumansToTrigger({ mode: "compare_humans", minResponsesForComparison: null })).toBe(2);
-    expect(minimumHumansToTrigger({ mode: "compare_llm", minResponsesForComparison: 3 })).toBe(1);
   });
 });

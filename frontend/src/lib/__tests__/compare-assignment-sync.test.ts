@@ -10,8 +10,7 @@ import {
   type QueryError,
   type WriteCall,
 } from "@/test-utils/supabase-mock";
-import { CURRENT_HASH } from "@/test-utils/comparison-fixtures";
-import { resyncProjectCompareAssignments } from "@/lib/compare-assignment-sync";
+import { resyncProjectCompareAssignments } from "@/lib/server/compare-assignment-sync";
 import { parseResyncArgs, resyncProjects } from "../../../scripts/compare-assignments/resync";
 
 const HASH = "aaaaaaaaaaaa";
@@ -57,7 +56,7 @@ const updates = () => callsOf(writeCalls, "update", "assignments");
 
 const resp = (id: string, documentId: string, decisao: string) => ({
   id, project_id: "p1", document_id: documentId, respondent_type: "humano", respondent_id: id,
-  is_latest: true, is_partial: false, pydantic_hash: CURRENT_HASH,
+  is_latest: true, is_partial: false,
   schema_version_major: 2, schema_version_minor: 0, schema_version_patch: 0,
   answers: { decisao }, answer_field_hashes: null,
 });
@@ -79,7 +78,7 @@ beforeEach(() => {
   queryErrors = {};
   tableData = {
     projects: [{
-      id: "p1", name: "Projeto", pydantic_fields: FIELDS, pydantic_hash: CURRENT_HASH,
+      id: "p1", name: "Projeto", pydantic_fields: FIELDS,
       schema_version_major: 2, schema_version_minor: 0, schema_version_patch: 0,
       current_round_id: RODADA_ATUAL,
     }],
@@ -200,7 +199,7 @@ describe("resyncProjectCompareAssignments", () => {
 describe("resyncProjects (o script de pós-deploy)", () => {
   it("falha num projeto sai com código 1, relatada, sem parar os outros", async () => {
     queryErrors["assignments:select"] = { message: "tempo esgotado" };
-    tableData.projects.push({ id: "p2", name: "Outro", pydantic_fields: [], pydantic_hash: null, current_round_id: "rodada-p2" });
+    tableData.projects.push({ id: "p2", name: "Outro", pydantic_fields: [], current_round_id: "rodada-p2" });
     const lines: string[] = [];
 
     const code = await resyncProjects(client(), ["p1", "p2"], false, (line) => lines.push(line));

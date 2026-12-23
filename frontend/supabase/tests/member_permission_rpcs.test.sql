@@ -16,9 +16,7 @@ INSERT INTO auth.users (id, email) VALUES
   ('93000000-0000-0000-0000-000000000013', 'target-happy-rpc@example.test'),
   ('93000000-0000-0000-0000-000000000014', 'target-rollback-rpc@example.test'),
   ('93000000-0000-0000-0000-000000000015', 'other-coordinator-rpc@example.test'),
-  ('93000000-0000-0000-0000-000000000016', 'other-target-rpc@example.test'),
-  ('93000000-0000-0000-0000-000000000017', 'alias-happy-rpc@example.test'),
-  ('93000000-0000-0000-0000-000000000018', 'alias-rollback-rpc@example.test');
+  ('93000000-0000-0000-0000-000000000016', 'other-target-rpc@example.test');
 
 INSERT INTO public.clerk_user_mapping
   (clerk_user_id, supabase_user_id, access_sync_version)
@@ -33,20 +31,20 @@ INSERT INTO public.projects (id, name, created_by) VALUES
    '93000000-0000-0000-0000-000000000015');
 
 INSERT INTO public.project_members
-  (id, project_id, user_id, role, can_arbitrate, can_compare)
+  (id, project_id, user_id, role, can_arbitrate)
 VALUES
   ('92000000-0000-0000-0000-000000000011', '90000000-0000-0000-0000-000000000001',
-   '93000000-0000-0000-0000-000000000011', 'coordenador', true, true),
+   '93000000-0000-0000-0000-000000000011', 'coordenador', true),
   ('92000000-0000-0000-0000-000000000012', '90000000-0000-0000-0000-000000000001',
-   '93000000-0000-0000-0000-000000000012', 'pesquisador', true, true),
+   '93000000-0000-0000-0000-000000000012', 'pesquisador', true),
   ('92000000-0000-0000-0000-000000000013', '90000000-0000-0000-0000-000000000001',
-   '93000000-0000-0000-0000-000000000013', 'pesquisador', true, true),
+   '93000000-0000-0000-0000-000000000013', 'pesquisador', true),
   ('92000000-0000-0000-0000-000000000014', '90000000-0000-0000-0000-000000000001',
-   '93000000-0000-0000-0000-000000000014', 'pesquisador', true, true),
+   '93000000-0000-0000-0000-000000000014', 'pesquisador', true),
   ('92000000-0000-0000-0000-000000000015', '90000000-0000-0000-0000-000000000002',
-   '93000000-0000-0000-0000-000000000015', 'coordenador', true, true),
+   '93000000-0000-0000-0000-000000000015', 'coordenador', true),
   ('92000000-0000-0000-0000-000000000016', '90000000-0000-0000-0000-000000000002',
-   '93000000-0000-0000-0000-000000000016', 'pesquisador', true, true);
+   '93000000-0000-0000-0000-000000000016', 'pesquisador', true);
 
 INSERT INTO public.documents (id, project_id, title, text) VALUES
   ('94000000-0000-0000-0000-000000000001', '90000000-0000-0000-0000-000000000001', 'arbitragem pendente', 'd1'),
@@ -60,32 +58,32 @@ INSERT INTO public.documents (id, project_id, title, text) VALUES
   ('94000000-0000-0000-0000-000000000009', '90000000-0000-0000-0000-000000000001', 'retry de arbitragem', 'd9');
 
 INSERT INTO public.responses
-  (id, project_id, document_id, respondent_id, respondent_type, answers)
+  (id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch)
 VALUES
   ('95000000-0000-0000-0000-000000000001', '90000000-0000-0000-0000-000000000001',
-   '94000000-0000-0000-0000-000000000001', '93000000-0000-0000-0000-000000000012', 'humano', '{}'),
+   '94000000-0000-0000-0000-000000000001', '93000000-0000-0000-0000-000000000012', 'humano', '{}', 0, 1, 0),
   ('95000000-0000-0000-0000-000000000002', '90000000-0000-0000-0000-000000000001',
-   '94000000-0000-0000-0000-000000000001', NULL, 'llm', '{}'),
+   '94000000-0000-0000-0000-000000000001', NULL, 'llm', '{}', 0, 1, 0),
   ('95000000-0000-0000-0000-000000000003', '90000000-0000-0000-0000-000000000001',
-   '94000000-0000-0000-0000-000000000002', '93000000-0000-0000-0000-000000000012', 'humano', '{}'),
+   '94000000-0000-0000-0000-000000000002', '93000000-0000-0000-0000-000000000012', 'humano', '{}', 0, 1, 0),
   ('95000000-0000-0000-0000-000000000004', '90000000-0000-0000-0000-000000000001',
-   '94000000-0000-0000-0000-000000000002', NULL, 'llm', '{}'),
+   '94000000-0000-0000-0000-000000000002', NULL, 'llm', '{}', 0, 1, 0),
   ('95000000-0000-0000-0000-000000000005', '90000000-0000-0000-0000-000000000001',
-   '94000000-0000-0000-0000-000000000005', '93000000-0000-0000-0000-000000000012', 'humano', '{}'),
+   '94000000-0000-0000-0000-000000000005', '93000000-0000-0000-0000-000000000012', 'humano', '{}', 0, 1, 0),
   ('95000000-0000-0000-0000-000000000006', '90000000-0000-0000-0000-000000000001',
-   '94000000-0000-0000-0000-000000000005', NULL, 'llm', '{}'),
+   '94000000-0000-0000-0000-000000000005', NULL, 'llm', '{}', 0, 1, 0),
   ('95000000-0000-0000-0000-000000000007', '90000000-0000-0000-0000-000000000002',
-   '94000000-0000-0000-0000-000000000007', '93000000-0000-0000-0000-000000000015', 'humano', '{}'),
+   '94000000-0000-0000-0000-000000000007', '93000000-0000-0000-0000-000000000015', 'humano', '{}', 0, 1, 0),
   ('95000000-0000-0000-0000-000000000008', '90000000-0000-0000-0000-000000000002',
-   '94000000-0000-0000-0000-000000000007', NULL, 'llm', '{}'),
+   '94000000-0000-0000-0000-000000000007', NULL, 'llm', '{}', 0, 1, 0),
   ('95000000-0000-0000-0000-000000000009', '90000000-0000-0000-0000-000000000002',
-   '94000000-0000-0000-0000-000000000008', '93000000-0000-0000-0000-000000000015', 'humano', '{}'),
+   '94000000-0000-0000-0000-000000000008', '93000000-0000-0000-0000-000000000015', 'humano', '{}', 0, 1, 0),
   ('95000000-0000-0000-0000-000000000010', '90000000-0000-0000-0000-000000000002',
-   '94000000-0000-0000-0000-000000000008', NULL, 'llm', '{}'),
+   '94000000-0000-0000-0000-000000000008', NULL, 'llm', '{}', 0, 1, 0),
   ('95000000-0000-0000-0000-000000000011', '90000000-0000-0000-0000-000000000001',
-   '94000000-0000-0000-0000-000000000009', '93000000-0000-0000-0000-000000000012', 'humano', '{}'),
+   '94000000-0000-0000-0000-000000000009', '93000000-0000-0000-0000-000000000012', 'humano', '{}', 0, 1, 0),
   ('95000000-0000-0000-0000-000000000012', '90000000-0000-0000-0000-000000000001',
-   '94000000-0000-0000-0000-000000000009', NULL, 'llm', '{}');
+   '94000000-0000-0000-0000-000000000009', NULL, 'llm', '{}', 0, 1, 0);
 
 INSERT INTO public.field_reviews
   (id, project_id, document_id, field_name, human_response_id, llm_response_id,
@@ -138,24 +136,13 @@ VALUES
   ('96000000-0000-0000-0000-000000000008', '90000000-0000-0000-0000-000000000002',
    '94000000-0000-0000-0000-000000000008', '93000000-0000-0000-0000-000000000016', 'pendente', 'comparacao', NULL),
   ('96000000-0000-0000-0000-000000000009', '90000000-0000-0000-0000-000000000001',
-   '94000000-0000-0000-0000-000000000004', '93000000-0000-0000-0000-000000000013', 'pendente', 'auto_revisao', NULL),
+   '94000000-0000-0000-0000-000000000004', '93000000-0000-0000-0000-000000000013', 'pendente', 'codificacao', NULL),
   ('96000000-0000-0000-0000-000000000010', '90000000-0000-0000-0000-000000000001',
    '94000000-0000-0000-0000-000000000009', '93000000-0000-0000-0000-000000000013', 'concluido', 'arbitragem', '2000-01-01T00:00:00Z');
-
-INSERT INTO public.member_email_links
-  (id, project_id, member_user_id, email, linked_user_id, created_by)
-VALUES
-  ('98000000-0000-0000-0000-000000000001', '90000000-0000-0000-0000-000000000001',
-   '93000000-0000-0000-0000-000000000013', 'alias-happy-rpc@example.test',
-   '93000000-0000-0000-0000-000000000017', '93000000-0000-0000-0000-000000000011'),
-  ('98000000-0000-0000-0000-000000000002', '90000000-0000-0000-0000-000000000001',
-   '93000000-0000-0000-0000-000000000014', 'alias-rollback-rpc@example.test',
-   '93000000-0000-0000-0000-000000000018', '93000000-0000-0000-0000-000000000011');
 
 GRANT SELECT, UPDATE, DELETE ON public.project_members TO authenticated;
 GRANT SELECT ON public.field_reviews TO authenticated;
 GRANT SELECT, DELETE ON public.assignments TO authenticated;
-GRANT SELECT, DELETE ON public.member_email_links TO authenticated;
 GRANT SELECT, UPDATE ON public.project_members TO service_role;
 GRANT SELECT, UPDATE ON public.field_reviews TO service_role;
 GRANT SELECT, INSERT, UPDATE ON public.assignments TO service_role;
@@ -174,8 +161,6 @@ BEGIN
   IF NOT has_function_privilege(
     'authenticated', 'public.set_member_arbitration_permission(uuid,boolean)', 'EXECUTE'
   ) OR NOT has_function_privilege(
-    'authenticated', 'public.set_member_comparison_permission(uuid,boolean)', 'EXECUTE'
-  ) OR NOT has_function_privilege(
     'authenticated', 'public.remove_project_member(uuid)', 'EXECUTE'
   ) THEN
     RAISE EXCEPTION 'FALHOU ACL: authenticated sem EXECUTE nas RPCs de membro';
@@ -183,11 +168,7 @@ BEGIN
   IF has_function_privilege(
     'anon', 'public.set_member_arbitration_permission(uuid,boolean)', 'EXECUTE'
   ) OR has_function_privilege(
-    'anon', 'public.set_member_comparison_permission(uuid,boolean)', 'EXECUTE'
-  ) OR has_function_privilege(
     'service_role', 'public.set_member_arbitration_permission(uuid,boolean)', 'EXECUTE'
-  ) OR has_function_privilege(
-    'service_role', 'public.set_member_comparison_permission(uuid,boolean)', 'EXECUTE'
   ) OR has_function_privilege(
     'anon', 'public.remove_project_member(uuid)', 'EXECUTE'
   ) OR has_function_privilege(
@@ -197,27 +178,15 @@ BEGIN
   END IF;
   IF NOT has_function_privilege(
     'service_role',
-    'public.assign_arbitration_cycles_if_eligible(uuid,uuid,uuid,uuid[])',
-    'EXECUTE'
-  ) OR NOT has_function_privilege(
-    'service_role',
-    'public.assign_comparison_if_eligible(uuid,uuid,uuid)',
+    'public.assign_arbitrator(uuid,uuid,uuid,uuid[])',
     'EXECUTE'
   ) OR has_function_privilege(
     'authenticated',
-    'public.assign_arbitration_cycles_if_eligible(uuid,uuid,uuid,uuid[])',
-    'EXECUTE'
-  ) OR has_function_privilege(
-    'authenticated',
-    'public.assign_comparison_if_eligible(uuid,uuid,uuid)',
+    'public.assign_arbitrator(uuid,uuid,uuid,uuid[])',
     'EXECUTE'
   ) OR has_function_privilege(
     'anon',
-    'public.assign_arbitration_cycles_if_eligible(uuid,uuid,uuid,uuid[])',
-    'EXECUTE'
-  ) OR has_function_privilege(
-    'anon',
-    'public.assign_comparison_if_eligible(uuid,uuid,uuid)',
+    'public.assign_arbitrator(uuid,uuid,uuid,uuid[])',
     'EXECUTE'
   ) THEN
     RAISE EXCEPTION 'FALHOU ACL: commit de assignment fora da service_role';
@@ -226,15 +195,19 @@ BEGIN
 END $$;
 
 -- ----- Retry: uma nova divergência reabre assignment concluída -----
+-- Só ...013 pode arbitrar neste trecho e no do commit final, para o sorteio ser
+-- determinístico.
+UPDATE public.project_members SET can_arbitrate = false
+WHERE id IN ('92000000-0000-0000-0000-000000000011', '92000000-0000-0000-0000-000000000014');
 SET LOCAL ROLE service_role;
 DO $$
 DECLARE
   v_assigned integer;
 BEGIN
-  v_assigned := public.assign_arbitration_cycles_if_eligible(
+  v_assigned := public.assign_arbitrator(
     '90000000-0000-0000-0000-000000000001',
     '94000000-0000-0000-0000-000000000009',
-    '93000000-0000-0000-0000-000000000013',
+    '93000000-0000-0000-0000-000000000012',
     ARRAY['97000000-0000-0000-0000-000000000005']::uuid[]
   );
 
@@ -257,6 +230,8 @@ BEGIN
 END;
 $$;
 RESET ROLE;
+UPDATE public.project_members SET can_arbitrate = true
+WHERE id IN ('92000000-0000-0000-0000-000000000011', '92000000-0000-0000-0000-000000000014');
 
 -- ----- RLS: pesquisador vê o membro, mas não altera nem libera trabalho -----
 SELECT set_config(
@@ -276,22 +251,11 @@ SELECT 'noncoordinator-arbitration',
        (SELECT count(*) FROM result),
        (SELECT project_id FROM result);
 
-WITH result AS MATERIALIZED (
-  SELECT * FROM public.set_member_comparison_permission(
-    '92000000-0000-0000-0000-000000000013', false
-  )
-)
-INSERT INTO permission_rpc_results
-SELECT 'noncoordinator-comparison',
-       (SELECT count(*) FROM result),
-       (SELECT project_id FROM result);
-
 RESET ROLE;
 
 DO $$
 DECLARE
   v_can_arbitrate boolean;
-  v_can_compare boolean;
   v_assignment_count integer;
   v_arbitrator_id uuid;
 BEGIN
@@ -302,8 +266,7 @@ BEGIN
     RAISE EXCEPTION 'FALHOU RLS: pesquisador recebeu linha de uma RPC de coordenador';
   END IF;
 
-  SELECT can_arbitrate, can_compare
-  INTO v_can_arbitrate, v_can_compare
+  SELECT can_arbitrate INTO v_can_arbitrate
   FROM public.project_members
   WHERE id = '92000000-0000-0000-0000-000000000013';
   SELECT arbitrator_id INTO v_arbitrator_id
@@ -317,7 +280,6 @@ BEGIN
   );
 
   IF v_can_arbitrate IS DISTINCT FROM true
-     OR v_can_compare IS DISTINCT FROM true
      OR v_arbitrator_id IS DISTINCT FROM '93000000-0000-0000-0000-000000000013'
      OR v_assignment_count <> 2 THEN
     RAISE EXCEPTION 'FALHOU RLS: pesquisador produziu efeito colateral';
@@ -344,16 +306,6 @@ SELECT 'cross-project-arbitration',
        (SELECT project_id FROM result);
 
 WITH result AS MATERIALIZED (
-  SELECT * FROM public.set_member_comparison_permission(
-    '92000000-0000-0000-0000-000000000016', false
-  )
-)
-INSERT INTO permission_rpc_results
-SELECT 'cross-project-comparison',
-       (SELECT count(*) FROM result),
-       (SELECT project_id FROM result);
-
-WITH result AS MATERIALIZED (
   SELECT * FROM public.remove_project_member(
     '92000000-0000-0000-0000-000000000016'
   )
@@ -368,7 +320,6 @@ RESET ROLE;
 DO $$
 DECLARE
   v_can_arbitrate boolean;
-  v_can_compare boolean;
   v_arbitrator_id uuid;
   v_assignment_count integer;
 BEGIN
@@ -379,8 +330,7 @@ BEGIN
     RAISE EXCEPTION 'FALHOU IDOR: coordenador recebeu linha de outro projeto';
   END IF;
 
-  SELECT can_arbitrate, can_compare
-  INTO v_can_arbitrate, v_can_compare
+  SELECT can_arbitrate INTO v_can_arbitrate
   FROM public.project_members
   WHERE id = '92000000-0000-0000-0000-000000000016';
   SELECT arbitrator_id INTO v_arbitrator_id
@@ -394,7 +344,6 @@ BEGIN
   );
 
   IF v_can_arbitrate IS DISTINCT FROM true
-     OR v_can_compare IS DISTINCT FROM true
      OR v_arbitrator_id IS DISTINCT FROM '93000000-0000-0000-0000-000000000016'
      OR v_assignment_count <> 2 THEN
     RAISE EXCEPTION 'FALHOU IDOR: coordenador alterou estado de outro projeto';
@@ -421,32 +370,12 @@ SELECT 'happy-arbitration-disable',
        (SELECT project_id FROM result);
 
 WITH result AS MATERIALIZED (
-  SELECT * FROM public.set_member_comparison_permission(
-    '92000000-0000-0000-0000-000000000013', false
-  )
-)
-INSERT INTO permission_rpc_results
-SELECT 'happy-comparison-disable',
-       (SELECT count(*) FROM result),
-       (SELECT project_id FROM result);
-
-WITH result AS MATERIALIZED (
   SELECT * FROM public.set_member_arbitration_permission(
     '92000000-0000-0000-0000-000000000013', true
   )
 )
 INSERT INTO permission_rpc_results
 SELECT 'happy-arbitration-enable',
-       (SELECT count(*) FROM result),
-       (SELECT project_id FROM result);
-
-WITH result AS MATERIALIZED (
-  SELECT * FROM public.set_member_comparison_permission(
-    '92000000-0000-0000-0000-000000000013', true
-  )
-)
-INSERT INTO permission_rpc_results
-SELECT 'happy-comparison-enable',
        (SELECT count(*) FROM result),
        (SELECT project_id FROM result);
 
@@ -487,10 +416,7 @@ BEGIN
 
   SELECT count(*) INTO v_assignment_count
   FROM public.assignments
-  WHERE id IN (
-    '96000000-0000-0000-0000-000000000001',
-    '96000000-0000-0000-0000-000000000003'
-  );
+  WHERE id = '96000000-0000-0000-0000-000000000001';
   IF v_assignment_count <> 0 THEN
     RAISE EXCEPTION 'FALHOU limpeza: assignment liberável permaneceu';
   END IF;
@@ -507,32 +433,26 @@ BEGIN
     SELECT 1 FROM public.project_members
     WHERE id = '92000000-0000-0000-0000-000000000013'
       AND can_arbitrate = true
-      AND can_compare = true
   ) THEN
-    RAISE EXCEPTION 'FALHOU enable: flags não voltaram a true';
+    RAISE EXCEPTION 'FALHOU enable: flag não voltou a true';
   END IF;
   RAISE NOTICE 'OK happy path: flags, limpezas e retornos preservam o contrato';
 END $$;
 
 -- ----- Commit final: revalida elegibilidade e serializa com o disable -----
+UPDATE public.project_members SET can_arbitrate = false
+WHERE id IN ('92000000-0000-0000-0000-000000000011', '92000000-0000-0000-0000-000000000014');
 SET LOCAL ROLE service_role;
 
 DO $$
 BEGIN
-  IF public.assign_arbitration_cycles_if_eligible(
+  IF public.assign_arbitrator(
     '90000000-0000-0000-0000-000000000001',
     '94000000-0000-0000-0000-000000000001',
-    '93000000-0000-0000-0000-000000000013',
+    '93000000-0000-0000-0000-000000000012',
     ARRAY['97000000-0000-0000-0000-000000000001']::uuid[]
   ) <> 1 THEN
     RAISE EXCEPTION 'FALHOU commit: arbitragem elegível não foi gravada';
-  END IF;
-  IF NOT public.assign_comparison_if_eligible(
-    '90000000-0000-0000-0000-000000000001',
-    '94000000-0000-0000-0000-000000000003',
-    '93000000-0000-0000-0000-000000000013'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU commit: comparação elegível não foi gravada';
   END IF;
 END $$;
 
@@ -548,33 +468,25 @@ SET LOCAL ROLE authenticated;
 SELECT * FROM public.set_member_arbitration_permission(
   '92000000-0000-0000-0000-000000000013', false
 );
-SELECT * FROM public.set_member_comparison_permission(
-  '92000000-0000-0000-0000-000000000013', false
-);
 
 RESET ROLE;
 SET LOCAL ROLE service_role;
 
 DO $$
 BEGIN
-  IF public.assign_arbitration_cycles_if_eligible(
+  IF public.assign_arbitrator(
     '90000000-0000-0000-0000-000000000001',
     '94000000-0000-0000-0000-000000000001',
-    '93000000-0000-0000-0000-000000000013',
+    '93000000-0000-0000-0000-000000000012',
     ARRAY['97000000-0000-0000-0000-000000000001']::uuid[]
   ) <> 0 THEN
     RAISE EXCEPTION 'FALHOU commit: árbitro desabilitado recebeu trabalho';
   END IF;
-  IF public.assign_comparison_if_eligible(
-    '90000000-0000-0000-0000-000000000001',
-    '94000000-0000-0000-0000-000000000003',
-    '93000000-0000-0000-0000-000000000013'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU commit: comparador desabilitado recebeu trabalho';
-  END IF;
 END $$;
 
 RESET ROLE;
+UPDATE public.project_members SET can_arbitrate = true
+WHERE id IN ('92000000-0000-0000-0000-000000000011', '92000000-0000-0000-0000-000000000014');
 
 DO $$
 DECLARE
@@ -589,7 +501,7 @@ BEGIN
   WHERE project_id = '90000000-0000-0000-0000-000000000001'
     AND user_id = '93000000-0000-0000-0000-000000000013'
     AND status = 'pendente'
-    AND type IN ('arbitragem', 'comparacao');
+    AND type = 'arbitragem';
 
   IF v_arbitrator_id IS NOT NULL OR v_assignment_count <> 0 THEN
     RAISE EXCEPTION 'FALHOU serialização: disable não limpou commit anterior';
@@ -637,29 +549,16 @@ EXCEPTION
     NULL;
 END $$;
 
-DO $$
-BEGIN
-  PERFORM * FROM public.set_member_comparison_permission(
-    '92000000-0000-0000-0000-000000000014', false
-  );
-  RAISE EXCEPTION 'FALHOU rollback: comparação não propagou a falha injetada';
-EXCEPTION
-  WHEN SQLSTATE 'P7501' THEN
-    NULL;
-END $$;
-
 RESET ROLE;
 
 DO $$
 DECLARE
   v_can_arbitrate boolean;
-  v_can_compare boolean;
   v_arbitrator_id uuid;
   v_blind_verdict text;
   v_assignment_count integer;
 BEGIN
-  SELECT can_arbitrate, can_compare
-  INTO v_can_arbitrate, v_can_compare
+  SELECT can_arbitrate INTO v_can_arbitrate
   FROM public.project_members
   WHERE id = '92000000-0000-0000-0000-000000000014';
   SELECT arbitrator_id, blind_verdict
@@ -673,7 +572,7 @@ BEGIN
     '96000000-0000-0000-0000-000000000006'
   );
 
-  IF NOT v_can_arbitrate OR NOT v_can_compare
+  IF NOT v_can_arbitrate
      OR v_arbitrator_id <> '93000000-0000-0000-0000-000000000014'
      OR v_blind_verdict <> 'llm'
      OR v_assignment_count <> 2 THEN
@@ -682,7 +581,7 @@ BEGIN
   RAISE NOTICE 'OK rollback: falhas de limpeza desfizeram flags, revisão e assignments';
 END $$;
 
--- ----- Remoção: membership, pendências e aliases formam uma transação -----
+-- ----- Remoção: membership e pendências formam uma transação -----
 SELECT set_config(
   'request.jwt.claims',
   '{"sub":"93000000-0000-0000-0000-000000000011","supabase_uid":"93000000-0000-0000-0000-000000000011"}',
@@ -725,9 +624,6 @@ BEGIN
     SELECT 1 FROM public.project_members
     WHERE id = '92000000-0000-0000-0000-000000000013'
   ) OR EXISTS (
-    SELECT 1 FROM public.member_email_links
-    WHERE id = '98000000-0000-0000-0000-000000000001'
-  ) OR EXISTS (
     SELECT 1 FROM public.assignments
     WHERE id = '96000000-0000-0000-0000-000000000009'
   ) THEN
@@ -754,13 +650,10 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM public.project_members
     WHERE id = '92000000-0000-0000-0000-000000000014'
-  ) OR NOT EXISTS (
-    SELECT 1 FROM public.member_email_links
-    WHERE id = '98000000-0000-0000-0000-000000000002'
   ) OR v_rollback_assignment_count <> 2 THEN
     RAISE EXCEPTION 'FALHOU remoção: erro deixou revogação parcial';
   END IF;
-  RAISE NOTICE 'OK remoção: sucesso revoga aliases e falha desfaz tudo';
+  RAISE NOTICE 'OK remoção: sucesso libera a pendência e falha desfaz tudo';
 END $$;
 
 ROLLBACK;

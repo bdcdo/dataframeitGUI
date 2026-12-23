@@ -26,10 +26,8 @@ const hoisted = vi.hoisted(() => ({
 vi.mock("@/actions/schema", () => ({
   saveSchemaFromGUI: hoisted.saveSchemaFromGUI,
   publishMajorVersion: vi.fn(),
-  backfillSchemaVersionHistory: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: hoisted.refresh }) }));
-vi.mock("next/dynamic", () => ({ default: () => () => null }));
 vi.mock("sonner", () => ({ toast: hoisted.toast }));
 vi.mock("../SchemaEditorHeader", () => ({
   SchemaEditorHeader: ({ currentVersion }: { currentVersion: string }) => (
@@ -118,7 +116,6 @@ async function renderEditor(fields = BASE_FIELDS, version = "0.1.0", revision = 
     <SchemaEditorSession
       projectId="project-1"
       userId="user-1"
-      initialCode={null}
       initialFields={fields}
       currentVersion={version}
       currentRevision={revision}
@@ -299,7 +296,6 @@ describe("SchemaEditor — ciclo do draft", () => {
       <SchemaEditorSession
         projectId="project-1"
         userId="user-1"
-        initialCode={null}
         initialFields={[{ ...BASE_FIELDS[0], description: "Remota" }]}
         currentVersion="0.2.0"
         currentRevision={1}
@@ -323,7 +319,6 @@ describe("SchemaEditor — ciclo do draft", () => {
         <SchemaEditorSession
           projectId="project-1"
           userId="user-1"
-          initialCode={null}
           initialFields={[{ ...BASE_FIELDS[0], help_text }]}
           currentVersion={`0.1.${revision}`}
           currentRevision={revision}
@@ -356,7 +351,6 @@ describe("SchemaEditor — ciclo do draft", () => {
         <SchemaEditorSession
           projectId="project-1"
           userId="user-1"
-          initialCode={null}
           initialFields={[field]}
           currentVersion={`0.1.${revision}`}
           currentRevision={revision}
@@ -401,7 +395,6 @@ describe("SchemaEditorSession — schema persistido inválido", () => {
         <SchemaEditorSession
           projectId="project-1"
           userId="user-1"
-          initialCode={null}
           initialFields={invalido}
           currentVersion="0.1.0"
           currentRevision={0}
@@ -418,7 +411,6 @@ describe("SchemaEditorSession — schema persistido inválido", () => {
       <SchemaEditorSession
         projectId="project-1"
         userId="user-1"
-        initialCode={null}
         initialFields={BASE_FIELDS}
         currentVersion="0.1.0"
         currentRevision={0}

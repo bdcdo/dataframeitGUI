@@ -7,18 +7,18 @@ import {
   requireCoordinator,
   resolveActor,
 } from "@/lib/auth";
-import { buildLoadMap } from "@/lib/load-balancing";
-import { verdictOfSide, type ArbitrationSide } from "@/lib/arbitration-order";
+import { verdictOfSide, type ArbitrationSide } from "@/lib/server/arbitration-order";
 import { verdictRequiresJustification } from "@/lib/auto-review-decided";
+import type { AutoReviewCell } from "@/lib/auto-review-computed";
+import { loadAutoReviewQueue, type AutoReviewQueue } from "@/lib/server/auto-review-queue";
 import { formatAnswerTechnical } from "@/lib/format-answer";
-import { drainAutoReviewReconciliationRequests } from "@/lib/auto-review-reconciler";
-import { fetchDocsWithoutLlmCount } from "@/lib/auto-review-backlog-without-llm";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
-import { propagateValueEquivalenceChange } from "@/lib/value-equivalence-effects";
+import { propagateValueEquivalenceChange } from "@/lib/server/value-equivalence-effects";
 import { caughtErrorCopy, serverErrorScope } from "@/lib/server-error";
 import { PostgrestWriteError } from "@/lib/supabase/rls-guard";
 import { fetchAllAfterId, fetchAllIn, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { groupBy } from "@/lib/utils";
 import type {
   SelfVerdict,
   ArbitrationVerdict,
@@ -28,31 +28,24 @@ import type {
 // veredito, que só levantam invariantes) vai para o log, e o toast recebe a
 // copy pt-BR do fluxo (#502).
 const AUTO_REVIEW_FAILED = "Não foi possível enviar a auto-revisão. Tente novamente.";
+const AUTO_REVIEW_STALE =
+  "As respostas ou a pergunta mudaram depois que a página abriu. A fila foi atualizada: confira e envie de novo.";
 const ARBITRATION_FAILED = "Não foi possível registrar a arbitragem. Tente novamente.";
-const BACKLOG_FAILED = "Não foi possível regenerar o backlog. Tente novamente.";
 const RETRY_ARBITRATIONS_FAILED =
   "Não foi possível redistribuir as arbitragens pendentes. Tente novamente.";
 
 const reviewServerError = serverErrorScope("field-reviews");
 
-type SupabaseDataClient = ReturnType<typeof createSupabaseAdmin>;
-
 export interface SelfVerdictInput {
-  fieldReviewId: string;
   fieldName: string;
   verdict: SelfVerdict;
-  // Obrigatoria quando verdict='contesta_llm' ou 'ambiguo'. Em contesta_llm o
-  // pesquisador registra por que acha que sua resposta esta correta (exibida ao
-  // arbitro); em ambiguo registra por que o campo e ambiguo
-  // (anexada ao project_comments de discussao).
+  // Obrigatória em `contesta_llm`, para o árbitro ler, e em `ambiguo`, para a
+  // discussão do projeto.
   justification?: string;
-}
-
-interface ReviewAnswerSnapshots {
-  id: string;
-  field_name: string;
-  human_answer_snapshot: unknown;
-  llm_answer_snapshot: unknown;
+  // O que a pessoa viu ao decidir. O banco recusa o envio se algo mudou.
+  fieldHash: string | null;
+  humanAnswer: unknown;
+  llmAnswer: unknown;
 }
 
 function validateSelfVerdictJustifications(
@@ -69,48 +62,41 @@ function validateSelfVerdictJustifications(
   return undefined;
 }
 
-function validateRequestedAutoReviewCycles(
-  verdicts: SelfVerdictInput[],
-  requestedById: Map<string, ReviewAnswerSnapshots>,
-): string | undefined {
-  for (const verdict of verdicts) {
-    if (requestedById.get(verdict.fieldReviewId)?.field_name !== verdict.fieldName) {
-      return `Campo "${verdict.fieldName}": ciclo de revisão incompatível.`;
-    }
-  }
-  return undefined;
-}
-
-function buildAmbiguityComment(
-  verdict: SelfVerdictInput,
-  review: ReviewAnswerSnapshots,
-): string {
+function buildAmbiguityComment(verdict: SelfVerdictInput): string {
   return [
     `Campo "${verdict.fieldName}" marcado como ambíguo na auto-revisão.`,
-    `Humano respondeu: ${formatAnswerTechnical(review.human_answer_snapshot)}`,
-    `LLM respondeu: ${formatAnswerTechnical(review.llm_answer_snapshot)}`,
+    `Humano respondeu: ${formatAnswerTechnical(verdict.humanAnswer)}`,
+    `LLM respondeu: ${formatAnswerTechnical(verdict.llmAnswer)}`,
     `Justificativa do pesquisador: ${verdict.justification!.trim()}`,
     "Precisa de discussão para decidir o gabarito.",
   ].join("\n\n");
 }
 
-function buildAutoReviewRpcRows(
-  verdicts: SelfVerdictInput[],
-  requestedById: Map<string, ReviewAnswerSnapshots>,
-) {
-  return verdicts.map((verdict) => {
-    const review = requestedById.get(verdict.fieldReviewId)!;
-    return {
-      field_review_id: verdict.fieldReviewId,
-      field_name: verdict.fieldName,
-      verdict: verdict.verdict,
-      justification: verdict.justification?.trim() ?? null,
-      comment_body:
-        verdict.verdict === "ambiguo"
-          ? buildAmbiguityComment(verdict, review)
-          : null,
-    };
-  });
+// O campo que a pessoa pode enviar: o que está na fila dela, ou o que ela já
+// decidiu (reenvio do mesmo lote, que a RPC reconhece). Um "=" ou um veredito da
+// Comparação posterior à tela tira o campo da fila, e contestá-lo daria ao
+// árbitro um caso sem objeto.
+function submittableCell(
+  { cells, pending }: AutoReviewQueue,
+  userId: string,
+  fieldName: string,
+): AutoReviewCell | undefined {
+  const cell = cells.find((candidate) => candidate.fieldName === fieldName);
+  if (cell?.decision?.self_reviewer_id === userId) return cell;
+  return pending.some((item) => item.fieldName === fieldName && item.human?.respondent_id === userId) ? cell : undefined;
+}
+
+function autoReviewRpcRow(verdict: SelfVerdictInput, cell: AutoReviewCell) {
+  return {
+    field_name: verdict.fieldName,
+    field_hash: verdict.fieldHash,
+    human_answer: verdict.humanAnswer ?? null,
+    llm_answer: verdict.llmAnswer ?? null,
+    replaces: cell.lapsedDecisionId,
+    verdict: verdict.verdict,
+    justification: verdict.justification?.trim() || null,
+    comment_body: verdict.verdict === "ambiguo" ? buildAmbiguityComment(verdict) : null,
+  };
 }
 
 function buildNoArbitratorWarning(
@@ -124,24 +110,14 @@ function buildNoArbitratorWarning(
   return `Não há árbitros elegíveis para ${contestedCount} campo(s) contestado(s). Peça ao coordenador para marcar membros como elegíveis em Configuração → Equipe.`;
 }
 
-// O veredito 'equivalente' grava uma equivalência de valor que vale no projeto
+// O veredito 'equivalente' grava uma equivalência de valor, que vale no projeto
 // inteiro: os outros documentos com os mesmos valores deixam de divergir nesse
-// campo e são reconciliados depois da resposta.
-function scheduleEquivalencePropagation(
-  projectId: string,
-  verdicts: SelfVerdictInput[],
-  requestedById: ReadonlyMap<string, ReviewAnswerSnapshots>,
-): void {
-  const changes = verdicts.flatMap((verdict) => {
-    const review = verdict.verdict === "equivalente" ? requestedById.get(verdict.fieldReviewId) : undefined;
-    return review
-      ? [{ fieldName: review.field_name, values: [review.human_answer_snapshot, review.llm_answer_snapshot] }]
-      : [];
-  });
-  if (changes.length === 0) return;
-  // Uma propagação para o envio inteiro: uma drenagem e uma ressincronização,
-  // e não uma por campo concorrendo entre si.
-  after(() => propagateValueEquivalenceChange({ projectId, changes }));
+// campo. Uma propagação para o envio inteiro, depois da resposta.
+function scheduleEquivalencePropagation(projectId: string, verdicts: SelfVerdictInput[]): void {
+  const changes = verdicts
+    .filter((verdict) => verdict.verdict === "equivalente")
+    .map(({ fieldName, humanAnswer, llmAnswer }) => ({ fieldName, values: [humanAnswer, llmAnswer] }));
+  if (changes.length > 0) after(() => propagateValueEquivalenceChange({ projectId, changes }));
 }
 
 function revalidateAutoReviewSubmission(projectId: string): void {
@@ -149,17 +125,15 @@ function revalidateAutoReviewSubmission(projectId: string): void {
   revalidatePath(`/projects/${projectId}/analyze/arbitragem`);
 }
 
-// Humano original conclui sua fase de auto-revisao. Para cada campo:
-//   - admite_erro  → gabarito do campo = LLM, fica resolvido
-//   - contesta_llm → cai na fila de arbitragem (sorteia arbitro neste mesmo call)
-//   - equivalente  → registra a equivalência de valor humano = LLM em
-//                    value_equivalences (vale no projeto inteiro); campo fica
-//                    resolvido, sem arbitragem
-//   - ambiguo      → gera um project_comments para discussao; campo fica
-//                    resolvido, sem arbitragem
+// Quem codificou decide cada campo em que divergiu do LLM:
+//   - admite_erro  → o gabarito é a resposta do LLM
+//   - equivalente  → as duas respostas dizem o mesmo ("=" no projeto inteiro)
+//   - contesta_llm → vai para um árbitro, sorteado na mesma transação
+//   - ambiguo      → abre uma nota de discussão
 //
-// Idempotente: a RPC grava vereditos e efeitos na mesma transação e não troca
-// decisões nem árbitros já registrados em retries equivalentes.
+// A pendência é calculada: o servidor refaz a conta do documento, e a RPC
+// confere, com as respostas travadas, que a pergunta e os dois valores ainda são
+// os que a pessoa viu. Reenviar o mesmo lote não muda nada.
 export async function submitAutoReview(
   projectId: string,
   documentId: string,
@@ -174,156 +148,48 @@ export async function submitAutoReview(
     const actor = await resolveActor();
     if (!actor.ok) return { success: false, error: actor.error };
 
-    // contesta_llm e ambiguo exigem justificativa — o arbitro precisa do
-    // contraponto humano; ambiguo leva o porque para a discussao.
     const justificationError = validateSelfVerdictJustifications(verdicts);
     if (justificationError) return { success: false, error: justificationError };
 
-    // Esta action usa service role para materializar efeitos que um pesquisador
-    // não pode escrever diretamente (equivalência, comentário e arbitragem).
-    // Revalidar o acesso no entrypoint impede que uma linha histórica seja usada
-    // para acionar o bypass depois da remoção do projeto.
+    // A RPC só roda com a service key, porque grava o que a pessoa não pode
+    // escrever direto (equivalência, nota, arbitragem). Ela confere que a
+    // resposta é de quem envia; o acesso ao projeto se confere aqui, para uma
+    // resposta antiga não valer depois de a pessoa sair dele.
     const access = await getProjectAccessContext(projectId, actor.user);
     if (access.status !== "resolved" || !access.project) {
       return { success: false, error: "Projeto não encontrado ou inacessível." };
     }
+
+    const queue = await loadAutoReviewQueue(await createSupabaseServer(), projectId, documentId);
     const userId = actor.user.id;
+    const cells = verdicts.map((verdict) => submittableCell(queue, userId, verdict.fieldName));
+    const human = [...queue.responseById.values()].find((response) => response.respondent_id === userId);
+    if (!human || !cells.every((cell) => cell !== undefined)) return { success: false, error: AUTO_REVIEW_STALE };
 
-    const admin = createSupabaseAdmin();
-
-    const { data: requestedReviews, error: requestedReviewsError } = await admin
-      .from("field_reviews")
-      .select("id, field_name, human_answer_snapshot, llm_answer_snapshot")
-      .eq("project_id", projectId)
-      .eq("document_id", documentId)
-      .eq("self_reviewer_id", userId)
-      .is("superseded_at", null)
-      .in("id", verdicts.map((verdict) => verdict.fieldReviewId));
-    if (requestedReviewsError) {
-      return { success: false, error: reviewServerError("leitura da auto-revisão", requestedReviewsError, AUTO_REVIEW_FAILED) };
-    }
-    const requestedById = new Map<string, ReviewAnswerSnapshots>(
-      (requestedReviews ?? []).map((review) => [review.id, review]),
-    );
-    const cycleError = validateRequestedAutoReviewCycles(verdicts, requestedById);
-    if (cycleError) return { success: false, error: cycleError };
-
-    const rpcRows = buildAutoReviewRpcRows(verdicts, requestedById);
-    const { data, error } = await admin.rpc("submit_auto_review_verdicts", {
+    const { data, error } = await createSupabaseAdmin().rpc("submit_auto_review", {
       p_project_id: projectId,
       p_document_id: documentId,
       p_reviewer_id: userId,
-      p_rows: rpcRows,
+      p_human_response_id: human.id,
+      p_llm_response_id: cells[0]?.llmResponseId,
+      p_rows: verdicts.map((verdict, index) => autoReviewRpcRow(verdict, cells[index])),
     });
-    if (error) return { success: false, error: reviewServerError("envio da auto-revisão", error, AUTO_REVIEW_FAILED) };
+    if (error) {
+      const copy = error.code === "40001" ? AUTO_REVIEW_STALE : AUTO_REVIEW_FAILED;
+      return { success: false, error: reviewServerError("envio da auto-revisão", error, copy) };
+    }
     const result = (data ?? {}) as { arbitrated?: number; no_pool?: boolean };
-    const warning = buildNoArbitratorWarning(result.no_pool, verdicts);
 
-    scheduleEquivalencePropagation(projectId, verdicts, requestedById);
+    scheduleEquivalencePropagation(projectId, verdicts);
     revalidateAutoReviewSubmission(projectId);
-    return { success: true, arbitrated: result.arbitrated ?? 0, warning };
+    return {
+      success: true,
+      arbitrated: result.arbitrated ?? 0,
+      warning: buildNoArbitratorWarning(result.no_pool, verdicts),
+    };
   } catch (e) {
     return { success: false, error: caughtErrorCopy("[field-reviews] auto-revisão falhou", e, AUTO_REVIEW_FAILED) };
   }
-}
-
-// Escolhe um arbitro elegível com balanceamento por carga; em empate na menor
-// carga, sorteia aleatoriamente entre os candidatos para evitar viés
-// estrutural em projetos pequenos. Prefere quem NÃO codificou o documento;
-// quando isso é impossível, cai para qualquer elegível != auto-revisor.
-//
-// Granularidade: TODOS os campos contestados deste submit recebem o MESMO
-// arbitro (um por documento, nao um por campo). Intencional para coerencia —
-// o arbitro ve todos os campos do mesmo doc de uma vez. A tabela
-// field_reviews permite arbitros diferentes por campo, mas este caminho
-// (submit unico → 1 arbitro por doc) prefere coerencia sobre granularidade.
-//
-// Dois submits concorrentes ainda podem ler o mesmo `minLoad` e escolher o
-// mesmo árbitro — isso só degrada o balanceamento. A correção não depende
-// dessa leitura: a RPC final valida can_arbitrate sob lock e grava revisão +
-// assignment na mesma transação, serializada com a desabilitação do membro.
-//
-// Idempotente: arbitrator_id so e gravado em field_reviews que ainda nao
-// tem arbitro definido (re-chamadas nao trocam um arbitro ja escolhido).
-//
-// Retorna:
-//  - count: quantidade de field_reviews efetivamente atribuidos
-//  - noPool: true se o projeto não tem outros membros disponíveis (chamador
-//    usa para alertar o pesquisador; sem esse sinal, o submit completa
-//    silenciosamente e os campos ficam presos sem árbitro)
-async function assignArbitrator(
-  admin: SupabaseDataClient,
-  projectId: string,
-  documentId: string,
-  excludeUserId: string,
-  fieldReviewIds: string[],
-  // Codificadores humanos do documento, pré-buscados em batch pelo único
-  // chamador (retryPendingArbitrations), cuja query cobre os filtros.
-  coderIds: Set<string>,
-  // Membros com can_arbitrate, lidos uma vez pelo chamador.
-  arbitrators: ReadonlyArray<{ user_id: string; role: string }>,
-): Promise<{ count: number; noPool: boolean }> {
-  // Elegíveis (can_arbitrate) menos o auto-revisor original — esse nunca
-  // arbitra, sob nenhuma circunstância, porque julgaria a própria resposta.
-  const eligible = arbitrators.filter(
-    (m) => m.user_id !== excludeUserId,
-  );
-
-  // Pool ideal: árbitro que NÃO codificou o documento — totalmente neutro. Fallback: documentos codificados por toda a equipe elegível
-  // (ex.: docs de calibração) não têm terceiro neutro possível; aceita-se
-  // então qualquer elegível != auto-revisor — ele não julga a própria
-  // resposta, ainda que tenha codificado o mesmo doc. noPool=true só quando
-  // nem o fallback tem candidato → o caso cai no banner de pendências.
-  const neutral = eligible.filter((m) => !coderIds.has(m.user_id));
-  const members = neutral.length > 0 ? neutral : eligible;
-  if (members.length === 0) return { count: 0, noPool: true };
-
-  // Conta arbitragens abertas por candidato (balanceamento)
-  const openCounts = await fetchAllAfterId(() =>
-    admin
-      .from("assignments")
-      .select("id, user_id")
-      .eq("project_id", projectId)
-      .eq("type", "arbitragem")
-      .neq("status", "concluido"),
-  );
-
-  const loadByUser = buildLoadMap(rowsOrThrow("arbitragens abertas", openCounts));
-
-  // Carga minima entre candidatos
-  let minLoad = Infinity;
-  for (const m of members) {
-    const l = loadByUser.get(m.user_id) ?? 0;
-    if (l < minLoad) minLoad = l;
-  }
-
-  // Pesquisador tem prioridade sobre coordenador na menor carga
-  const candidatesAtMinLoad = members.filter(
-    (m) => (loadByUser.get(m.user_id) ?? 0) === minLoad,
-  );
-  const researchersAtMinLoad = candidatesAtMinLoad.filter(
-    (m) => m.role === "pesquisador",
-  );
-  const finalPool = researchersAtMinLoad.length > 0
-    ? researchersAtMinLoad
-    : candidatesAtMinLoad;
-
-  // Sorteio aleatorio entre os empatados
-  const arbitratorId =
-    finalPool[Math.floor(Math.random() * finalPool.length)].user_id;
-
-  const { data: assigned, error: assignmentError } = await admin.rpc(
-    "assign_arbitration_cycles_if_eligible",
-    {
-      p_project_id: projectId,
-      p_document_id: documentId,
-      p_user_id: arbitratorId,
-      p_field_review_ids: fieldReviewIds,
-    },
-  );
-  if (assignmentError) throw new PostgrestWriteError(assignmentError);
-
-  return { count: typeof assigned === "number" ? assigned : 0, noPool: false };
 }
 
 export interface ArbitrationChoice {
@@ -335,7 +201,11 @@ export interface ArbitrationChoice {
   arbitratorComment?: string;
 }
 
-interface ArbitrationReviewState extends ReviewAnswerSnapshots {
+interface ArbitrationReviewState {
+  id: string;
+  field_name: string;
+  human_answer_snapshot: unknown;
+  llm_answer_snapshot: unknown;
   final_verdict: ArbitrationVerdict | null;
 }
 
@@ -436,81 +306,10 @@ export async function submitArbitration(
   }
 }
 
-// Reparo coordenador-only: reenfileira o projeto e usa o mesmo reconciliador
-// canônico acionado por saves e reruns LLM. Não há um segundo cálculo de
-// divergência neste caminho manual.
-export async function regenerateAutoReviewBacklog(
-  projectId: string,
-): Promise<{
-  success: boolean;
-  error?: string;
-  queued?: number;
-  processed?: number;
-  // Documentos elegíveis que ficaram fora por não ter geração LLM corrente
-  // (#690). `null` quando a contagem falhou: o reparo em si deu certo, então a
-  // falha vira ressalva no toast, não erro da ação.
-  withoutLlm?: number | null;
-}> {
-  try {
-    const gate = await requireCoordinator(
-      projectId,
-      "Apenas coordenadores podem regenerar o backlog.",
-    );
-    if (!gate.ok) return { success: false, error: gate.error };
-
-    const admin = createSupabaseAdmin();
-    const { data: queued, error: enqueueError } = await admin.rpc(
-      "enqueue_auto_review_reconciliation_for_project",
-      { p_project_id: projectId },
-    );
-    if (enqueueError) return { success: false, error: reviewServerError("regeneração do backlog", enqueueError, BACKLOG_FAILED) };
-
-    // A contagem lê com o cliente do usuário: a RLS de responses, field_reviews
-    // e do histórico já deixa coordenador e master verem o projeto inteiro, e
-    // a service key fica restrita à RPC e ao dreno.
-    const supabase = await createSupabaseServer();
-    const [drainResult, withoutLlmResult] = await Promise.all([
-      drainAutoReviewReconciliationRequests({
-        projectId,
-        maxRequests: 2_000,
-      }),
-      fetchDocsWithoutLlmCount(supabase, projectId),
-    ]);
-    if (drainResult.failed > 0) {
-      return {
-        success: false,
-        error: `${drainResult.failed} pedido(s) de reconciliação falharam e permaneceram na fila para nova tentativa.`,
-      };
-    }
-
-    if (withoutLlmResult.error) {
-      console.error(
-        "regenerateAutoReviewBacklog: contagem de documentos sem geração LLM falhou",
-        withoutLlmResult.error.message,
-      );
-    }
-
-    revalidatePath(`/projects/${projectId}/analyze/auto-revisao`);
-    revalidatePath(`/projects/${projectId}/analyze/arbitragem`);
-    return {
-      success: true,
-      queued: typeof queued === "number" ? queued : 0,
-      processed: drainResult.processed,
-      withoutLlm: withoutLlmResult.count,
-    };
-  } catch (e) {
-    return { success: false, error: caughtErrorCopy("[field-reviews] regeneração do backlog falhou", e, BACKLOG_FAILED) };
-  }
-}
-
-// Re-tenta alocar árbitro para todo field_review do projeto que está pendente
-// (self_verdict='contesta_llm' AND arbitrator_id IS NULL). Disparada quando o
-// coordenador habilita um novo membro como elegível em setCanArbitrate, para
-// drenar o backlog acumulado enquanto não havia ninguém.
-//
-// Agrupa por (document_id, self_reviewer_id) e chama assignArbitrator para
-// cada grupo — preserva a regra "todos os campos contestados do mesmo doc
-// recebem o MESMO árbitro" e a exclusão do auto-revisor original do pool.
+// Atribui árbitro às contestações que ficaram sem um, quando o coordenador
+// habilita quem possa arbitrar. O sorteio é o mesmo do envio
+// (`assign_arbitrator`): um árbitro por documento e auto-revisor, para quem
+// julga ver juntos os campos do documento.
 export async function retryPendingArbitrations(
   projectId: string,
 ): Promise<{
@@ -519,121 +318,52 @@ export async function retryPendingArbitrations(
   assigned: number;
   stillNoPool: number;
 }> {
+  let assigned = 0;
+  let stillNoPool = 0;
   try {
     const gate = await requireCoordinator(
       projectId,
       "Apenas coordenadores podem reprocessar arbitragens.",
     );
-    if (!gate.ok)
-      return { success: false, error: gate.error, assigned: 0, stillNoPool: 0 };
+    if (!gate.ok) return { success: false, error: gate.error, assigned, stillNoPool };
 
-    const supabase = createSupabaseAdmin();
-    const { data: pending, error } = await fetchAllAfterId(() =>
-      supabase
+    const admin = createSupabaseAdmin();
+    const pending = rowsOrThrow("arbitragens sem árbitro", await fetchAllAfterId(() =>
+      admin
         .from("field_reviews")
         .select("id, document_id, self_reviewer_id")
         .eq("project_id", projectId)
         .eq("self_verdict", "contesta_llm")
         .is("superseded_at", null)
         .is("arbitrator_id", null),
-    );
-    if (error)
-      return { success: false, error: reviewServerError("leitura das arbitragens pendentes", error, RETRY_ARBITRATIONS_FAILED), assigned: 0, stillNoPool: 0 };
-    if (pending.length === 0)
-      return { success: true, assigned: 0, stillNoPool: 0 };
-
-    const groups = new Map<
-      string,
-      { documentId: string; selfReviewerId: string; fieldReviewIds: string[] }
-    >();
-    for (const p of pending) {
-      const key = `${p.document_id}|${p.self_reviewer_id}`;
-      const g =
-        groups.get(key) ??
-        {
-          documentId: p.document_id as string,
-          selfReviewerId: p.self_reviewer_id as string,
-          fieldReviewIds: [] as string[],
-        };
-      g.fieldReviewIds.push(p.id as string);
-      groups.set(key, g);
-    }
-
-    // Pré-busca em batch: codificadores humanos de todos os docs pendentes, em
-    // lotes de documentos, e não uma query por documento. assignArbitrator depende deste set: é ele que tira
-    // os codificadores do documento do pool de árbitros.
-    const allDocIds = [
-      ...new Set([...groups.values()].map((g) => g.documentId)),
-    ];
-    const codersByDoc = new Map<string, Set<string>>();
-    if (allDocIds.length > 0) {
-      const { data: allCoders, error: codersError } = await fetchAllIn(allDocIds, (ids) =>
-        supabase
-          .from("responses")
-          .select("id, document_id, respondent_id")
-          .eq("project_id", projectId)
-          .in("document_id", ids)
-          .eq("respondent_type", "humano"),
-      );
-      // Sem o set, o codificador do documento entraria no pool como árbitro
-      // "neutro": falha alto em vez de atribuir errado (P3).
-      if (codersError)
-        return { success: false, error: reviewServerError("leitura dos codificadores", codersError, RETRY_ARBITRATIONS_FAILED), assigned: 0, stillNoPool: 0 };
-      for (const c of allCoders) {
-        const docId = c.document_id as string;
-        const respId = c.respondent_id as string | null;
-        if (!respId) continue;
-        let set = codersByDoc.get(docId);
-        if (!set) {
-          set = new Set<string>();
-          codersByDoc.set(docId, set);
-        }
-        set.add(respId);
-      }
-    }
-
-    // Antes do laço: a falha aqui não deixa parte dos grupos já distribuída, e
-    // não passa por "não há árbitro elegível".
-    const arbitrators = rowsOrThrow("árbitros elegíveis", await supabase
-      .from("project_members")
-      .select("user_id, role")
-      .eq("project_id", projectId)
-      .eq("can_arbitrate", true));
-
-    // Sequencial intencionalmente: cada assignArbitrator lê openCounts
-    // recalculado, preservando o balanceamento entre grupos. Paralelizar com
-    // Promise.all faria todos os groups verem o mesmo minLoad e sortearem
-    // dentro do mesmo pool — degrada a distribuição (mesma race tolerada em
-    // submitAutoReview concorrente para docs diferentes, mas aqui evitável
-    // a custo zero porque o loop está dentro de uma única chamada).
-    let assigned = 0;
-    let stillNoPool = 0;
-    for (const g of groups.values()) {
-      // Sequencial intencional (ver comentário acima): cada assignArbitrator lê
-      // openCounts recalculado; paralelizar degradaria a distribuição.
+    ));
+    const groups = groupBy(pending, (review) => `${review.document_id}|${review.self_reviewer_id}`);
+    for (const reviews of groups.values()) {
+      // Em sequência: cada sorteio conta as tarefas que o anterior abriu, e
+      // cada um trava só o próprio documento.
       // react-doctor-disable-next-line react-doctor/async-await-in-loop
-      const result = await assignArbitrator(
-        supabase,
-        projectId,
-        g.documentId,
-        g.selfReviewerId,
-        g.fieldReviewIds,
-        codersByDoc.get(g.documentId) ?? new Set<string>(),
-        arbitrators,
-      );
-      assigned += result.count;
-      if (result.noPool) stillNoPool++;
+      const { data, error } = await admin.rpc("assign_arbitrator", {
+        p_project_id: projectId,
+        p_document_id: reviews[0].document_id,
+        p_self_reviewer_id: reviews[0].self_reviewer_id,
+        p_field_review_ids: reviews.map((review) => review.id),
+      });
+      if (error) throw new PostgrestWriteError(error);
+      if (data > 0) assigned += data;
+      else stillNoPool++;
     }
 
-    revalidatePath(`/projects/${projectId}/analyze/arbitragem`);
-    revalidatePath(`/projects/${projectId}/config/members`);
+    if (groups.size > 0) {
+      revalidatePath(`/projects/${projectId}/analyze/arbitragem`);
+      revalidatePath(`/projects/${projectId}/config/members`);
+    }
     return { success: true, assigned, stillNoPool };
   } catch (e) {
     return {
       success: false,
       error: caughtErrorCopy("[field-reviews] redistribuição das arbitragens falhou", e, RETRY_ARBITRATIONS_FAILED),
-      assigned: 0,
-      stillNoPool: 0,
+      assigned,
+      stillNoPool,
     };
   }
 }

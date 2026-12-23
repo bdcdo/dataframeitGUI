@@ -16,8 +16,7 @@ import {
   type SchemaPersistencePlan,
 } from "@/lib/schema-utils";
 import { updateOrThrow } from "@/lib/supabase/rls-guard";
-import { fetchAllAfterId, type PagedRead } from "@/lib/supabase/fetch-all-paged";
-import { resyncProjectCompareAssignments } from "@/lib/compare-assignment-sync";
+import { resyncProjectCompareAssignments } from "@/lib/server/compare-assignment-sync";
 import { errorMessage } from "@/lib/utils";
 import { caughtErrorCopy, serverErrorCopy, type ServerError, type ServerErrorCopy } from "@/lib/server-error";
 import {
@@ -26,7 +25,7 @@ import {
   parseSaveablePydanticFields,
 } from "@/lib/pydantic-field";
 import {
-  deriveProjectVersionContext,
+  projectSchemaVersion,
   formatVersion,
 } from "@/lib/compare-version";
 import {
@@ -35,23 +34,11 @@ import {
   getModelsForProvider,
   isProvider,
 } from "@/lib/model-registry";
-import {
-  byChangeOrder,
-  classifyLogEntries,
-  reconstructSnapshotsByVersion,
-  matchResponsesToVersions,
-  computeHashesFromSnapshot,
-  type BackfillStats,
-  type LogEntryRow,
-  type ResponseRow,
-} from "@/lib/schema-backfill";
 
 type SupabaseServerClient = Awaited<ReturnType<typeof createSupabaseServer>>;
 
 interface SchemaProjectRow {
   pydantic_fields: PydanticField[];
-  pydantic_code: string | null;
-  pydantic_hash: string | null;
   schema_version_major: number | null;
   schema_version_minor: number | null;
   schema_version_patch: number | null;
@@ -63,18 +50,16 @@ interface SchemaProjectRow {
 }
 
 const SCHEMA_PROJECT_SELECT =
-  "pydantic_fields, pydantic_code, pydantic_hash, schema_version_major, schema_version_minor, schema_version_patch, schema_revision";
+  "pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, schema_revision";
 
 // Todo caminho que vá escrever schema recusa antes de escrever quando o que
-// está persistido não passa no Zod. O backfill é o caso que obriga a copy a ser
-// compartilhada: ele é a ferramenta de projeto legado, logo é o mais provável de
-// encontrar o estado inválido, e a RPC dele commita antes de o chamador ver o
-// retorno — validar só o retorno reportaria como falha uma escrita que ocorreu.
+// está persistido não passa no Zod: a RPC commita antes de o chamador ver o
+// retorno, e validar só o retorno reportaria como falha uma escrita que ocorreu.
 const PERSISTED_SCHEMA_INVALID =
   "O schema persistido é inválido e precisa ser corrigido antes da edição.";
 
 // Falha de query — timeout num projeto grande, conexão caída — não é "sem
-// permissão". Mesma regra do mapRpcError e da paginação do backfill: o texto do
+// permissão". Mesma regra do mapRpcError: o texto do
 // Postgres é diagnóstico de servidor, some do toast, mas não pode sumir do log.
 // Devolve a copy do toast.
 function projectReadFailed(error: ServerError): string {
@@ -95,7 +80,7 @@ function projectSnapshot(
 ): SchemaSnapshot {
   return {
     fields: project.pydantic_fields,
-    version: formatVersion(deriveProjectVersionContext(project).version),
+    version: formatVersion(projectSchemaVersion(project)),
     revision: project.schema_revision,
   };
 }
@@ -123,8 +108,8 @@ async function loadSchemaSaveContext(
   projectId: string,
   expectedBaseline: SchemaBaselineIdentity,
 ): Promise<SchemaContextLoad> {
-  // O snapshot completo também atende a publicação MAJOR, que reapresenta o
-  // mesmo código e os mesmos campos à RPC ao alterar somente a versão.
+  // O snapshot completo também atende a publicação MAJOR, que reapresenta os
+  // mesmos campos à RPC ao alterar somente a versão.
   // `maybeSingle` e não `single`: com `single`, zero linhas é um ERRO
   // (`PGRST116`, 406), então nenhuma leitura conseguiria separar "projeto
   // inexistente ou filtrado pela RLS" de "a query falhou" sem casar com o código
@@ -170,7 +155,7 @@ async function loadSchemaSaveContext(
     context: {
       project,
       oldFields: persistedFields,
-      current: deriveProjectVersionContext(project).version,
+      current: projectSchemaVersion(project),
     },
   };
 }
@@ -216,8 +201,7 @@ function commitSnapshot(row: SchemaCommitRow): SchemaSnapshot | null {
 type SchemaCommitRpc =
   | "commit_project_schema"
   | "approve_schema_suggestion"
-  | "resolve_schema_suggestion"
-  | "apply_schema_backfill";
+  | "resolve_schema_suggestion";
 
 // As RAISE EXCEPTION das RPCs são de duas naturezas, e só uma delas interessa ao
 // usuário. Violação de contrato (22023, 23514, 42501: payload malformado, log
@@ -238,13 +222,6 @@ const SCHEMA_RPC_COPY: Record<SchemaCommitRpc, ServerErrorCopy> = {
   resolve_schema_suggestion: {
     generic: "Não foi possível aplicar a sugestão. Tente novamente.",
     byCode: { P0001: "Sugestão não encontrada ou já resolvida." },
-  },
-  apply_schema_backfill: {
-    generic: "Não foi possível reconstruir o histórico. Tente novamente.",
-    byCode: {
-      P0001:
-        "Os dados do projeto mudaram durante a reconstrução. Tente novamente.",
-    },
   },
 };
 
@@ -395,11 +372,6 @@ function prepareSchemaCommit(
   if (!plan.changeType && plan.logEntries.length === 0) {
     return { unchanged: true };
   }
-  // O backend recusa código acima do teto ao compilar; sem esta checagem o
-  // save passava e o projeto só falhava depois, ao rodar o LLM.
-  if (plan.codeSizeError) {
-    return { result: { status: "error", message: plan.codeSizeError } };
-  }
   return {
     plan,
     targetVersion: plan.changeType ? plan.bumped : context.current,
@@ -419,7 +391,6 @@ function schemaCommitArgs(
     p_project_id: projectId,
     p_expected_revision: expectedRevision,
     p_pydantic_fields: plan.fieldsWithHash,
-    p_pydantic_code: plan.code,
     p_version_major: targetVersion.major,
     p_version_minor: targetVersion.minor,
     p_version_patch: targetVersion.patch,
@@ -530,203 +501,6 @@ export async function saveSchemaAndApproveSuggestion(
   );
 }
 
-// ---------- Backfill retroativo usando schema_change_log ----------
-// Reconstrói a versão do projeto a partir do histórico já registrado.
-// - Classifica entries não classificadas (minor/patch), respeita majors já setados.
-// - Reconstrói snapshots do schema em cada versão (reverter diffs do atual).
-// - Atribui versão a cada resposta usando answer_field_hashes quando disponível;
-//   cai em created_at quando não (responses pré-hash).
-// - Rastreia o método em responses.version_inferred_from.
-// Idempotente.
-//
-// As etapas puras (classificação, snapshots, matching) vivem em
-// @/lib/schema-backfill — "use server" só pode exportar funções async, então
-// o que é puro e testável fica fora deste arquivo.
-
-export type BackfillSchemaResult =
-  | { status: "saved"; stats: BackfillStats; snapshot: SchemaSnapshot }
-  | { status: "conflict"; current: SchemaSnapshot }
-  | { status: "error"; message: string };
-
-// Falha da paginação, que o fetchAllPages já levou ao log e cuja mensagem é a
-// copy pt-BR do toast. O resto que o runBackfill lança é exceção inesperada: o
-// texto vai para o log, não ao usuário.
-class BackfillFailure extends Error {}
-
-export async function backfillSchemaVersionHistory(
-  projectId: string,
-  expectedBaseline: SchemaBaselineIdentity,
-): Promise<BackfillSchemaResult> {
-  try {
-    return await runBackfill(projectId, expectedBaseline);
-  } catch (e) {
-    if (e instanceof BackfillFailure) return { status: "error", message: e.message };
-    return {
-      status: "error",
-      message: caughtErrorCopy(
-        "[schema] backfill falhou",
-        e,
-        SCHEMA_RPC_COPY.apply_schema_backfill.generic,
-      ),
-    };
-  }
-}
-
-// Estes SELECT precedem a RPC, então escapam do mapeamento por (rpc, errcode) — e
-// eram o único ponto do backfill que entregava texto cru do Postgres ao toast
-// pt-BR ("canceling statement due to statement timeout", num projeto grande).
-// Vale a mesma regra do mapRpcError: o texto é diagnóstico de desenvolvedor e
-// vai para o log do servidor.
-async function backfillRows<T>(read: PagedRead<T>): Promise<T[]> {
-  const { data, error } = await read;
-  if (!error) return data;
-  throw new BackfillFailure(
-    serverErrorCopy("[schema] paginação do backfill falhou", error, {
-      generic: SCHEMA_RPC_COPY.apply_schema_backfill.generic,
-    }),
-  );
-}
-
-// Cada resposta é casada com a versão sozinha, então a ordem é a do cursor.
-function fetchAllResponses(
-  supabase: SupabaseServerClient,
-  projectId: string,
-): Promise<ResponseRow[]> {
-  return backfillRows(
-    fetchAllAfterId<ResponseRow>(() =>
-      supabase
-        .from("responses")
-        .select("id, created_at, answer_field_hashes, version_inferred_from")
-        .eq("project_id", projectId),
-    ),
-  );
-}
-
-// O log é reconstruído na ordem em que as mudanças aconteceram, e não na do
-// cursor.
-async function fetchAllLogEntries(
-  supabase: SupabaseServerClient,
-  projectId: string,
-): Promise<LogEntryRow[]> {
-  const log = await backfillRows(
-    fetchAllAfterId<LogEntryRow>(() =>
-      supabase
-        .from("schema_change_log")
-        .select("id, field_name, before_value, after_value, created_at, change_type")
-        .eq("project_id", projectId),
-    ),
-  );
-  return log.toSorted(byChangeOrder);
-}
-
-// Só a ausência da linha é um estado real: a coluna é NOT NULL, então uma linha
-// visível sempre traz revisão.
-async function runBackfill(
-  projectId: string,
-  expectedBaseline: SchemaBaselineIdentity,
-): Promise<BackfillSchemaResult> {
-  const user = await getAuthUser();
-  if (!user) return { status: "error", message: "Não autenticado" };
-
-  const supabase = await createSupabaseServer();
-
-  // O projeto vem antes da paginação, e não em paralelo com ela: leitura que
-  // falha, projeto ausente, revisão stale e schema inválido encerram o backfill
-  // sem uso para o log e as respostas — num projeto grande, centenas de páginas
-  // lidas à toa, e uma falha da paginação que vencesse a corrida trocava a
-  // copy da leitura do projeto pela do backfill.
-  const { data: project, error: projectError } = await supabase
-    .from("projects")
-    .select(
-      "pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, schema_revision",
-    )
-    .eq("id", projectId)
-    .maybeSingle();
-
-  if (projectError) return { status: "error", message: projectReadFailed(projectError) };
-  if (!project) return { status: "error", message: "Projeto não encontrado ou sem permissão" };
-
-  // O CAS compara contra a revisão que a ABA observou, como em
-  // publishMajorVersion — não contra a leitura fresca deste request. Ler o
-  // servidor aqui mascararia a defasagem da aba: um editor stale receberia o
-  // snapshot novo, stateAfterSave o trataria como rascunho próprio e o save
-  // seguinte reverteria em silêncio o schema salvo por outra sessão.
-  if (expectedBaseline.revision !== project.schema_revision) {
-    return { status: "conflict", current: projectSnapshot(project) };
-  }
-
-  // `apply_schema_backfill` commita e só então devolve os campos persistidos,
-  // que `mapCommitResult` valida. Sem esta recusa prévia, um schema inválido no
-  // banco produzia a escrita completa (log reclassificado, respostas versionadas,
-  // revisão avançada) e mesmo assim uma resposta de erro ao usuário, com o
-  // revalidate pulado — a repetição só reencontra o mesmo erro. O snapshot
-  // reconstruído parte destes campos, então a validação também é o que sustenta
-  // o cast que reconstructSnapshotsByVersion recebe.
-  const persistedFields = parsePydanticFields(project.pydantic_fields);
-  if (!persistedFields) {
-    return { status: "error", message: PERSISTED_SCHEMA_INVALID };
-  }
-
-  const [log, responses] = await Promise.all([
-    fetchAllLogEntries(supabase, projectId),
-    fetchAllResponses(supabase, projectId),
-  ]);
-
-  const { enriched, finalVersion } = classifyLogEntries(log);
-
-  const snapByVersion = reconstructSnapshotsByVersion(
-    persistedFields,
-    enriched,
-    finalVersion,
-  );
-
-  const hashesByVersion = new Map<string, Record<string, string>>();
-  for (const [k, snap] of snapByVersion) {
-    hashesByVersion.set(k, computeHashesFromSnapshot(snap));
-  }
-
-  const { updates, byMethod } = matchResponsesToVersions(responses, hashesByVersion, enriched);
-  const stats: BackfillStats = {
-    finalVersion,
-    logEntriesUpdated: enriched.length,
-    responsesProcessed: responses.length,
-    byMethod,
-  };
-  const { data, error } = await supabase
-    .rpc("apply_schema_backfill", {
-      p_project_id: projectId,
-      p_expected_revision: expectedBaseline.revision,
-      p_final_major: finalVersion.major,
-      p_final_minor: finalVersion.minor,
-      p_final_patch: finalVersion.patch,
-      p_log_updates: enriched.map((entry) => ({
-        id: entry.id,
-        change_type: entry.changeType,
-        version_major: entry.version.major,
-        version_minor: entry.version.minor,
-        version_patch: entry.version.patch,
-      })),
-      p_response_updates: [...updates.values()].map((bucket) => ({
-        ids: bucket.ids,
-        version_major: bucket.version.major,
-        version_minor: bucket.version.minor,
-        version_patch: bucket.version.patch,
-        version_inferred_from: bucket.method,
-      })),
-    })
-    .single();
-  const commit = mapCommitResult(
-    "apply_schema_backfill",
-    data as SchemaCommitRow | null,
-    error,
-  );
-  if (commit.status === "error") return commit;
-  if (commit.status === "conflict") return commit;
-  await afterSchemaCommit(supabase, projectId);
-  revalidatePath(`/projects/${projectId}/config/schema`);
-  return { status: "saved", stats, snapshot: commit.snapshot };
-}
-
 // ---------- MAJOR version bump (manual) ----------
 
 export async function publishMajorVersion(
@@ -737,19 +511,16 @@ export async function publishMajorVersion(
   if ("result" in loaded) return loaded.result;
   const { supabase, userId, context } = loaded;
   const typedProject = context.project;
-  // Publicar MAJOR reapresenta à RPC o código já armazenado, sem regerá-lo. Um
-  // projeto sem código não tem o que publicar, e deixar passar gravaria
-  // `pydantic_hash` nulo — que `compare-version.ts` lê como "anterior ao
-  // versionamento", rebaixando silenciosamente o projeto recém-publicado.
-  const storedCode = typedProject.pydantic_code;
-  if (!storedCode) {
+  // Publicar MAJOR reapresenta à RPC os campos já gravados. Projeto sem pergunta
+  // nenhuma não tem o que publicar.
+  if (typedProject.pydantic_fields.length === 0) {
     return {
       status: "error",
       message:
         "Este projeto ainda não tem um schema salvo para publicar. Salve o schema antes de publicar uma versão MAJOR.",
     };
   }
-  const current = deriveProjectVersionContext(typedProject).version;
+  const current = projectSchemaVersion(typedProject);
   const bumped = bumpVersion(current, "major");
   const fields = typedProject.pydantic_fields;
   const { data, error } = await supabase
@@ -757,7 +528,6 @@ export async function publishMajorVersion(
       p_project_id: projectId,
       p_expected_revision: expectedBaseline.revision,
       p_pydantic_fields: fields,
-      p_pydantic_code: storedCode,
       p_version_major: bumped.major,
       p_version_minor: bumped.minor,
       p_version_patch: bumped.patch,

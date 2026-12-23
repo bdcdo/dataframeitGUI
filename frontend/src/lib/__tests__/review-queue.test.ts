@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   buildReviewQueueDocumentMap,
   loadReviewQueueRows,
-} from "@/lib/review-queue";
+} from "@/lib/server/review-queue";
 import { fetchAllIn } from "@/lib/supabase/fetch-all-paged";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import {
@@ -84,7 +84,7 @@ describe("loadReviewQueueRows", () => {
 
   // Na arbitragem os ids vêm dos assignments abertos, e o documento sem campo
   // pendente sai da fila: o `text` dele não precisa trafegar.
-  it("onlyDocumentsWithReviews: só busca o texto dos documentos que têm ciclo", async () => {
+  it("só busca o texto dos documentos que têm ciclo", async () => {
     const readCalls: ReadCall[] = [];
     const document = (id: string) => ({
       id,
@@ -111,7 +111,6 @@ describe("loadReviewQueueRows", () => {
           ],
           error: null,
         }),
-      { onlyDocumentsWithReviews: true },
     );
 
     expect(result.documents.map((row) => row.id).toSorted()).toEqual(["d1", "d3"]);
@@ -122,7 +121,7 @@ describe("loadReviewQueueRows", () => {
     ).toEqual([["d3", "d1"]]);
   });
 
-  it("onlyDocumentsWithReviews: não consulta documentos quando nenhum tem ciclo", async () => {
+  it("não consulta documentos quando nenhum tem ciclo", async () => {
     const readCalls: ReadCall[] = [];
     const client = makeFilterAwareSupabaseMock({
       tableData: { documents: [] },
@@ -135,7 +134,6 @@ describe("loadReviewQueueRows", () => {
       ["d1"],
       () =>
         Promise.resolve({ data: [] as { document_id: string }[], error: null }),
-      { onlyDocumentsWithReviews: true },
     );
 
     expect(result).toEqual({ documents: [], fieldReviews: [] });

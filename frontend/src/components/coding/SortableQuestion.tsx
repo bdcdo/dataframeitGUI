@@ -1,6 +1,6 @@
 "use client";
 
-import { FieldRenderer } from "./FieldRenderer";
+import { FieldRenderer } from "@/components/shared/FieldRenderer";
 import { Check, GripVertical } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { FieldHeaderLabel } from "@/components/shared/FieldHeaderLabel";

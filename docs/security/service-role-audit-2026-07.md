@@ -40,6 +40,8 @@ As 8 substituições preservam a fonte de autorização na policy. Em particular
 
 ## Inventário restante no runtime Next
 
+> Desde 12/2026 não existem mais `member_email_links` nem `unify_project_members` (`20261223210000_drop_member_email_links.sql`): o vínculo por e-mail e a unificação de membros, citados acima e abaixo, saíram do app e do banco.
+
 | Arquivo | Chamadas | Superfície | Classificação e justificativa |
 |---|---:|---|---|
 | `actions/members.ts` | 5 standalone; 4 com #450 | Server Actions | 4 obrigatórias: busca global/pré-registro, Auth Admin, vínculo por e-mail e RPC `unify_project_members`; a #450 elimina o débito de `removeMember` ao concentrar a mutação numa RPC transacional autenticada |
@@ -47,7 +49,7 @@ As 8 substituições preservam a fonte de autorização na policy. Em particular
 | `app/(app)/projects/[id]/analyze/assignments/page.tsx` | 2 | RSC | Leituras diretas, sem cache desde o #664, depois de gate próprio de sessão e acesso atual na page. `clerk_user_mapping` é obrigatória (tabela RLS deny-by-default, como em `lib/auth.ts`); a lista de documentos atribuíveis ainda usa o admin client herdado do desenho com cache |
 | `app/api/webhooks/clerk/route.ts` | 1 | Route handler | Obrigatória: depois de verificar a assinatura Svix, ativa profiles e resolve vínculos pendentes |
 | `lib/auth.ts` | 2 | Biblioteca server-side | Obrigatórias: `clerk_user_mapping` e `master_users` são tabelas RLS deny-by-default usadas no bootstrap da identidade antes de existir um cliente autenticado confiável |
-| `lib/auto-comparison.ts` | 1 | Biblioteca interna | Obrigatória: um pesquisador conclui a codificação e materializa assignment para outro revisor, operação coordinator-only na RLS |
+| `lib/auto-comparison.ts` (removido em 12/2026) | 1 | Biblioteca interna | Era obrigatória: um pesquisador conclui a codificação e materializa assignment para outro revisor, operação coordinator-only na RLS |
 | `lib/auto-review.ts` | 1 | Biblioteca interna | Obrigatória: o pesquisador dispara materialização idempotente de assignments e `field_reviews` |
 | `lib/clerk-sync.ts` | 3 | Biblioteca server-side | Obrigatórias: criação/alteração em `auth.users`, ativação de profile e manutenção de `clerk_user_mapping` |
 

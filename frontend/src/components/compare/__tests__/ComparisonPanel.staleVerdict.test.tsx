@@ -6,7 +6,7 @@ import { render, screen, cleanup } from "@testing-library/react";
 vi.mock("@/components/shared/AddNoteButton", () => ({
   AddNoteButton: () => <button type="button">Anotar</button>,
 }));
-vi.mock("@/components/stats/SuggestFieldDialog", () => ({
+vi.mock("@/components/shared/field-editor/SuggestFieldDialog", () => ({
   SuggestFieldDialog: () => null,
 }));
 

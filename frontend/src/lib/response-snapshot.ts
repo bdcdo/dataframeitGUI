@@ -64,7 +64,7 @@ export interface PersistedResponseSnapshot {
   provenance: AnswerProvenance;
   // True quando ESTE save gravou proveniência do schema de HOJE no mapa
   // per-campo — o sinal único que autoriza promover as colunas de versão da
-  // response (`pydantic_hash` + `schema_version_*`, ver `buildResponsePayload`).
+  // response (`schema_version_*`, ver `buildResponsePayload`).
   // É simétrico ao mapa por construção: vem do MESMO ponto que decide quais
   // hashes ficam com a época de hoje (`reconcileProvenance`), cobrindo os
   // três ramos em que isso acontece:
@@ -254,7 +254,7 @@ function reconcileProvenance(
   // único momento em que dá para afirmar que todos os campos de hoje existiam.
   // Aí estampamos o schema inteiro como uma codificação nova, saindo do
   // legado e marcando `stampsCurrentSchema` — o que libera
-  // `buildResponsePayload` a promover `pydantic_hash` + `schema_version_*`, e a
+  // `buildResponsePayload` a promover `schema_version_*`, e a
   // response volta à fila `latest_major`. Uma gravação parcial conserva o
   // legado, mantendo o fallback de staleness conservador.
   //

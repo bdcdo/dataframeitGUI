@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { loadCompareQueue, type CompareQueueIdentity } from "@/lib/compare-queue";
+import { loadCompareQueue, type CompareQueueIdentity } from "@/lib/server/compare-queue";
 import type { PydanticField } from "@/lib/types";
 import { fieldCommentCountOf } from "@/components/compare/compare-page-view";
 import { makeHumanResponse, makeProjectRow } from "@/test-utils/comparison-fixtures";
@@ -242,7 +242,7 @@ describe("loadCompareQueue: a fila final", () => {
     const fields = [field({ name: "a" }), field({ name: "b" }), field({ name: "c" })];
     const props = await loadProps({
       fields,
-      project: { pydantic_hash: "hash-atual" },
+      project: { schema_version_major: 0, schema_version_minor: 1, schema_version_patch: 2 },
       responses: [
         ...divergentPair("low", first, { a: "2", b: "2", c: "2" }),
         ...divergentPair("high", first, { a: "2", b: "2", c: "1" }),
@@ -269,7 +269,7 @@ describe("loadCompareQueue: a fila final", () => {
     expect(props.responses.low.map((r) => r.id)).toEqual(["low-r1", "low-r2"]);
     expect(Object.keys(props.existingReviews.low)).toEqual(["a", "b"]);
     expect(props.fields).toEqual(fields);
-    expect(props.projectPydanticHash).toBe("hash-atual");
+    expect(props.projectVersion).toEqual({ major: 0, minor: 1, patch: 2 });
   });
 
   it("sem respostas, a fila sai vazia", async () => {

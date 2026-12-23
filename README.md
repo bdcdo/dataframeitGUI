@@ -57,15 +57,14 @@ O LLM roda localmente, pelo CLI em `backend/cli.py`, e não por uma API publicad
 ```bash
 cd backend
 uv sync
-cp .env.example .env  # SUPABASE_URL, SUPABASE_SERVICE_KEY, chaves dos provedores e o sinal da auto-revisão
+cp .env.example .env  # SUPABASE_URL, SUPABASE_SERVICE_KEY, chaves dos provedores
 uv run --env-file .env python -m cli run --project <id>                  # todos os documentos
 uv run --env-file .env python -m cli run --project <id> --filter-mode pending
 uv run --env-file .env python -m cli run --project <id> --filter-mode random_sample --sample-size 20
 uv run --env-file .env python -m cli prompt --project <id>               # prompt final que a execução usa
-uv run --env-file .env python -m cli reconcile                           # repete o sinal da auto-revisão
 ```
 
-`--env-file` põe no ambiente também as chaves dos provedores (`GOOGLE_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`), que o LangChain lê de lá. A service key dá acesso a todos os projetos e ignora a RLS: o `.env` fica só na máquina de quem roda o LLM. Ao fim de cada execução o CLI chama `POST /api/internal/auto-review/reconcile` no app (`FRONTEND_INTERNAL_URL`, com `AUTO_REVIEW_RECONCILIATION_SECRET`); se a chamada falhar, nada se perde, porque o pedido fica na outbox do banco e o próximo save no app também a drena. Durante a execução o CLI repete o sinal a cada minuto em que houve resposta nova, para a auto-revisão não esperar o fim de uma run longa, e renova o heartbeat da run enquanto o processo estiver de pé. Ctrl+C, `kill` e fechar o terminal fecham a run como erro; uma run cujo processo morreu sem fechar (`kill -9`, queda da máquina) sai do badge "LLM em execução" depois de 10 minutos sem heartbeat e é marcada como abandonada na execução seguinte do mesmo projeto. O CLI recusa começar com outra execução viva no projeto, a menos que receba `--force`.
+`--env-file` põe no ambiente também as chaves dos provedores (`GOOGLE_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`), que o LangChain lê de lá. A service key dá acesso a todos os projetos e ignora a RLS: o `.env` fica só na máquina de quem roda o LLM. Durante a execução o CLI renova o heartbeat da run enquanto o processo estiver de pé. Ctrl+C, `kill` e fechar o terminal fecham a run como erro; uma run cujo processo morreu sem fechar (`kill -9`, queda da máquina) sai do badge "LLM em execução" depois de 10 minutos sem heartbeat e é marcada como abandonada na execução seguinte do mesmo projeto. O CLI recusa começar com outra execução viva no projeto, a menos que receba `--force`.
 
 ### Supabase Local
 
@@ -101,14 +100,13 @@ Se um deploy falhar, o workflow abre um incidente atribuído ao owner com a apli
 
 ### 2. Frontend (Fly.io — `gui-analise-sistematica-frontend`)
 
-Config em `frontend/fly.toml`. As `NEXT_PUBLIC_*` ficam em `[build.args]` (embutidas no bundle em build time, todas públicas por design); os secrets de runtime (`CLERK_SECRET_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `CLERK_WEBHOOK_SECRET`, `AUTO_REVIEW_RECONCILIATION_SECRET`) via `fly secrets set`:
+Config em `frontend/fly.toml`. As `NEXT_PUBLIC_*` ficam em `[build.args]` (embutidas no bundle em build time, todas públicas por design); os secrets de runtime (`CLERK_SECRET_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `CLERK_WEBHOOK_SECRET`) via `fly secrets set`:
 
 ```bash
 cd frontend
 fly secrets set CLERK_SECRET_KEY=sk_... \
   SUPABASE_SERVICE_ROLE_KEY=your-key \
   CLERK_WEBHOOK_SECRET=whsec_... \
-  AUTO_REVIEW_RECONCILIATION_SECRET=the-same-long-random-secret \
   -a gui-analise-sistematica-frontend
 # Fallback; o normal é via CI. Sem o SHA e a chave, o build falha (ver
 # "Chave das Server Actions" abaixo, inclusive sobre qual chave usar aqui).
@@ -166,7 +164,6 @@ Rotacione quando a chave puder ter vazado, e não por rotina. Hoje ela só serve
 |----------|------|-----------|
 | `SUPABASE_URL` | CLI de LLM (`backend/.env`) | URL do projeto Supabase |
 | `SUPABASE_SERVICE_KEY` | CLI de LLM (`backend/.env`) | Service role key |
-| `FRONTEND_INTERNAL_URL` | CLI de LLM (`backend/.env`) | URL base do app, para o sinal da auto-revisão (ex.: `https://dataframeit.com.br`) |
 | `GOOGLE_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | CLI de LLM (`backend/.env`) | Chaves dos provedores, conforme o modelo do projeto |
 | `NEXT_PUBLIC_SUPABASE_URL` | Frontend (`fly.toml [build.args]`) | URL do projeto Supabase |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Frontend (`fly.toml [build.args]`) | Anon/publishable key |
@@ -175,12 +172,17 @@ Rotacione quando a chave puder ter vazado, e não por rotina. Hoje ela só serve
 | `CLERK_SECRET_KEY` | Frontend (Fly secret) | Secret key do Clerk |
 | `SUPABASE_SERVICE_ROLE_KEY` | Frontend (Fly secret) | Service role (server actions) |
 | `CLERK_WEBHOOK_SECRET` | Frontend (Fly secret) | Signing secret do webhook do Clerk |
-| `AUTO_REVIEW_RECONCILIATION_SECRET` | Frontend (Fly secret) e CLI de LLM (`backend/.env`) | Segredo dedicado, idêntico nos dois lados, para o sinal HTTP da outbox da auto-revisão |
 
 ## Estrutura do Projeto
 
 ```
 frontend/     # Next.js 16 + shadcn/ui + Tailwind v4
-backend/      # CLI local de LLM (dataframeit) + compilador Pydantic
+backend/      # CLI local de LLM (dataframeit)
 docs/         # Especificacoes tecnicas
 ```
+
+## Licença e contribuições
+
+O código está sob a [licença MIT](LICENSE).
+
+Para contribuir, abra uma issue antes do PR: o projeto tem um mantenedor só, e PR sem conversa prévia pode ficar sem revisão. O que roda em PR de fork está em [`docs/CODE_QUALITY_TOOLING.md`](docs/CODE_QUALITY_TOOLING.md#pr-de-fork).

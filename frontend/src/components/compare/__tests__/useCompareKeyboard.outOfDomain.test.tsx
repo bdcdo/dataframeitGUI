@@ -22,16 +22,17 @@ const FIELD: PydanticField = {
   options: ["Sim", "Não"], description: "", hash: "aaaaaaaaaaaa",
 };
 
-function group(id: string, answer: string): FieldResponse[] {
+function group(id: string, answer: unknown): FieldResponse[] {
   return [{ id, answer } as FieldResponse];
 }
 
-function setup() {
+function setup(overrides: Partial<Parameters<typeof keyboardParams>[0]> = {}) {
   const onPrepareVerdict = vi.fn();
   const params = keyboardParams({
     currentField: FIELD,
     answerGroups: [group("r1", "Sim"), group("r2", "Talvez")],
     onPrepareVerdict,
+    ...overrides,
   });
   renderHook(() => useCompareKeyboard(params));
   return { onPrepareVerdict };
@@ -51,4 +52,16 @@ describe("useCompareKeyboard: voto em resposta fora das opções atuais", () => 
     expect(onPrepareVerdict).toHaveBeenCalledWith(expect.objectContaining({ kind: "response", verdict: "Sim", chosenResponseId: "r1" }));
     expect(toastError).not.toHaveBeenCalled();
   });
+});
+
+// Gravava "[object Object]" nos subcampos, e a data parcial noutra forma.
+it.each([
+  [{ nome: "Ana", idade: "30" }, "nome: Ana, idade: 30"],
+  ["XX/05/2026", "—/05/2026"],
+])("a tecla grava o mesmo texto que o clique no card: %o", (answer, verdict) => {
+  const { onPrepareVerdict } = setup({
+    currentField: { ...FIELD, type: "text", options: null }, answerGroups: [group("r1", answer)],
+  });
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "1" }));
+  expect(onPrepareVerdict).toHaveBeenCalledWith(expect.objectContaining({ verdict }));
 });

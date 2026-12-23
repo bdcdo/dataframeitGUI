@@ -11,11 +11,13 @@ import { fetchAllAfterId } from "@/lib/supabase/fetch-all-paged";
 import { fetchLatestResponses } from "@/lib/supabase/fetch-latest-responses";
 import { serverErrorCopy } from "@/lib/server-error";
 import type { ErrorResolutionRow } from "@/lib/error-resolution";
-import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
+import { fetchProjectValueEquivalences } from "@/lib/server/value-equivalence-query";
 import { computeAutoReviewCells } from "@/lib/auto-review-computed";
-import { fetchAutoReviewDecisions } from "@/lib/auto-review-query";
+import { fetchAutoReviewDecisions } from "@/lib/server/auto-review-query";
 import { groupValueEquivalencesByField } from "@/lib/equivalence";
-import { readProfileNames, withProfileNames } from "@/lib/respondent-names";
+import { withProfileNames } from "@/lib/respondent-names";
+import { readProfileNames } from "@/lib/server/respondent-names";
+import { readReviewerNames } from "@/lib/server/reviews/reviewer-names";
 import {
   assembleExport,
   type ExportDataset,
@@ -54,6 +56,12 @@ export async function getExportDataset(
 
   const supabase = await createSupabaseServer();
 
+  const reviewsRead = fetchAllAfterId<ExportReview>(() =>
+    supabase
+      .from("reviews")
+      .select("id, document_id, field_name, verdict, comment, reviewer_role, decided_at, field_hash, chosen_response_id, reviewer_id")
+      .eq("project_id", projectId),
+  );
   const [
     { data: project, error: projectError },
     { data: documents, error: documentsError },
@@ -63,6 +71,7 @@ export async function getExportDataset(
     { data: equivalences, error: equivalencesError },
     { data: comparisons, error: comparisonsError },
     { data: profileNames, error: profileNamesError },
+    { data: reviewerNames, error: reviewerNamesError },
     { data: decisions, error: decisionsError },
   ] = await Promise.all([
     supabase
@@ -83,12 +92,7 @@ export async function getExportDataset(
     // `is_partial` marca o rascunho (`AssembleInput.includeDrafts`); sem a
     // coluna, toda resposta contaria como rascunho.
     fetchLatestResponses<ExportResponse>(supabase, projectId, "respondent_name, answers, answer_field_hashes, is_partial"),
-    fetchAllAfterId<ExportReview>(() =>
-      supabase
-        .from("reviews")
-        .select("id, document_id, field_name, verdict, comment, created_at, field_hash, chosen_response_id, reviewer_id")
-        .eq("project_id", projectId),
-    ),
+    reviewsRead,
     fetchAllAfterId<ErrorResolutionRow>(() => supabase.rpc("read_error_resolutions", { p_project_id: projectId })),
     // `field_hash` vem junto: equivalência de outra versão da pergunta não
     // funde nada.
@@ -104,6 +108,9 @@ export async function getExportDataset(
         .eq("type", "comparacao"),
     ),
     readProfileNames(supabase, projectId),
+    reviewsRead.then(({ data, error }) =>
+      error ? { data: new Map<string, string>(), error } : readReviewerNames(supabase, data.map((review) => review.reviewer_id)),
+    ),
     fetchAutoReviewDecisions(supabase, projectId),
   ]);
 
@@ -116,6 +123,7 @@ export async function getExportDataset(
     equivalencesError,
     comparisonsError,
     profileNamesError,
+    reviewerNamesError,
     decisionsError,
   ].find(Boolean);
   if (error) return { error: serverErrorCopy("[export] leitura falhou", error, { generic: EXPORT_READ_FAILED }) };
@@ -140,6 +148,7 @@ export async function getExportDataset(
     // cada gravação (#622).
     responses: withProfileNames(responses, profileNames),
     reviews,
+    reviewerNames,
     errorResolutions,
     equivalences,
     autoReviewCells: computeAutoReviewCells({

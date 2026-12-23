@@ -1,38 +1,34 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { makeFilterAwareSupabaseMock, type RpcCall, type RpcResult, type WriteCall } from "@/test-utils/supabase-mock";
+import { makeFilterAwareSupabaseMock, type QueryError, type WriteCall } from "@/test-utils/supabase-mock";
 
 let tableData: Record<string, unknown[]>;
 let writeCalls: WriteCall[];
-let rpcCalls: RpcCall[];
-let rpcResults: Record<string, RpcResult>;
+let queryErrors: Record<string, QueryError | null>;
 
-const { mockDrain, mockResync } = vi.hoisted(() => ({
-  mockDrain: vi.fn(async () => ({ processed: 0, stale: 0, failed: 0, remaining: 0 })),
+const { mockQueue, mockResync } = vi.hoisted(() => ({
+  mockQueue: vi.fn(),
   mockResync: vi.fn(async () => ({ checked: 0, changes: [] })),
 }));
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/supabase/admin", () => ({
-  createSupabaseAdmin: () => makeFilterAwareSupabaseMock({ tableData, writeCalls, rpcCalls, rpcResults }),
+  createSupabaseAdmin: () => makeFilterAwareSupabaseMock({ tableData, writeCalls, queryErrors }),
 }));
-vi.mock("@/lib/auto-review-reconciler", () => ({
-  drainAutoReviewReconciliationRequests: mockDrain,
-}));
-vi.mock("@/lib/compare-assignment-sync", () => ({
+vi.mock("@/lib/server/auto-review-queue", () => ({ loadAutoReviewQueue: mockQueue }));
+vi.mock("@/lib/server/compare-assignment-sync", () => ({
   resyncProjectCompareAssignments: mockResync,
 }));
 
 beforeAll(async () => {
-  await import("@/lib/value-equivalence-effects");
+  await import("@/lib/server/value-equivalence-effects");
   await import("@/lib/supabase/admin");
 }, 30_000);
 
 beforeEach(() => {
   tableData = {};
   writeCalls = [];
-  rpcCalls = [];
-  rpcResults = {};
-  mockDrain.mockClear();
+  queryErrors = {};
+  mockQueue.mockReset().mockResolvedValue({ cells: [] });
   mockResync.mockClear();
 });
 
@@ -58,7 +54,7 @@ const filteredOut = (field: string, value: unknown) => [
 
 describe("documentsWithValues", () => {
   it("documentos com resposta vigente num dos valores, pela chave normalizada", async () => {
-    const { documentsWithValues } = await import("@/lib/value-equivalence-effects");
+    const { documentsWithValues } = await import("@/lib/server/value-equivalence-effects");
     tableData.responses = [
       answer("r1", "d1", "q1", "Não Informado "),
       answer("r2", "d2", "q1", "outra"),
@@ -78,7 +74,7 @@ describe("documentsWithValues", () => {
 
   // O nome entra no select como caminho JSON do PostgREST.
   it("recusa nome de campo que não é identificador", async () => {
-    const { documentsWithValues } = await import("@/lib/value-equivalence-effects");
+    const { documentsWithValues } = await import("@/lib/server/value-equivalence-effects");
     const { createSupabaseAdmin } = await import("@/lib/supabase/admin");
     await expect(
       documentsWithValues(createSupabaseAdmin(), "p1", "q1,answers", new Set([key("x")])),
@@ -95,27 +91,24 @@ describe("propagateValueEquivalenceChange", () => {
     id, project_id, field_name: "q1", field_hash: "h1", value_a, value_b, reviewer_id: null,
   });
 
-  it("enfileira só os documentos afetados, drena e ressincroniza só eles", async () => {
-    const { propagateValueEquivalenceChange } = await import("@/lib/value-equivalence-effects");
+  const affected = () => mockResync.mock.calls.map((call) => (call as unknown[])[2]);
+
+  it("ressincroniza só os documentos afetados", async () => {
+    const { propagateValueEquivalenceChange } = await import("@/lib/server/value-equivalence-effects");
     tableData = {
       projects,
       value_equivalences: [],
       responses: [answer("r1", "d1", "q1", "NI"), answer("r2", "d2", "q1", "outra"), ...filteredOut("q1", "NI")],
     };
     await propagateValueEquivalenceChange({ projectId: "p1", changes: [{ fieldName: "q1", values: ["ni"] }] });
-    expect(rpcCalls).toEqual([{
-      fn: "enqueue_auto_review_reconciliation_for_documents",
-      args: { p_project_id: "p1", p_document_ids: ["d1"] },
-    }]);
-    expect(mockDrain).toHaveBeenCalledExactlyOnceWith({ projectId: "p1" });
-    // A fila é a RPC: nenhuma escrita direta em tabela.
+    // Sem contestação aberta, nem a fila do projeto é lida.
+    expect(mockQueue).not.toHaveBeenCalled();
     expect(writeCalls).toEqual([]);
-    // Só os documentos afetados, e não o projeto inteiro.
     expect(mockResync).toHaveBeenCalledExactlyOnceWith(expect.anything(), "p1", { documentIds: ["d1"] });
   });
 
   it("expande a classe pelas equivalências do campo, já com a nova", async () => {
-    const { propagateValueEquivalenceChange } = await import("@/lib/value-equivalence-effects");
+    const { propagateValueEquivalenceChange } = await import("@/lib/server/value-equivalence-effects");
     tableData = {
       projects,
       // A equivalência de outro projeto não entra na classe.
@@ -123,13 +116,13 @@ describe("propagateValueEquivalenceChange", () => {
       responses: [answer("r9", "d9", "q1", "não se aplica"), answer("r8", "d8", "q1", "nada")],
     };
     await propagateValueEquivalenceChange({ projectId: "p1", changes: [{ fieldName: "q1", values: ["NI", "N/A"] }] });
-    expect(rpcCalls[0]?.args).toEqual({ p_project_id: "p1", p_document_ids: ["d9"] });
+    expect(affected()).toEqual([{ documentIds: ["d9"] }]);
   });
 
   // Desfazer: a equivalência já saiu da tabela, mas a classe ANTIGA (com ela)
   // é onde a divergência pode reaparecer.
   it("equivalência desfeita entra no cálculo da classe antiga", async () => {
-    const { propagateValueEquivalenceChange } = await import("@/lib/value-equivalence-effects");
+    const { propagateValueEquivalenceChange } = await import("@/lib/server/value-equivalence-effects");
     tableData = {
       projects,
       value_equivalences: [equivalence("e2", "N/A", "não se aplica")],
@@ -143,23 +136,20 @@ describe("propagateValueEquivalenceChange", () => {
         removed: { id: "e1", field_name: "q1", field_hash: "h1", value_a: "NI", value_b: "N/A", reviewer_id: null },
       }],
     });
-    expect(rpcCalls[0]?.args).toEqual({ p_project_id: "p1", p_document_ids: ["d9"] });
+    expect(affected()).toEqual([{ documentIds: ["d9"] }]);
   });
 
-  it("sem documento afetado não enfileira, não drena e não ressincroniza", async () => {
-    const { propagateValueEquivalenceChange } = await import("@/lib/value-equivalence-effects");
+  it("sem documento afetado não faz nada", async () => {
+    const { propagateValueEquivalenceChange } = await import("@/lib/server/value-equivalence-effects");
     tableData = { projects, value_equivalences: [], responses: filteredOut("q1", "x") };
     await propagateValueEquivalenceChange({ projectId: "p1", changes: [{ fieldName: "q1", values: ["x"] }] });
-    expect(rpcCalls).toEqual([]);
-    expect(mockDrain).not.toHaveBeenCalled();
     expect(mockResync).not.toHaveBeenCalled();
   });
 
   // Um envio de auto-revisão com vários "equivalente" vira UMA propagação:
-  // documentos unidos, uma drenagem e uma ressincronização, e uma leitura das
-  // equivalências para todos os campos.
-  it("várias mudanças: uma leitura, uma fila, uma drenagem, uma ressincronização", async () => {
-    const { propagateValueEquivalenceChange } = await import("@/lib/value-equivalence-effects");
+  // documentos unidos e uma ressincronização.
+  it("várias mudanças: uma ressincronização, com os documentos unidos", async () => {
+    const { propagateValueEquivalenceChange } = await import("@/lib/server/value-equivalence-effects");
     tableData = {
       value_equivalences: [],
       projects: [{ id: "p1", pydantic_fields: [] }],
@@ -176,14 +166,11 @@ describe("propagateValueEquivalenceChange", () => {
       projectId: "p1",
       changes: [{ fieldName: "q1", values: ["ni"] }, { fieldName: "q2", values: ["sim"] }],
     });
-    expect(rpcCalls).toHaveLength(1);
-    expect((rpcCalls[0].args as { p_document_ids: string[] }).p_document_ids.sort()).toEqual(["d1", "d2"]);
-    expect(mockDrain).toHaveBeenCalledOnce();
-    expect(mockResync).toHaveBeenCalledOnce();
+    expect(affected()).toEqual([{ documentIds: ["d1", "d2"] }]);
   });
 
   it("lê só as respostas que têm a chave do campo", async () => {
-    const { documentsWithValues } = await import("@/lib/value-equivalence-effects");
+    const { documentsWithValues } = await import("@/lib/server/value-equivalence-effects");
     const { createSupabaseAdmin } = await import("@/lib/supabase/admin");
     // Sem a chave, `answers->q1` é SQL NULL e o alias `value` viria null: o
     // filtro é o que impede a resposta de casar com o valor null.
@@ -191,30 +178,49 @@ describe("propagateValueEquivalenceChange", () => {
     expect(await documentsWithValues(createSupabaseAdmin(), "p1", "q1", new Set([key(null)]))).toEqual([]);
   });
 
-  // Pós-commit: a equivalência já está gravada; falhar aqui só registra.
-  it("falha não lança, só registra", async () => {
-    const { propagateValueEquivalenceChange } = await import("@/lib/value-equivalence-effects");
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    tableData = { projects, value_equivalences: [], responses: [answer("r1", "d1", "q1", "NI")] };
-    rpcResults.enqueue_auto_review_reconciliation_for_documents = { error: { message: "enqueue boom" } };
-    await expect(
-      propagateValueEquivalenceChange({ projectId: "p1", changes: [{ fieldName: "q1", values: ["ni"] }] }),
-    ).resolves.toBeUndefined();
-    expect(errorSpy.mock.calls[0]?.[0]).toContain("enqueue boom");
-    expect(mockResync).not.toHaveBeenCalled();
-    errorSpy.mockRestore();
+  const contest = (id: string, overrides: Record<string, unknown> = {}) => ({
+    id, project_id: "p1", document_id: "d1", self_verdict: "contesta_llm", final_verdict: null, superseded_at: null, ...overrides,
+  });
+  const propagateNi = async () => {
+    const { propagateValueEquivalenceChange } = await import("@/lib/server/value-equivalence-effects");
+    await propagateValueEquivalenceChange({ projectId: "p1", changes: [{ fieldName: "q1", values: ["ni"] }] });
+  };
+
+  it("retira da arbitragem só a contestação que o cálculo da fila diz que caiu", async () => {
+    tableData = {
+      projects,
+      value_equivalences: [],
+      responses: [answer("r1", "d1", "q1", "NI")],
+      field_reviews: [
+        contest("caiu"),
+        contest("vale"),
+        contest("votada", { final_verdict: "humano" }),
+        contest("admitida", { self_verdict: "admite_erro" }),
+        contest("de-outro-documento", { document_id: "d2" }),
+      ],
+    };
+    mockQueue.mockResolvedValue({
+      cells: ["caiu", "votada", "admitida", "de-outro-documento", null].map((lapsedDecisionId) => ({ lapsedDecisionId })),
+    });
+    await propagateNi();
+    expect(writeCalls).toHaveLength(1);
+    expect(writeCalls[0]).toMatchObject({ table: "field_reviews", op: "delete" });
+    expect(writeCalls[0].filters).toEqual(expect.arrayContaining([["in", "id", ["caiu"]], ["is", "final_verdict", null]]));
   });
 
-  // A drenagem e a ressincronização correm juntas: a falha de uma não impede
-  // a outra.
-  it("falha da drenagem não impede a ressincronização", async () => {
-    const { propagateValueEquivalenceChange } = await import("@/lib/value-equivalence-effects");
+  // Pós-commit: a equivalência já está gravada, e a falha de uma parte só é
+  // registrada, sem impedir a outra.
+  it.each([
+    ["da arbitragem", () => { queryErrors["field_reviews:select"] = { message: "boom" }; }],
+    ["da ressincronização", () => { mockResync.mockRejectedValueOnce(new Error("boom")); }],
+  ])("falha %s não lança nem impede a outra parte", async (_caso, arrange) => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    mockDrain.mockRejectedValueOnce(new Error("drain boom"));
-    tableData = { projects, value_equivalences: [], responses: [answer("r1", "d1", "q1", "NI")] };
-    await propagateValueEquivalenceChange({ projectId: "p1", changes: [{ fieldName: "q1", values: ["ni"] }] });
+    tableData = { projects, value_equivalences: [], responses: [answer("r1", "d1", "q1", "NI")], field_reviews: [] };
+    arrange();
+    await propagateNi();
     expect(mockResync).toHaveBeenCalledOnce();
-    expect(errorSpy.mock.calls[0]?.[0]).toContain("drain boom");
+    expect(errorSpy).toHaveBeenCalledOnce();
+    expect(errorSpy.mock.calls[0]?.[0]).toContain("boom");
     errorSpy.mockRestore();
   });
 });

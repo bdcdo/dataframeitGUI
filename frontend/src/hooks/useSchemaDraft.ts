@@ -751,8 +751,8 @@ export function useSchemaDraft(params: UseSchemaDraftParams) {
   //
   // Em `conflict` o valor é irrelevante por construção, e por isso nem é
   // calculado: todo consumidor testa o conflito ANTES de olhar para `isDirty` —
-  // `saveDisabled` (`conflict !== null || !isDirty`), `handlePublishMajor` e
-  // `handleBackfill` (`isDirty || conflict`), e `statusMessage`, que sai pelo
+  // `saveDisabled` (`conflict !== null || !isDirty`), `handlePublishMajor`
+  // (`isDirty || conflict`), e `statusMessage`, que sai pelo
   // ramo de `conflictCount` sem chegar a ler o dirty.
   const isDirty = state.kind === "dirty";
   const hasUnsavedWork = isDirty || state.kind === "conflict";

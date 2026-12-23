@@ -43,7 +43,6 @@ const ROWS_PER_PERSON_OR_ROUND = new Set([
   "assignment_batches",
   "clerk_user_mapping",
   "lottery_round_work_counts",
-  "member_email_links",
   "profiles",
   "project_members",
   "projects",

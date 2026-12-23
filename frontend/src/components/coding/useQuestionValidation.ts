@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState, type RefObject } from "react";
 import { toast } from "sonner";
-import { getScrollBehavior } from "@/lib/scroll";
+import { getScrollBehavior } from "@/lib/browser/scroll";
 import { isFieldAnswered, requiredHumanFields } from "@/lib/coding-completeness";
 import type { PydanticField } from "@/lib/types";
 

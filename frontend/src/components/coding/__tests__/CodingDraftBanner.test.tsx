@@ -37,6 +37,7 @@ const diverged: CodingDraftRecovery = {
   draft: DRAFT,
   changedFields: ["q1"],
   overwrittenFields: ["q1"],
+  unplaced: [],
 };
 
 const resumable: CodingDraftRecovery = {
@@ -44,6 +45,15 @@ const resumable: CodingDraftRecovery = {
   updatedAt: Date.now(),
   draft: DRAFT,
   changedFields: ["q1"],
+  unplaced: [],
+};
+
+const orphaned: CodingDraftRecovery = {
+  kind: "orphaned",
+  unplaced: [
+    { name: "q1", value: "opção antiga" },
+    { name: "removida", value: ["a", "b"] },
+  ],
 };
 
 const NONE: CodingDraftRecovery = { kind: "none" };
@@ -101,6 +111,31 @@ describe("CodingDraftBanner — o que a região live anuncia", () => {
     const live = within(show(diverged));
     expect(live.getByText(/foi salvo depois que o rascunho foi criado/)).toBeTruthy();
     expect(live.getByText("Diagnóstico")).toBeTruthy();
+  });
+
+  // Quem responde de novo uma destas perguntas troca o que está no rascunho, e só
+  // os nomes permitem saber disso antes.
+  it("diz de que perguntas é o rascunho, sem despejar a lista inteira", () => {
+    const changedFields = ["q1", "_notes", "c", "d", "e"];
+    expect(show({ ...resumable, changedFields }).textContent).toContain(
+      ": “Diagnóstico”, “Notas e sugestões”, “c” e mais 2.",
+    );
+  });
+
+  // Mutação vermelha: listar só os nomes. O texto digitado não está em nenhum
+  // outro lugar da tela, e sem ele a pesquisadora não teria o que copiar.
+  it("mostra o texto do que não coube e só oferece descartar", () => {
+    expect(show(orphaned).textContent).toMatch(/2 respostas não enviadas não cabem mais/);
+    const items = screen.getAllByRole("listitem").map((el) => el.textContent);
+    expect(items).toEqual(["Diagnóstico: opção antiga", "removida: a, b"]);
+    expect(screen.getAllByRole("button").map((el) => el.textContent)).toEqual(["Descartar"]);
+  });
+
+  it("junto da oferta, avisa que retomar não traz de volta o que não coube", () => {
+    const live = show({ ...resumable, unplaced: [{ name: "removida", value: "z" }] });
+    expect(live.textContent).toMatch(/1 resposta não enviada não cabe mais.*Retomar não a traz/);
+    expect(screen.getByRole("listitem").textContent).toBe("removida: z");
+    expect(screen.getByRole("button", { name: "Retomar rascunho" })).toBeTruthy();
   });
 
   // Os botões continuam na tela e alcançáveis — o que mudou é onde a fronteira

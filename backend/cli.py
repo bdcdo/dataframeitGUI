@@ -2,12 +2,11 @@
 
 O LLM roda na máquina de quem o executa, com a service key do Supabase, e não
 mais numa API publicada. O app guarda prompt e configuração do modelo (aba LLM >
-Configurar) e lê o que a execução publica: respostas, `llm_runs` e a fila de
-auto-revisão. Uso, a partir de `backend/`:
+Configurar) e lê o que a execução publica: respostas e `llm_runs`. Uso, a
+partir de `backend/`:
 
     uv run --env-file .env python -m cli run --project <id> [--filter-mode pending]
     uv run --env-file .env python -m cli prompt --project <id>
-    uv run --env-file .env python -m cli reconcile
 
 `--env-file` põe no ambiente também as chaves dos provedores, que o LangChain
 lê de lá (ver `.env.example`).
@@ -27,15 +26,12 @@ from datetime import datetime, timezone
 from typing import Any, cast
 
 from services import llm_runner
-from services.auto_review_reconciliation import wake_auto_review_reconciliation
 from services.supabase_client import get_supabase
 
 FILTER_MODES = ("all", "pending", "max_responses", "random_sample")
 _PROGRESS_INTERVAL_SECONDS = 5.0
-# A cada quanto a thread de progresso renova o heartbeat e pede ao app que
-# drene a fila de auto-revisão, para as respostas já publicadas não esperarem o
-# fim de uma run de horas.
-_MINUTE_TICK_SECONDS = 60.0
+# A cada quanto a thread de progresso renova o heartbeat da run.
+_HEARTBEAT_INTERVAL_SECONDS = 60.0
 
 
 def _uuid(value: str) -> str:
@@ -91,10 +87,6 @@ def build_parser() -> argparse.ArgumentParser:
         "prompt", help="mostra o prompt final que a execução usa"
     )
     prompt.add_argument("--project", required=True, type=_uuid)
-
-    commands.add_parser(
-        "reconcile", help="pede ao app que drene a fila de auto-revisão"
-    )
     return parser
 
 
@@ -109,7 +101,7 @@ def _validate_run_args(parser: argparse.ArgumentParser, args) -> None:
 
 
 def _report_progress(job_id: str, stop: threading.Event) -> None:
-    """Mostra o progresso e, a cada minuto, renova o heartbeat e drena a fila.
+    """Mostra o progresso e, a cada minuto, renova o heartbeat.
 
     O heartbeat do runner só anda quando um documento volta do provider; um
     canário lento passaria de 10 minutos sem ele, e a run viva sairia do badge
@@ -117,7 +109,6 @@ def _report_progress(job_id: str, stop: threading.Event) -> None:
     ser "o processo do CLI está de pé".
     """
     last = None
-    drained_progress = 0
     elapsed = 0.0
     while not stop.wait(_PROGRESS_INTERVAL_SECONDS):
         state = llm_runner._jobs.get(job_id) or {}
@@ -129,14 +120,9 @@ def _report_progress(job_id: str, stop: threading.Event) -> None:
             )
             last = current
         elapsed += _PROGRESS_INTERVAL_SECONDS
-        if elapsed < _MINUTE_TICK_SECONDS:
-            continue
-        elapsed = 0.0
-        _touch_heartbeat(job_id)
-        progress = current[1] or 0
-        if progress != drained_progress:
-            drained_progress = progress
-            wake_auto_review_reconciliation(max_rounds=1, quiet=True)
+        if elapsed >= _HEARTBEAT_INTERVAL_SECONDS:
+            elapsed = 0.0
+            _touch_heartbeat(job_id)
 
 
 def _touch_heartbeat(job_id: str) -> None:
@@ -153,8 +139,8 @@ def _touch_heartbeat(job_id: str) -> None:
 def _stop_reporter(stop: threading.Event, reporter: threading.Thread) -> None:
     stop.set()
     if reporter.is_alive():
-        # Sem esperar um dreno em curso: a thread é daemon, e o dreno final
-        # do CLI cobre o que ela deixar.
+        # Com teto: a thread é daemon, e uma renovação lenta do heartbeat não
+        # pode segurar a saída do CLI.
         reporter.join(timeout=_PROGRESS_INTERVAL_SECONDS)
 
 
@@ -229,17 +215,13 @@ def run(args) -> int:
     except KeyboardInterrupt as error:
         _stop_reporter(stop, reporter)
         _close_interrupted_run(job_id, error)
-        # O que saiu antes da interrupção já está na outbox. O aviso vem
-        # depois: com o terminal fechado (SIGHUP), o `print` pode falhar.
-        wake_auto_review_reconciliation()
+        # Depois de fechar a run: com o terminal fechado (SIGHUP), o `print`
+        # pode falhar.
         print("Interrompida; a run foi marcada como erro.", file=sys.stderr)
         return 130
     finally:
         _stop_reporter(stop, reporter)
 
-    # Um dreno só, depois de a run fechar em `llm_runs`, qualquer que seja o
-    # status: respostas publicadas antes de um erro também entram na fila.
-    wake_auto_review_reconciliation()
     state = llm_runner._jobs[job_id]
     print(
         f"{state['status']}: {state['progress']}/{state['total']} documentos "
@@ -271,10 +253,6 @@ def prompt(args) -> int:
     return 0
 
 
-def reconcile(_args) -> int:
-    return 0 if wake_auto_review_reconciliation() else 1
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -293,9 +271,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if hasattr(signal, "SIGHUP"):  # ausente no Windows
             signal.signal(signal.SIGHUP, signal.default_int_handler)
         return run(args)
-    if args.command == "prompt":
-        return prompt(args)
-    return reconcile(args)
+    return prompt(args)
 
 
 if __name__ == "__main__":

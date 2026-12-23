@@ -31,7 +31,7 @@ vi.mock("@/components/coding/QuestionsPanel", () => ({
     </div>
   ),
 }));
-vi.mock("@/components/coding/DocumentReader", () => ({
+vi.mock("@/components/shared/DocumentReader", () => ({
   DocumentReader: ({ text }: { text: string }) => (
     <div data-testid="doc-reader">{text}</div>
   ),

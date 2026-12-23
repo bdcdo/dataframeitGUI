@@ -1,19 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import dynamic from "next/dynamic";
-import {
-  generatePydanticCode,
-  validateGUIFields,
-} from "@/lib/schema-utils";
+import { validateGUIFields } from "@/lib/schema-utils";
 import { toast } from "sonner";
-import { Info } from "lucide-react";
 import { SchemaBuilderGUI } from "./SchemaBuilderGUI";
 import { ValidationErrorPanel } from "./ValidationErrorPanel";
 import { SchemaEditorHeader } from "./SchemaEditorHeader";
 import { SchemaEditorBanners } from "./SchemaEditorBanners";
 import { SchemaEditorDialogs } from "./SchemaEditorDialogs";
-import { InstructionChangeDialog } from "./InstructionChangeDialog";
+import { InstructionChangeDialog } from "@/components/shared/field-editor/InstructionChangeDialog";
 import { SchemaEditorFooter } from "./SchemaEditorFooter";
 import { useSchemaEditorDialogs } from "./useSchemaEditorDialogs";
 import { useSchemaEditorActions } from "./useSchemaEditorActions";
@@ -25,18 +20,12 @@ import type { PydanticField } from "@/lib/types";
 import { parsePydanticFields } from "@/lib/pydantic-field";
 import { unresolvedSchemaConflicts } from "@/lib/schema-merge";
 
-const MonacoEditor = dynamic(
-  () => import("@monaco-editor/react").then((m) => m.default),
-  { ssr: false }
-);
-
 interface SchemaEditorSessionProps {
   projectId: string;
   // Usuário autenticado no Clerk, não a identidade efetiva de `viewAsUser`: é
   // ele que a RPC grava como autor em `schema_change_log`, e o rascunho precisa
   // pertencer a quem vai assinar a mudança.
   userId: string;
-  initialCode: string | null;
   initialFields: PydanticField[] | null;
   currentVersion: string;
   currentRevision: number;
@@ -95,16 +84,6 @@ function SchemaEditorLoadingState() {
   );
 }
 
-function generatedSchemaCode(
-  mode: "gui" | "code",
-  fields: PydanticField[],
-  initialCode: string | null,
-): string {
-  if (mode !== "code") return "";
-  if (fields.length > 0) return generatePydanticCode(fields);
-  return initialCode ?? "";
-}
-
 // Os dois helpers abaixo têm um chamador só, mas não são supérfluos: `SchemaEditor`
 // já é grande, e inliná-los empurra o ramo para dentro dele e estoura o gate de
 // complexidade cognitiva do fallow. Mantê-los aqui é o que segura o custo fora do
@@ -123,15 +102,10 @@ function pendingConflictCount(conflict: SchemaDraftConflict | null): number | nu
 function SchemaEditor({
   projectId,
   userId,
-  initialCode,
   initialFields,
   currentVersion,
   currentRevision,
 }: SchemaEditorProps) {
-  // O modo "código" é somente leitura: o schema é editado no modo visual e o
-  // código Pydantic é a fonte de verdade gerada a partir dos campos. Por isso
-  // o estado inicial é sempre "gui".
-  const [mode, setMode] = useState<"gui" | "code">("gui");
   const {
     fields,
     setFields,
@@ -158,20 +132,10 @@ function SchemaEditor({
     currentVersion,
     currentRevision,
   });
-  // O código é uma visualização DERIVADA dos campos, não estado próprio. Para um
-  // projeto sem campos mas com código armazenado (legado, anterior ao #197),
-  // mostra o código original.
-  //
-  // Só é computado no modo "código" (único lugar que o consome, no Monaco): em
-  // modo visual cada edição muda `fields`, e regenerar o código a cada keystroke
-  // seria trabalho desperdiçado já que o editor de código nem está montado.
-  const code = generatedSchemaCode(mode, fields, initialCode);
   const [validationAttempted, setValidationAttempted] = useState(false);
   const {
     majorDialogOpen,
     setMajorDialogOpen,
-    backfillDialogOpen,
-    setBackfillDialogOpen,
     helpDismissed,
     dismissHelp,
   } = useSchemaEditorDialogs();
@@ -179,7 +143,6 @@ function SchemaEditor({
   const {
     isPending,
     handlePublishMajor,
-    handleBackfill,
     handleSave,
     instructionDialogProps,
   } = useSchemaEditorActions({
@@ -192,7 +155,6 @@ function SchemaEditor({
     prepareSubmission,
     setValidationAttempted,
     setMajorDialogOpen,
-    setBackfillDialogOpen,
   });
 
   // Cada proveniência anuncia o que de fato aconteceu. Antes as duas caíam na
@@ -232,17 +194,6 @@ function SchemaEditor({
     }
   }, [mergeSettled, baseline.revision]);
 
-  // --- Troca de modo ---
-  // O modo "código" é só visualização da fonte de verdade. Alternar não
-  // recompila nada: os campos já estão no estado e o código é gerado deles.
-
-  const switchToCode = () => setMode("code");
-
-  const switchToGUI = () => {
-    setValidationAttempted(false);
-    setMode("gui");
-  };
-
   if (!isHydrated) {
     return <SchemaEditorLoadingState />;
   }
@@ -255,14 +206,10 @@ function SchemaEditor({
   return (
     <div className="flex h-[calc(100vh-148px)] flex-col">
       <SchemaEditorHeader
-        mode={mode}
-        onSwitchToGUI={switchToGUI}
-        onSwitchToCode={switchToCode}
         currentVersion={savedVersion}
         fieldCount={fields.length}
         llmOnlyCount={fields.filter((f) => f.target === "llm_only").length}
         isPending={isPending}
-        onOpenBackfill={() => setBackfillDialogOpen(true)}
         onOpenMajor={() => setMajorDialogOpen(true)}
       />
 
@@ -275,35 +222,10 @@ function SchemaEditor({
 
       {/* Conteúdo */}
       <div className="flex-1 overflow-hidden">
-        {mode === "gui" ? (
-          <SchemaBuilderGUI fields={fields} onChange={setFields} />
-        ) : (
-          <div className="flex h-full flex-col">
-            <div className="flex items-center gap-2 border-b bg-muted/40 px-4 py-1.5 text-xs text-muted-foreground">
-              <Info className="size-3.5 shrink-0" />
-              Somente leitura — o código é gerado a partir do editor visual.
-              Para editar o schema, use o modo Visual.
-            </div>
-            <div className="flex-1 overflow-hidden">
-              <MonacoEditor
-                height="100%"
-                language="python"
-                theme="vs-light"
-                value={code}
-                options={{
-                  readOnly: true,
-                  domReadOnly: true,
-                  minimap: { enabled: false },
-                  fontSize: 14,
-                  wordWrap: "on",
-                }}
-              />
-            </div>
-          </div>
-        )}
+        <SchemaBuilderGUI fields={fields} onChange={setFields} />
       </div>
 
-      {mode === "gui" && guiErrors.length > 0 && (
+      {guiErrors.length > 0 && (
         <div className="border-t px-4 py-3">
           <ValidationErrorPanel
             errors={guiErrors}
@@ -313,7 +235,6 @@ function SchemaEditor({
       )}
 
       <SchemaEditorFooter
-        mode={mode}
         onSave={handleSave}
         saveDisabled={isPending || conflict !== null || !isDirty}
         isDirty={isDirty}
@@ -325,9 +246,6 @@ function SchemaEditor({
       />
 
       <SchemaEditorDialogs
-        backfillOpen={backfillDialogOpen}
-        onBackfillOpenChange={setBackfillDialogOpen}
-        onConfirmBackfill={handleBackfill}
         majorOpen={majorDialogOpen}
         onMajorOpenChange={setMajorDialogOpen}
         onConfirmPublishMajor={handlePublishMajor}

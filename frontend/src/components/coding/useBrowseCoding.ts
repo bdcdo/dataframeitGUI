@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { useBrowseDocuments } from "@/hooks/useBrowseDocuments";
 import { useDocumentForCoding } from "@/hooks/useDocumentForCoding";
 import { saveCodingResponse } from "@/hooks/coding-save";
-import { notifySaved } from "@/lib/coding-save-feedback";
+import { notifyDraftRemains, notifySaved } from "@/lib/browser/coding-save-feedback";
 import { type CodingDraft } from "./BrowseDocCoder";
 import type { CodingSnapshot } from "@/lib/coding-draft";
 import type { AssignedDoc, PydanticField } from "@/lib/types";
@@ -23,7 +23,7 @@ interface UseBrowseCodingParams {
   markDirty: (docId: string) => void;
   markClean: (docId: string) => void;
   recordDraft: (docId: string, draft: CodingSnapshot) => void;
-  submitConfirmed: (docId: string, saved: CodingSnapshot) => void;
+  submitConfirmed: (docId: string, saved: CodingSnapshot) => boolean;
   updateDocParam: (docId: string | null) => void;
 }
 
@@ -141,7 +141,7 @@ export function useBrowseCoding({
         });
         if (result.success) {
           markClean(browseDocId);
-          submitConfirmed(browseDocId, { answers, notes });
+          const draftRemains = submitConfirmed(browseDocId, { answers, notes });
           notifySaved(result.missingRequiredFields, fields);
           markResponded(browseDocId);
           browseDraftRef.current = null;
@@ -155,6 +155,12 @@ export function useBrowseCoding({
           if (result.missingRequiredFields.length) {
             invalidateBrowseDoc(browseDocId);
             return result.missingRequiredFields;
+          }
+          // Mesma razão do modo Atribuídos: fechar levaria a faixa junto.
+          if (draftRemains) {
+            notifyDraftRemains();
+            invalidateBrowseDoc(browseDocId);
+            return;
           }
           // Zera o ?doc= ANTES de invalidar: com browseDocId já null o hook não
           // refetcha o doc que estamos deixando (evita refetch/flicker). A

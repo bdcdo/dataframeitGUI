@@ -10,10 +10,6 @@
 -- executável por cliente, derruba o gate sem ninguém precisar lembrar de
 -- adicioná-la a uma lista. O preço é que elas ficam vermelhas quando alguém
 -- introduz o gap, que é exatamente o comportamento desejado.
---
--- A segunda metade fixa o contrato de autoria da pendência de ambiguidade para
--- contas-alias (issue #474), em invariantes PAREADAS: o que a conta-alias
--- consegue fazer e o que ela não consegue. Uma sozinha passaria por vácuo.
 
 BEGIN;
 
@@ -82,7 +78,7 @@ BEGIN
 
   -- View sem `security_invoker=true` no PG15 executa com os direitos do dono e
   -- ignora a RLS das tabelas de base — o furo que motivou a correção de
-  -- final_answers e lottery_doc_stats.
+  -- lottery_doc_stats.
   SELECT relation.relname INTO achado
   FROM pg_class AS relation
   WHERE relation.relnamespace = 'public'::regnamespace
@@ -192,8 +188,8 @@ BEGIN
 
   -- Varredura sobre TODAS as views e TODOS os privilégios, não sobre uma lista
   -- de nomes com SELECT. A primeira versão desta asserção checava apenas SELECT
-  -- em `final_answers` e `lottery_doc_stats`, e por isso daria produção por
-  -- limpa: lá, `final_answers` tinha o SELECT revogado mas conservava
+  -- em duas views, e por isso daria produção por limpa: lá, uma delas
+  -- (`final_answers`, removida em 20261223175000) tinha o SELECT revogado mas conservava
   -- INSERT/UPDATE/DELETE para `anon` (ver 20260724140000).
   --
   -- Limitação conhecida: o Supabase local não reproduz os default privileges do
@@ -243,133 +239,5 @@ BEGIN
   RAISE NOTICE 'OK superfície: funções de trigger fechadas e RPCs explícitas';
 END;
 $$;
-
--- ========== Autoria da pendência de ambiguidade para conta-alias (#474) ==========
--- Fixture mínimo: a conta-alias NÃO é membro; quem é membro é a identidade
--- canônica. `addMember` impede ativamente que a conta vinculada seja membro
--- própria, então essa assimetria é o estado normal, não uma borda.
-
-INSERT INTO auth.users (id, email) VALUES
-  ('30000000-0000-0000-0000-000000000001', 'audit-owner@example.test'),
-  ('30000000-0000-0000-0000-000000000002', 'audit-canonical@example.test'),
-  ('30000000-0000-0000-0000-000000000003', 'audit-alias@example.test');
-
-INSERT INTO public.clerk_user_mapping
-  (clerk_user_id, supabase_user_id, access_sync_version)
-SELECT id::text, id, 1
-FROM auth.users
-WHERE id::text LIKE '30000000-0000-0000-0000-%';
-
-INSERT INTO public.projects (id, name, created_by) VALUES
-  ('40000000-0000-0000-0000-000000000001', 'Projeto da auditoria',
-   '30000000-0000-0000-0000-000000000001');
-
-INSERT INTO public.project_members (project_id, user_id, role) VALUES
-  ('40000000-0000-0000-0000-000000000001',
-   '30000000-0000-0000-0000-000000000001', 'coordenador'),
-  ('40000000-0000-0000-0000-000000000001',
-   '30000000-0000-0000-0000-000000000002', 'pesquisador');
-
-INSERT INTO public.member_email_links
-  (project_id, member_user_id, email, linked_user_id, created_by)
-VALUES
-  ('40000000-0000-0000-0000-000000000001',
-   '30000000-0000-0000-0000-000000000002',
-   'audit-alias@example.test',
-   '30000000-0000-0000-0000-000000000003',
-   '30000000-0000-0000-0000-000000000001');
-
-INSERT INTO public.documents (id, project_id, text) VALUES
-  ('50000000-0000-0000-0000-000000000001',
-   '40000000-0000-0000-0000-000000000001',
-   'texto da auditoria');
-
--- O ambiente local não concede DML de `public` por default; o remoto concede.
--- Os grants abaixo somem no ROLLBACK e mantêm a decisão de visibilidade na RLS.
-GRANT SELECT ON public.profiles, public.projects, public.project_members,
-  public.member_email_links, public.documents, public.reviews,
-  public.project_comments
-  TO authenticated;
-GRANT INSERT, UPDATE, DELETE ON public.project_comments TO authenticated;
-
-SELECT set_config(
-  'request.jwt.claims',
-  '{"sub":"30000000-0000-0000-0000-000000000003","supabase_uid":"30000000-0000-0000-0000-000000000003"}',
-  true
-);
-SET LOCAL ROLE authenticated;
-
-DO $$
-DECLARE
-  removidas integer;
-BEGIN
-  -- Pré-condição: a conta-alias herda o acesso do membro canônico (#440). Sem
-  -- isso as duas asserções seguintes passariam por vácuo, porque a policy
-  -- recusaria tudo por falta de acesso ao projeto, não por autoria.
-  IF NOT EXISTS (
-    SELECT 1 FROM public.auth_user_accessible_project_ids() AS acessivel(project_id)
-    WHERE acessivel.project_id = '40000000-0000-0000-0000-000000000001'
-  ) THEN
-    RAISE EXCEPTION
-      'FALHOU contrato: conta-alias não herda acesso ao projeto do membro canônico';
-  END IF;
-
-  -- Metade 1: a conta-alias CONSEGUE criar a pendência sob a própria conta
-  -- autenticada. É o caminho que `submitVerdict` usa (`author_id = user.id`), e
-  -- foi o que resolveu o sintoma relatado na #474.
-  BEGIN
-    INSERT INTO public.project_comments
-      (project_id, document_id, field_name, author_id, body, kind)
-    VALUES
-      ('40000000-0000-0000-0000-000000000001',
-       '50000000-0000-0000-0000-000000000001',
-       'campo_ambiguo',
-       '30000000-0000-0000-0000-000000000003',
-       'Campo marcado como ambíguo na revisão (aba Comparar).',
-       'ambiguity');
-  EXCEPTION WHEN OTHERS THEN
-    RAISE EXCEPTION
-      'FALHOU contrato: conta-alias não cria a pendência de ambiguidade (% / %)',
-      SQLSTATE, SQLERRM;
-  END;
-
-  -- Metade 2: a mesma conta NÃO consegue atribuir a autoria ao membro canônico.
-  -- A policy de INSERT exige `author_id = clerk_uid()`, e a decisão registrada
-  -- na 20260716155000 é que a conta bruta permanece a fonte de autoria. Trocar
-  -- isso exige afrouxar a policy — mudança de produto, não correção de bug.
-  BEGIN
-    INSERT INTO public.project_comments
-      (project_id, document_id, field_name, author_id, body, kind)
-    VALUES
-      ('40000000-0000-0000-0000-000000000001',
-       '50000000-0000-0000-0000-000000000001',
-       'outro_campo',
-       '30000000-0000-0000-0000-000000000002',
-       'Autoria canônica.',
-       'ambiguity');
-    RAISE EXCEPTION
-      'FALHOU contrato: autoria pelo membro canônico foi aceita sem afrouxar a policy';
-  EXCEPTION
-    WHEN insufficient_privilege THEN
-      NULL;
-  END;
-
-  -- Metade 3: a conta-alias remove a pendência que criou. O alinhamento da
-  -- remoção já existia (20260612090200); a asserção impede que ele regrida.
-  DELETE FROM public.project_comments
-  WHERE project_id = '40000000-0000-0000-0000-000000000001'
-    AND kind = 'ambiguity';
-  GET DIAGNOSTICS removidas = ROW_COUNT;
-  IF removidas <> 1 THEN
-    RAISE EXCEPTION
-      'FALHOU contrato: conta-alias removeu % pendência(s) de ambiguidade, esperado 1',
-      removidas;
-  END IF;
-
-  RAISE NOTICE 'OK conta-alias: cria e remove a pendência, autoria canônica recusada';
-END;
-$$;
-
-RESET ROLE;
 
 ROLLBACK;

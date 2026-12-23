@@ -21,7 +21,6 @@ function member(
     role: "pesquisador",
     can_arbitrate: false,
     can_resolve: false,
-    can_compare: false,
     accessState: "ready",
     profiles: {
       id: userId,

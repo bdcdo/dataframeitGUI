@@ -7,7 +7,7 @@ import type { RoundFilterData } from "./CodingPage";
 
 type CodingEmptyStatesProps =
   | { kind: "no-fields" }
-  | { kind: "all-done"; count: number; onExploreMore: () => void }
+  | { kind: "all-done"; onExploreMore: () => void }
   | { kind: "no-doc"; hasAssignments: boolean; roundFilter?: RoundFilterData };
 
 /** Estados vazios do CodingPage (schema ausente, tudo codificado, sem doc). */
@@ -24,14 +24,13 @@ export function CodingEmptyStates(props: CodingEmptyStatesProps) {
   }
 
   if (props.kind === "all-done") {
-    const { count, onExploreMore } = props;
-    const plural = count !== 1 ? "s" : "";
+    const { onExploreMore } = props;
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
         <CheckCircle2 className="size-16 text-brand" />
         <h2 className="text-xl font-semibold">Parabéns!</h2>
         <p className="text-muted-foreground">
-          Você completou todos os {count} documento{plural} atribuído{plural}.
+          Você completou todos os documentos atribuídos.
         </p>
         <div className="flex gap-3 mt-2">
           <Button

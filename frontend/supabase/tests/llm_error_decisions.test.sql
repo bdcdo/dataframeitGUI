@@ -4,8 +4,7 @@ INSERT INTO auth.users (id, email) VALUES
   ('a9a00000-0000-0000-0000-000000000001', 'decision-owner@example.test'),
   ('a9a00000-0000-0000-0000-000000000002', 'decision-resolver@example.test'),
   ('a9a00000-0000-0000-0000-000000000003', 'decision-reader@example.test'),
-  ('a9a00000-0000-0000-0000-000000000004', 'decision-outsider@example.test'),
-  ('a9a00000-0000-0000-0000-000000000005', 'decision-alias@example.test');
+  ('a9a00000-0000-0000-0000-000000000004', 'decision-outsider@example.test');
 INSERT INTO public.clerk_user_mapping (clerk_user_id, supabase_user_id, access_sync_version)
   SELECT id::TEXT, id, 1 FROM auth.users WHERE id::TEXT LIKE 'a9a00000-%';
 INSERT INTO public.projects (id, name, created_by, automation_mode, pydantic_fields) VALUES
@@ -14,14 +13,11 @@ INSERT INTO public.projects (id, name, created_by, automation_mode, pydantic_fie
 INSERT INTO public.project_members (project_id, user_id, role, can_resolve) VALUES
   ('a9b00000-0000-0000-0000-000000000001', 'a9a00000-0000-0000-0000-000000000002', 'pesquisador', true),
   ('a9b00000-0000-0000-0000-000000000001', 'a9a00000-0000-0000-0000-000000000003', 'pesquisador', false);
-INSERT INTO public.member_email_links (project_id, member_user_id, linked_user_id, email, created_by) VALUES
-  ('a9b00000-0000-0000-0000-000000000001', 'a9a00000-0000-0000-0000-000000000002',
-   'a9a00000-0000-0000-0000-000000000005', 'decision-alias@example.test', 'a9a00000-0000-0000-0000-000000000001');
 INSERT INTO public.documents (id, project_id, title, text) VALUES
   ('a9c00000-0000-0000-0000-000000000001', 'a9b00000-0000-0000-0000-000000000001', 'Documento', 'Texto');
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers) VALUES
-  ('a9d00000-0000-0000-0000-000000000001', 'a9b00000-0000-0000-0000-000000000001', 'a9c00000-0000-0000-0000-000000000001', NULL, 'llm', '{"q":"LLM","other":"igual"}'),
-  ('a9d00000-0000-0000-0000-000000000002', 'a9b00000-0000-0000-0000-000000000001', 'a9c00000-0000-0000-0000-000000000001', 'a9a00000-0000-0000-0000-000000000002', 'humano', '{"q":"Humano","other":"igual"}');
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch) VALUES
+  ('a9d00000-0000-0000-0000-000000000001', 'a9b00000-0000-0000-0000-000000000001', 'a9c00000-0000-0000-0000-000000000001', NULL, 'llm', '{"q":"LLM","other":"igual"}', 0, 1, 0),
+  ('a9d00000-0000-0000-0000-000000000002', 'a9b00000-0000-0000-0000-000000000001', 'a9c00000-0000-0000-0000-000000000001', 'a9a00000-0000-0000-0000-000000000002', 'humano', '{"q":"Humano","other":"igual"}', 0, 1, 0);
 INSERT INTO public.reviews (id, project_id, document_id, field_name, reviewer_id, verdict, chosen_response_id) VALUES
   ('a9e00000-0000-0000-0000-000000000001', 'a9b00000-0000-0000-0000-000000000001', 'a9c00000-0000-0000-0000-000000000001', 'q', 'a9a00000-0000-0000-0000-000000000002', 'Humano', 'a9d00000-0000-0000-0000-000000000002');
 INSERT INTO public.error_resolutions (project_id, document_id, field_name, resolved_by, note) VALUES
@@ -77,7 +73,7 @@ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"a9a00000-0000-0000-0000-000000000005","supabase_uid":"a9a00000-0000-0000-0000-000000000005"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"a9a00000-0000-0000-0000-000000000002","supabase_uid":"a9a00000-0000-0000-0000-000000000002"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE c JSONB; saved JSONB;
@@ -85,7 +81,7 @@ BEGIN
   c := public.llm_error_context('a9b00000-0000-0000-0000-000000000001', 'a9c00000-0000-0000-0000-000000000001', 'q',
     'a9d00000-0000-0000-0000-000000000001', 'a9d00000-0000-0000-0000-000000000002', 'comparacao', 'a9e00000-0000-0000-0000-000000000001');
   saved := public.set_error_resolution('a9b00000-0000-0000-0000-000000000001', 'a9c00000-0000-0000-0000-000000000001', 'q', 'llm_correct', c, NULL, NULL);
-  IF saved->>'resolved_by' <> 'a9a00000-0000-0000-0000-000000000005' THEN RAISE EXCEPTION 'FALHOU: autoria não é a conta autenticada'; END IF;
+  IF saved->>'resolved_by' <> 'a9a00000-0000-0000-0000-000000000002' THEN RAISE EXCEPTION 'FALHOU: autoria não é a conta autenticada'; END IF;
 END $$;
 RESET ROLE;
 
@@ -129,19 +125,7 @@ INSERT INTO public.field_reviews (id, project_id, document_id, field_name, human
    'a9d00000-0000-0000-0000-000000000002', 'a9d00000-0000-0000-0000-000000000001', '"Humano"', '"LLM"',
    'a9a00000-0000-0000-0000-000000000002', 'contesta_llm', now(), 'Revisado',
    'a9a00000-0000-0000-0000-000000000001', 'humano', now(), 'humano', now());
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM public.auto_review_reconciliation_requests WHERE document_id = 'a9c00000-0000-0000-0000-000000000001') THEN
-    RAISE EXCEPTION 'FALHOU: fixture deveria ter reconciliação pendente';
-  END IF;
-  IF public.llm_error_context('a9b00000-0000-0000-0000-000000000001', 'a9c00000-0000-0000-0000-000000000001', 'q',
-    'a9d00000-0000-0000-0000-000000000001', 'a9d00000-0000-0000-0000-000000000002', 'auto_revisao', 'a9f00000-0000-0000-0000-000000000001') IS NOT NULL THEN
-    RAISE EXCEPTION 'FALHOU: contexto de arbitragem foi aceito durante reconciliação';
-  END IF;
-END $$;
--- A partir daqui a fixture representa uma reconciliação concluída.
-DELETE FROM public.auto_review_reconciliation_requests WHERE document_id = 'a9c00000-0000-0000-0000-000000000001';
-SELECT set_config('request.jwt.claims', '{"sub":"a9a00000-0000-0000-0000-000000000005","supabase_uid":"a9a00000-0000-0000-0000-000000000005"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"a9a00000-0000-0000-0000-000000000002","supabase_uid":"a9a00000-0000-0000-0000-000000000002"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE c JSONB; item RECORD;
@@ -212,11 +196,11 @@ INSERT INTO public.projects (id, name, created_by, automation_mode, pydantic_fie
      {"id":"a9f20000-0000-4000-8000-000000000008","name":"n","type":"text","options":null,"description":"Ausente na resposta do LLM"}]');
 INSERT INTO public.documents (id, project_id, title, text) VALUES
   ('a9c00000-0000-0000-0000-000000000002', 'a9b00000-0000-0000-0000-000000000002', 'Documento 2', 'Texto');
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers) VALUES
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch) VALUES
   ('a9d00000-0000-0000-0000-000000000003', 'a9b00000-0000-0000-0000-000000000002', 'a9c00000-0000-0000-0000-000000000002', NULL, 'llm',
-   '{"s":"A","m":["A"],"g":{"anos":"1"},"t":"LLM","o":"A","mo":["A"],"d":"01/02/2026"}'),
+   '{"s":"A","m":["A"],"g":{"anos":"1"},"t":"LLM","o":"A","mo":["A"],"d":"01/02/2026"}', 0, 1, 0),
   ('a9d00000-0000-0000-0000-000000000004', 'a9b00000-0000-0000-0000-000000000002', 'a9c00000-0000-0000-0000-000000000002', 'a9a00000-0000-0000-0000-000000000002', 'humano',
-   '{"s":"A","m":["A","B"],"g":{"anos":"2"},"t":"Humano","o":"Outro: livre","mo":["A","Outro: livre"],"d":"XX/03/2024","n":"Humano"}');
+   '{"s":"A","m":["A","B"],"g":{"anos":"2"},"t":"Humano","o":"Outro: livre","mo":["A","Outro: livre"],"d":"XX/03/2024","n":"Humano"}', 0, 1, 0);
 INSERT INTO public.reviews (id, project_id, document_id, field_name, reviewer_id, verdict, chosen_response_id) VALUES
   ('a9e00000-0000-0000-0000-000000000011', 'a9b00000-0000-0000-0000-000000000002', 'a9c00000-0000-0000-0000-000000000002', 's', 'a9a00000-0000-0000-0000-000000000002', 'B ', 'a9d00000-0000-0000-0000-000000000004'),
   ('a9e00000-0000-0000-0000-000000000012', 'a9b00000-0000-0000-0000-000000000002', 'a9c00000-0000-0000-0000-000000000002', 'm', 'a9a00000-0000-0000-0000-000000000002', '{"A":true,"C":true}', 'a9d00000-0000-0000-0000-000000000004'),
@@ -238,6 +222,22 @@ DECLARE
   c JSONB;
   item RECORD;
   bad JSONB;
+  choice TEXT;
+  date_value TEXT;
+  -- Contrato das datas, um para o servidor e a tela: error-resolution.test.ts
+  -- lê estas duas listas daqui e exige o mesmo de `hasResolutionValue`. Só
+  -- literais entre aspas simples, sem comentário dentro do ARRAY.
+  accepted_dates CONSTANT TEXT[] := ARRAY[
+    '01/02/2026', '31/12/2026', '10/10/1000', '20/09/9999', '30/11/2024', '31/02/2026',
+    'XX/03/2024', '05/XX/2024', '05/03/XXXX', 'XX/XX/2024', '31/XX/XXXX', 'XX/12/XXXX',
+    '5/3/2024', '0/0/2024', '01/01/2', '01/01/20', '01/01/202', '01/01/099',
+    'Sem data', 'Não informada'];
+  rejected_dates CONSTANT TEXT[] := ARRAY[
+    '00/01/2026', '32/01/2026', '40/01/2026', '99/01/2026',
+    '01/00/2026', '01/13/2026', '01/20/2026', '01/99/2026',
+    '01/01/0000', '01/01/0999', '99/99/9999',
+    '32/XX/XXXX', 'XX/13/2024', 'XX/XX/0999', '32/1/2026', '1/13/2026',
+    'XX/XX/XXXX', 'ambiguo', '2026-02-01', '01/2026', ''];
 BEGIN
   -- single
   c := public.llm_error_context(P, D, 's', L, H, 'comparacao', 'a9e00000-0000-0000-0000-000000000011');
@@ -378,20 +378,35 @@ BEGIN
   END LOOP;
   PERFORM public.set_error_resolution(P, D, 'mo', 'researchers_correct', c, NULL, NULL, NULL, '["A","Outro: y"]'::JSONB);
 
-  -- date: formato parcial, sentinela do campo ou a geral; string solta nao.
+  -- date: formato parcial, sentinela do campo ou a geral. String solta e parte
+  -- completa fora da faixa (dia 32, mês 13, ano 0999) não passam (#743). As
+  -- listas ficam no DECLARE.
   c := public.llm_error_context(P, D, 'd', L, H, 'comparacao', 'a9e00000-0000-0000-0000-000000000017');
-  FOREACH bad IN ARRAY ARRAY['"ambiguo"'::JSONB, '"XX/XX/XXXX"'::JSONB, '"2026-02-01"'::JSONB, '""'::JSONB] LOOP
-    BEGIN
-      PERFORM public.set_error_resolution(P, D, 'd', 'researchers_correct', c, NULL, NULL, NULL, bad);
-      RAISE EXCEPTION 'FALHOU: date aceitou %', bad;
-    EXCEPTION WHEN invalid_parameter_value THEN NULL;
-    END;
+  FOREACH choice IN ARRAY ARRAY['researchers_correct', 'all_wrong'] LOOP
+    FOREACH date_value IN ARRAY rejected_dates LOOP
+      BEGIN
+        PERFORM public.set_error_resolution(P, D, 'd', choice, c, NULL, NULL, NULL, to_jsonb(date_value));
+        RAISE EXCEPTION 'FALHOU: % aceitou a data "%"', choice, date_value;
+      EXCEPTION WHEN invalid_parameter_value THEN
+        IF SQLERRM <> 'Informe a data no formato DD/MM/AAAA ou uma das opções.' THEN
+          RAISE EXCEPTION 'FALHOU: % recusou a data "%" por outro motivo: %', choice, date_value, SQLERRM;
+        END IF;
+      END;
+    END LOOP;
+    FOREACH date_value IN ARRAY accepted_dates LOOP
+      BEGIN
+        PERFORM public.set_error_resolution(P, D, 'd', choice, c, NULL, NULL, NULL, to_jsonb(date_value));
+      EXCEPTION WHEN invalid_parameter_value THEN
+        RAISE EXCEPTION 'FALHOU: % recusou a data "%": %', choice, date_value, SQLERRM;
+      END;
+      SELECT * INTO item FROM public.read_error_resolutions(P) WHERE field_name = 'd';
+      IF item.decision IS DISTINCT FROM choice OR item.approved_value IS DISTINCT FROM to_jsonb(date_value) THEN
+        RAISE EXCEPTION 'FALHOU: % não gravou a data "%"', choice, date_value;
+      END IF;
+      -- Reabre, para o próximo valor partir da célula sem decisão.
+      PERFORM public.set_error_resolution(P, D, 'd', NULL, NULL, item.id, item.resolved_at);
+    END LOOP;
   END LOOP;
-  PERFORM public.set_error_resolution(P, D, 'd', 'researchers_correct', c, NULL, NULL, NULL, '"XX/03/2024"'::JSONB);
-  SELECT * INTO item FROM public.read_error_resolutions(P) WHERE field_name = 'd';
-  PERFORM public.set_error_resolution(P, D, 'd', 'researchers_correct', c, item.id, item.resolved_at, NULL, '"Sem data"'::JSONB);
-  SELECT * INTO item FROM public.read_error_resolutions(P) WHERE field_name = 'd';
-  PERFORM public.set_error_resolution(P, D, 'd', 'researchers_correct', c, item.id, item.resolved_at, NULL, '"Não informada"'::JSONB);
   RAISE NOTICE 'OK: Erro do LLM exige e valida o valor por tipo, e o devolve em approved_value';
 END $$;
 RESET ROLE;
@@ -492,11 +507,11 @@ INSERT INTO public.projects (id, name, created_by, automation_mode, pydantic_fie
      {"id":"a9f30000-0000-4000-8000-000000000013","name":"cz","type":"single","options":["A","B"],"description":"Condição nula","condition":null}]');
 INSERT INTO public.documents (id, project_id, title, text) VALUES
   ('a9c00000-0000-0000-0000-000000000003', 'a9b00000-0000-0000-0000-000000000003', 'Documento 3', 'Texto');
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers) VALUES
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch) VALUES
   ('a9d00000-0000-0000-0000-000000000005', 'a9b00000-0000-0000-0000-000000000003', 'a9c00000-0000-0000-0000-000000000003', NULL, 'llm',
-   '{"g0":"Não","cn":"A","c2":"B","c3":"","c4":null,"c5":[],"c6":" ","c7":"\t","c8":"\u00a0","cm":["B"]}'),
+   '{"g0":"Não","cn":"A","c2":"B","c3":"","c4":null,"c5":[],"c6":" ","c7":"\t","c8":"\u00a0","cm":["B"]}', 0, 1, 0),
   ('a9d00000-0000-0000-0000-000000000006', 'a9b00000-0000-0000-0000-000000000003', 'a9c00000-0000-0000-0000-000000000003', 'a9a00000-0000-0000-0000-000000000002', 'humano',
-   '{"g0":"Sim","c":"A","c2":"A","c3":"A","c4":"A","c5":"A","c6":"A","c7":"A","c8":"A","cm":["A"],"cn":"B","ct":"x","cz":"B"}');
+   '{"g0":"Sim","c":"A","c2":"A","c3":"A","c4":"A","c5":"A","c6":"A","c7":"A","c8":"A","cm":["A"],"cn":"B","ct":"x","cz":"B"}', 0, 1, 0);
 INSERT INTO public.reviews (id, project_id, document_id, field_name, reviewer_id, verdict, chosen_response_id) VALUES
   ('a9e00000-0000-0000-0000-000000000021', 'a9b00000-0000-0000-0000-000000000003', 'a9c00000-0000-0000-0000-000000000003', 'c', 'a9a00000-0000-0000-0000-000000000002', 'A', 'a9d00000-0000-0000-0000-000000000006'),
   ('a9e00000-0000-0000-0000-000000000022', 'a9b00000-0000-0000-0000-000000000003', 'a9c00000-0000-0000-0000-000000000003', 'cm', 'a9a00000-0000-0000-0000-000000000002', '{"A":true}', 'a9d00000-0000-0000-0000-000000000006'),

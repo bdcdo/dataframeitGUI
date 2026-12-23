@@ -11,11 +11,11 @@ export default async function RulesPage({
 
   const { data: project, error } = await supabase
     .from("projects")
-    .select("resolution_rule, min_responses_for_comparison, allow_researcher_review, automation_mode, comparison_includes_llm, out_of_scope_enabled")
+    .select("resolution_rule, min_responses_for_comparison, allow_researcher_review, automation_mode, out_of_scope_enabled")
     .eq("id", id)
     .maybeSingle();
 
-  // Sem leitura confiável, nada de formulário: o RulesForm grava os seis
+  // Sem leitura confiável, nada de formulário: o RulesForm grava os cinco
   // campos juntos, então valores inventados por fallback sobrescreveriam a
   // configuração real no primeiro "Salvar" (o modo de automação inclusive).
   if (error) throw new Error("Não foi possível carregar as regras do projeto.");
@@ -29,7 +29,6 @@ export default async function RulesPage({
         minResponses={project.min_responses_for_comparison || 2}
         allowResearcherReview={project.allow_researcher_review ?? false}
         automationMode={project.automation_mode}
-        comparisonIncludesLlm={project.comparison_includes_llm ?? true}
         outOfScopeEnabled={project.out_of_scope_enabled ?? true}
       />
     </div>

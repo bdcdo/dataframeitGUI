@@ -9,8 +9,8 @@ import {
 } from "@/lib/answer-staleness";
 import { buildPersistedResponseSnapshot } from "@/lib/response-snapshot";
 import { missingRequiredHumanFields } from "@/lib/coding-completeness";
-import { syncCodingAssignmentStatus } from "@/lib/coding-sync";
-import { deriveProjectVersionContext } from "@/lib/compare-version";
+import { syncCodingAssignmentStatus } from "@/lib/server/coding-sync";
+import { projectSchemaVersion } from "@/lib/compare-version";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import { caughtErrorCopy, serverErrorCopy, type ServerError } from "@/lib/server-error";
 import { profileFullName } from "@/lib/respondent-names";
@@ -56,11 +56,11 @@ interface ExistingResponseRow {
 type SaveReadErrors = Array<[step: string, error: ServerError | null]>;
 
 // Fetch profile, existing response, and project config in parallel.
-// O lookup de existing filtra is_latest: após uma unificação de membros o
-// conjunto fundido pode ter respostas antigas (is_latest=false) no mesmo
-// documento — .single() sem o filtro erraria com múltiplas linhas. Desde a
-// migration 20260727120000 quem garante a linha única é o índice
-// responses_one_latest_human_per_document, não este filtro.
+// O lookup de existing filtra is_latest: a mesma pessoa pode ter respostas
+// antigas (is_latest=false) no mesmo documento, e .single() sem o filtro
+// erraria com múltiplas linhas. Desde a migration 20260727120000 quem garante a
+// linha única é o índice responses_one_latest_human_per_document, não este
+// filtro.
 //
 // O erro de cada leitura volta em `readErrors`, e `rejectedSaveContext` aborta o
 // save no primeiro.
@@ -97,7 +97,7 @@ async function fetchSaveContext(
     supabase
       .from("projects")
       .select(
-        "pydantic_hash, pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, current_round_id, automation_mode",
+        "pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, current_round_id",
       )
       .eq("id", projectId)
       .single(),
@@ -125,7 +125,6 @@ async function fetchSaveContext(
 }
 
 interface SaveResponseProjectFields {
-  pydantic_hash: string | null;
   schema_version_major: number | null;
   schema_version_minor: number | null;
   schema_version_patch: number | null;
@@ -144,7 +143,7 @@ interface BuildResponsePayloadParams {
   notes?: string;
 }
 
-// Decide as colunas de versão (`pydantic_hash`, `schema_version_*`,
+// Decide as colunas de versão (`schema_version_*`,
 // `version_inferred_from`) a gravar. Devolve `{}` — omitindo-as do UPDATE, o que
 // PRESERVA os valores já na linha — quando este save não gravou proveniência do
 // schema de hoje no mapa per-campo (`!stampsCurrentSchema`). Só vale para UPDATE:
@@ -157,7 +156,7 @@ interface BuildResponsePayloadParams {
 //
 // 1. STALENESS (legacy, #520/#528/#548). Enquanto a proveniência da response é
 //    `legacy_unknown`, `isFieldStale` cai no fallback do
-//    schema INTEIRO e compara `pydantic_hash`. Promovê-lo aqui tornaria o fallback
+//    schema INTEIRO e compara a versão. Promovê-la aqui tornaria o fallback
 //    permissivo — a codificação antiga seria lida como feita contra o schema de
 //    hoje e nada apareceria stale, reintroduzindo o falso "(vazio)" divergente de
 //    answer-staleness.ts. O legado só acaba (e `stampsCurrentSchema` fica
@@ -174,25 +173,15 @@ interface BuildResponsePayloadParams {
 //
 // Custo assumido (#548): preservar prende a linha fora do gate `latest_major` até
 // que ela seja de fato recodificada. É o comportamento desejado — uma codificação
-// não revisada sob o novo schema não deve contar como da versão nova. A raiz é
-// `pydantic_hash` servir a dois consumidores opostos: o staleness quer o hash da
-// época, o gate de versão quer o de hoje; os dois só coincidem na recodificação
-// completa, e é exatamente aí que `stampsCurrentSchema` vira true.
+// não revisada sob o novo schema não deve contar como da versão nova.
 function resolveSchemaProvenance({
   project,
   stampsCurrentSchema,
   existing,
 }: Pick<BuildResponsePayloadParams, "project" | "stampsCurrentSchema" | "existing">) {
   if (!!existing && !stampsCurrentSchema) return {};
-  // O fallback {major 0, minor 1, patch 0} é canônico e vive uma única vez em
-  // `deriveProjectVersionContext` — reusá-lo evita a duplicação que o cabeçalho
-  // de compare-version.ts sinaliza como load-bearing (uma cópia "corrigida" para
-  // minor 0 aqui dessincronizaria a fila/fecho da Comparação). O `ctx.pydanticHash`
-  // do MESMO helper é `pydantic_hash ?? null`, então hash e versão vêm de uma
-  // fonte única — não re-derivar o hash à parte.
-  const { version, ctx } = deriveProjectVersionContext(project ?? {});
+  const version = projectSchemaVersion(project ?? {});
   return {
-    pydantic_hash: ctx.pydanticHash,
     schema_version_major: version.major,
     schema_version_minor: version.minor,
     schema_version_patch: version.patch,
@@ -239,11 +228,9 @@ function buildResponsePayload({
   const payload = {
     answers: answersToPersist,
     justifications,
-    // Legado não grava a coluna: no INSERT ela nasce NULL, no UPDATE fica como
-    // está. Trocar um `{}` antigo por NULL aqui mudaria o `responses_hash` de
-    // `llm_error_context`, que lê o valor cru, e a decisão do LLM Insights
-    // cairia como "Fontes alteradas" sem resposta nenhuma ter mudado. A troca
-    // é da migration do passo 2 da #654, junto com esse hash.
+    // Sem proveniência por campo, a coluna fica de fora: no INSERT ela nasce
+    // NULL, no UPDATE fica como está. Mandar `{}` seria erro para quem codifica:
+    // `responses_answer_field_hashes_not_empty_check` recusa.
     ...(provenance.kind === "per_field" && { answer_field_hashes: provenance.hashes }),
     ...resolveSchemaProvenance({ project, stampsCurrentSchema, existing }),
     // O id vem da tela, não da releitura feita durante o save. O trigger do
@@ -494,8 +481,7 @@ interface SaveAttemptParams {
 // isso que ela caiu no INSERT); reaplicá-lo sobrescreveria os `answers` e
 // `answer_field_hashes` que a linha vencedora acabou de gravar — exatamente a
 // proveniência bruta que buildPersistedResponseSnapshot existe para preservar
-// (#484). `is_partial` e `hadCompletedResponse` também dependem do que foi
-// lido, e mudam junto.
+// (#484). `is_partial` também depende do que foi lido, e muda junto.
 async function runSaveAttempt({
   supabase,
   projectId,
@@ -574,8 +560,6 @@ async function runSaveAttempt({
     documentId,
     userId,
     fields,
-    project,
-    existing,
     snapshot,
     roundId: expectedRoundId,
   });
@@ -594,8 +578,6 @@ async function syncAssignmentAfterSave({
   documentId,
   userId,
   fields,
-  project,
-  existing,
   snapshot,
   roundId,
 }: {
@@ -604,8 +586,6 @@ async function syncAssignmentAfterSave({
   documentId: string;
   userId: string;
   fields: PydanticField[];
-  project: { automation_mode?: string | null } | null | undefined;
-  existing: { is_partial: boolean | null } | null | undefined;
   snapshot: { submittedAnswers: Record<string, unknown> };
   roundId: string;
 }): Promise<string | undefined> {
@@ -616,11 +596,6 @@ async function syncAssignmentAfterSave({
     userId,
     fields,
     sanitizedAnswers: snapshot.submittedAnswers,
-    automationMode: project?.automation_mode,
-    // Lido ANTES da escrita: distingue "já estava concluída" de "concluiu
-    // agora", que é o que impede o rebaixamento descrito em
-    // buildResponsePayload.
-    hadCompletedResponse: existing?.is_partial === false,
     roundId,
   });
   return error;

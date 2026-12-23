@@ -9,7 +9,7 @@ type ToggleAction<TRetried> = (
   value: boolean
 ) => Promise<{ error?: string; retried?: TRetried }>;
 
-// arbitrate/resolve/compare compartilham a mesma forma (optimistic update →
+// arbitrate/resolve compartilham a mesma forma (optimistic update →
 // server action → toast condicional em `retried` → cleanup no finally); só
 // diferem na action chamada e na mensagem. `TRetried` é inferido da própria
 // `action`: setCanResolve não declara `retried` no retorno, então o TS já
@@ -20,11 +20,11 @@ export function useTogglePermission<TRetried = undefined>(
   action: ToggleAction<TRetried>,
   patch: (
     value: boolean
-  ) => Partial<Pick<MemberRow, "can_arbitrate" | "can_resolve" | "can_compare">>,
+  ) => Partial<Pick<MemberRow, "can_arbitrate" | "can_resolve">>,
   buildSuccessMessage: (value: boolean, retried?: TRetried) => string,
   applyOptimistic: (update: {
     memberId: string;
-    patch: Partial<Pick<MemberRow, "can_arbitrate" | "can_resolve" | "can_compare">>;
+    patch: Partial<Pick<MemberRow, "can_arbitrate" | "can_resolve">>;
   }) => void,
   startTransition: TransitionStartFunction
 ) {
@@ -50,16 +50,15 @@ export function useTogglePermission<TRetried = undefined>(
   return { pendingId, toggle };
 }
 
-// Mensagem compartilhada por arbitrate/compare: "<verbo>." como base, com um
-// sufixo sobre realocação quando o backend re-tentou alocar árbitro/revisor
-// para casos que ficaram sem pool elegível (ver setCanArbitrate/setCanCompare).
+// Mensagem de quem alterna a arbitragem: "<verbo>." como base, com um sufixo
+// sobre realocação quando o backend re-tentou alocar árbitro para casos que
+// ficaram sem pool elegível (ver setCanArbitrate).
 export function buildRetriableToggleMessage(
   verb: string,
-  poolNoun: string,
   retried?: RetryInfo
 ): string {
   if (retried && retried.assigned > 0 && retried.stillNoPool > 0) {
-    return `${verb}. ${retried.assigned} caso(s) realocado(s); ${retried.stillNoPool} ainda sem ${poolNoun} elegível.`;
+    return `${verb}. ${retried.assigned} caso(s) realocado(s); ${retried.stillNoPool} ainda sem árbitro elegível.`;
   }
   if (retried && retried.assigned > 0) {
     return `${verb}. ${retried.assigned} caso(s) realocado(s).`;

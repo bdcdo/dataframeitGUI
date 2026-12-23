@@ -16,8 +16,9 @@ import { Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { getAutoReviewVerdicts } from "@/actions/auto-review-export";
 import { formatDateForFilename } from "@/lib/date-format";
-import { downloadBlob } from "@/lib/download-blob";
+import { downloadBlob } from "@/lib/browser/download-blob";
 import { ExportOption } from "@/components/documents/ExportOption";
+import { SplitCellsNote } from "@/components/documents/SplitCellsNote";
 import {
   AUTO_REVIEW_COLUMN_WIDTHS,
   AUTO_REVIEW_VERDICTS,
@@ -28,10 +29,12 @@ import {
   type AutoReviewVerdictData,
   type AutoReviewVerdictSheets,
 } from "@/lib/export/auto-review-verdicts";
+import { fitSheetToExcel } from "@/lib/export/xlsx-cell-limit";
 import type { SelfVerdict } from "@/lib/types";
 
 const ALL_REVIEWERS = "__all__";
 const HEADER_FILL = "FF2F6868"; // brand teal
+const CONTINUATION_WIDTH = 50;
 
 // XLSX com exceljs (import dinâmico, pesado), com o acabamento do script:
 // cabeçalho na cor da marca, quebra de linha, painel congelado e autofiltro.
@@ -44,7 +47,7 @@ async function buildXlsxBlob(sheets: AutoReviewVerdictSheets): Promise<Blob> {
   });
   review.columns = sheets.review.headers.map((header) => ({
     header,
-    width: AUTO_REVIEW_COLUMN_WIDTHS[header],
+    width: AUTO_REVIEW_COLUMN_WIDTHS[header] ?? CONTINUATION_WIDTH,
   }));
   review.addRows(sheets.review.rows);
   review.eachRow((row) => {
@@ -182,16 +185,17 @@ export function AutoReviewVerdictsExportCard({ projectId }: { projectId: string 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const sheets = useMemo(
-    () =>
-      data &&
-      buildAutoReviewVerdictSheets(data, {
-        verdicts,
-        reviewerId: reviewerId === ALL_REVIEWERS ? null : reviewerId,
-        includeArchived,
-      }),
-    [data, verdicts, reviewerId, includeArchived],
-  );
+  const { sheets, splitCells } = useMemo(() => {
+    if (!data) return { sheets: null, splitCells: 0 };
+    const built = buildAutoReviewVerdictSheets(data, {
+      verdicts,
+      reviewerId: reviewerId === ALL_REVIEWERS ? null : reviewerId,
+      includeArchived,
+    });
+    // O Resumo só tem nomes de pergunta e contagens.
+    const review = fitSheetToExcel(built.review);
+    return { sheets: { ...built, review: review.sheet }, splitCells: review.splitCells };
+  }, [data, verdicts, reviewerId, includeArchived]);
 
   // Busca só em interação explícita, nunca no mount: a página Documentos não
   // paga a leitura dos ciclos em toda visita.
@@ -260,6 +264,8 @@ export function AutoReviewVerdictsExportCard({ projectId }: { projectId: string 
             Carregar vereditos
           </Button>
         )}
+
+        <SplitCellsNote count={splitCells} />
 
         {error && (
           <p className="text-sm text-destructive" role="alert">

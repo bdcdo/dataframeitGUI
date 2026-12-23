@@ -37,24 +37,24 @@ INSERT INTO public.documents (id, project_id, title, text, text_hash) VALUES
   ('5c200000-0000-0000-0000-000000000002',
    '5c100000-0000-0000-0000-000000000001', 'D2', 'texto 2', 'h-self-2');
 
-INSERT INTO public.project_members (project_id, user_id, role, can_compare)
+INSERT INTO public.project_members (project_id, user_id, role)
 VALUES
   ('5c100000-0000-0000-0000-000000000001',
-   '5c000000-0000-0000-0000-00000000000c', 'coordenador', true),
+   '5c000000-0000-0000-0000-00000000000c', 'coordenador'),
   ('5c100000-0000-0000-0000-000000000001',
-   '5c000000-0000-0000-0000-00000000000a', 'pesquisador', true),
+   '5c000000-0000-0000-0000-00000000000a', 'pesquisador'),
   ('5c100000-0000-0000-0000-000000000001',
-   '5c000000-0000-0000-0000-00000000000b', 'pesquisador', true);
+   '5c000000-0000-0000-0000-00000000000b', 'pesquisador');
 
 INSERT INTO public.responses
-  (id, project_id, document_id, respondent_id, respondent_type, answers)
+  (id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch)
 VALUES
   ('5c300000-0000-0000-0000-000000000001', '5c100000-0000-0000-0000-000000000001',
    '5c200000-0000-0000-0000-000000000001', '5c000000-0000-0000-0000-00000000000a',
-   'humano', '{"q1":"a"}'),
+   'humano', '{"q1":"a"}', 0, 1, 0),
   ('5c300000-0000-0000-0000-000000000002', '5c100000-0000-0000-0000-000000000001',
    '5c200000-0000-0000-0000-000000000001', NULL,
-   'llm', '{"q1":"b"}');
+   'llm', '{"q1":"b"}', 0, 1, 0);
 
 -- Em produção o role `authenticated` tem DML nestas tabelas (o app opera via
 -- PostgREST autenticado); o supabase local não concede por padrão.
@@ -72,20 +72,6 @@ BEGIN
 EXCEPTION
   WHEN check_violation THEN
     RAISE NOTICE 'OK 1: sem liberação, 23514 como antes';
-END;
-$$;
-
--- O sorteio automático não muda: a RPC continua recusando o codificador.
-DO $$
-BEGIN
-  IF public.assign_comparison_if_eligible(
-    '5c100000-0000-0000-0000-000000000001',
-    '5c200000-0000-0000-0000-000000000001',
-    '5c000000-0000-0000-0000-00000000000a'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU 1b: a RPC do sorteio automático atribuiu ao codificador';
-  END IF;
-  RAISE NOTICE 'OK 1b: sorteio automático segue excluindo o codificador';
 END;
 $$;
 
@@ -153,9 +139,9 @@ $$;
 DO $$
 BEGIN
   INSERT INTO public.responses
-    (project_id, document_id, respondent_id, respondent_type, answers)
+    (project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch)
   VALUES ('5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-000000000002',
-          '5c000000-0000-0000-0000-00000000000a', 'humano', '{"q1":"a"}');
+          '5c000000-0000-0000-0000-00000000000a', 'humano', '{"q1":"a"}', 0, 1, 0);
   RAISE EXCEPTION 'FALHOU 4b: revisor sem liberação codificou o documento';
 EXCEPTION
   WHEN check_violation THEN
@@ -248,9 +234,9 @@ $$;
 -- comparação "liberada" de D2 trocando o documento da linha.
 DELETE FROM public.assignments WHERE id = '5c400000-0000-0000-0000-000000000002';
 INSERT INTO public.responses
-  (project_id, document_id, respondent_id, respondent_type, answers)
+  (project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch)
 VALUES ('5c100000-0000-0000-0000-000000000001', '5c200000-0000-0000-0000-000000000002',
-        '5c000000-0000-0000-0000-00000000000a', 'humano', '{"q1":"a"}');
+        '5c000000-0000-0000-0000-00000000000a', 'humano', '{"q1":"a"}', 0, 1, 0);
 
 SELECT set_config('request.jwt.claims',
   '{"sub":"5c000000-0000-0000-0000-00000000000a","supabase_uid":"5c000000-0000-0000-0000-00000000000a"}',

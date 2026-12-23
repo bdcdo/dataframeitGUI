@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { fetchReviewBaseData } from "@/lib/reviews/queries";
+import { fetchReviewBaseData } from "@/lib/server/reviews/queries";
 import { withProvenance } from "@/lib/answer-staleness";
 import { computeDivergentFieldNames } from "@/lib/compare-divergence";
 import { isMeasurableField } from "@/lib/llm-error-metrics";
@@ -25,7 +25,7 @@ describe("o default de `target` da Comparação vem de `resolveTarget` (issue #5
   it("gabarito, fila de divergência e métricas do LLM seguem o resolvedor", async () => {
     const client = makeFilterAwareSupabaseMock({
       tableData: {
-        projects: [{ id: "p1", pydantic_fields: [legacy, all], pydantic_hash: null, created_by: "owner" }],
+        projects: [{ id: "p1", pydantic_fields: [legacy, all], created_by: "owner" }],
         responses: [],
         reviews: [],
         documents: [],

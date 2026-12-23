@@ -4,7 +4,8 @@
 
 import { checkDuplicates, type DuplicateMatch, type UploadDoc } from "@/actions/documents";
 import { md5 } from "@/lib/hash";
-import { MAX_HASH_CHECK_CONCURRENCY, mapWithConcurrency } from "@/lib/upload-chunking";
+import { mapWithConcurrency } from "@/lib/concurrency";
+import { MAX_HASH_CHECK_CONCURRENCY } from "@/lib/upload-chunking";
 
 // checkDuplicates payload is small (~50B/doc), but we still chunk to bound request size on huge CSVs.
 const MAX_HASH_DOCS_PER_CHUNK = 5_000;

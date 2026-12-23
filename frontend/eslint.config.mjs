@@ -2,6 +2,10 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 import {
+  RULE_NAME as PURE_LIB_DOMAIN_RULE,
+  pureLibDomainPlugin,
+} from "./eslint-rules/pure-lib-domain.mjs";
+import {
   RULE_NAME,
   serverActionExportsPlugin,
 } from "./eslint-rules/server-action-exports.mjs";
@@ -172,8 +176,6 @@ const eslintConfig = defineConfig([
       "**/__tests__/**",
       "**/*.test.{ts,tsx}",
       "src/test-utils/**",
-      // Cinco leituras por corrigir depois do #999, que mexe no mesmo arquivo.
-      "src/lib/auto-comparison.ts",
     ],
     plugins: {
       "supabase-reads": {
@@ -186,6 +188,23 @@ const eslintConfig = defineConfig([
     rules: {
       [`supabase-reads/${BOUNDED_READS_RULE}`]: "error",
       [`supabase-reads/${ERROR_HANDLING_RULE}`]: "error",
+    },
+  },
+  {
+    files: ["src/lib/**/*.{js,mjs,mts,ts,tsx}"],
+    ignores: [
+      "src/lib/supabase/**",
+      "src/lib/auth/**",
+      "src/lib/server/**",
+      "src/lib/browser/**",
+      "**/__tests__/**",
+      "**/*.test.{ts,tsx}",
+    ],
+    plugins: {
+      architecture: pureLibDomainPlugin,
+    },
+    rules: {
+      [`architecture/${PURE_LIB_DOMAIN_RULE}`]: "error",
     },
   },
   {

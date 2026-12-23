@@ -6,7 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { guardedLinkClick, navigateGuarded } from "@/lib/unsaved-work-guard";
 import { Eye, EyeOff, Users } from "lucide-react";
-import { LlmRunningBadge } from "@/components/llm/LlmRunningBadge";
+import { LlmRunningBadge } from "@/components/shell/LlmRunningBadge";
 
 interface ProjectMember {
   userId: string;

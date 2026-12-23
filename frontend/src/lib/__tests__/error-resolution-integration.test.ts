@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { resolutionFixture } from "./error-resolution-fixture";
 import { assembleExport } from "@/lib/export/assemble";
-import { computeReviewedDocuments, gabaritoReviews, isAnswerCorrect, type ReviewComputationContext } from "@/lib/reviews/queries";
+import { computeReviewedDocuments, gabaritoReviews, isAnswerCorrect, type ReviewComputationContext } from "@/lib/reviews/gabarito";
 import { computeLlmErrorMetrics, type MetricsResponse } from "@/lib/llm-error-metrics";
 import type { AutoReviewCell } from "@/lib/auto-review-computed";
 import type { ErrorDecision, ErrorResolutionRow } from "@/lib/error-resolution";
@@ -12,10 +12,10 @@ const responses = [
   { id: "rllm", respondent_type: "llm" as const, respondent_id: null, answers: { x: "LLM" } },
   { id: "rh", respondent_type: "humano" as const, respondent_id: "person", answers: { x: "Humano" } },
 ].map((r) => ({ ...r, document_id: "doc1", respondent_name: r.respondent_type,
-  is_latest: true, is_partial: false, justifications: null, created_at: "2026-09-01T00:00:00Z", pydantic_hash: null,
+  is_latest: true, is_partial: false, justifications: null, created_at: "2026-09-01T00:00:00Z",
   answer_field_hashes: {}, schema_version_major: null, schema_version_minor: null, schema_version_patch: null }));
 const review = { id: "review1", document_id: "doc1", field_name: "x", verdict: "Humano",
-  chosen_response_id: "rh", comment: "Revisão original", reviewer_id: "person", created_at: "2026-09-02T00:00:00Z",
+  chosen_response_id: "rh", comment: "Revisão original", reviewer_id: "person", reviewer_role: null, decided_at: "2026-09-02T00:00:00Z",
   field_hash: null as string | null };
 // Hash de outra versão da pergunta: o veredito carimbado com ele perdeu a validade.
 const OTHER_QUESTION = "ffffffffffff";
@@ -29,11 +29,11 @@ function results(resolutions: ErrorResolutionRow[], autoReview = false, llmValue
   const reviews = autoReview ? [] : [{ ...review, field_hash: reviewFieldHash, verdict: human.verdict,
     chosen_response_id: human.chosenResponseId ?? review.chosen_response_id }];
   const autoReviewCells: AutoReviewCell[] = autoReview ? [{ documentId: "doc1", fieldName: "x", provenance: "arbitrado",
-    answer: "Humano", llmResponseId: "rllm", awaiting: [], decision: { id: "fr", document_id: "doc1", field_name: "x",
+    answer: "Humano", llmResponseId: "rllm", awaiting: [], lapsedDecisionId: null, decision: { id: "fr", document_id: "doc1", field_name: "x",
       field_hash: null, self_reviewer_id: "person", human_response_id: "rh", llm_response_id: "rllm",
       human_answer_snapshot: "Humano", llm_answer_snapshot: "LLM", self_verdict: "contesta_llm",
       self_reviewed_at: "2026-09-02T00:00:00Z", final_verdict: "humano", final_decided_at: "2026-09-03T00:00:00Z",
-      arbitrator_comment: null } }] : [];
+      arbitrator_comment: null, self_justification: null } }] : [];
   const metrics = computeLlmErrorMetrics({ fields: [field],
     documentTitles: new Map([["doc1", "Documento"]]), responses: currentResponses as MetricsResponse[], reviews, autoReviewCells,
     equivalences: [], errorResolutions: new Map(resolutions.map((r) => [`${r.document_id}:${r.field_name}`, r])) });
@@ -41,9 +41,9 @@ function results(resolutions: ErrorResolutionRow[], autoReview = false, llmValue
     documents: [{ id: "doc1", external_id: "EXT-1", title: "Documento", created_at: "2026-09-01", metadata: null }],
     responses: currentResponses, reviews, errorResolutions: resolutions });
   const ctx: ReviewComputationContext = { fields: [field], comparableFields: [field],
-    projectPydanticHash: null, currentFieldHashes: {}, fieldMap: new Map([["x", field]]),
+    projectVersion: { major: 0, minor: 1, patch: 0 }, currentFieldHashes: {}, fieldMap: new Map([["x", field]]),
     docMap: new Map([["doc1", "Documento"]]), responsesByDoc: new Map([["doc1", currentResponses]]),
-    uniqueReviews: gabaritoReviews(reviews, new Map([["x", field]])),
+    uniqueReviews: gabaritoReviews(reviews, new Map([["x", field]]), [], new Map()),
     errorResolutions: resolutions };
   return { metrics, exported, gabarito: computeReviewedDocuments(ctx) };
 }

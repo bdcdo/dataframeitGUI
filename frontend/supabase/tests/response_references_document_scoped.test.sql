@@ -104,24 +104,24 @@ INSERT INTO public.documents (id, project_id, title, text) VALUES
 
 -- Uma resposta humana e uma LLM por documento.
 INSERT INTO public.responses
-  (id, project_id, document_id, respondent_type, respondent_id, answers, is_latest)
+  (id, project_id, document_id, respondent_type, respondent_id, answers, is_latest, schema_version_major, schema_version_minor, schema_version_patch)
 VALUES
   ('62540000-0000-0000-000a-0000000000aa',
    '62520000-0000-0000-0000-000000000001',
    '62530000-0000-0000-0000-00000000000A',
-   'humano', '62510000-0000-0000-0000-000000000002', '{"q1": "a"}'::jsonb, true),
+   'humano', '62510000-0000-0000-0000-000000000002', '{"q1": "a"}'::jsonb, true, 0, 1, 0),
   ('62540000-0000-0000-000b-0000000000aa',
    '62520000-0000-0000-0000-000000000001',
    '62530000-0000-0000-0000-00000000000B',
-   'humano', '62510000-0000-0000-0000-000000000002', '{"q1": "b"}'::jsonb, true),
+   'humano', '62510000-0000-0000-0000-000000000002', '{"q1": "b"}'::jsonb, true, 0, 1, 0),
   ('62540000-0000-0000-000a-0000000000cc',
    '62520000-0000-0000-0000-000000000001',
    '62530000-0000-0000-0000-00000000000A',
-   'llm', NULL, '{"q1": "a-llm"}'::jsonb, true),
+   'llm', NULL, '{"q1": "a-llm"}'::jsonb, true, 0, 1, 0),
   ('62540000-0000-0000-000b-0000000000cc',
    '62520000-0000-0000-0000-000000000001',
    '62530000-0000-0000-0000-00000000000B',
-   'llm', NULL, '{"q1": "b-llm"}'::jsonb, true);
+   'llm', NULL, '{"q1": "b-llm"}'::jsonb, true, 0, 1, 0);
 
 -- ========== reviews.chosen_response_id ======================================
 
@@ -227,14 +227,14 @@ SELECT is(
   pg_temp.rejected_sqlstate($$
     INSERT INTO public.field_reviews
       (project_id, document_id, field_name, human_response_id, llm_response_id,
-       self_reviewer_id)
+       self_reviewer_id, self_verdict, self_reviewed_at)
     VALUES
       ('62520000-0000-0000-0000-000000000001',
        '62530000-0000-0000-0000-00000000000A',
        'q1',
        '62540000-0000-0000-000b-0000000000aa',
        '62540000-0000-0000-000a-0000000000cc',
-       '62510000-0000-0000-0000-000000000002')
+       '62510000-0000-0000-0000-000000000002', 'admite_erro', now())
   $$),
   'P0001',
   'field_review cruzado é recusado pelo trigger (comportamento vigente)'
@@ -246,14 +246,14 @@ SELECT is(
   pg_temp.rejected_constraint($$
     INSERT INTO public.field_reviews
       (project_id, document_id, field_name, human_response_id, llm_response_id,
-       self_reviewer_id)
+       self_reviewer_id, self_verdict, self_reviewed_at)
     VALUES
       ('62520000-0000-0000-0000-000000000001',
        '62530000-0000-0000-0000-00000000000A',
        'q1',
        '62540000-0000-0000-000b-0000000000aa',
        '62540000-0000-0000-000a-0000000000cc',
-       '62510000-0000-0000-0000-000000000002')
+       '62510000-0000-0000-0000-000000000002', 'admite_erro', now())
   $$),
   'field_reviews_document_human_response_fk',
   'sem o trigger, a FK recusa human_response de outro documento'
@@ -263,14 +263,14 @@ SELECT is(
   pg_temp.rejected_constraint($$
     INSERT INTO public.field_reviews
       (project_id, document_id, field_name, human_response_id, llm_response_id,
-       self_reviewer_id)
+       self_reviewer_id, self_verdict, self_reviewed_at)
     VALUES
       ('62520000-0000-0000-0000-000000000001',
        '62530000-0000-0000-0000-00000000000A',
        'q2',
        '62540000-0000-0000-000a-0000000000aa',
        '62540000-0000-0000-000b-0000000000cc',
-       '62510000-0000-0000-0000-000000000002')
+       '62510000-0000-0000-0000-000000000002', 'admite_erro', now())
   $$),
   'field_reviews_document_llm_response_fk',
   'sem o trigger, a FK recusa llm_response de outro documento'
@@ -282,14 +282,14 @@ SELECT is(
   pg_temp.rejected_constraint($$
     INSERT INTO public.field_reviews
       (project_id, document_id, field_name, human_response_id, llm_response_id,
-       self_reviewer_id)
+       self_reviewer_id, self_verdict, self_reviewed_at)
     VALUES
       ('62520000-0000-0000-0000-000000000001',
        '62530000-0000-0000-0000-00000000000A',
        'q3',
        '62540000-0000-0000-000a-0000000000aa',
        '62540000-0000-0000-000a-0000000000cc',
-       '62510000-0000-0000-0000-000000000002')
+       '62510000-0000-0000-0000-000000000002', 'admite_erro', now())
   $$),
   NULL,
   'field_review com os dois lados do mesmo documento passa'

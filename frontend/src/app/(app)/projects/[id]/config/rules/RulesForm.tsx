@@ -26,7 +26,6 @@ interface RulesFormProps {
   minResponses: number;
   allowResearcherReview: boolean;
   automationMode: AutomationMode;
-  comparisonIncludesLlm: boolean;
   outOfScopeEnabled: boolean;
 }
 
@@ -46,7 +45,6 @@ function useRulesFormState({
   minResponses,
   allowResearcherReview,
   automationMode,
-  comparisonIncludesLlm,
   outOfScopeEnabled,
 }: RulesFormProps) {
   const { refresh } = useRouter();
@@ -55,7 +53,6 @@ function useRulesFormState({
   const [min, setMin] = useState(minResponses);
   const [allowReview, setAllowReview] = useState(allowResearcherReview);
   const [mode, setMode] = useState<AutomationMode>(automationMode);
-  const [includesLlm, setIncludesLlm] = useState(comparisonIncludesLlm);
   const [outOfScope, setOutOfScope] = useState(outOfScopeEnabled);
   const [saved, setSaved] = useState(false);
 
@@ -69,7 +66,6 @@ function useRulesFormState({
           min_responses_for_comparison: min,
           allow_researcher_review: allowReview,
           automation_mode: mode,
-          comparison_includes_llm: includesLlm,
           out_of_scope_enabled: outOfScope,
         });
         if (r?.error) {
@@ -95,8 +91,6 @@ function useRulesFormState({
     setAllowReview,
     mode,
     setMode,
-    includesLlm,
-    setIncludesLlm,
     outOfScope,
     setOutOfScope,
     saved,
@@ -116,8 +110,6 @@ export function RulesForm(props: RulesFormProps) {
     setAllowReview,
     mode,
     setMode,
-    includesLlm,
-    setIncludesLlm,
     outOfScope,
     setOutOfScope,
     saved,
@@ -150,32 +142,11 @@ export function RulesForm(props: RulesFormProps) {
             <p className="text-xs text-muted-foreground">{modeMeta.description}</p>
           )}
           <p className="text-xs text-muted-foreground">
-            Mudar o modo só afeta novas codificações; o backlog existente é
-            preenchido conforme as pessoas codificam (ou via sorteio manual).
-            Determina também quais abas de revisão aparecem no projeto.
+            Determina quais abas de revisão aparecem no projeto. Só a
+            auto-revisão começa sozinha, e a mudança vale na hora, também para
+            o que já foi codificado.
           </p>
         </div>
-
-        {mode === "compare_humans" && (
-          <div className="flex items-start gap-3">
-            <Switch
-              id="includesLlm"
-              checked={includesLlm}
-              onCheckedChange={setIncludesLlm}
-              aria-label="Incluir o LLM no disparo da comparação"
-            />
-            <div className="space-y-1">
-              <Label htmlFor="includesLlm" className="text-sm">
-                Incluir o LLM no disparo da comparação
-              </Label>
-              <p className="text-xs text-muted-foreground">
-                Quando ligado, a comparação é liberada também se os humanos
-                concordam mas o LLM diverge. Desligado, só dispara quando os
-                humanos divergem entre si (o LLM ainda aparece na comparação).
-              </p>
-            </div>
-          </div>
-        )}
 
         <div className="space-y-2">
           <Label className="text-sm">Regra de resolução</Label>

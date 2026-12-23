@@ -42,7 +42,10 @@ export function AutoReviewPageContent({
   setJustifications,
 }: AutoReviewPageContentProps) {
   const { refresh } = useRouter();
-  const [fieldIndex, setFieldIndex] = useState(0);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  // A fila do documento pode encolher num refresh: campo que passou a concordar,
+  // ganhou "=" ou foi julgado na Comparação sai dela.
+  const fieldIndex = Math.min(selectedIndex, doc.fields.length - 1);
   const [submitting, setSubmitting] = useState(false);
 
   // Classifica cada campo do doc na sessao atual:
@@ -57,7 +60,7 @@ export function AutoReviewPageContent({
     incompleteCount,
   } = useMemo(() => {
     const status = doc.fields.map((f) => {
-      const key = choiceKey(f.fieldReviewId);
+      const key = choiceKey(doc.docId, f);
       const choice = choices[key];
       const justification = justifications[key];
       const incomplete =
@@ -76,11 +79,11 @@ export function AutoReviewPageContent({
       readyCount: status.filter((s) => s.ready).length,
       incompleteCount: status.filter((s) => s.incomplete).length,
     };
-  }, [doc.fields, choices, justifications]);
+  }, [doc, choices, justifications]);
 
   const canSubmit = readyCount > 0 && !submitting;
   const currentField = doc.fields[fieldIndex];
-  const currentKey = choiceKey(currentField.fieldReviewId);
+  const currentKey = choiceKey(doc.docId, currentField);
 
   async function handleSubmit() {
     if (readOnly) return;
@@ -88,18 +91,20 @@ export function AutoReviewPageContent({
     if (readyFields.length === 0) return;
     const readyFieldNames = readyFields.map((field) => field.fieldName);
     setSubmitting(true);
-    const payload = readyFields.map((field) => {
-      const key = choiceKey(field.fieldReviewId);
+    const verdicts = readyFields.map((field) => {
+      const key = choiceKey(doc.docId, field);
       return {
-        fieldReviewId: field.fieldReviewId,
         fieldName: field.fieldName,
+        fieldHash: field.fieldHash,
+        humanAnswer: field.humanAnswer,
+        llmAnswer: field.llmAnswer,
         verdict: choices[key],
         justification: justifications[key],
       };
     });
     let result: Awaited<ReturnType<typeof submitAutoReview>>;
     try {
-      result = await withActionTimeout(submitAutoReview(projectId, doc.docId, payload));
+      result = await withActionTimeout(submitAutoReview(projectId, doc.docId, verdicts));
     } catch (error) {
       console.error("[AutoReviewPageContent] erro ao enviar revisão", error);
       toast.error(withErrorCode(error, "Não foi possível enviar a revisão. Tente novamente."));
@@ -109,6 +114,8 @@ export function AutoReviewPageContent({
     }
     if (!result.success) {
       toast.error(result.error ?? "Falha ao enviar");
+      // As respostas ou a pergunta podem ter mudado: a fila mostra as de agora.
+      refresh();
       return;
     }
     if (result.warning) {
@@ -124,17 +131,15 @@ export function AutoReviewPageContent({
     // justificativa) permanecem para o usuario continuar de onde parou.
     setChoices((c) => {
       const next = { ...c };
-      for (const field of readyFields) delete next[choiceKey(field.fieldReviewId)];
+      for (const field of readyFields) delete next[choiceKey(doc.docId, field)];
       return next;
     });
     setJustifications((j) => {
       const next = { ...j };
-      for (const field of readyFields) delete next[choiceKey(field.fieldReviewId)];
+      for (const field of readyFields) delete next[choiceKey(doc.docId, field)];
       return next;
     });
-    // Recarrega o estado do servidor: os campos enviados voltam como
-    // alreadyAnswered e o doc sai da fila se todos foram resolvidos.
-    refresh();
+    // A action revalida esta rota, e a resposta dela já traz a fila nova.
   }
 
   return (
@@ -160,7 +165,7 @@ export function AutoReviewPageContent({
       onJustificationChange={(value) =>
         setJustifications((j) => ({ ...j, [currentKey]: value }))
       }
-      onFieldNavigate={setFieldIndex}
+      onFieldNavigate={setSelectedIndex}
     />
   );
 }

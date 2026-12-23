@@ -43,9 +43,9 @@ INSERT INTO public.project_members (project_id, user_id, role) VALUES
   ('b1c10000-0000-0000-0000-000000000001', 'b1c00000-0000-0000-0000-000000000002', 'pesquisador');
 INSERT INTO public.documents (id, project_id, title, text) VALUES
   ('b1c20000-0000-0000-0000-000000000001', 'b1c10000-0000-0000-0000-000000000001', 'Documento', 'Texto');
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers) VALUES
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, schema_version_major, schema_version_minor, schema_version_patch) VALUES
   ('b1c30000-0000-0000-0000-000000000001', 'b1c10000-0000-0000-0000-000000000001', 'b1c20000-0000-0000-0000-000000000001',
-   'b1c00000-0000-0000-0000-000000000002', 'humano', '{"q":"Não"}');
+   'b1c00000-0000-0000-0000-000000000002', 'humano', '{"q":"Não"}', 0, 1, 0);
 INSERT INTO public.reviews (id, project_id, document_id, field_name, reviewer_id, verdict, chosen_response_id) VALUES
   ('b1c40000-0000-0000-0000-000000000001', 'b1c10000-0000-0000-0000-000000000001', 'b1c20000-0000-0000-0000-000000000001', 'q',
    'b1c00000-0000-0000-0000-000000000001', 'Sim', NULL);

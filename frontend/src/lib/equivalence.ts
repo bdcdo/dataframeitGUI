@@ -1,4 +1,5 @@
 import { normalizeForComparison } from "@/lib/utils";
+import { formatCardAnswer } from "@/lib/verdict-display";
 import { answersCurrentQuestion, type ProvenancedAnswers } from "@/lib/answer-staleness";
 import type { PydanticField } from "@/lib/types";
 
@@ -77,7 +78,7 @@ function unionFind() {
 }
 
 // As listas por campo chegam com a mesma identidade a todo documento de uma
-// leitura (fila da Comparação, export, métricas, reconciliador). Os dois
+// leitura (fila da Comparação, export, métricas, auto-revisão). Os dois
 // caches abaixo, presos à identidade da lista, fazem o recorte pela versão e
 // o union-find rodarem uma vez por lista, e não uma vez por documento.
 const currentCache = new WeakMap<readonly ValueEquivalence[], Map<string, ValueEquivalence[]>>();
@@ -126,6 +127,24 @@ export function valueClassKeys(equivalences: readonly ValueEquivalence[]): Map<s
   for (const key of classes.keys()) result.set(key, classes.find(key));
   classCache.set(equivalences, result);
   return result;
+}
+
+const cardFormCache = new WeakMap<readonly ValueEquivalence[], ValueEquivalence[]>();
+
+// As mesmas classes sobre o texto que o voto em card grava como veredito. A
+// equivalência guarda a resposta crua, e subcampos, listas e data parcial não
+// têm a mesma forma nos dois.
+export function cardValueClassKeys(equivalences: readonly ValueEquivalence[]): Map<string, string> {
+  let cardForm = cardFormCache.get(equivalences);
+  if (!cardForm) {
+    cardForm = equivalences.map((equivalence) => ({
+      ...equivalence,
+      value_a: formatCardAnswer(equivalence.value_a),
+      value_b: formatCardAnswer(equivalence.value_b),
+    }));
+    cardFormCache.set(equivalences, cardForm);
+  }
+  return valueClassKeys(cardForm);
 }
 
 export interface EquivalenceEdge {
@@ -265,7 +284,7 @@ export function affectedValueKeys(
  * As equivalências (já da versão atual) que formam as classes dos valores
  * dados, inclusive os elos do meio de uma cadeia: em A=B=C=D com os valores A
  * e D, entra também B=C. São as que fundem esses valores — as variantes de um
- * card e a versão que o reconciliador confere.
+ * card.
  */
 export function equivalencesInClassesOf(
   current: readonly ValueEquivalence[],

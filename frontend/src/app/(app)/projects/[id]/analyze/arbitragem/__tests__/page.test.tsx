@@ -7,7 +7,7 @@ import {
 } from "@/test-utils/supabase-mock";
 
 import type { ArbitrationField } from "@/lib/arbitration-types";
-import { verdictOfSide } from "@/lib/arbitration-order";
+import { verdictOfSide } from "@/lib/server/arbitration-order";
 
 const createSupabaseServer = vi.hoisted(() => vi.fn());
 const authMocks = vi.hoisted(() => ({
@@ -25,7 +25,7 @@ vi.mock("@/lib/auth", () => ({
     queueUserId: access.userId,
   }),
 }));
-vi.mock("@/lib/page-auth", () => ({
+vi.mock("@/lib/auth/page-auth", () => ({
   requirePageAuthUser: authMocks.getAuthUser,
 }));
 vi.mock("@/components/arbitration/ArbitrationPage", () => ({

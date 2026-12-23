@@ -57,7 +57,7 @@ vi.mock("@/actions/suggestions", () => ({
 }));
 vi.mock("sonner", () => ({ toast: compareMocks.toast }));
 vi.mock("@/actions/compare-document-text", () => ({ getCompareDocumentTexts: vi.fn() }));
-vi.mock("@/components/coding/DocumentReader", () => ({
+vi.mock("@/components/shared/DocumentReader", () => ({
   DocumentReader: ({ text }: { text: string }) => (
     <div data-testid="doc-reader">{text}</div>
   ),
@@ -110,7 +110,6 @@ function resp(
     justifications: null,
     is_latest: true,
     is_partial: false,
-    pydantic_hash: null,
     answer_field_hashes: null,
     schema_version_major: null,
     schema_version_minor: null,
@@ -132,7 +131,7 @@ const props = {
   divergentFields: { d1: ["campoA", "campoB"] },
   fields,
   existingReviews: {},
-  projectPydanticHash: null,
+  projectVersion: { major: 0, minor: 1, patch: 0 },
   respondentNames: ["Ana", "GPT"],
   defaultMinHumans: 2,
   defaultVersion: "latest_major",

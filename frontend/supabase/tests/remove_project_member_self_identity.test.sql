@@ -12,7 +12,7 @@ BEGIN;
 
 INSERT INTO auth.users (id, email) VALUES
   ('17710000-0000-0000-0000-000000000001', 'issue177-coordinator@example.test'),
-  ('17710000-0000-0000-0000-000000000002', 'issue177-alias@example.test'),
+  ('17710000-0000-0000-0000-000000000002', 'issue177-former@example.test'),
   ('17710000-0000-0000-0000-000000000003', 'issue177-target@example.test'),
   ('17710000-0000-0000-0000-000000000004', 'issue177-creator@example.test'),
   ('17710000-0000-0000-0000-000000000005', 'issue177-creator-target@example.test'),
@@ -56,17 +56,6 @@ INSERT INTO public.project_members (id, project_id, user_id, role) VALUES
 INSERT INTO public.master_users (user_id) VALUES
   ('17710000-0000-0000-0000-000000000006');
 
--- A conta-alias exerce a identidade canônica do coordenador.
-INSERT INTO public.member_email_links (
-  project_id, member_user_id, email, linked_user_id, created_by
-) VALUES (
-  '17700000-0000-0000-0000-000000000001',
-  '17710000-0000-0000-0000-000000000001',
-  'issue177-alias@example.test',
-  '17710000-0000-0000-0000-000000000002',
-  '17710000-0000-0000-0000-000000000001'
-);
-
 INSERT INTO public.documents (id, project_id, external_id, title, text) VALUES
   ('17740000-0000-0000-0000-000000000001',
    '17700000-0000-0000-0000-000000000001', '177-D1', 'Doc 1', 'texto'),
@@ -89,11 +78,9 @@ INSERT INTO public.assignments (id, project_id, document_id, user_id, status, ty
    '17700000-0000-0000-0000-000000000002',
    '17740000-0000-0000-0000-000000000003',
    '17710000-0000-0000-0000-000000000005', 'pendente', 'codificacao', NULL),
-  -- Pendência gravada sob o uid CRU da conta-alias (legado anterior à
-  -- 20260716155000, quando as filas já resolviam a identidade canônica mas
-  -- nem toda escrita resolvia). Não há membership com esse user_id, então ela
-  -- é o caso que separa "varrer o que é do removido" de "varrer tudo que não
-  -- tem membership": tem de sobreviver à remoção de qualquer outro membro.
+  -- Pendência de uma conta sem membership no projeto. É o caso que separa
+  -- "varrer o que é do removido" de "varrer tudo que não tem membership": tem de sobreviver à
+  -- remoção de qualquer outro membro.
   ('17750000-0000-0000-0000-000000000004',
    '17700000-0000-0000-0000-000000000001',
    '17740000-0000-0000-0000-000000000001',
@@ -207,46 +194,16 @@ BEGIN
   END IF;
 
   -- O trigger varre por (project_id, user_id) DA LINHA REMOVIDA, não "toda
-  -- pendência sem membership": a do uid cru da conta-alias fica de pé, embora
-  -- não tenha membership própria. Trocar o filtro por uma varredura ampla
-  -- apagaria trabalho de quem continua no projeto.
+  -- pendência sem membership": a da conta sem membership fica de pé.
   IF NOT EXISTS (
     SELECT 1 FROM public.assignments
     WHERE id = '17750000-0000-0000-0000-000000000004' AND status = 'pendente'
   ) THEN
     RAISE EXCEPTION
-      'FALHOU: pendência de conta-alias caiu junto com a remoção de outro membro';
-  END IF;
-
-  -- A FK composta cuida dos aliases do membro removido; o do coordenador fica.
-  IF NOT EXISTS (
-    SELECT 1 FROM public.member_email_links
-    WHERE member_user_id = '17710000-0000-0000-0000-000000000001'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU: alias do coordenador sumiu sem remoção';
+      'FALHOU: pendência de conta sem membership caiu junto com a remoção de outro membro';
   END IF;
 
   RAISE NOTICE 'OK: autoidentidade preservada, terceiro removido, pendência liberada';
-END;
-$$;
-
--- ----- A conta-alias também não remove a identidade que exerce -----
-SELECT set_config('request.jwt.claims',
-  '{"sub":"17710000-0000-0000-0000-000000000002","supabase_uid":"17710000-0000-0000-0000-000000000002"}', true);
-SET LOCAL ROLE authenticated;
-DELETE FROM public.project_members
-WHERE id = '17730000-0000-0000-0000-000000000001';
-RESET ROLE;
-
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM public.project_members
-    WHERE id = '17730000-0000-0000-0000-000000000001'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU: alias removeu a identidade canônica que exerce';
-  END IF;
-  RAISE NOTICE 'OK: alias não remove a identidade canônica';
 END;
 $$;
 

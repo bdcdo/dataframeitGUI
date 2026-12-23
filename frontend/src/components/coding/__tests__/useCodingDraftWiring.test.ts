@@ -43,17 +43,17 @@ function draftsApi(over: Partial<CodingDraftsApi> = {}): CodingDraftsApi {
     submitConfirmed: vi.fn(),
     recovery: { kind: "none" },
     storageAvailable: true,
-    staleDiscardedCount: 0,
+    removedDraftCount: 0,
     ...over,
   } as CodingDraftsApi;
 }
 
 // Roda a fiação em modo Explorar, com o doc de browse podendo trocar entre
 // renders — que é exatamente o que a seleção no picker faz.
-function renderWiring(initialDoc: CodingDocument) {
-  const drafts = draftsApi();
+function renderWiring(initialDoc: CodingDocument, over: Partial<CodingDraftsApi> = {}) {
+  const drafts = draftsApi(over);
   const view = renderHook(
-    ({ doc }: { doc: CodingDocument }) => {
+    ({ doc, loading = false }: { doc: CodingDocument; loading?: boolean }) => {
       const dirtyDocs = useDirtyDocs();
       return useCodingDraftWiring({
         mode: "browse",
@@ -61,14 +61,15 @@ function renderWiring(initialDoc: CodingDocument) {
         drafts,
         dirtyDocs,
         markDirty: dirtyDocs.markDirty,
+        markClean: dirtyDocs.markClean,
         restoreAssignedDraft: vi.fn(),
         browseDocId: doc.document.id,
-        browseDoc: doc,
+        browseDoc: loading ? undefined : doc,
         existingAnswers: {},
         existingJustifications: {},
       });
     },
-    { initialProps: { doc: initialDoc } },
+    { initialProps: { doc: initialDoc } as { doc: CodingDocument; loading?: boolean } },
   );
   return { ...view, drafts };
 }
@@ -108,18 +109,55 @@ describe("useCodingDraftWiring — o rascunho retomado pertence a um documento s
     ).not.toContain("resposta-do-doc-A");
   });
 
-  it("voltar ao documento de origem ainda mostra o rascunho retomado", () => {
-    const docA = browseDoc("A");
-    const { result, rerender } = renderWiring(docA);
+  // O formulário volta com o que o servidor tem, e a faixa oferece o slot, que
+  // guarda também o que foi digitado DEPOIS de retomar. Semear de novo o snapshot
+  // retomado mostraria uma versão sem essas edições, sem sinal nenhum.
+  it("voltar ao documento de origem parte do servidor, com a oferta de volta", () => {
+    const docA = browseDoc("A", { q1: "do-servidor-A" });
+    const { result, rerender, drafts } = renderWiring(docA);
 
     act(() => result.current.handleRestoreDraft());
     rerender({ doc: browseDoc("B") });
     rerender({ doc: docA });
 
-    // A retomada não é desfeita pela ida e volta: o snapshot continua sendo de A,
-    // e é A quem o recebe.
-    expect(result.current.browseDocForCoder?.initialAnswers).toEqual(
-      DRAFT_DE_A.answers,
+    expect(result.current.browseDocForCoder?.initialAnswers).toEqual({ q1: "do-servidor-A" });
+    expect(drafts.openDocument).toHaveBeenLastCalledWith(
+      "A",
+      { answers: { q1: "do-servidor-A" }, notes: "nota-do-servidor-A" },
+      false,
     );
+  });
+
+  // Enviar com obrigatória em aberto mantém o documento e o rebusca. Mutação
+  // vermelha: decidir pelo id — o formulário remontaria com o rascunho retomado
+  // por cima do que o servidor acabou de gravar, e o próximo envio o regravaria.
+  it("documento rebuscado depois do envio não volta a mostrar o rascunho retomado", () => {
+    const { result, rerender } = renderWiring(browseDoc("A"));
+    act(() => result.current.handleRestoreDraft());
+    rerender({ doc: browseDoc("A", { q1: "gravado-depois-de-retomar" }) });
+    expect(result.current.browseDocForCoder?.initialAnswers).toEqual({
+      q1: "gravado-depois-de-retomar",
+    });
+  });
+
+  // Mutação vermelha: devolver `drafts.recovery` direto. A faixa de A ficaria na
+  // tela durante a carga de B, com "Descartar" já agindo sobre B.
+  it("a oferta de um documento não aparece enquanto o seguinte carrega", () => {
+    const recovery = { kind: "orphaned" as const, unplaced: [{ name: "q9", value: "x" }] };
+    const { result, rerender } = renderWiring(browseDoc("A"), { recovery });
+    expect(result.current.recovery).toBe(recovery);
+    rerender({ doc: browseDoc("B"), loading: true });
+    expect(result.current.recovery).toEqual({ kind: "none" });
+  });
+
+  it.each([
+    ["sem edição na tela, descartar apaga também o indicador", false],
+    ["com edição na tela, descartar mantém o indicador", true],
+  ])("%s", (_name, stillEdited) => {
+    const { result } = renderWiring(browseDoc("A"), { discardDraft: vi.fn(() => stillEdited) });
+    act(() => result.current.handleRestoreDraft());
+    expect(result.current.activeDocUnsent).toBe(true);
+    act(() => result.current.handleDiscardDraft());
+    expect(result.current.activeDocUnsent).toBe(stillEdited);
   });
 });

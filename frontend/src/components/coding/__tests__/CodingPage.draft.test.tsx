@@ -15,19 +15,20 @@ import { warmUpJsdom } from "@/test-utils/jsdom-warm-up";
 import { pasteInto } from "@/test-utils/paste-into";
 import { render, screen, waitFor, cleanup, act, within, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import type { PydanticField, AssignedDoc } from "@/lib/types";
 
-const { saveResponse, getDocumentsForBrowse, urlParams } = vi.hoisted(() => ({
+const { saveResponse, getDocumentsForBrowse, getDocumentForCoding, urlParams } = vi.hoisted(() => ({
   saveResponse: vi.fn(),
   getDocumentsForBrowse: vi.fn(),
+  getDocumentForCoding: vi.fn(),
   urlParams: { current: {} as Record<string, string | null> },
 }));
 
 vi.mock("@/actions/responses", () => ({ saveResponse }));
 vi.mock("@/actions/documents", () => ({
   getDocumentsForBrowse,
-  getDocumentForCoding: vi.fn(),
+  getDocumentForCoding,
   // O texto do doc aberto vem por aqui, não mais na fila de assignments.
   // Devolve o mesmo `texto-${id}` que os fixtures traziam, para as asserções
   // continuarem valendo — agora sobre o caminho de fetch sob demanda.
@@ -62,7 +63,7 @@ vi.mock("@/components/ui/resizable", () => ({
   ResizablePanel: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   ResizableHandle: () => <div />,
 }));
-vi.mock("@/components/coding/DocumentReader", () => ({
+vi.mock("@/components/shared/DocumentReader", () => ({
   DocumentReader: () => <div data-testid="doc-reader" />,
 }));
 vi.mock("@/components/coding/DocumentPicker", () => ({
@@ -90,7 +91,7 @@ vi.mock("@/components/coding/CodingHeader", () => ({
     </div>
   ),
 }));
-vi.mock("@/components/coding/FullscreenNav", () => ({
+vi.mock("@/components/shared/FullscreenNav", () => ({
   FullscreenNav: () => <div data-testid="fsnav" />,
 }));
 
@@ -138,7 +139,7 @@ function renderPage(
   existingAnswers: Record<string, Record<string, unknown>> = {},
   documents: AssignedDoc[] = [assignedDoc(DOC)],
 ) {
-  return render(
+  const page = (over: Partial<ComponentProps<typeof CodingPage>> = {}) => (
     <CodingPage
       roundFilter={ROUND_FILTER}
       userId={USER}
@@ -147,8 +148,15 @@ function renderPage(
       fields={FIELDS}
       existingAnswers={existingAnswers}
       hasAssignments
-    />,
+      {...over}
+    />
   );
+  const view = render(page());
+  // Só as props mudam, como num refresh do RSC: a tela continua montada.
+  return {
+    ...view,
+    refresh: (over: Partial<ComponentProps<typeof CodingPage>>) => view.rerender(page(over)),
+  };
 }
 
 function plantDraft(draftAnswers: Record<string, unknown>, base = {}) {
@@ -182,6 +190,10 @@ const answerInput = () => screen.getAllByRole("textbox")[0];
 const typeAnswer = async (user: ReturnType<typeof userEvent.setup>, text: string) => {
   await pasteInto(answerInput(), text, user);
 };
+
+// `typeAnswer` cola no fim do que já está no campo; aqui o valor é trocado.
+const replaceAnswer = (value: string) =>
+  fireEvent.change(answerInput(), { target: { value } });
 
 // O primeiro teste deste arquivo pagava o carregamento a frio de React DOM,
 // Testing Library, user-event e Radix e estourava os 5 s com a suíte
@@ -229,6 +241,14 @@ describe("critério 4 — a tela diz se há alterações não enviadas", () => {
     await waitFor(() =>
       expect(screen.queryByText(/alterações não enviadas/i)).toBeNull(),
     );
+  });
+
+  it("mantém o indicador ao entrar em fullscreen", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await typeAnswer(user, "Zolgensma");
+    await user.keyboard("{Control>}{Shift>}F{/Shift}{/Control}");
+    expect(screen.getByText(/alterações não enviadas/i)).toBeTruthy();
   });
 
   // A razão de o indicador NÃO sair do storage: aqui o localStorage está
@@ -326,6 +346,47 @@ describe("recuperação — oferecer, nunca aplicar em silêncio", () => {
     ).toBeNull();
   });
 
+  it("mostra e preserva a resposta de uma pergunta removida, até descartar", async () => {
+    plantDraft({ q1: "igual", removida: "trabalho" }, { q1: "igual" });
+    renderPage({ [DOC]: { q1: "igual" } });
+    expect((await screen.findByRole("listitem")).textContent).toBe("removida: trabalho");
+    expect(storedDraft()?.draft.answers.removida).toBe("trabalho");
+
+    fireEvent.click(screen.getByRole("button", { name: "Descartar" }));
+    expect(storedDraft()).toBeNull();
+    expect(screen.queryByRole("listitem")).toBeNull();
+  });
+
+  it("avisa na tela quando remove um rascunho expirado", async () => {
+    const oldKey = codingDraftStorageKey({ userId: USER, projectId: PROJECT, documentId: "d-antigo" });
+    window.localStorage.setItem(oldKey, JSON.stringify({
+      formatVersion: 1,
+      writeToken: "tok-antigo",
+      userId: USER,
+      projectId: PROJECT,
+      documentId: "d-antigo",
+      updatedAt: Date.now() - 31 * 24 * 60 * 60_000,
+      base: { answers: {}, notes: "" },
+      draft: { answers: { q1: "trabalho" }, notes: "" },
+    }));
+    renderPage();
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      expect.stringContaining("1 rascunho de codificação foi apagado"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Entendi" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("avisa na tela sobre um envelope ilegível no documento aberto", async () => {
+    window.localStorage.setItem(KEY, "{json inválido");
+    renderPage();
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      expect.stringContaining("formato que esta versão não lê"),
+    );
+  });
+
   it("anuncia o que seria sobrescrito quando o servidor andou depois do rascunho", async () => {
     plantDraft({ q1: "do rascunho" }, { q1: "antigo" });
     renderPage({ [DOC]: { q1: "servidor-novo" } });
@@ -341,10 +402,7 @@ describe("recuperação — oferecer, nunca aplicar em silêncio", () => {
   });
 });
 
-// A região live da oferta precisa existir antes de a oferta chegar (#635). Em
-// fullscreen a faixa não se aplica; se ela desmontasse ali (como era), a região
-// voltaria a nascer populada na saída. Mutação vermelha: devolver o
-// `!isFullscreen &&` em volta de `CodingDraftBanner` no `CodingPage`.
+// A região live e a oferta permanecem disponíveis em fullscreen.
 describe("região live da oferta atravessa o fullscreen", () => {
   it("entrar e sair do fullscreen não remonta a região", async () => {
     const user = userEvent.setup();
@@ -356,47 +414,195 @@ describe("região live da oferta atravessa o fullscreen", () => {
     );
     const live = offerRegion();
 
+    const announced = live?.firstElementChild;
+
     await user.keyboard("{Control>}{Shift>}F{/Shift}{/Control}");
-    expect(screen.queryByRole("button", { name: /retomar rascunho/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /retomar rascunho/i })).toBeTruthy();
     expect(offerRegion()).toBe(live);
-    expect(live?.textContent).toBe("");
+    expect(live?.textContent).toMatch(/alterações não enviadas/i);
 
     await user.keyboard("{Escape}");
     expect(screen.getByRole("button", { name: /retomar rascunho/i })).toBeTruthy();
     expect(offerRegion()).toBe(live);
-    expect(live?.textContent).toMatch(/alterações não enviadas/i);
+    // A oferta não saiu da tela: alternar não a anuncia de novo.
+    expect(live?.firstElementChild).toBe(announced);
   });
 });
 
-// Em fullscreen a faixa fica sem oferta; a saída é a chegada dela à tela, e a
-// idade é medida dali. Medida do instante em que a oferta chegou ao hook (a
-// abertura do documento), ela ficava parada no valor daquele momento, e horas
-// em fullscreen sumiam da frase. Só o `Date` é falso: os timers da região live
-// e do `waitFor` seguem reais.
-describe("idade do rascunho depois do fullscreen", () => {
-  afterEach(() => {
-    vi.useRealTimers();
+// O refresh troca as props com a tela montada. Mutação vermelha: tirar a `key` de
+// `CodingPageInner`, ou deixar de fora dela um dos donos do formulário.
+describe("troca do dono do formulário com a tela aberta", () => {
+  it("conta trocada em outra aba: quem entra não vê nem herda o que o outro digitou", async () => {
+    const user = userEvent.setup();
+    const { refresh } = renderPage();
+    await typeAnswer(user, "resposta de A");
+
+    refresh({ userId: "outro-usuario" });
+
+    expect(answerInput()).toHaveProperty("value", "");
+    expect(screen.queryByText(/alterações não enviadas/i)).toBeNull();
+    // O pendente foi gravado no slot de A na desmontagem, e em nenhum outro.
+    expect(Object.keys(window.localStorage)).toEqual([KEY]);
+    expect(storedDraft()?.draft.answers).toEqual({ q1: "resposta de A" });
   });
 
-  it("conta o tempo passado em fullscreen, na faixa e na região live", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-11-16T09:00:00Z"));
+  it("rodada atual trocada pelo coordenador não herda as respostas da anterior", async () => {
     const user = userEvent.setup();
-    plantDraft({ q1: "do rascunho" });
-    renderPage({ [DOC]: { q1: "do servidor" } });
+    const { refresh } = renderPage();
+    await typeAnswer(user, "da rodada 1");
+    refresh({ roundFilter: { ...ROUND_FILTER, currentRoundKey: "round-2" } });
+    expect(answerInput()).toHaveProperty("value", "");
+    expect(await screen.findByRole("button", { name: /retomar rascunho/i })).toBeTruthy();
+  });
 
-    await waitFor(() => expect(offerRegion()?.textContent).toMatch(/há 5 minutos/));
+  it("sair de `visualizar como` não deixa as respostas do outro no próprio formulário", () => {
+    const { refresh } = renderPage();
+    refresh({
+      viewedUserId: "observado",
+      readOnly: true,
+      existingAnswers: { [DOC]: { q1: "do observado" } },
+    });
+    expect(answerInput()).toHaveProperty("value", "do observado");
+    refresh({ existingAnswers: { [DOC]: { q1: "minha" } } });
+    expect(answerInput()).toHaveProperty("value", "minha");
+  });
+});
 
-    await user.keyboard("{Control>}{Shift>}F{/Shift}{/Control}");
-    vi.setSystemTime(new Date("2026-11-16T12:00:00Z"));
-    await user.keyboard("{Escape}");
+// O mesmo documento salvo em outro aparelho chega pelas props do próximo refresh.
+// Mutação vermelha: voltar a semear as respostas do servidor no reducer.
+describe("o servidor mudou com a tela aberta", () => {
+  it("documento sem edição mostra, e envia, o que o servidor tem agora", async () => {
+    const user = userEvent.setup();
+    const { refresh } = renderPage({ [DOC]: { q1: "antiga" } });
 
-    await waitFor(() => expect(offerRegion()?.textContent).toMatch(/há 3 horas/));
-    // A cópia visível (`aria-hidden`) diz o mesmo que a região live.
-    const visible = screen
-      .getAllByText(/salvas neste navegador há 3 horas/)
-      .filter((el) => !offerRegion()?.contains(el));
-    expect(visible).toHaveLength(1);
+    refresh({
+      existingAnswers: { [DOC]: { q1: "nova" } },
+      existingJustifications: { [DOC]: { _notes: "nota nova" } },
+    });
+
+    expect(answerInput()).toHaveProperty("value", "nova");
+    await user.click(screen.getByRole("button", { name: /enviar/i }));
+    expect(saveResponse).toHaveBeenCalledWith(
+      PROJECT,
+      DOC,
+      { q1: "nova" },
+      expect.objectContaining({ notes: "nota nova" }),
+    );
+  });
+
+  it("documento com edição não enviada mantém o que a pessoa digitou", async () => {
+    const { refresh } = renderPage({ [DOC]: { q1: "antiga" } });
+    replaceAnswer("digitada");
+
+    refresh({ existingAnswers: { [DOC]: { q1: "nova" } } });
+
+    expect(answerInput()).toHaveProperty("value", "digitada");
+    expect(screen.getByText(/alterações não enviadas/i)).toBeTruthy();
+  });
+
+  it("depois do envio, a tela mantém o enviado até o refresh e então segue o servidor", async () => {
+    // Obrigatória em aberto: é o envio que deixa o documento na tela.
+    saveResponse.mockResolvedValue({ success: true, missingRequiredFields: ["outra"] });
+    const user = userEvent.setup();
+    const { refresh } = renderPage({ [DOC]: { q1: "antiga" } });
+    replaceAnswer("enviada");
+    await user.click(screen.getByRole("button", { name: /enviar/i }));
+    await waitFor(() => expect(screen.queryByText(/alterações não enviadas/i)).toBeNull());
+    expect(answerInput()).toHaveProperty("value", "enviada");
+
+    refresh({ existingAnswers: { [DOC]: { q1: "enviada" } } });
+    expect(answerInput()).toHaveProperty("value", "enviada");
+    refresh({ existingAnswers: { [DOC]: { q1: "de outro aparelho" } } });
+    expect(answerInput()).toHaveProperty("value", "de outro aparelho");
+  });
+
+  it("refresh anterior ao envio, que chega com ele em voo, não traz de volta a resposta antiga", async () => {
+    let finish: (value: unknown) => void = () => {};
+    saveResponse.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const { refresh } = renderPage({ [DOC]: { q1: "antiga" } });
+    replaceAnswer("enviada");
+    fireEvent.click(screen.getByRole("button", { name: /enviar/i }));
+    refresh({ existingAnswers: { [DOC]: { q1: "antiga" } } });
+    await act(async () => finish({ success: true, missingRequiredFields: ["outra"] }));
+    expect(answerInput()).toHaveProperty("value", "enviada");
+  });
+
+  it("rascunho que o servidor alcançou sai do slot, e não volta a ser oferecido", async () => {
+    plantDraft({ q1: "nova" }, { q1: "antiga" });
+    const { refresh } = renderPage({ [DOC]: { q1: "antiga" } });
+    expect(await screen.findByRole("button", { name: /retomar rascunho/i })).toBeTruthy();
+    refresh({ existingAnswers: { [DOC]: { q1: "nova" } } });
+    expect(storedDraft()).toBeNull();
+    expect(screen.queryByRole("button", { name: /retomar rascunho/i })).toBeNull();
+  });
+
+  // O baseline do rascunho acompanha a tela. Mutação vermelha: manter o da
+  // abertura — a edição que repete o valor antigo passaria por "nada a enviar".
+  it("voltar ao valor antigo depois do refresh é edição, com cópia local", async () => {
+    const { refresh } = renderPage({ [DOC]: { q1: "antiga" } });
+    refresh({ existingAnswers: { [DOC]: { q1: "nova" } } });
+    replaceAnswer("antiga");
+
+    await waitFor(() => expect(storedDraft()?.draft.answers).toEqual({ q1: "antiga" }));
+    expect(storedDraft()?.base.answers).toEqual({ q1: "nova" });
+  });
+
+  it("a oferta pendente sobrevive ao refresh e à edição de outra parte do formulário", async () => {
+    const user = userEvent.setup();
+    plantDraft({ q1: "do rascunho" }, { q1: "antiga" });
+    const { refresh } = renderPage({ [DOC]: { q1: "antiga" } });
+    refresh({ existingAnswers: { [DOC]: { q1: "nova" } } });
+    await user.click(screen.getByRole("button", { name: /notas e sugestões/i }));
+    await pasteInto(screen.getByPlaceholderText(/anotações, dúvidas/i), "uma nota", user);
+
+    await waitFor(() => expect(storedDraft()?.draft.notes).toBe("uma nota"));
+    expect(storedDraft()?.draft.answers).toEqual({ q1: "do rascunho" });
+  });
+});
+
+// O refresh que todo envio dispara tira o documento concluído da fila, ou o reordena.
+// Mutação vermelha: voltar a guardar o documento aberto pela posição na lista.
+describe("a fila muda de tamanho ou de ordem depois do envio", () => {
+  const A = assignedDoc(DOC);
+  const B = assignedDoc("d2");
+  const C = assignedDoc("d3");
+  const answersByDoc = { d1: { q1: "de A" }, d2: { q1: "de B" }, d3: { q1: "de C" } };
+  const submit = async () => {
+    await userEvent.setup().click(screen.getByRole("button", { name: /enviar respostas/i }));
+    await waitFor(() => expect(saveResponse).toHaveBeenCalled());
+  };
+
+  it("enviar A abre B, e o refresh sem A não pula para C", async () => {
+    const { refresh } = renderPage(answersByDoc, [A, B, C]);
+    await submit();
+    await waitFor(() => expect(answerInput()).toHaveProperty("value", "de B"));
+    refresh({ documents: [B, C] });
+    expect(answerInput()).toHaveProperty("value", "de B");
+    expect(urlParams.current.doc).toBe("d2");
+  });
+
+  it("restando só B, o refresh sem A mostra B, e não a tela vazia", async () => {
+    const { refresh } = renderPage(answersByDoc, [A, B]);
+    await submit();
+    await waitFor(() => expect(answerInput()).toHaveProperty("value", "de B"));
+    refresh({ documents: [B] });
+    expect(answerInput()).toHaveProperty("value", "de B");
+  });
+
+  it("envio incompleto continua no documento quando a ordem recente o leva ao topo", async () => {
+    urlParams.current = { doc: "d2" };
+    saveResponse.mockResolvedValue({ success: true, missingRequiredFields: ["q1"] });
+    const { refresh } = renderPage(answersByDoc, [A, B, C]);
+    await submit();
+    refresh({ codedAtByDoc: { d2: "2026-12-23T00:00:00Z" } });
+    expect(answerInput()).toHaveProperty("value", "de B");
+  });
+
+  it("documento aberto que saiu da fila dá lugar ao que ficou na posição dele", () => {
+    urlParams.current = { doc: "d3" };
+    const { refresh } = renderPage(answersByDoc, [A, B, C]);
+    refresh({ documents: [A, B] });
+    expect(answerInput()).toHaveProperty("value", "de B");
   });
 });
 
@@ -417,6 +623,43 @@ describe("envio confirmado", () => {
 
     await user.click(screen.getByRole("button", { name: /enviar/i }));
     await waitFor(() => expect(storedDraft()).toBeNull());
+  });
+
+  // Concluído, o documento sai da fila no refresh do próprio envio e levaria a
+  // faixa junto. Mutação vermelha: só deixar de avançar, sem abrir em Explorar.
+  it("enviar com a oferta pendente mantém o documento e a oferta quando ele sai da fila", async () => {
+    getDocumentForCoding.mockResolvedValue({
+      document: { ...assignedDoc(DOC), text: "texto", exclusionPending: null },
+      existingAnswers: { q1: "nova" },
+      existingJustifications: null,
+    });
+    const user = userEvent.setup();
+    plantDraft({ q1: "do servidor", removida: "trabalho" }, { q1: "do servidor" });
+    const { refresh } = renderPage({ [DOC]: { q1: "do servidor" } }, [assignedDoc(DOC), assignedDoc("d2")]);
+    await typeAnswer(user, "nova");
+    await user.click(screen.getByRole("button", { name: /enviar/i }));
+
+    await waitFor(() =>
+      expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining("não foi incluído")),
+    );
+    refresh({ documents: [assignedDoc("d2")] });
+    expect((await screen.findByRole("listitem")).textContent).toBe("removida: trabalho");
+    expect(urlParams.current.doc).toBe(DOC);
+    expect(answerInput()).toHaveProperty("value", "nova");
+  });
+
+  it("com o envio em voo, a faixa não aceita retomar nem descartar", async () => {
+    let finish: (value: unknown) => void = () => {};
+    saveResponse.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    plantDraft({ q1: "do rascunho" });
+    renderPage({ [DOC]: { q1: "do servidor" } });
+    const restore = await screen.findByRole("button", { name: /retomar rascunho/i });
+
+    fireEvent.click(screen.getByRole("button", { name: /enviar/i }));
+    await waitFor(() => expect(restore).toHaveProperty("disabled", true));
+    expect(screen.getByRole("button", { name: "Descartar" })).toHaveProperty("disabled", true);
+    await act(async () => finish({ success: false, error: "falhou" }));
+    expect(restore).toHaveProperty("disabled", false);
   });
 
   // Mutação vermelha: apagar o rascunho no `finally` em vez de no ramo de

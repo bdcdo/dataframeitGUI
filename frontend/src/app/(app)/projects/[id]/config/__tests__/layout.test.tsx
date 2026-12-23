@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import ConfigLayout from "../layout";
 
 const access = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/page-auth", () => ({ requireProjectPageAccess: access }));
+vi.mock("@/lib/auth/page-auth", () => ({ requireProjectPageAccess: access }));
 vi.mock("next/navigation", () => ({
   redirect: (path: string) => { throw new Error(path); },
 }));

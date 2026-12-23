@@ -25,7 +25,7 @@ const state = vi.hoisted(() => ({
 // Espião na fronteira: a regra da ressincronização tem teste próprio
 // (compare-assignment-sync.test.ts); aqui só interessa QUE o save a dispara.
 const resyncMock = vi.hoisted(() => vi.fn(async () => ({ checked: 0, changes: [] })));
-vi.mock("@/lib/compare-assignment-sync", () => ({ resyncProjectCompareAssignments: resyncMock }));
+vi.mock("@/lib/server/compare-assignment-sync", () => ({ resyncProjectCompareAssignments: resyncMock }));
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ getAuthUser: async () => ({ id: "userCoord" }) }));
@@ -44,7 +44,6 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 
 import {
-  backfillSchemaVersionHistory,
   publishMajorVersion,
   saveLlmConfig,
   savePrompt,
@@ -152,32 +151,10 @@ describe("gravar o schema ressincroniza os assignments de comparação", () => {
 
   // A reconstrução do histórico reatribui a versão das respostas, e o piso de
   // versão da Comparação passa a contar outras respostas.
-  it("reconstruir o histórico de versões ressincroniza", async () => {
-    state.tableData = {
-      projects: [projectRow({
-        pydantic_fields: [FIELD],
-        schema_revision: 3,
-      })],
-      schema_change_log: [{
-        id: "log-1", project_id: "p1", field_name: "q1", before_value: {}, after_value: FIELD,
-        created_at: "2026-01-01T00:00:00.000Z", change_type: null,
-      }],
-      responses: [],
-    };
-    state.rpcResults = { apply_schema_backfill: { data: commitRow({ schema_revision: 4, pydantic_fields: [FIELD] }) } };
-
-    const result = await backfillSchemaVersionHistory("p1", { revision: 3 });
-
-    expect(result.status).toBe("saved");
-    expect(resyncMock).toHaveBeenCalledTimes(1);
-    expect(resyncMock).toHaveBeenCalledWith(expect.anything(), "p1");
-  });
-
   it("publicar MAJOR ressincroniza: o piso de versão muda a divergência", async () => {
     state.tableData = {
       projects: [projectRow({
         pydantic_fields: [FIELD],
-        pydantic_code: "class Analysis(BaseModel):\n    q1: str\n",
         schema_revision: 7,
       })],
     };
@@ -387,39 +364,6 @@ describe("saveSchemaFromGUI", () => {
     });
   });
 
-  // O backend recusa código acima de 64 KiB ao compilar. Sem a checagem o save
-  // passava e o projeto só quebrava ao rodar o LLM.
-  it("recusa o save quando o código gerado passa do teto do backend", async () => {
-    state.tableData = { projects: [projectRow()] };
-    const huge = { ...FIELD, help_text: "a".repeat(70_000) };
-
-    const result = await saveSchemaFromGUI("p1", [huge], EMPTY_BASELINE);
-
-    expect(result).toEqual({
-      status: "error",
-      message: expect.stringMatching(
-        /^O schema ficou grande demais para salvar: o código gerado tem 140\.\d{3} caracteres e o limite é 65\.536\. /,
-      ),
-    });
-    expect(state.rpcs).toHaveLength(0);
-  });
-
-  // Schema gravado acima do teto antes da checagem: o save que o encurta
-  // passa, ou o coordenador ficaria sem caminho de volta.
-  it("aceita o save que encurta um schema que já estava acima do teto", async () => {
-    const huge = { ...FIELD, help_text: "a".repeat(70_000) };
-    state.tableData = { projects: [projectRow({ pydantic_fields: [huge] })] };
-    state.rpcResults = { commit_project_schema: { data: commitRow() } };
-
-    const result = await saveSchemaFromGUI(
-      "p1",
-      [{ ...FIELD, help_text: "a".repeat(60_000) }],
-      EMPTY_BASELINE,
-    );
-
-    expect(result.status).toBe("saved");
-  });
-
   it("toast lista no máximo três erros e conta o resto", async () => {
     state.tableData = { projects: [projectRow()] };
     const blank = (n: number): PydanticField => ({
@@ -463,7 +407,6 @@ describe("publishMajorVersion", () => {
     state.tableData = {
       projects: [projectRow({
         pydantic_fields: [FIELD],
-        pydantic_code: "class Analysis(BaseModel):\n    q1: str\n",
         schema_version_minor: 18,
         schema_revision: 7,
       })],
@@ -501,13 +444,10 @@ describe("publishMajorVersion", () => {
     expect(state.writes).toHaveLength(0);
   });
 
-  // A RPC deriva pydantic_hash do código; sem código o hash sairia nulo, que
-  // compare-version.ts lê como "projeto anterior ao versionamento".
-  it("recusa publicar MAJOR em projeto sem schema salvo", async () => {
+  it("recusa publicar MAJOR em projeto sem pergunta", async () => {
     state.tableData = {
       projects: [projectRow({
-        pydantic_fields: [FIELD],
-        pydantic_code: null,
+        pydantic_fields: [],
         schema_revision: 7,
       })],
     };
@@ -536,239 +476,6 @@ describe("publishMajorVersion", () => {
       current: { revision: 8, version: "0.19.0" },
     });
     expect(state.rpcs).toHaveLength(0);
-  });
-});
-
-describe("backfillSchemaVersionHistory", () => {
-  // Tabelas cujas leituras paginadas o backfill resolveu.
-  const pagedTables = () =>
-    state.reads.filter((r) => r.table !== "projects").map((r) => r.table);
-
-  it("calcula em TypeScript e aplica logs, respostas e revisão numa única RPC", async () => {
-    state.tableData = {
-      projects: [projectRow({
-        pydantic_fields: [FIELD],
-        schema_revision: 3,
-      })],
-      schema_change_log: [{
-        id: "log-1",
-        project_id: "p1",
-        field_name: "q1",
-        before_value: {},
-        after_value: FIELD,
-        created_at: "2026-01-01T00:00:00.000Z",
-        change_type: null,
-      }],
-      responses: [],
-    };
-    state.rpcResults = {
-      apply_schema_backfill: {
-        data: commitRow({ schema_revision: 4, pydantic_fields: [FIELD] }),
-      },
-    };
-
-    const result = await backfillSchemaVersionHistory("p1", { revision: 3 });
-
-    expect(result).toMatchObject({
-      status: "saved",
-      stats: { logEntriesUpdated: 1, responsesProcessed: 0 },
-      snapshot: { revision: 4 },
-    });
-    expect(state.rpcs).toEqual([
-      expect.objectContaining({
-        fn: "apply_schema_backfill",
-        args: expect.objectContaining({
-          p_expected_revision: 3,
-          p_log_updates: [expect.objectContaining({ id: "log-1", change_type: "minor" })],
-          p_response_updates: [],
-        }),
-      }),
-    ]);
-    expect(state.writes).toHaveLength(0);
-  });
-
-  // #505: a leitura das respostas era por OFFSET, e uma resposta gravada entre
-  // duas páginas repetia ou pulava linha.
-  it("lê todas as respostas por cursor, estável com resposta gravada no meio", async () => {
-    const response = (id: string) => ({
-      id, project_id: "p1", created_at: "2026-01-02T00:00:00.000Z", answer_field_hashes: null, version_inferred_from: null,
-    });
-    state.tableData = {
-      projects: [projectRow({ pydantic_fields: [FIELD], schema_revision: 3 })],
-      schema_change_log: [],
-      responses: Array.from({ length: 1500 }, (_, i) => response(`r${String(i).padStart(4, "0")}`)),
-    };
-    state.rpcResults = { apply_schema_backfill: { data: commitRow({ schema_revision: 4, pydantic_fields: [FIELD] }) } };
-    let responseReads = 0;
-    state.afterRead = (source) => {
-      // Entra antes da primeira linha: deslocaria o OFFSET da página seguinte.
-      if (source === "responses" && ++responseReads === 1) state.tableData.responses.unshift(response("a-nova"));
-    };
-
-    const result = await backfillSchemaVersionHistory("p1", { revision: 3 });
-
-    expect(result).toMatchObject({ status: "saved", stats: { responsesProcessed: 1500 } });
-    const updates = (state.rpcs[0].args as { p_response_updates: { id: string }[] }).p_response_updates;
-    expect(new Set(updates.map((update) => update.id)).size).toBe(updates.length);
-    expect(responseReads).toBe(2);
-    expect(state.reads.filter((read) => read.table === "responses")[1].filters).toContainEqual(["gt", "id", "r0999"]);
-  });
-
-  // A RPC commita antes de o chamador ver o retorno. Validar só o retorno
-  // reportaria como falha uma escrita que aconteceu — e o backfill é a
-  // ferramenta de projeto legado, logo é quem mais encontra schema inválido.
-  it("recusa schema persistido inválido antes de chamar a RPC", async () => {
-    state.tableData = {
-      projects: [projectRow({
-        pydantic_fields: [{ ...FIELD, propriedadeDesconhecida: true }],
-        schema_revision: 3,
-      })],
-      schema_change_log: [],
-      responses: [],
-    };
-
-    const result = await backfillSchemaVersionHistory("p1", { revision: 3 });
-
-    expect(result).toEqual({
-      status: "error",
-      message:
-        "O schema persistido é inválido e precisa ser corrigido antes da edição.",
-    });
-    // O ponto do teste: nenhuma escrita foi tentada.
-    expect(state.rpcs).toHaveLength(0);
-    expect(state.writes).toHaveLength(0);
-  });
-
-  // Os SELECT paginados precedem a RPC e escapam do mapeamento por (rpc,
-  // errcode) — eram o único ponto do backfill que entregava texto do Postgres
-  // ao toast pt-BR.
-  it("não vaza a mensagem crua do Postgres quando a paginação falha", async () => {
-    state.tableData = {
-      projects: [projectRow({
-        pydantic_fields: [FIELD],
-        schema_revision: 3,
-      })],
-      schema_change_log: [],
-      responses: [],
-    };
-    state.queryErrors["schema_change_log:select"] = { message: "canceling statement due to statement timeout" };
-
-    const result = await backfillSchemaVersionHistory("p1", { revision: 3 });
-
-    expect(result).toEqual({
-      status: "error",
-      message: copyWithRef("Não foi possível reconstruir o histórico. Tente novamente."),
-    });
-    expect(state.rpcs).toHaveLength(0);
-  });
-
-  // #502: o `error` da leitura do projeto era descartado, e um timeout virava
-  // "Projeto não encontrado ou sem permissão", sem log nenhum.
-  it("falha na leitura do projeto não vira copy de permissão", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    state.queryErrors["projects:select"] = { code: "57014", message: "canceling statement due to statement timeout" };
-
-    const result = await backfillSchemaVersionHistory("p1", { revision: 3 });
-
-    expect(result).toEqual({
-      status: "error",
-      message: copyWithRef("Não foi possível ler o schema do projeto. Tente novamente."),
-    });
-    expect(consoleError).toHaveBeenCalledWith(
-      loggedLine("[schema] leitura do projeto falhou", { code: "57014" }),
-    );
-    expect(state.rpcs).toHaveLength(0);
-    consoleError.mockRestore();
-  });
-
-  // O log e as respostas eram paginados em paralelo com a leitura do projeto:
-  // páginas lidas à toa quando ela falhava, e uma falha da paginação que
-  // chegasse antes trocava a copy da leitura pela genérica do backfill.
-  it("falha na leitura do projeto não pagina log nem respostas", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    state.queryErrors = {
-      "projects:select": { code: "57014", message: "statement timeout" },
-      "schema_change_log:select": { code: "57014", message: "statement timeout" },
-      "responses:select": { code: "57014", message: "statement timeout" },
-    };
-
-    const result = await backfillSchemaVersionHistory("p1", { revision: 3 });
-
-    expect(result).toEqual({
-      status: "error",
-      message: copyWithRef("Não foi possível ler o schema do projeto. Tente novamente."),
-    });
-    expect(pagedTables()).toEqual([]);
-    consoleError.mockRestore();
-  });
-
-  // Exceção inesperada (bug, linha malformada, rede) ia crua ao toast pt-BR,
-  // com o texto do runtime em inglês: vai para o log, e o toast recebe a copy.
-  it("exceção inesperada não chega crua ao toast", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    state.tableData = {
-      projects: [projectRow({
-        pydantic_fields: [FIELD],
-        schema_revision: 3,
-      })],
-      schema_change_log: [],
-      // A linha passa pelo filtro, mas o timestamp malformado falha no
-      // casamento de versões, depois da leitura paginada.
-      responses: [{ id: "bad", project_id: "p1", created_at: Symbol("bad"), answer_field_hashes: null, version_inferred_from: null }],
-    };
-
-    const result = await backfillSchemaVersionHistory("p1", { revision: 3 });
-
-    expect(result).toEqual({
-      status: "error",
-      message: copyWithRef("Não foi possível reconstruir o histórico. Tente novamente."),
-    });
-    expect(consoleError).toHaveBeenCalledWith(
-      loggedLine("[schema] backfill falhou", { message: expect.stringMatching(/Symbol/) }),
-    );
-    expect(pagedTables()).toEqual(["schema_change_log", "responses"]);
-    expect(state.rpcs).toHaveLength(0);
-    consoleError.mockRestore();
-  });
-
-  it("projeto ausente ou filtrado pela RLS mantém a copy de permissão", async () => {
-    state.tableData = {
-      projects: [],
-      schema_change_log: [],
-      responses: [],
-    };
-
-    const result = await backfillSchemaVersionHistory("p1", { revision: 3 });
-
-    expect(result).toEqual({
-      status: "error",
-      message: "Projeto não encontrado ou sem permissão",
-    });
-  });
-
-  // O CAS compara contra a revisão que a ABA observou, como em
-  // publishMajorVersion. Sem isso, uma aba stale recebia o snapshot novo como
-  // se fosse resultado próprio: stateAfterSave o tratava como rascunho da
-  // sessão e o save seguinte revertia em silêncio o schema de outra sessão.
-  it("não reconstrói sobre uma revisão que a aba nunca viu", async () => {
-    state.tableData = {
-      projects: [projectRow({
-        pydantic_fields: [FIELD],
-        schema_revision: 5,
-      })],
-      schema_change_log: [],
-      responses: [],
-    };
-
-    const result = await backfillSchemaVersionHistory("p1", { revision: 3 });
-
-    expect(result).toMatchObject({
-      status: "conflict",
-      current: { revision: 5, version: "0.1.0" },
-    });
-    expect(state.rpcs).toHaveLength(0);
-    expect(state.writes).toHaveLength(0);
-    expect(pagedTables()).toEqual([]);
   });
 });
 

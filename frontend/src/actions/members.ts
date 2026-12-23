@@ -7,9 +7,8 @@ import {
   ClerkIdentityConflictError,
   preregisterSupabaseUser,
   reconcileVerifiedClerkEmailOwner,
-} from "@/lib/clerk-sync";
+} from "@/lib/auth/clerk-sync";
 import { retryPendingArbitrations } from "@/actions/field-reviews";
-import { retryPendingComparisons } from "@/actions/comparisons";
 import { revalidatePath } from "next/cache";
 import { serverErrorScope } from "@/lib/server-error";
 
@@ -483,41 +482,4 @@ export async function setCanArbitrate(
   return { retried };
 }
 
-// Define se um membro entra no sorteio de revisores de comparação
-// (assignComparisonReviewer). Espelha setCanArbitrate: em ambos os sentidos
-// dispara retryPendingComparisons para realocar o backlog — a contagem volta em
-// `retried` para a UI informar o coordenador.
-//
-// Habilita: drena os documentos divergentes que estavam sem revisor elegível.
-// Desabilita: a RPC atualiza a permissão e solta as comparações pendentes na
-// mesma transação; em seguida re-sorteamos os casos liberados.
-export async function setCanCompare(
-  memberId: string,
-  canCompare: boolean,
-): Promise<{
-  error?: string;
-  retried?: { assigned: number; stillNoPool: number };
-}> {
-  const supabase = await createSupabaseServer();
-  const { data, error } = await supabase
-    .rpc("set_member_comparison_permission", {
-      p_member_id: memberId,
-      p_enabled: canCompare,
-    })
-    .maybeSingle();
 
-  if (error) return { error: memberServerError("permissão de comparar", error, PERMISSION_COPY) };
-  const member = data as { project_id: string } | null;
-  if (!member) return { error: "Membro não encontrado ou sem permissão." };
-  const projectId = member.project_id;
-
-  let retried: { assigned: number; stillNoPool: number } | undefined;
-  const result = await retryPendingComparisons(projectId);
-  if (result.success) {
-    retried = { assigned: result.assigned, stillNoPool: result.stillNoPool };
-  }
-
-  revalidatePath(`/projects/${projectId}`);
-  revalidatePath(`/projects/${projectId}/config/members`);
-  return { retried };
-}

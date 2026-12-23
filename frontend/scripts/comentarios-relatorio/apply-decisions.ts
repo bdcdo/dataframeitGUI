@@ -5,10 +5,11 @@
  * Lê um arquivo JSON com a lista estruturada de decisões (produzido pelo Claude
  * a partir do .md anotado pelo usuário) e aplica:
  *   1. Mudanças no schema Pydantic (mesmas primitivas de saveSchemaFromGUI):
- *      - update projects.{pydantic_code, pydantic_hash, pydantic_fields, schema_version_*}
+ *      - update projects.{pydantic_fields, schema_version_*}
  *      - insert schema_change_log entries
  *      (sem invalidar responses: is_latest não é flipado na troca de schema —
- *       staleness é por pydantic_hash/answer_field_hashes; ver issue #349)
+ *       staleness é por answer_field_hashes, ou por schema_version_* sem
+ *       proveniência por campo; ver issue #349)
  *   2. Resolução dos comentários via INSERT/UPDATE nas tabelas corretas.
  *
  * Uso:
@@ -20,8 +21,8 @@
  *
  * Formato esperado do JSON: ver references/decisions-format.md (neste diretório).
  *
- * O cálculo (classificação, versão, log de auditoria, código Pydantic e
- * hash) usa `planSchemaPersistence` de `src/lib/schema-utils` (pura,
+ * O cálculo (classificação, versão, log de auditoria e hash
+ * por campo) usa `planSchemaPersistence` de `src/lib/schema-utils` (pura,
  * client-safe — extração da issue #63/PR #352), a mesma função usada por
  * saveSchemaFromGUI. A escrita usa a mesma RPC transacional da aplicação, de
  * modo que projeto, revisão concorrente e histórico sejam confirmados ou
@@ -138,7 +139,7 @@ async function applySchemaChanges(
   const { data: project, error: projErr } = await supabase
     .from("projects")
     .select(
-      "pydantic_fields, pydantic_hash, schema_version_major, schema_version_minor, schema_version_patch, schema_revision",
+      "pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, schema_revision",
     )
     .eq("id", projectId)
     .single();
@@ -154,18 +155,15 @@ async function applySchemaChanges(
 
   // `help_text` alterado aqui vale como "Só esclarece": ver `question_revision`
   // em references/decisions-format.md.
-  const { changeType, bumped, logEntries, code, codeSizeError, hash, fieldsWithHash } =
+  const { changeType, bumped, logEntries, fieldsWithHash } =
     planSchemaPersistence(oldFields, validatedFields, current);
-  if (codeSizeError) throw new Error(codeSizeError);
 
   const summary = {
     changeType,
     currentVersion: `${current.major}.${current.minor}.${current.patch}`,
     newVersion: `${bumped.major}.${bumped.minor}.${bumped.patch}`,
-    hashChanged: project?.pydantic_hash !== hash,
     logEntryCount: logEntries.length,
     logEntries,
-    pydanticCodePreview: code.split("\n").slice(0, 10).join("\n") + "\n...",
   };
 
   if (!write) {
@@ -180,7 +178,8 @@ async function applySchemaChanges(
   // "última resposta ativa por respondente", não "compatível com o schema
   // vigente" (rename + semântica em 20260514190000; saveSchema também não
   // flipa — src/actions/schema.ts). Staleness é detectada por
-  // pydantic_hash/answer_field_hashes. Flipar aqui reintroduziria o bug de
+  // answer_field_hashes, ou por schema_version_* quando a resposta não tem
+  // proveniência por campo. Flipar aqui reintroduziria o bug de
   // respostas LLM órfãs revivido pela migration 20260505000001 (issue #349).
 
   const { data: commitData, error: commitError } = await supabase
@@ -188,7 +187,6 @@ async function applySchemaChanges(
       p_project_id: projectId,
       p_expected_revision: project?.schema_revision ?? 0,
       p_pydantic_fields: fieldsWithHash,
-      p_pydantic_code: code,
       p_version_major: bumped.major,
       p_version_minor: bumped.minor,
       p_version_patch: bumped.patch,

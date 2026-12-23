@@ -13,10 +13,10 @@ import {
   chunkByBytes,
   docBytes,
   isPayloadTooLarge,
-  mapWithConcurrency,
   remapDuplicateMapToChunk,
   utf8Bytes,
 } from "@/lib/upload-chunking";
+import { mapWithConcurrency } from "@/lib/concurrency";
 import { STALE_PAGE_ERROR } from "@/lib/server-error";
 import { maskedServerError } from "@/test-utils/masked-server-error";
 

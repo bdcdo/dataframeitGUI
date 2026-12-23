@@ -140,12 +140,9 @@ vi.mock("@/lib/supabase/admin", () => ({
       if (queued) return queued;
       const defaultData =
         fn === "begin_clerk_access_snapshot" ||
-        fn === "complete_clerk_access_snapshot" ||
-        fn === "complete_clerk_user_revocation"
+        fn === "complete_clerk_access_snapshot"
           ? true
-          : fn === "begin_clerk_user_revocation"
-            ? (mappingReadResult.data?.supabase_user_id ?? null)
-            : null;
+          : null;
       return {
         data: defaultData,
         error: rpcErrorQueue.length > 0 ? rpcErrorQueue.shift() : linkRpcError,
@@ -198,11 +195,11 @@ beforeEach(() => {
 });
 
 async function loadPreregister() {
-  return (await import("@/lib/clerk-sync")).preregisterSupabaseUser;
+  return (await import("@/lib/auth/clerk-sync")).preregisterSupabaseUser;
 }
 
 async function loadClerkSync() {
-  return await import("@/lib/clerk-sync");
+  return await import("@/lib/auth/clerk-sync");
 }
 
 function makeClerkUser(
@@ -245,7 +242,7 @@ function reconciliationInput(
 
 // Carga a frio fora do primeiro teste (eslint-rules/test-cold-imports.mjs).
 beforeAll(async () => {
-  await import("@/lib/clerk-sync");
+  await import("@/lib/auth/clerk-sync");
 }, 30_000);
 
 describe("preregisterSupabaseUser", () => {
@@ -468,7 +465,7 @@ describe("reconcileClerkUserAccess (mapping Clerk-Supabase)", () => {
       fn: "complete_clerk_access_snapshot",
       args: {
         p_snapshot_version: 200,
-        p_verified_emails: ["ana@exemplo.com", "new@example.com"],
+        p_verified_emails: [],
       },
     });
   });
@@ -629,7 +626,7 @@ describe("reconcileClerkUserAccess", () => {
     expectSnapshotAttemptWithoutMetadataPublication();
   });
 
-  it("completeAccess recupera webhook perdido, ativa a conta real e resolve aliases pendentes", async () => {
+  it("completeAccess recupera webhook perdido e ativa a conta real", async () => {
     mappingReadResult.data = {
       supabase_user_id: "accountUid",
       access_sync_version: 1,
@@ -655,40 +652,13 @@ describe("reconcileClerkUserAccess", () => {
         p_clerk_user_id: "clerk_1",
         p_supabase_user_id: "accountUid",
         p_snapshot_version: 100,
-        p_verified_emails: ["pessoa@exemplo.com", "secundario@exemplo.com"],
+        p_verified_emails: [],
         p_first_name: "Pessoa",
         p_last_name: null,
         p_activate: true,
       },
     });
     expect(effectOrder.at(-1)).toBe("clerk:metadata");
-  });
-
-  it("posse verificada converge aliases e placeholders para o UID canônico", async () => {
-    mappingReadResult.data = {
-      supabase_user_id: "accountUid",
-      access_sync_version: 1,
-    };
-    const { reconcileClerkUserAccess } = await loadClerkSync();
-
-    await reconcileClerkUserAccess(
-      reconciliationInput({
-        verifiedEmails: ["ana@exemplo.com", "alias@exemplo.com"],
-      }),
-    );
-
-    expect(linkRpcCalls).toContainEqual({
-      fn: "complete_clerk_access_snapshot",
-      args: {
-        p_clerk_user_id: "clerk_1",
-        p_supabase_user_id: "accountUid",
-        p_snapshot_version: 100,
-        p_verified_emails: ["ana@exemplo.com", "alias@exemplo.com"],
-        p_first_name: null,
-        p_last_name: null,
-        p_activate: true,
-      },
-    });
   });
 
   it("delega marker e efeitos a duas transações ordenadas", async () => {
@@ -707,7 +677,7 @@ describe("reconcileClerkUserAccess", () => {
           p_clerk_user_id: "clerk_1",
           p_supabase_user_id: "accountUid",
           p_snapshot_version: 100,
-          p_verified_emails: ["ana@exemplo.com"],
+          p_verified_emails: [],
         },
       },
       {
@@ -716,7 +686,7 @@ describe("reconcileClerkUserAccess", () => {
           p_clerk_user_id: "clerk_1",
           p_supabase_user_id: "accountUid",
           p_snapshot_version: 100,
-          p_verified_emails: ["ana@exemplo.com"],
+          p_verified_emails: [],
           p_first_name: null,
           p_last_name: null,
           p_activate: true,
@@ -778,17 +748,19 @@ describe("reconcileClerkUserAccess", () => {
       access_sync_version: accessSyncVersion,
     };
     rpcResultQueues.complete_clerk_access_snapshot = [
-      { data: null, error: { message: "links unavailable" } },
+      { data: null, error: { message: "profiles unavailable" } },
     ];
     const { reconcileClerkUserAccess } = await loadClerkSync();
 
     await expect(
       reconcileClerkUserAccess(reconciliationInput()),
-    ).rejects.toThrow("Erro ao concluir snapshot de acesso: links unavailable");
+    ).rejects.toThrow(
+      "Erro ao concluir snapshot de acesso: profiles unavailable",
+    );
     expectSnapshotAttemptWithoutMetadataPublication();
   });
 
-  it("sem primário verificado revoga aliases de um mapping existente", async () => {
+  it("sem primário verificado revoga o acesso de um mapping existente", async () => {
     mappingReadResult.data = {
       supabase_user_id: "accountUid",
       access_sync_version: 1,
@@ -858,7 +830,7 @@ describe("reconcileClerkUserAccess", () => {
     expect(updateUserMetadataSpy).not.toHaveBeenCalled();
   });
 
-  it("404 ao reler conta removida revoga mapping e aliases idempotentemente", async () => {
+  it("404 ao reler conta removida revoga o mapping", async () => {
     mappingReadResult.data = {
       supabase_user_id: "accountUid",
       access_sync_version: 1,
@@ -873,13 +845,6 @@ describe("reconcileClerkUserAccess", () => {
         fn: "begin_clerk_user_revocation",
         args: {
           p_clerk_user_id: "clerk_1",
-        },
-      },
-      {
-        fn: "complete_clerk_user_revocation",
-        args: {
-          p_clerk_user_id: "clerk_1",
-          p_supabase_user_id: "accountUid",
         },
       },
     ]);
@@ -925,11 +890,11 @@ describe("reconcileClerkUserAccess", () => {
   it("relê, prova o mesmo e-mail e reconcilia o snapshot atual", async () => {
     clerkUserList = [
       makeClerkUser({
-        verifiedEmails: ["ana@exemplo.com", "alias@exemplo.com"],
+        verifiedEmails: ["ana@exemplo.com", "secundario@exemplo.com"],
       }),
     ];
     currentClerkUser = makeClerkUser({
-      verifiedEmails: ["ana@exemplo.com", "alias@exemplo.com"],
+      verifiedEmails: ["ana@exemplo.com", "secundario@exemplo.com"],
       observedSupabaseUid: "accountUid",
     });
     mappingReadResult.data = {
@@ -939,7 +904,7 @@ describe("reconcileClerkUserAccess", () => {
     const { reconcileVerifiedClerkEmailOwner } = await loadClerkSync();
 
     await expect(
-      reconcileVerifiedClerkEmailOwner(" Alias@Exemplo.COM "),
+      reconcileVerifiedClerkEmailOwner(" Secundario@Exemplo.COM "),
     ).resolves.toEqual({
       status: "resolved",
       userId: "accountUid",
@@ -947,14 +912,14 @@ describe("reconcileClerkUserAccess", () => {
     });
 
     expect(getUserListSpy).toHaveBeenCalledWith({
-      emailAddress: ["alias@exemplo.com"],
+      emailAddress: ["secundario@exemplo.com"],
       limit: 2,
     });
     expect(getUserSpy).toHaveBeenCalledWith("clerk_1");
     expect(linkRpcCalls.at(-1)).toMatchObject({
       fn: "complete_clerk_access_snapshot",
       args: {
-        p_verified_emails: ["ana@exemplo.com", "alias@exemplo.com"],
+        p_verified_emails: [],
       },
     });
   });
@@ -971,10 +936,10 @@ describe("reconcileClerkUserAccess", () => {
     expect(linkRpcCalls).toEqual([]);
   });
 
-  it("alias removido entre busca e releitura retorna changed sem efeitos locais", async () => {
+  it("e-mail removido entre busca e releitura retorna changed sem efeitos locais", async () => {
     clerkUserList = [
       makeClerkUser({
-        verifiedEmails: ["ana@exemplo.com", "alias@exemplo.com"],
+        verifiedEmails: ["ana@exemplo.com", "secundario@exemplo.com"],
       }),
     ];
     currentClerkUser = makeClerkUser({
@@ -984,7 +949,7 @@ describe("reconcileClerkUserAccess", () => {
     const { reconcileVerifiedClerkEmailOwner } = await loadClerkSync();
 
     await expect(
-      reconcileVerifiedClerkEmailOwner("alias@exemplo.com"),
+      reconcileVerifiedClerkEmailOwner("secundario@exemplo.com"),
     ).resolves.toEqual({ status: "changed" });
 
     expect(getUserSpy).toHaveBeenCalledWith("clerk_1");
@@ -995,10 +960,12 @@ describe("reconcileClerkUserAccess", () => {
   });
 
   it("404 após reconciliar o snapshot revoga o mapping criado na corrida", async () => {
-    clerkUserList = [makeClerkUser({ verifiedEmails: ["alias@exemplo.com"] })];
+    clerkUserList = [
+      makeClerkUser({ verifiedEmails: ["secundario@exemplo.com"] }),
+    ];
     currentClerkUser = makeClerkUser({
-      primaryEmail: "alias@exemplo.com",
-      verifiedEmails: ["alias@exemplo.com"],
+      primaryEmail: "secundario@exemplo.com",
+      verifiedEmails: ["secundario@exemplo.com"],
     });
     mappingReadResult.data = {
       supabase_user_id: "accountUid",
@@ -1008,20 +975,13 @@ describe("reconcileClerkUserAccess", () => {
     const { reconcileVerifiedClerkEmailOwner } = await loadClerkSync();
 
     await expect(
-      reconcileVerifiedClerkEmailOwner("alias@exemplo.com"),
+      reconcileVerifiedClerkEmailOwner("secundario@exemplo.com"),
     ).resolves.toEqual({ status: "changed" });
 
-    expect(linkRpcCalls.slice(-2)).toEqual([
+    expect(linkRpcCalls.slice(-1)).toEqual([
       {
         fn: "begin_clerk_user_revocation",
         args: { p_clerk_user_id: "clerk_1" },
-      },
-      {
-        fn: "complete_clerk_user_revocation",
-        args: {
-          p_clerk_user_id: "clerk_1",
-          p_supabase_user_id: "accountUid",
-        },
       },
     ]);
   });
@@ -1031,10 +991,12 @@ describe("reconcileClerkUserAccess", () => {
     // webhook de exclusão marcou o mapping antes da aplicação, então o
     // snapshot volta applied+null. Precisa ser 'changed' (retry resolve como
     // unowned), nunca ClerkIdentityConflictError terminal.
-    clerkUserList = [makeClerkUser({ verifiedEmails: ["alias@exemplo.com"] })];
+    clerkUserList = [
+      makeClerkUser({ verifiedEmails: ["secundario@exemplo.com"] }),
+    ];
     currentClerkUser = makeClerkUser({
-      primaryEmail: "alias@exemplo.com",
-      verifiedEmails: ["alias@exemplo.com"],
+      primaryEmail: "secundario@exemplo.com",
+      verifiedEmails: ["secundario@exemplo.com"],
     });
     mappingReadResult.data = {
       supabase_user_id: "accountUid",
@@ -1044,7 +1006,7 @@ describe("reconcileClerkUserAccess", () => {
     const { reconcileVerifiedClerkEmailOwner } = await loadClerkSync();
 
     await expect(
-      reconcileVerifiedClerkEmailOwner("alias@exemplo.com"),
+      reconcileVerifiedClerkEmailOwner("secundario@exemplo.com"),
     ).resolves.toEqual({ status: "changed" });
 
     expect(updateUserMetadataSpy).not.toHaveBeenCalled();

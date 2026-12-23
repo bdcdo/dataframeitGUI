@@ -13,7 +13,6 @@ import {
   diffCodingSnapshots,
   envelopeMatchesScope,
   readCodingDraft,
-  sameCodingSnapshot,
   type CodingDraftEnvelope,
   type CodingSnapshot,
 } from "@/lib/coding-draft";
@@ -164,11 +163,10 @@ describe("diffCodingSnapshots — o que difere", () => {
     const a = snapshot({ q1: { cid: "G12", doenca: "AME" } });
     const b = snapshot({ q1: { doenca: "AME", cid: "G12" } });
     expect(diffCodingSnapshots(a, b, FIELDS)).toEqual([]);
-    expect(sameCodingSnapshot(a, b, FIELDS)).toBe(true);
   });
 
   // Mutação vermelha: iterar as chaves de `answers` em vez de `fields`. Um campo
-  // que saiu do schema não seria reescrito ao aplicar (`sanitizeStoredAnswers` o
+  // que saiu do schema não é reescrito ao aplicar (`sanitizeCodingSnapshot` o
   // descarta), então contá-lo faria a faixa prometer uma mudança que não ocorre.
   it("ignora campo que saiu do schema", () => {
     expect(
@@ -279,12 +277,87 @@ describe("classifyCodingDraft — o que a faixa oferece", () => {
 
   // Um rascunho que só difere num campo removido do schema não tem o que
   // acrescentar: aplicá-lo não mudaria nada de visível.
-  it("diferença apenas em campo removido do schema é `redundant`", () => {
+  it("diferença apenas em campo removido do schema é preservada para aviso", () => {
     const r = classifyCodingDraft(
       envelope({ base: snapshot({ q1: "a" }), draft: snapshot({ q1: "a", removido: "z" }) }),
       remote,
       FIELDS,
     );
-    expect(r.kind).toBe("redundant");
+    expect(r).toEqual({ kind: "orphaned", unplaced: [{ name: "removido", value: "z" }] });
+  });
+
+  it("opção que saiu do schema não é retomável nem conta como mudança do servidor", () => {
+    const fields = [field("q1", { type: "single", options: ["nova", "outra"] })];
+    const r = classifyCodingDraft(
+      envelope({ base: snapshot({ q1: "velha" }), draft: snapshot({ q1: "nova" }) }),
+      snapshot({}),
+      fields,
+    );
+    // O servidor não andou: a base só parece diferente porque a opção dela saiu.
+    expect(r).toMatchObject({ kind: "resumable", unplaced: [] });
+    expect(
+      classifyCodingDraft(
+        envelope({ base: snapshot({}), draft: snapshot({ q1: "velha" }) }),
+        snapshot({}),
+        fields,
+      ),
+    ).toEqual({ kind: "orphaned", unplaced: [{ name: "q1", value: "velha" }] });
+  });
+
+  it("gatilho que não cabe volta ao do servidor, com a condicional que depende dele", () => {
+    const fields = [
+      field("q1", { type: "single", options: ["sim", "nao"] }),
+      field("filha", { condition: { field: "q1", equals: "sim" } }),
+    ];
+    const server = snapshot({ q1: "sim", filha: "do servidor" });
+    const draft = snapshot({ q1: "talvez", filha: null }, "nota");
+    const classify = (d: CodingSnapshot) =>
+      classifyCodingDraft(envelope({ base: server, draft: d }), server, fields);
+    // Mutação vermelha: repor só o gatilho. `filha` ficaria em branco na tela, e o
+    // envio a apagaria do servidor.
+    expect(classify(draft)).toEqual({
+      kind: "resumable",
+      draft: { ...server, notes: "nota" },
+      updatedAt: envelope().updatedAt,
+      changedFields: [CODING_DRAFT_NOTES_KEY],
+      unplaced: [{ name: "q1", value: "talvez" }],
+    });
+    // Gatilho que cabe e esconde a filha de propósito: ela não volta.
+    expect(classify(snapshot({ q1: "nao", filha: null }))).toMatchObject({
+      draft: snapshot({ q1: "nao" }),
+    });
+  });
+
+  it("schema vazio preserva o rascunho em vez de tomá-lo por repetido", () => {
+    expect(classifyCodingDraft(envelope(), snapshot({}), [])).toEqual({
+      kind: "orphaned",
+      unplaced: [{ name: "q2", value: "b" }],
+    });
+  });
+
+  // O formulário grava `null` na condicional que ele mesmo escondeu; valor de
+  // verdade numa pergunta oculta só existe quando foi o schema que a escondeu.
+  // Mutação vermelha: aplicar a condição de hoje ao valor antes de listar — a
+  // opção do gatilho renomeada junto com a condição levava a filha calada.
+  it("condicional escondida pelo schema é listada; a que a tela escondeu, não", () => {
+    const names = (answers: Record<string, unknown>, options: string[], equals: string) => {
+      const fields = [
+        field("q1", { type: "single", options }),
+        field("filha", { condition: { field: "q1", equals } }),
+      ];
+      const r = classifyCodingDraft(
+        envelope({ base: snapshot({ q1: "sim" }), draft: snapshot(answers) }),
+        snapshot({}),
+        fields,
+      );
+      return "unplaced" in r ? r.unplaced.map((answer) => answer.name) : null;
+    };
+    expect(names({ q1: "nao", filha: null }, ["sim", "nao"], "sim")).toEqual([]);
+    expect(names({ q1: "sim", filha: "texto" }, ["Sim", "nao"], "Sim")).toEqual(["filha"]);
+  });
+
+  it("resposta digitada e apagada não vira oferta", () => {
+    const blank = envelope({ base: snapshot({}), draft: snapshot({ q1: "", q2: [] }) });
+    expect(classifyCodingDraft(blank, snapshot({}), FIELDS)).toEqual({ kind: "redundant" });
   });
 });

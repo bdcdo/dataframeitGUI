@@ -353,7 +353,7 @@ describe("mergeSchemas — hash não é conteúdo do campo", () => {
 
 // Mesma classe do bloco acima: uma propriedade que o usuário não editou não
 // pode virar conflito. Aqui o gatilho é o default implícito — um campo legado
-// tem `target` ausente, e `compile_pydantic` sempre reconstrói o campo com
+// tem `target` ausente, e outros foram gravados com
 // `target: "all"` explícito. Os dois descrevem o mesmo campo.
 describe("mergeSchemas — default implícito não é edição", () => {
   const semTarget: PydanticField = { ...q1, target: undefined };
@@ -403,9 +403,8 @@ describe("mergeSchemas — default implícito não é edição", () => {
     expect(mergeSchemas([], [implicito], [explicito]).conflicts).toEqual([]);
   });
 
-  // A quarta propriedade com default implícito, e a que faltava. Os produtores do
-  // `"all"` explícito são dois — `compile_pydantic`, que grava `subfield_rule or
-  // "all"` sempre que há subcampos, e o EditFieldDialog, que promove o default ao
+  // A quarta propriedade com default implícito, e a que faltava. O `"all"`
+  // explícito vem do EditFieldDialog, que promove o default ao
   // salvar qualquer edição do campo. Este é o ramo `remoto === base → local vence`:
   // o local muda a regra de verdade enquanto o remoto só explicitou o default.
   const semRegra: PydanticField = {
@@ -456,9 +455,8 @@ describe("mergeSchemas — default implícito não é edição", () => {
   });
 
   // A quinta, um nível abaixo das outras: o default implícito vive DENTRO de
-  // `subfields`, e o produtor do explícito é `_extract_subfields`, que sempre
-  // grava `required` no subcampo. Um campo legado com `{key,label}` e o mesmo
-  // campo recuperado por `compile_pydantic` descrevem o mesmo grupo (#491).
+  // `subfields`. Um campo legado com `{key,label}` e o mesmo campo com
+  // `required: false` explícito descrevem o mesmo grupo (#491).
   const semRequired: PydanticField = {
     ...q1,
     subfields: [{ key: "a", label: "A" }],

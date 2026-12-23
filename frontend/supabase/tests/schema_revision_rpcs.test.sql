@@ -68,49 +68,37 @@ INSERT INTO public.projects (
   id,
   name,
   created_by,
-  pydantic_fields,
-  pydantic_code,
-  pydantic_hash
+  pydantic_fields
 ) VALUES
   (
     '82000000-0000-0000-0000-000000000001',
     'schema rpc test',
     '81000000-0000-0000-0000-000000000001',
-    '[{"id":"00000000-0000-4000-8000-000000000001","name":"old_field"}]',
-    'class Analysis: old',
-    'hash-old'
+    '[{"id":"00000000-0000-4000-8000-000000000001","name":"old_field"}]'
   ),
   (
     '82000000-0000-0000-0000-000000000002',
     'schema trigger test',
     '81000000-0000-0000-0000-000000000001',
-    '[]',
-    'class Analysis: pass',
-    'hash-trigger'
+    '[]'
   ),
   (
     '82000000-0000-0000-0000-000000000004',
     'schema suggestion atomic test',
     '81000000-0000-0000-0000-000000000001',
-    '[{"id":"00000000-0000-4000-8000-000000000002","name":"suggested_field","type":"text","options":null,"description":"Antes"}]',
-    'class Analysis: before',
-    'hash-before'
+    '[{"id":"00000000-0000-4000-8000-000000000002","name":"suggested_field","type":"text","options":null,"description":"Antes"}]'
   ),
   (
     '82000000-0000-0000-0000-000000000006',
     'schema master bypass test',
     '81000000-0000-0000-0000-000000000001',
-    '[]',
-    'class Analysis: pass',
-    'hash-master'
+    '[]'
   ),
   (
     '82000000-0000-0000-0000-000000000007',
     'schema service role test',
     '81000000-0000-0000-0000-000000000001',
-    '[]',
-    'class Analysis: pass',
-    'hash-service'
+    '[]'
   ),
   (
     -- Projeto próprio para `resolve_schema_suggestion`: os testes de aprovação
@@ -119,9 +107,7 @@ INSERT INTO public.projects (
     '82000000-0000-0000-0000-000000000008',
     'schema suggestion no-op test',
     '81000000-0000-0000-0000-000000000001',
-    '[{"id":"00000000-0000-4000-8000-000000000003","name":"suggested_field","type":"text","options":null,"description":"Depois"}]',
-    'class Analysis: after',
-    'hash-noop'
+    '[{"id":"00000000-0000-4000-8000-000000000003","name":"suggested_field","type":"text","options":null,"description":"Depois"}]'
   );
 
 INSERT INTO public.project_members (project_id, user_id, role) VALUES
@@ -192,52 +178,8 @@ INSERT INTO public.schema_suggestions (
   'já aplicada à mão'
 );
 
-INSERT INTO public.documents (id, project_id, title, text) VALUES
-  (
-    '83000000-0000-0000-0000-000000000001',
-    '82000000-0000-0000-0000-000000000001',
-    'response do backfill',
-    'texto'
-  );
-
--- `responses_one_latest_llm_per_document` (migration 20260717120000) admite uma
--- só resposta LLM corrente por documento, então a 02 e a 03 (mais abaixo) são
--- histórico. A cobertura de `apply_schema_backfill` conta toda resposta do
--- projeto, corrente ou não, exceto 'live_save'.
-INSERT INTO public.responses (
-  id,
-  project_id,
-  document_id,
-  respondent_id,
-  respondent_type,
-  answers,
-  version_inferred_from,
-  is_latest
-) VALUES
-  (
-    '84000000-0000-0000-0000-000000000001',
-    '82000000-0000-0000-0000-000000000001',
-    '83000000-0000-0000-0000-000000000001',
-    NULL,
-    'llm',
-    '{}',
-    'created_at',
-    true
-  ),
-  (
-    '84000000-0000-0000-0000-000000000002',
-    '82000000-0000-0000-0000-000000000001',
-    '83000000-0000-0000-0000-000000000001',
-    NULL,
-    'llm',
-    '{}',
-    'live_save',
-    false
-  );
-
 GRANT SELECT, UPDATE ON public.projects TO authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.schema_change_log TO authenticated;
-GRANT SELECT, UPDATE ON public.responses TO authenticated;
 GRANT SELECT, UPDATE ON public.schema_suggestions TO authenticated;
 GRANT SELECT ON public.project_members TO authenticated;
 
@@ -261,17 +203,21 @@ GRANT SELECT, INSERT ON schema_rpc_results TO authenticated, service_role;
 -- ----- ACL -----
 DO $$
 BEGIN
+  -- Uma assinatura só de cada: com a antiga ao lado, um cliente ainda gravaria
+  -- `pydantic_code`.
+  IF (SELECT count(*) FROM pg_proc
+      WHERE pronamespace = 'public'::regnamespace
+        AND proname IN ('commit_project_schema', 'approve_schema_suggestion')) <> 2 THEN
+    RAISE EXCEPTION 'FALHOU assinatura: RPC de schema com mais de uma versão';
+  END IF;
+
   IF NOT has_function_privilege(
     'authenticated',
-    'public.commit_project_schema(uuid,bigint,jsonb,text,integer,integer,integer,text,jsonb,uuid)',
+    'public.commit_project_schema(uuid,bigint,jsonb,integer,integer,integer,text,jsonb,uuid)',
     'EXECUTE'
   ) OR NOT has_function_privilege(
     'authenticated',
-    'public.approve_schema_suggestion(uuid,uuid,bigint,jsonb,text,integer,integer,integer,text,jsonb,uuid)',
-    'EXECUTE'
-  ) OR NOT has_function_privilege(
-    'authenticated',
-    'public.apply_schema_backfill(uuid,bigint,integer,integer,integer,jsonb,jsonb)',
+    'public.approve_schema_suggestion(uuid,uuid,bigint,jsonb,integer,integer,integer,text,jsonb,uuid)',
     'EXECUTE'
   ) OR NOT has_function_privilege(
     'authenticated',
@@ -283,15 +229,11 @@ BEGIN
 
   IF has_function_privilege(
     'anon',
-    'public.commit_project_schema(uuid,bigint,jsonb,text,integer,integer,integer,text,jsonb,uuid)',
+    'public.commit_project_schema(uuid,bigint,jsonb,integer,integer,integer,text,jsonb,uuid)',
     'EXECUTE'
   ) OR has_function_privilege(
     'anon',
-    'public.approve_schema_suggestion(uuid,uuid,bigint,jsonb,text,integer,integer,integer,text,jsonb,uuid)',
-    'EXECUTE'
-  ) OR has_function_privilege(
-    'anon',
-    'public.apply_schema_backfill(uuid,bigint,integer,integer,integer,jsonb,jsonb)',
+    'public.approve_schema_suggestion(uuid,uuid,bigint,jsonb,integer,integer,integer,text,jsonb,uuid)',
     'EXECUTE'
   ) OR has_function_privilege(
     'anon',
@@ -329,11 +271,7 @@ BEGIN
 
   IF NOT has_function_privilege(
     'service_role',
-    'public.commit_project_schema(uuid,bigint,jsonb,text,integer,integer,integer,text,jsonb,uuid)',
-    'EXECUTE'
-  ) OR NOT has_function_privilege(
-    'service_role',
-    'public.apply_schema_backfill(uuid,bigint,integer,integer,integer,jsonb,jsonb)',
+    'public.commit_project_schema(uuid,bigint,jsonb,integer,integer,integer,text,jsonb,uuid)',
     'EXECUTE'
   ) THEN
     RAISE EXCEPTION 'FALHOU ACL: service_role sem EXECUTE nas RPCs de schema';
@@ -357,7 +295,6 @@ FROM public.commit_project_schema(
   '82000000-0000-0000-0000-000000000001',
   0,
   '[{"id":"00000000-0000-4000-8000-000000000011","name":"new_field"}]',
-  'class Analysis: new',
   0,
   2,
   0,
@@ -372,7 +309,6 @@ DO $$
 DECLARE
   v_result schema_rpc_results%ROWTYPE;
   v_log record;
-  v_hash text;
 BEGIN
   SELECT * INTO v_result
   FROM schema_rpc_results
@@ -398,16 +334,6 @@ BEGIN
     RAISE EXCEPTION 'FALHOU commit: metadados do histórico não foram preenchidos pela RPC';
   END IF;
 
-  SELECT pydantic_hash INTO v_hash
-  FROM public.projects
-  WHERE id = '82000000-0000-0000-0000-000000000001';
-  IF v_hash <> substring(
-    encode(extensions.digest('class Analysis: new', 'sha256'), 'hex')
-    FROM 1 FOR 16
-  ) THEN
-    RAISE EXCEPTION 'FALHOU commit: hash não foi derivado do código persistido';
-  END IF;
-
   RAISE NOTICE 'OK commit: schema, revisão e histórico foram persistidos atomicamente';
 END;
 $$;
@@ -426,7 +352,6 @@ FROM public.commit_project_schema(
   '82000000-0000-0000-0000-000000000001',
   0,
   '[{"id":"00000000-0000-4000-8000-000000000012","name":"stale_field"}]',
-  'class Analysis: stale',
   0,
   3,
   0,
@@ -486,7 +411,6 @@ BEGIN
     '82000000-0000-0000-0000-000000000001',
     1,
     '{}',
-    'class Analysis: malformed',
     0,
     3,
     0,
@@ -508,7 +432,6 @@ BEGIN
     '82000000-0000-0000-0000-000000000001',
     1,
     '[{"id":"00000000-0000-4000-8000-000000000013","name":"invalid_semver"}]',
-    'class Analysis: invalid_semver',
     9,
     0,
     0,
@@ -530,7 +453,6 @@ BEGIN
     '82000000-0000-0000-0000-000000000001',
     1,
     '[{"id":"00000000-0000-4000-8000-000000000014","name":"must_rollback"}]',
-    'class Analysis: must_rollback',
     0,
     3,
     0,
@@ -552,7 +474,6 @@ BEGIN
     '82000000-0000-0000-0000-000000000001',
     1,
     '[{"id":"00000000-0000-4000-8000-000000000015","name":"without_audit"}]',
-    'class Analysis: without_audit',
     0,
     3,
     0,
@@ -579,7 +500,6 @@ BEGIN
     '82000000-0000-0000-0000-000000000001',
     1,
     '[{"id":"00000000-0000-4000-8000-000000000011","name":"new_field"},{"id":"00000000-0000-4000-8000-000000000016","name":"reordered_field"}]',
-    'class Analysis: reordered',
     0,
     2,
     1,
@@ -591,33 +511,6 @@ BEGIN
 EXCEPTION
   WHEN invalid_parameter_value THEN
     RAISE NOTICE 'OK auditoria: patch sem entradas de histórico foi rejeitado';
-END;
-$$;
-
--- `pydantic_hash` é derivado do código e de nada mais. Aceitar código nulo
--- gravaria hash nulo, que `compare-version.ts` interpreta como "projeto anterior
--- ao versionamento" — o schema recém-salvo seria lido como legado e a comparação
--- por versão passaria a mentir. Nulo não descreve nenhum estado legítimo, então
--- a RPC o recusa em vez de derivar hash de string vazia.
-DO $$
-BEGIN
-  PERFORM *
-  FROM public.commit_project_schema(
-    '82000000-0000-0000-0000-000000000001',
-    1,
-    '[{"id":"00000000-0000-4000-8000-000000000017","name":"null_code"}]',
-    NULL,
-    0,
-    3,
-    0,
-    'minor',
-    '[{"field_name":"null_code","change_summary":"código nulo","before_value":{},"after_value":{}}]',
-    '81000000-0000-0000-0000-000000000001'
-  );
-  RAISE EXCEPTION 'TESTE FALHOU: pydantic_code nulo deveria ser rejeitado';
-EXCEPTION
-  WHEN invalid_parameter_value THEN
-    RAISE NOTICE 'OK contrato: pydantic_code nulo foi rejeitado';
 END;
 $$;
 
@@ -661,7 +554,6 @@ FROM public.commit_project_schema(
   '82000000-0000-0000-0000-000000000001',
   1,
   '[{"id":"00000000-0000-4000-8000-000000000018","name":"forbidden"}]',
-  'forbidden',
   0,
   3,
   0,
@@ -685,7 +577,6 @@ FROM public.commit_project_schema(
   '82000000-0000-0000-0000-000000000001',
   1,
   '[]',
-  'not visible',
   0,
   3,
   0,
@@ -714,7 +605,6 @@ FROM public.commit_project_schema(
   '82000000-0000-0000-0000-000000000001',
   1,
   '[{"id":"00000000-0000-4000-8000-000000000019","name":"impersonated"}]',
-  'class Analysis: impersonated',
   0,
   3,
   0,
@@ -780,7 +670,6 @@ BEGIN
     '82000000-0000-0000-0000-000000000004',
     0,
     '[{"id":"00000000-0000-4000-8000-000000000002","name":"suggested_field","type":"text","options":null,"description":"Depois"}]',
-    'class Analysis: after',
     0,
     1,
     1,
@@ -850,7 +739,6 @@ BEGIN
       '82000000-0000-0000-0000-000000000004',
       1,
       '[{"id":"00000000-0000-4000-8000-000000000002","name":"suggested_field","type":"text","options":null,"description":"Não persistir"}]',
-      'class Analysis: rollback',
       0,
       1,
       2,
@@ -912,7 +800,6 @@ FROM public.approve_schema_suggestion(
   '82000000-0000-0000-0000-000000000004',
   1,
   '[{"id":"00000000-0000-4000-8000-000000000002","name":"suggested_field","type":"text","options":null,"description":"Nunca aprovada"}]',
-  'class Analysis: forbidden',
   0,
   1,
   2,
@@ -937,7 +824,6 @@ FROM public.approve_schema_suggestion(
   '82000000-0000-0000-0000-000000000004',
   1,
   '[{"id":"00000000-0000-4000-8000-000000000002","name":"suggested_field","type":"text","options":null,"description":"Nunca aprovada"}]',
-  'class Analysis: not_found',
   0,
   1,
   2,
@@ -1005,7 +891,6 @@ FROM public.commit_project_schema(
   '82000000-0000-0000-0000-000000000006',
   0,
   '[{"id":"00000000-0000-4000-8000-000000000020","name":"master_field"}]',
-  'class Analysis: master',
   0,
   2,
   0,
@@ -1055,7 +940,6 @@ FROM public.commit_project_schema(
   '82000000-0000-0000-0000-000000000007',
   0,
   '[{"id":"00000000-0000-4000-8000-000000000021","name":"service_field"}]',
-  'class Analysis: service',
   0,
   2,
   0,
@@ -1139,7 +1023,7 @@ BEGIN
 
   BEGIN
     UPDATE public.projects
-    SET pydantic_code = 'mudança sem revisão'
+    SET pydantic_fields = '[{"name":"mudança sem revisão"}]'
     WHERE id = '82000000-0000-0000-0000-000000000002';
     RAISE EXCEPTION 'TESTE FALHOU: schema mudou sem revisão';
   EXCEPTION
@@ -1158,10 +1042,6 @@ BEGIN
   END;
 
   UPDATE public.projects
-  SET pydantic_hash = 'hash-runner'
-  WHERE id = '82000000-0000-0000-0000-000000000002';
-
-  UPDATE public.projects
   SET schema_version_patch = schema_version_patch + 1,
       schema_revision = schema_revision + 1
   WHERE id = '82000000-0000-0000-0000-000000000002';
@@ -1169,7 +1049,6 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM public.projects
     WHERE id = '82000000-0000-0000-0000-000000000002'
-      AND pydantic_hash = 'hash-runner'
       AND schema_revision = 1
       AND schema_version_patch = 1
   ) THEN
@@ -1182,576 +1061,6 @@ $$;
 
 -- O shape de pydantic_fields (CHECK projects_pydantic_fields_shape) tem suíte
 -- de gate própria: projects_pydantic_fields_shape.test.sql.
-
--- ----- Backfill sem histórico não pode alterar a versão -----
-SELECT set_config(
-  'request.jwt.claims',
-  '{"sub":"user_schema_coordinator","supabase_uid":"81000000-0000-0000-0000-000000000001"}',
-  true
-);
-SET LOCAL ROLE authenticated;
-
-DO $$
-BEGIN
-  PERFORM *
-  FROM public.apply_schema_backfill(
-    '82000000-0000-0000-0000-000000000001',
-    1,
-    1,
-    0,
-    0,
-    '[]',
-    '[]'
-  );
-  RAISE EXCEPTION 'TESTE FALHOU: backfill sem histórico alterou a versão';
-EXCEPTION
-  WHEN invalid_parameter_value THEN
-    RAISE NOTICE 'OK backfill: mudança de versão exige histórico reconstruído';
-END;
-$$;
-
--- Os payloads do backfill são lidos por jsonb_to_recordset, que só aceita array.
--- Um objeto solto — o erro natural de quem monta o payload no frontend e esquece
--- de envolver a linha única numa lista — faria a leitura falhar com erro de tipo
--- genérico do Postgres, no meio da RPC e depois de já ter travado o projeto.
--- A validação antecipada converte isso num contrato explícito, recusado antes de
--- qualquer leitura de estado.
-DO $$
-BEGIN
-  PERFORM *
-  FROM public.apply_schema_backfill(
-    '82000000-0000-0000-0000-000000000001',
-    1,
-    1,
-    0,
-    0,
-    '{"id":"84000000-0000-0000-0000-000000000001"}',
-    '[]'
-  );
-  RAISE EXCEPTION 'TESTE FALHOU: p_log_updates não-array foi aceito';
-EXCEPTION
-  WHEN invalid_parameter_value THEN
-    RAISE NOTICE 'OK backfill: p_log_updates não-array foi rejeitado';
-END;
-$$;
-
-DO $$
-BEGIN
-  PERFORM *
-  FROM public.apply_schema_backfill(
-    '82000000-0000-0000-0000-000000000001',
-    1,
-    1,
-    0,
-    0,
-    '[]',
-    '{"ids":["84000000-0000-0000-0000-000000000001"]}'
-  );
-  RAISE EXCEPTION 'TESTE FALHOU: p_response_updates não-array foi aceito';
-EXCEPTION
-  WHEN invalid_parameter_value THEN
-    RAISE NOTICE 'OK backfill: p_response_updates não-array foi rejeitado';
-END;
-$$;
-
-RESET ROLE;
-
--- ----- Backfill feliz: logs, responses e versão do projeto numa transação -----
-SELECT set_config(
-  'request.jwt.claims',
-  '{"sub":"user_schema_coordinator","supabase_uid":"81000000-0000-0000-0000-000000000001"}',
-  true
-);
-SET LOCAL ROLE authenticated;
-
-DO $$
-DECLARE
-  v_log_id uuid;
-  v_result record;
-BEGIN
-  SELECT id INTO v_log_id
-  FROM public.schema_change_log
-  WHERE project_id = '82000000-0000-0000-0000-000000000001'
-    AND field_name = 'new_field';
-
-  SELECT * INTO v_result
-  FROM public.apply_schema_backfill(
-    '82000000-0000-0000-0000-000000000001',
-    1,
-    1,
-    0,
-    0,
-    jsonb_build_array(jsonb_build_object(
-      'id', v_log_id,
-      'change_type', 'patch',
-      'version_major', 1,
-      'version_minor', 0,
-      'version_patch', 0
-    )),
-    '[{"ids":["84000000-0000-0000-0000-000000000001"],"version_major":1,"version_minor":0,"version_patch":0,"version_inferred_from":"hashes"}]'
-  );
-
-  IF v_result.status <> 'saved'
-     OR v_result.schema_revision <> 2
-     OR (v_result.schema_version_major,
-         v_result.schema_version_minor,
-         v_result.schema_version_patch) <> (1, 0, 0) THEN
-    RAISE EXCEPTION 'FALHOU backfill: retorno inesperado: %', row_to_json(v_result);
-  END IF;
-END;
-$$;
-
-RESET ROLE;
-
-DO $$
-DECLARE
-  v_log record;
-  v_response record;
-BEGIN
-  SELECT change_type, version_major, version_minor, version_patch
-  INTO v_log
-  FROM public.schema_change_log
-  WHERE project_id = '82000000-0000-0000-0000-000000000001'
-    AND field_name = 'new_field';
-  SELECT schema_version_major, schema_version_minor, schema_version_patch,
-         version_inferred_from
-  INTO v_response
-  FROM public.responses
-  WHERE id = '84000000-0000-0000-0000-000000000001';
-
-  IF v_log.change_type <> 'patch'
-     OR (v_log.version_major, v_log.version_minor, v_log.version_patch)
-        <> (1, 0, 0)
-     OR (v_response.schema_version_major,
-         v_response.schema_version_minor,
-         v_response.schema_version_patch) <> (1, 0, 0)
-     OR v_response.version_inferred_from <> 'hashes' THEN
-    RAISE EXCEPTION 'FALHOU backfill: uma das três tabelas não foi atualizada';
-  END IF;
-
-  RAISE NOTICE 'OK backfill: histórico, resposta e projeto foram atualizados juntos';
-END;
-$$;
-
--- ----- Backfill stale e sem permissão não tocam nenhuma tabela -----
-SELECT set_config(
-  'request.jwt.claims',
-  '{"sub":"user_schema_coordinator","supabase_uid":"81000000-0000-0000-0000-000000000001"}',
-  true
-);
-SET LOCAL ROLE authenticated;
-
-INSERT INTO schema_rpc_results
-SELECT 'backfill-conflict', result.*
-FROM public.apply_schema_backfill(
-  '82000000-0000-0000-0000-000000000001',
-  1,
-  2,
-  0,
-  0,
-  '[]',
-  '[]'
-) AS result;
-
-RESET ROLE;
-
--- O id sai daqui, fora da sessão do pesquisador: lido sob a RLS dele, o log
--- viria nulo e o payload degeneraria — a chamada morreria na cobertura e não
--- diria nada sobre autorização.
-CREATE TEMP TABLE backfill_forbidden_payload AS
-SELECT id AS log_id
-FROM public.schema_change_log
-WHERE project_id = '82000000-0000-0000-0000-000000000001'
-  AND field_name = 'new_field';
-
-GRANT SELECT ON backfill_forbidden_payload TO authenticated;
-
-SELECT set_config(
-  'request.jwt.claims',
-  '{"sub":"user_schema_researcher","supabase_uid":"81000000-0000-0000-0000-000000000002"}',
-  true
-);
-SET LOCAL ROLE authenticated;
-
--- Payload deliberadamente VÁLIDO — é o mesmo que o coordenador acabou de aplicar
--- com sucesso. Um payload vazio também voltaria recusado, mas por falta de
--- cobertura, e continuaria voltando recusado se a autorização sumisse: a
--- asserção passaria sem exercer a guarda. Com tudo em ordem menos o autor, o
--- único motivo possível para não ser 'saved' é a guarda de coordenador. Isso
--- importa desde que apply_schema_backfill virou SECURITY DEFINER: o gate deixou
--- de contar com a RLS, e esta asserção é o que sobra para provar a fronteira.
-DO $$
-DECLARE
-  v_log_id uuid;
-BEGIN
-  SELECT log_id INTO v_log_id FROM backfill_forbidden_payload;
-
-  INSERT INTO schema_rpc_results
-  SELECT 'backfill-forbidden', result.*
-  FROM public.apply_schema_backfill(
-    '82000000-0000-0000-0000-000000000001',
-    2,
-    1,
-    0,
-    0,
-    jsonb_build_array(jsonb_build_object(
-      'id', v_log_id,
-      'change_type', 'patch',
-      'version_major', 1,
-      'version_minor', 0,
-      'version_patch', 0
-    )),
-    '[{"ids":["84000000-0000-0000-0000-000000000001"],"version_major":1,"version_minor":0,"version_patch":0,"version_inferred_from":"hashes"}]'
-  ) AS result;
-END;
-$$;
-
-RESET ROLE;
-
-DO $$
-DECLARE
-  v_project record;
-  v_log record;
-  v_response record;
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM schema_rpc_results
-    WHERE name = 'backfill-conflict' AND status = 'conflict' AND revision = 2
-  ) OR NOT EXISTS (
-    SELECT 1 FROM schema_rpc_results
-    WHERE name = 'backfill-forbidden' AND status = 'forbidden'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU backfill: CAS/RLS retornaram status incorreto';
-  END IF;
-
-  SELECT schema_revision, schema_version_major, schema_version_minor,
-         schema_version_patch
-  INTO v_project
-  FROM public.projects
-  WHERE id = '82000000-0000-0000-0000-000000000001';
-  SELECT change_type, version_major, version_minor, version_patch
-  INTO v_log
-  FROM public.schema_change_log
-  WHERE project_id = '82000000-0000-0000-0000-000000000001'
-    AND field_name = 'new_field';
-  SELECT schema_version_major, schema_version_minor, schema_version_patch,
-         version_inferred_from
-  INTO v_response
-  FROM public.responses
-  WHERE id = '84000000-0000-0000-0000-000000000001';
-
-  IF (v_project.schema_revision,
-      v_project.schema_version_major,
-      v_project.schema_version_minor,
-      v_project.schema_version_patch) <> (2, 1, 0, 0)
-     OR (v_log.change_type,
-         v_log.version_major,
-         v_log.version_minor,
-         v_log.version_patch) <> ('patch', 1, 0, 0)
-     OR (v_response.schema_version_major,
-         v_response.schema_version_minor,
-         v_response.schema_version_patch,
-         v_response.version_inferred_from) <> (1, 0, 0, 'hashes') THEN
-    RAISE EXCEPTION 'FALHOU backfill: conflito ou RLS produziu escrita';
-  END IF;
-
-  RAISE NOTICE 'OK backfill CAS/RLS: chamadas recusadas não tocaram as três tabelas';
-END;
-$$;
-
--- Um payload parcial com IDs válidos não pode finalizar o backfill.
-INSERT INTO public.schema_change_log (
-  project_id,
-  changed_by,
-  field_name,
-  change_summary,
-  before_value,
-  after_value
-) VALUES (
-  '82000000-0000-0000-0000-000000000001',
-  '81000000-0000-0000-0000-000000000001',
-  'second_field',
-  'segundo log para cobertura',
-  '{}',
-  '{"name":"second_field"}'
-);
-
-INSERT INTO public.responses (
-  id,
-  project_id,
-  document_id,
-  respondent_id,
-  respondent_type,
-  answers,
-  version_inferred_from,
-  is_latest
-) VALUES (
-  '84000000-0000-0000-0000-000000000003',
-  '82000000-0000-0000-0000-000000000001',
-  '83000000-0000-0000-0000-000000000001',
-  NULL,
-  'llm',
-  '{}',
-  'created_at',
-  false
-);
-
-SELECT set_config(
-  'request.jwt.claims',
-  '{"sub":"user_schema_coordinator","supabase_uid":"81000000-0000-0000-0000-000000000001"}',
-  true
-);
-SET LOCAL ROLE authenticated;
-
-DO $$
-DECLARE
-  v_log_id uuid;
-  v_failed boolean := false;
-BEGIN
-  SELECT id INTO v_log_id
-  FROM public.schema_change_log
-  WHERE project_id = '82000000-0000-0000-0000-000000000001'
-    AND field_name = 'new_field';
-
-  BEGIN
-    PERFORM *
-    FROM public.apply_schema_backfill(
-      '82000000-0000-0000-0000-000000000001',
-      2,
-      1,
-      0,
-      0,
-      jsonb_build_array(jsonb_build_object(
-        'id', v_log_id,
-        'change_type', 'patch',
-        'version_major', 1,
-        'version_minor', 0,
-        'version_patch', 0
-      )),
-      '[{"ids":["84000000-0000-0000-0000-000000000001"],"version_major":1,"version_minor":0,"version_patch":0,"version_inferred_from":"hashes"}]'
-    );
-  EXCEPTION
-    WHEN raise_exception THEN
-      v_failed := true;
-  END;
-
-  IF NOT v_failed THEN
-    RAISE EXCEPTION 'TESTE FALHOU: payload parcial deveria abortar o backfill';
-  END IF;
-
-  RAISE NOTICE 'OK backfill cobertura: payload parcial foi rejeitado';
-END;
-$$;
-
-RESET ROLE;
-
-DO $$
-DECLARE
-  v_project record;
-  v_log record;
-  v_response record;
-BEGIN
-  SELECT schema_revision, schema_version_major, schema_version_minor,
-         schema_version_patch
-  INTO v_project
-  FROM public.projects
-  WHERE id = '82000000-0000-0000-0000-000000000001';
-  SELECT change_type, version_major, version_minor, version_patch
-  INTO v_log
-  FROM public.schema_change_log
-  WHERE project_id = '82000000-0000-0000-0000-000000000001'
-    AND field_name = 'new_field';
-  SELECT schema_version_major, schema_version_minor, schema_version_patch,
-         version_inferred_from
-  INTO v_response
-  FROM public.responses
-  WHERE id = '84000000-0000-0000-0000-000000000001';
-
-  IF (v_project.schema_revision,
-      v_project.schema_version_major,
-      v_project.schema_version_minor,
-      v_project.schema_version_patch) <> (2, 1, 0, 0)
-     OR (v_log.change_type,
-         v_log.version_major,
-         v_log.version_minor,
-         v_log.version_patch) <> ('patch', 1, 0, 0)
-     OR (v_response.schema_version_major,
-         v_response.schema_version_minor,
-         v_response.schema_version_patch,
-         v_response.version_inferred_from) <> (1, 0, 0, 'hashes') THEN
-    RAISE EXCEPTION 'FALHOU backfill rollback: escrita parcial escapou da RPC';
-  END IF;
-
-  RAISE NOTICE 'OK backfill rollback: mismatch reverteu log e response; projeto permaneceu intacto';
-END;
-$$;
-
--- ----- IDs repetidos: a contagem de cobertura não pode ser inflada -----
--- O backfill se autoriza contando: exige que o número de linhas pedidas bata com
--- o número atualizado (nada ficou de fora) e com o total do projeto (cobertura
--- completa). Um id repetido satisfaz as duas contagens sem cobrir a linha que
--- falta — o UPDATE casa o mesmo id duas vezes, `count(*)` sobe para 2, e uma
--- linha real fica com versão antiga enquanto a RPC declara 'saved'. Comparar
--- count(DISTINCT id) com count(*) fecha essa brecha antes das contagens.
-SELECT set_config(
-  'request.jwt.claims',
-  '{"sub":"user_schema_coordinator","supabase_uid":"81000000-0000-0000-0000-000000000001"}',
-  true
-);
-SET LOCAL ROLE authenticated;
-
-DO $$
-DECLARE
-  v_log_id uuid;
-  v_failed boolean := false;
-BEGIN
-  SELECT id INTO v_log_id
-  FROM public.schema_change_log
-  WHERE project_id = '82000000-0000-0000-0000-000000000001'
-    AND field_name = 'new_field';
-
-  -- Dois logs existem no projeto; repetir um deles cobriria a contagem de 2 sem
-  -- jamais tocar em `second_field`.
-  BEGIN
-    PERFORM *
-    FROM public.apply_schema_backfill(
-      '82000000-0000-0000-0000-000000000001',
-      2,
-      1,
-      0,
-      0,
-      jsonb_build_array(
-        jsonb_build_object(
-          'id', v_log_id,
-          'change_type', 'patch',
-          'version_major', 1,
-          'version_minor', 0,
-          'version_patch', 0
-        ),
-        jsonb_build_object(
-          'id', v_log_id,
-          'change_type', 'minor',
-          'version_major', 1,
-          'version_minor', 0,
-          'version_patch', 0
-        )
-      ),
-      '[]'
-    );
-  EXCEPTION
-    WHEN invalid_parameter_value THEN
-      v_failed := true;
-  END;
-
-  IF NOT v_failed THEN
-    RAISE EXCEPTION 'TESTE FALHOU: ids de log repetidos deveriam ser rejeitados';
-  END IF;
-
-  RAISE NOTICE 'OK backfill: ids de log repetidos não inflam a cobertura';
-END;
-$$;
-
-DO $$
-DECLARE
-  v_new_field_log uuid;
-  v_second_field_log uuid;
-  v_failed boolean := false;
-BEGIN
-  SELECT id INTO v_new_field_log
-  FROM public.schema_change_log
-  WHERE project_id = '82000000-0000-0000-0000-000000000001'
-    AND field_name = 'new_field';
-  SELECT id INTO v_second_field_log
-  FROM public.schema_change_log
-  WHERE project_id = '82000000-0000-0000-0000-000000000001'
-    AND field_name = 'second_field';
-
-  -- Os logs vão completos e válidos para que a rejeição só possa vir do lado das
-  -- responses. O mesmo id aparece em dois buckets com versões divergentes — o
-  -- formato exato que um agrupamento furado no frontend produziria, e cuja
-  -- gravação deixaria a versão final da resposta dependente da ordem do UPDATE.
-  BEGIN
-    PERFORM *
-    FROM public.apply_schema_backfill(
-      '82000000-0000-0000-0000-000000000001',
-      2,
-      1,
-      0,
-      0,
-      jsonb_build_array(
-        jsonb_build_object(
-          'id', v_new_field_log,
-          'change_type', 'patch',
-          'version_major', 1,
-          'version_minor', 0,
-          'version_patch', 0
-        ),
-        jsonb_build_object(
-          'id', v_second_field_log,
-          'change_type', 'patch',
-          'version_major', 1,
-          'version_minor', 0,
-          'version_patch', 0
-        )
-      ),
-      '[{"ids":["84000000-0000-0000-0000-000000000001"],"version_major":1,"version_minor":0,"version_patch":0,"version_inferred_from":"hashes"},
-        {"ids":["84000000-0000-0000-0000-000000000001"],"version_major":0,"version_minor":1,"version_patch":0,"version_inferred_from":"created_at"}]'
-    );
-  EXCEPTION
-    WHEN invalid_parameter_value THEN
-      v_failed := true;
-  END;
-
-  IF NOT v_failed THEN
-    RAISE EXCEPTION 'TESTE FALHOU: ids de response repetidos deveriam ser rejeitados';
-  END IF;
-
-  RAISE NOTICE 'OK backfill: ids de response repetidos não inflam a cobertura';
-END;
-$$;
-
-RESET ROLE;
-
-DO $$
-DECLARE
-  v_project record;
-  v_log record;
-  v_response record;
-BEGIN
-  SELECT schema_revision, schema_version_major, schema_version_minor,
-         schema_version_patch
-  INTO v_project
-  FROM public.projects
-  WHERE id = '82000000-0000-0000-0000-000000000001';
-  SELECT change_type, version_major, version_minor, version_patch
-  INTO v_log
-  FROM public.schema_change_log
-  WHERE project_id = '82000000-0000-0000-0000-000000000001'
-    AND field_name = 'new_field';
-  SELECT schema_version_major, schema_version_minor, schema_version_patch,
-         version_inferred_from
-  INTO v_response
-  FROM public.responses
-  WHERE id = '84000000-0000-0000-0000-000000000001';
-
-  IF (v_project.schema_revision,
-      v_project.schema_version_major,
-      v_project.schema_version_minor,
-      v_project.schema_version_patch) <> (2, 1, 0, 0)
-     OR (v_log.change_type,
-         v_log.version_major,
-         v_log.version_minor,
-         v_log.version_patch) <> ('patch', 1, 0, 0)
-     OR (v_response.schema_version_major,
-         v_response.schema_version_minor,
-         v_response.schema_version_patch,
-         v_response.version_inferred_from) <> (1, 0, 0, 'hashes') THEN
-    RAISE EXCEPTION 'FALHOU backfill duplicatas: payload repetido produziu escrita';
-  END IF;
-
-  RAISE NOTICE 'OK backfill duplicatas: rejeição por id repetido não tocou as três tabelas';
-END;
-$$;
 
 -- ----- resolve_schema_suggestion: aprovar o que o schema já contém -----
 -- O coordenador aplicou a mudança à mão e só depois foi aprovar a sugestão. Não
@@ -1926,6 +1235,313 @@ BEGIN
       END IF;
       RAISE NOTICE 'OK resolve repetido: sugestão já resolvida volta como P0001';
   END;
+END;
+$$;
+
+RESET ROLE;
+
+-- ===== Autoria e visibilidade explícitas (#504) =====
+-- Fixtures próprias. O projeto 09 é criado pelo coordenador, que NÃO é membro
+-- dele: cobre o criador sem linha em project_members.
+INSERT INTO public.projects
+  (id, name, created_by, pydantic_fields)
+VALUES (
+  '82000000-0000-0000-0000-000000000009',
+  'schema actor test',
+  '81000000-0000-0000-0000-000000000001',
+  '[]'
+);
+INSERT INTO public.project_members (project_id, user_id, role) VALUES (
+  '82000000-0000-0000-0000-000000000009',
+  '81000000-0000-0000-0000-000000000002',
+  'pesquisador'
+);
+INSERT INTO public.schema_suggestions
+  (id, project_id, field_name, suggested_by, suggested_changes)
+SELECT id::uuid,
+       '82000000-0000-0000-0000-000000000009',
+       'campo',
+       '81000000-0000-0000-0000-000000000002',
+       '{}'
+FROM (VALUES
+  ('85000000-0000-0000-0000-000000000011'),
+  ('85000000-0000-0000-0000-000000000012'),
+  ('85000000-0000-0000-0000-000000000013'),
+  ('85000000-0000-0000-0000-000000000014')
+) AS suggestion(id);
+
+GRANT SELECT, UPDATE ON public.schema_suggestions TO service_role;
+
+-- O gate chamado por uma função do dono, em que a RLS de `projects` não se
+-- aplica: a resposta tem de sair da checagem do próprio gate.
+CREATE FUNCTION pg_temp.gate_without_rls(p_project_id uuid)
+RETURNS text
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT g.status
+  FROM public.schema_revision_gate(p_project_id, 0) AS g
+$$;
+GRANT EXECUTE ON FUNCTION pg_temp.gate_without_rls(uuid)
+  TO authenticated, service_role;
+
+-- ----- Gate sem a RLS: cada papel recebe a resposta certa -----
+DO $$
+DECLARE
+  v_case record;
+  v_status text;
+BEGIN
+  FOR v_case IN
+    SELECT * FROM (VALUES
+      ('coordenador membro', 'authenticated', 'user_schema_coordinator', '81000000-0000-0000-0000-000000000001', '82000000-0000-0000-0000-000000000008', 'ok'),
+      ('criador sem membership', 'authenticated', 'user_schema_coordinator', '81000000-0000-0000-0000-000000000001', '82000000-0000-0000-0000-000000000009', 'ok'),
+      ('master', 'authenticated', 'user_schema_master', '81000000-0000-0000-0000-000000000004', '82000000-0000-0000-0000-000000000009', 'ok'),
+      ('pesquisador', 'authenticated', 'user_schema_researcher', '81000000-0000-0000-0000-000000000002', '82000000-0000-0000-0000-000000000009', 'forbidden'),
+      ('não membro', 'authenticated', 'user_schema_outsider', '81000000-0000-0000-0000-000000000003', '82000000-0000-0000-0000-000000000009', 'not_found'),
+      ('não membro, projeto inexistente', 'authenticated', 'user_schema_outsider', '81000000-0000-0000-0000-000000000003', '82000000-0000-0000-0000-000000000099', 'not_found'),
+      ('master, projeto inexistente', 'authenticated', 'user_schema_master', '81000000-0000-0000-0000-000000000004', '82000000-0000-0000-0000-000000000099', 'not_found'),
+      ('identidade sem vínculo', 'authenticated', 'user_schema_unmapped', '81000000-0000-0000-0000-000000000001', '82000000-0000-0000-0000-000000000009', 'not_found'),
+      ('sem claims', 'authenticated', NULL, NULL, '82000000-0000-0000-0000-000000000009', 'not_found'),
+      ('serviço', 'service_role', NULL, NULL, '82000000-0000-0000-0000-000000000009', 'ok'),
+      ('serviço, projeto inexistente', 'service_role', NULL, NULL, '82000000-0000-0000-0000-000000000099', 'not_found')
+    ) AS c(label, role_name, sub, uid, project_id, expected)
+  LOOP
+    PERFORM set_config(
+      'request.jwt.claims',
+      jsonb_strip_nulls(
+        jsonb_build_object('sub', v_case.sub, 'supabase_uid', v_case.uid)
+      )::text,
+      true
+    );
+    PERFORM set_config('role', v_case.role_name, true);
+    v_status := pg_temp.gate_without_rls(v_case.project_id::uuid);
+    PERFORM set_config('role', 'none', true);
+
+    IF v_status IS DISTINCT FROM v_case.expected THEN
+      RAISE EXCEPTION 'FALHOU gate explícito (%): esperado %, veio %',
+        v_case.label, v_case.expected, v_status;
+    END IF;
+  END LOOP;
+
+  RAISE NOTICE 'OK gate explícito: papel e identidade decidem sem depender da RLS';
+END;
+$$;
+
+-- ----- RPCs: projeto fora do alcance responde igual a projeto inexistente -----
+-- Vale para quem não é membro e para a sessão sem identidade resolvida.
+DO $$
+DECLARE
+  v_claims text;
+  v_actor uuid := '81000000-0000-0000-0000-000000000003';
+  v_project uuid;
+  v_rows jsonb;
+BEGIN
+  FOREACH v_claims IN ARRAY ARRAY[
+    '{"sub":"user_schema_outsider","supabase_uid":"81000000-0000-0000-0000-000000000003"}',
+    '{"sub":"user_schema_unmapped","supabase_uid":"81000000-0000-0000-0000-000000000001"}'
+  ] LOOP
+    FOREACH v_project IN ARRAY ARRAY[
+      '82000000-0000-0000-0000-000000000009',
+      '82000000-0000-0000-0000-000000000099'
+    ]::uuid[] LOOP
+      PERFORM set_config('request.jwt.claims', v_claims, true);
+      PERFORM set_config('role', 'authenticated', true);
+      SELECT jsonb_agg(to_jsonb(r)) INTO v_rows
+      FROM (
+        SELECT * FROM public.commit_project_schema(
+          v_project, 0, '[]', 0, 2, 0, 'minor',
+          '[{"field_name":"x","change_summary":"x"}]', v_actor
+        )
+        UNION ALL
+        SELECT * FROM public.approve_schema_suggestion(
+          '85000000-0000-0000-0000-000000000011',
+          v_project, 0, '[]', 0, 2, 0, 'minor',
+          '[{"field_name":"x","change_summary":"x"}]', v_actor
+        )
+        UNION ALL
+        SELECT * FROM public.resolve_schema_suggestion(
+          '85000000-0000-0000-0000-000000000011', v_project, 0, v_actor
+        )
+      ) AS r;
+      PERFORM set_config('role', 'none', true);
+
+      IF jsonb_array_length(v_rows) <> 3 OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(v_rows) AS e(r)
+        WHERE jsonb_strip_nulls(e.r) <> '{"status":"not_found"}'
+      ) THEN
+        RAISE EXCEPTION 'FALHOU resposta uniforme (%, %): %',
+          v_claims, v_project, v_rows;
+      END IF;
+    END LOOP;
+  END LOOP;
+
+  RAISE NOTICE 'OK resposta uniforme: as três RPCs devolvem not_found sem distinguir';
+END;
+$$;
+
+-- ----- resolve_schema_suggestion: o autor é o usuário da sessão -----
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"user_schema_coordinator","supabase_uid":"81000000-0000-0000-0000-000000000001"}',
+  true
+);
+SET LOCAL ROLE authenticated;
+
+DO $$
+DECLARE
+  v_actor uuid;
+  v_status text;
+BEGIN
+  FOREACH v_actor IN ARRAY ARRAY[
+    '81000000-0000-0000-0000-000000000002', NULL
+  ]::uuid[] LOOP
+    SELECT r.status INTO v_status
+    FROM public.resolve_schema_suggestion(
+      '85000000-0000-0000-0000-000000000011',
+      '82000000-0000-0000-0000-000000000009',
+      0,
+      v_actor
+    ) AS r;
+    IF v_status IS DISTINCT FROM 'forbidden' THEN
+      RAISE EXCEPTION 'FALHOU resolve autoria: autor % recebeu %', v_actor, v_status;
+    END IF;
+  END LOOP;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.schema_suggestions
+    WHERE id = '85000000-0000-0000-0000-000000000011'
+      AND status = 'pending'
+      AND resolved_by IS NULL
+  ) THEN
+    RAISE EXCEPTION 'FALHOU resolve autoria: a recusa escreveu na sugestão';
+  END IF;
+  RAISE NOTICE 'OK resolve autoria: autor divergente é recusado sem escrita';
+END;
+$$;
+
+-- ----- resolved_by: guarda de coluna no UPDATE direto -----
+DO $$
+DECLARE
+  v_count int;
+BEGIN
+  BEGIN
+    UPDATE public.schema_suggestions
+    SET status = 'rejected',
+        resolved_by = '81000000-0000-0000-0000-000000000002',
+        resolved_at = now()
+    WHERE id = '85000000-0000-0000-0000-000000000012';
+    RAISE EXCEPTION 'TESTE FALHOU: resolved_by aceitou outro usuário';
+  EXCEPTION
+    WHEN insufficient_privilege THEN
+      IF SQLERRM <> 'resolved_by must be the authenticated user' THEN
+        RAISE;
+      END IF;
+  END;
+
+  -- A rejeição como `rejectSchemaSuggestion` a grava.
+  UPDATE public.schema_suggestions
+  SET status = 'rejected',
+      resolved_by = '81000000-0000-0000-0000-000000000001',
+      resolved_at = now(),
+      rejection_reason = 'não se aplica'
+  WHERE id = '85000000-0000-0000-0000-000000000012'
+    AND status = 'pending';
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+  IF v_count <> 1 THEN
+    RAISE EXCEPTION 'FALHOU resolved_by: rejeição legítima não gravou';
+  END IF;
+
+  BEGIN
+    UPDATE public.schema_suggestions
+    SET resolved_by = NULL
+    WHERE id = '85000000-0000-0000-0000-000000000012';
+    RAISE EXCEPTION 'TESTE FALHOU: resolved_by aceitou ser apagado';
+  EXCEPTION
+    WHEN insufficient_privilege THEN
+      IF SQLERRM <> 'resolved_by must be the authenticated user' THEN
+        RAISE;
+      END IF;
+  END;
+  RAISE NOTICE 'OK resolved_by: só muda para o próprio usuário';
+END;
+$$;
+
+RESET ROLE;
+
+-- Outro gestor edita uma sugestão já resolvida sem tocar em `resolved_by`: a
+-- guarda é da coluna, não da linha.
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"user_schema_master","supabase_uid":"81000000-0000-0000-0000-000000000004"}',
+  true
+);
+SET LOCAL ROLE authenticated;
+
+DO $$
+DECLARE
+  v_count int;
+  v_status text;
+BEGIN
+  UPDATE public.schema_suggestions
+  SET rejection_reason = 'motivo corrigido'
+  WHERE id = '85000000-0000-0000-0000-000000000012';
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+  IF v_count <> 1 THEN
+    RAISE EXCEPTION 'FALHOU resolved_by: edição de outra coluna foi barrada';
+  END IF;
+
+  SELECT r.status INTO v_status
+  FROM public.resolve_schema_suggestion(
+    '85000000-0000-0000-0000-000000000013',
+    '82000000-0000-0000-0000-000000000009',
+    0,
+    '81000000-0000-0000-0000-000000000004'
+  ) AS r;
+  IF v_status IS DISTINCT FROM 'saved' THEN
+    RAISE EXCEPTION 'FALHOU resolve master: recebeu %', v_status;
+  END IF;
+  RAISE NOTICE 'OK resolve master: resolve em nome próprio';
+END;
+$$;
+
+RESET ROLE;
+
+-- ----- Serviço: resolve em nome de quem decidiu -----
+-- Os claims de usuário ficam de propósito no segundo passo: quem decide é o
+-- papel da requisição, não o que sobrou no contexto da sessão.
+SELECT set_config('request.jwt.claims', '{}', true);
+SET LOCAL ROLE service_role;
+
+DO $$
+DECLARE
+  v_status text;
+BEGIN
+  SELECT r.status INTO v_status
+  FROM public.resolve_schema_suggestion(
+    '85000000-0000-0000-0000-000000000014',
+    '82000000-0000-0000-0000-000000000009',
+    0,
+    '81000000-0000-0000-0000-000000000001'
+  ) AS r;
+  IF v_status IS DISTINCT FROM 'saved' THEN
+    RAISE EXCEPTION 'FALHOU resolve serviço: recebeu %', v_status;
+  END IF;
+
+  PERFORM set_config(
+    'request.jwt.claims',
+    '{"sub":"user_schema_researcher","supabase_uid":"81000000-0000-0000-0000-000000000002"}',
+    true
+  );
+  UPDATE public.schema_suggestions
+  SET status = 'approved',
+      resolved_by = '81000000-0000-0000-0000-000000000001',
+      resolved_at = now()
+  WHERE id = '85000000-0000-0000-0000-000000000011';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'FALHOU resolve serviço: UPDATE direto não gravou';
+  END IF;
+  RAISE NOTICE 'OK resolve serviço: service_role grava a autoria informada';
 END;
 $$;
 

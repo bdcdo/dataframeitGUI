@@ -1,13 +1,5 @@
 import type { PydanticField } from "@/lib/types";
 
-// Hash do schema corrente. scanComparisonBacklog/createAutoComparisonIfDiverges/
-// syncCompareAssignment aplicam o piso vivo `latest_major` (#247): respostas de
-// versão antiga (hash != atual, semver abaixo do piso) são descartadas da
-// contagem de divergência. Fixtures default usam este hash com semver NULL
-// para qualificar pelo caminho de fallback por hash em
-// responseQualifiesForVersion.
-export const CURRENT_HASH = "hash-atual";
-
 const DEFAULT_FIELDS: PydanticField[] = [
   {
     id: "00000000-0000-4000-8000-000000000001",
@@ -20,24 +12,29 @@ const DEFAULT_FIELDS: PydanticField[] = [
   },
 ];
 
+// Versão corrente do projeto nas fixtures. Projeto e respostas usam a mesma
+// constante: divergindo, as respostas sairiam do piso de versão e um teste de
+// "não materializa" passaria pelo motivo errado.
+const CURRENT_VERSION = {
+  schema_version_major: 0,
+  schema_version_minor: 1,
+  schema_version_patch: 0,
+};
+
 export function makeProjectRow(over: Record<string, unknown> = {}) {
   return {
     id: "p1",
     pydantic_fields: DEFAULT_FIELDS,
-    pydantic_hash: CURRENT_HASH,
     min_responses_for_comparison: 2,
-    comparison_includes_llm: true,
     automation_mode: "compare_humans",
-    schema_version_major: null,
-    schema_version_minor: null,
-    schema_version_patch: null,
+    ...CURRENT_VERSION,
     ...over,
   };
 }
 
-// Resposta humana qualificada na versão corrente (hash atual, semver NULL).
-// `extra` sobrescreve qualquer campo — incluindo document_id/pydantic_hash/
-// schema_version_* — para emular rodadas antigas ou docs alternativos.
+// Resposta humana na versão corrente do projeto, que passa no piso vivo
+// `latest_major` (#247). `extra` sobrescreve qualquer campo, incluindo
+// document_id e schema_version_*, para emular rodadas antigas ou docs alternativos.
 export function makeHumanResponse(
   respondentId: string,
   q1: string,
@@ -53,10 +50,7 @@ export function makeHumanResponse(
     is_partial: false,
     answers: { q1 },
     answer_field_hashes: null,
-    pydantic_hash: CURRENT_HASH,
-    schema_version_major: null,
-    schema_version_minor: null,
-    schema_version_patch: null,
+    ...CURRENT_VERSION,
     // Chaves do filtro de embed `documents!inner` (fora-de-escopo): o mock
     // filter-aware compara r["documents.excluded_at"] literalmente.
     "documents.excluded_at": null,
@@ -86,53 +80,5 @@ export function makeEquivalenceRow(
     reviewer_id: "rev1",
     source: "comparacao",
     origin_document_id: "doc1",
-  };
-}
-
-export function makeProjectMember(userId: string) {
-  return { user_id: userId, project_id: "p1", can_compare: true };
-}
-
-function makeActiveComparisonDocument(id: string) {
-  return {
-    id,
-    project_id: "p1",
-    excluded_at: null,
-    exclusion_pending_at: null,
-  };
-}
-
-export function makeEmptyComparisonTableData(
-  documentIds: readonly string[] = ["doc1"],
-): Record<string, unknown[]> {
-  return {
-    projects: [makeProjectRow()],
-    project_members: [],
-    assignments: [],
-    responses: [],
-    value_equivalences: [],
-    documents: documentIds.map(makeActiveComparisonDocument),
-  };
-}
-
-export function makeIncompleteCoderComparisonScenario() {
-  return {
-    responses: [
-      makeHumanResponse("userA", "A"),
-      makeHumanResponse("userB", "B"),
-      // Parcial pela régua de completude do envio: fica fora da contagem,
-      // mas segue codificador do documento (fora do pool de revisores).
-      { ...makeHumanResponse("userC", "C"), answers: {}, is_partial: true },
-    ],
-    members: [makeProjectMember("userC"), makeProjectMember("userD")],
-    openAssignments: [
-      {
-        document_id: "doc2",
-        user_id: "userD",
-        project_id: "p1",
-        type: "comparacao",
-        status: "pendente",
-      },
-    ],
   };
 }

@@ -61,14 +61,12 @@ INSERT INTO public.clerk_user_mapping
   );
 
 INSERT INTO public.projects (
-  id, name, created_by, pydantic_fields, pydantic_code, pydantic_hash
+  id, name, created_by, pydantic_fields
 ) VALUES (
   '86000000-0000-0000-0000-000000000001',
   'schema serialization test',
   '86000000-0000-0000-0000-000000000002',
-  '[{"id":"00000000-0000-4000-8000-000000000901","name":"base_field"}]',
-  'class Analysis: base',
-  'hash-base'
+  '[{"id":"00000000-0000-4000-8000-000000000901","name":"base_field"}]'
 );
 
 INSERT INTO public.project_members (project_id, user_id, role) VALUES
@@ -108,7 +106,6 @@ SELECT * FROM dblink(
     '86000000-0000-0000-0000-000000000001',
     0,
     '[{"id":"00000000-0000-4000-8000-000000000911","name":"field_from_t1"}]',
-    'class Analysis: t1',
     0,
     2,
     0,
@@ -156,7 +153,6 @@ SELECT dblink_send_query(
     '86000000-0000-0000-0000-000000000001',
     0,
     '[{"id":"00000000-0000-4000-8000-000000000912","name":"field_from_t2"}]',
-    'class Analysis: t2',
     0,
     2,
     0,

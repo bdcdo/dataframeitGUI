@@ -72,18 +72,6 @@ const hoisted = vi.hoisted(() => ({
       | { status: "changed" }
     >
   >(async () => ({ status: "unowned" })),
-  retryComparisons: vi.fn<
-    (projectId: string) => Promise<{
-      success: boolean;
-      assigned: number;
-      stillNoPool: number;
-      error?: string;
-    }>
-  >(async () => ({
-    success: true,
-    assigned: 0,
-    stillNoPool: 0,
-  })),
   requireCoordinator: vi.fn<
     (
       projectId: string,
@@ -107,9 +95,9 @@ vi.mock("@/lib/auth", () => ({
 }));
 // ClerkIdentityConflictError vem do módulo real: o instanceof que separa
 // conflito estrutural de falha transitória exige a mesma classe dos dois lados.
-vi.mock("@/lib/clerk-sync", async (importOriginal) => ({
+vi.mock("@/lib/auth/clerk-sync", async (importOriginal) => ({
   ClerkIdentityConflictError: (
-    await importOriginal<typeof import("@/lib/clerk-sync")>()
+    await importOriginal<typeof import("@/lib/auth/clerk-sync")>()
   ).ClerkIdentityConflictError,
   preregisterSupabaseUser: hoisted.preregister,
   reconcileVerifiedClerkEmailOwner: hoisted.reconcileClerkEmailOwner,
@@ -125,9 +113,6 @@ vi.mock("@/lib/supabase/admin", () => ({
 }));
 vi.mock("@/actions/field-reviews", () => ({
   retryPendingArbitrations: hoisted.retry,
-}));
-vi.mock("@/actions/comparisons", () => ({
-  retryPendingComparisons: hoisted.retryComparisons,
 }));
 // Erro do Postgres, PostgREST ou Auth não vai cru ao toast: o texto vai ao log
 // do servidor, e a action devolve a copy pt-BR do fluxo (#502).
@@ -160,9 +145,6 @@ beforeEach(() => {
     set_member_arbitration_permission: {
       data: { project_id: "p-derived" },
     },
-    set_member_comparison_permission: {
-      data: { project_id: "p-derived" },
-    },
   };
   adminRpcResults = {};
   adminCreateCalls = 0;
@@ -182,12 +164,6 @@ beforeEach(() => {
   hoisted.preregister.mockResolvedValue("placeholderUid");
   hoisted.reconcileClerkEmailOwner.mockReset();
   hoisted.reconcileClerkEmailOwner.mockResolvedValue({ status: "unowned" });
-  hoisted.retryComparisons.mockReset();
-  hoisted.retryComparisons.mockResolvedValue({
-    success: true,
-    assigned: 0,
-    stillNoPool: 0,
-  });
   hoisted.requireCoordinator.mockReset();
   hoisted.requireCoordinator.mockResolvedValue({
     ok: true,
@@ -205,7 +181,7 @@ beforeEach(() => {
 // de contar contra os testes, sem mexer no timeout global.
 beforeAll(async () => {
   await import("@/actions/members");
-  await import("@/lib/clerk-sync");
+  await import("@/lib/auth/clerk-sync");
 }, 30_000);
 
 function rpcArgs(fn: string): Record<string, unknown> {
@@ -245,7 +221,7 @@ describe("mutations com projectId explícito — gate canônico", () => {
 });
 
 describe("removeMember", () => {
-  it("remove membership, pendências e aliases por uma RPC atômica", async () => {
+  it("remove membership e pendências por uma RPC atômica", async () => {
     serverRpcResults.remove_project_member = {
       data: { project_id: "p-canonical" },
     };
@@ -275,12 +251,12 @@ describe("removeMember", () => {
 
   it("falha transacional → propaga erro e não invalida cache", async () => {
     serverRpcResults.remove_project_member = {
-      error: { message: "falha ao revogar alias" },
+      error: { message: "falha ao liberar pendências" },
     };
     const remove = await loadRemove();
 
     expect(await remove("member-1")).toEqual({
-      error: "falha ao revogar alias",
+      error: "falha ao liberar pendências",
     });
     expect(hoisted.revalidatePath).not.toHaveBeenCalled();
   });
@@ -363,77 +339,6 @@ describe("setCanArbitrate", () => {
       error: "Membro não encontrado ou sem permissão.",
     });
     expect(hoisted.retry).not.toHaveBeenCalled();
-  });
-});
-
-async function loadSetCompare() {
-  return (await import("@/actions/members")).setCanCompare;
-}
-
-describe("setCanCompare", () => {
-  it("desabilita atomicamente e usa o projeto canônico no retry", async () => {
-    const set = await loadSetCompare();
-    const r = await set("member-1", false);
-
-    expect(r.error).toBeUndefined();
-    expect(rpcArgs("set_member_comparison_permission")).toEqual({
-      p_member_id: "member-1",
-      p_enabled: false,
-    });
-    expect(hoisted.retryComparisons).toHaveBeenCalledWith("p-derived");
-    expect(adminCreateCalls).toBe(0);
-    expect(writeCalls).toEqual([]);
-  });
-
-  it("habilita via RPC e devolve a contagem do retry", async () => {
-    hoisted.retryComparisons.mockResolvedValueOnce({
-      success: true,
-      assigned: 4,
-      stillNoPool: 2,
-    });
-    const set = await loadSetCompare();
-
-    expect(await set("member-1", true)).toEqual({
-      retried: { assigned: 4, stillNoPool: 2 },
-    });
-    expect(rpcArgs("set_member_comparison_permission")).toEqual({
-      p_member_id: "member-1",
-      p_enabled: true,
-    });
-  });
-
-  it("RPC falha → retorna error e não dispara retry", async () => {
-    serverRpcResults.set_member_comparison_permission = {
-      error: { message: "falha atômica" },
-    };
-    const set = await loadSetCompare();
-
-    expect(await set("member-1", false)).toEqual({ error: copyWithRef("Não foi possível alterar a permissão do membro. Tente novamente.") });
-    expectLogged("falha atômica");
-    expect(hoisted.retryComparisons).not.toHaveBeenCalled();
-  });
-
-  it("retry falha após commit → mantém sucesso sem contagem", async () => {
-    hoisted.retryComparisons.mockResolvedValueOnce({
-      success: false,
-      error: "retry indisponível",
-      assigned: 0,
-      stillNoPool: 0,
-    });
-    const set = await loadSetCompare();
-
-    expect(await set("member-1", true)).toEqual({ retried: undefined });
-    expect(hoisted.retryComparisons).toHaveBeenCalledWith("p-derived");
-  });
-
-  it("RPC sem linha → erro fail-closed e não dispara retry", async () => {
-    serverRpcResults.set_member_comparison_permission = { data: null };
-    const set = await loadSetCompare();
-
-    expect(await set("missing", true)).toEqual({
-      error: "Membro não encontrado ou sem permissão.",
-    });
-    expect(hoisted.retryComparisons).not.toHaveBeenCalled();
   });
 });
 
@@ -678,7 +583,7 @@ describe("addMember (pré-registro de membro sem conta)", () => {
   it("conflito estrutural de identidade não é oferecido como retry", async () => {
     // "Tente novamente" num conflito que nunca resolve deixa o coordenador em
     // loop; a mensagem precisa dizer o que está no caminho.
-    const { ClerkIdentityConflictError } = await import("@/lib/clerk-sync");
+    const { ClerkIdentityConflictError } = await import("@/lib/auth/clerk-sync");
     hoisted.reconcileClerkEmailOwner.mockRejectedValue(
       new ClerkIdentityConflictError(
         "Mais de uma conta Clerk possui o e-mail verificado",
@@ -782,7 +687,7 @@ describe("addMember (pré-registro de membro sem conta)", () => {
   it("conflito estrutural no pré-registro mantém a mensagem própria, sem retry", async () => {
     // O e-mail foi ativado (ou reclamado por uma conta Clerk) entre a leitura
     // local e o pré-registro: "tente novamente" falharia do mesmo jeito.
-    const { ClerkIdentityConflictError } = await import("@/lib/clerk-sync");
+    const { ClerkIdentityConflictError } = await import("@/lib/auth/clerk-sync");
     hoisted.preregister.mockRejectedValueOnce(
       new ClerkIdentityConflictError("Este e-mail já pertence a uma conta ativa"),
     );

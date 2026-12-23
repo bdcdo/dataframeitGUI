@@ -4,7 +4,7 @@ import { warmUpJsdom } from "@/test-utils/jsdom-warm-up";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { DocPager } from "@/components/shared/DocPager";
-import { FullscreenNav } from "@/components/coding/FullscreenNav";
+import { FullscreenNav } from "@/components/shared/FullscreenNav";
 import { SplitViewNavBar } from "@/components/stats/SplitViewNavBar";
 import { VerdictsHeader } from "@/components/reviews/VerdictsHeader";
 

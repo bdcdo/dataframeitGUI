@@ -6,14 +6,14 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { FieldRenderer } from "@/components/coding/FieldRenderer";
+import { FieldRenderer } from "@/components/shared/FieldRenderer";
 import {
   ERROR_DECISION_LABELS, blankAnswerFor, choosesValue, effectiveErrorResolution, hasResolutionValue, isBlankAnswer, isConditionalField, llmAnswersBlank, llmValueIsBlank,
   prefillFromValue, prefillFromVerdict, prefillLosesItems, startsBlank,
   type ErrorDecision, type ErrorResolutionContext, type ValueChoosingDecision,
 } from "@/lib/error-resolution";
 import { parsePydanticFields } from "@/lib/pydantic-field";
-import { formatAnswer } from "@/lib/reviews/queries";
+import { formatAnswer } from "@/lib/reviews/gabarito";
 import { formatVerdictDisplay } from "@/lib/verdict-display";
 import type { LlmError } from "@/lib/llm-error-metrics";
 import { CurrentHumanAnswers } from "./CurrentHumanAnswers";

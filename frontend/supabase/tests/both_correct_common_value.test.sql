@@ -61,15 +61,15 @@ INSERT INTO public.documents (id, project_id, title, text) VALUES
 
 -- L: LLM; H1 e H2: pesquisadores correntes; HV: versao anterior de H2, fora
 -- de `is_latest`, com as respostas que a arbitragem antiga escolheu.
-INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, is_latest, answers) VALUES
+INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, is_latest, answers, schema_version_major, schema_version_minor, schema_version_patch) VALUES
   ('b0c30000-0000-0000-0000-000000000001', 'b0c10000-0000-0000-0000-000000000001', 'b0c20000-0000-0000-0000-000000000001', NULL, 'llm', true,
-   '{"s":"A","s4":"","s5":"Z","m":["B","A"],"g0":"Não","cm":[],"t":"Adalimumabe","s6":"A"}'),
+   '{"s":"A","s4":"","s5":"Z","m":["B","A"],"g0":"Não","cm":[],"t":"Adalimumabe","s6":"A"}', 0, 1, 0),
   ('b0c30000-0000-0000-0000-000000000002', 'b0c10000-0000-0000-0000-000000000001', 'b0c20000-0000-0000-0000-000000000001', 'b0c00000-0000-0000-0000-000000000002', 'humano', true,
-   '{"s":"A","s4":"","s5":"Z","m":["A","B"],"g0":"Não","t":"adalimumabé ","s6":"A"}'),
+   '{"s":"A","s4":"","s5":"Z","m":["A","B"],"g0":"Não","t":"adalimumabé ","s6":"A"}', 0, 1, 0),
   ('b0c30000-0000-0000-0000-000000000003', 'b0c10000-0000-0000-0000-000000000001', 'b0c20000-0000-0000-0000-000000000001', 'b0c00000-0000-0000-0000-000000000003', 'humano', true,
-   '{"s":" a","s4":"","s5":"Z","m":["B","A"],"g0":"Não","t":"ADA","s6":"A"}'),
+   '{"s":" a","s4":"","s5":"Z","m":["B","A"],"g0":"Não","t":"ADA","s6":"A"}', 0, 1, 0),
   ('b0c30000-0000-0000-0000-000000000004', 'b0c10000-0000-0000-0000-000000000001', 'b0c20000-0000-0000-0000-000000000001', 'b0c00000-0000-0000-0000-000000000003', 'humano', false,
-   '{"s":"B","s4":"A","s5":"A","m":["C"],"g0":"Sim","c":"A","cm":["A"],"t":"Outro remédio","s6":"B"}');
+   '{"s":"B","s4":"A","s5":"A","m":["C"],"g0":"Sim","c":"A","cm":["A"],"t":"Outro remédio","s6":"B"}', 0, 1, 0);
 
 INSERT INTO public.reviews (id, project_id, document_id, field_name, reviewer_id, verdict, chosen_response_id)
 SELECT ('b0c40000-0000-0000-0000-0000000000' || lpad(n::TEXT, 2, '0'))::UUID,

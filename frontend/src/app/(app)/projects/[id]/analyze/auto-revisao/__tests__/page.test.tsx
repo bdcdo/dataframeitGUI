@@ -1,7 +1,8 @@
 import type { ReactElement } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AutoReviewDoc } from "@/components/auto-review/AutoReviewPage";
 import { projectAccessAuthModuleMock } from "@/test-utils/auth-mock";
-import { makeFilterAwareSupabaseMock } from "@/test-utils/supabase-mock";
+import { makeFilterAwareSupabaseMock, type ReadCall } from "@/test-utils/supabase-mock";
 
 const createSupabaseServer = vi.hoisted(() => vi.fn());
 const authMocks = vi.hoisted(() => ({
@@ -13,13 +14,15 @@ vi.mock("@/lib/supabase/server", () => ({
   createSupabaseServer,
 }));
 
+vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdmin: () => makeClient() }));
+
 vi.mock("@/lib/auth", () =>
   projectAccessAuthModuleMock(
     authMocks.getAuthUser,
     authMocks.getProjectAccessContext,
   ),
 );
-vi.mock("@/lib/page-auth", () => ({
+vi.mock("@/lib/auth/page-auth", () => ({
   requirePageAuthUser: authMocks.getAuthUser,
 }));
 
@@ -28,53 +31,97 @@ vi.mock("@/components/auto-review/AutoReviewPage", () => ({
 }));
 
 let tableData: Record<string, unknown[]>;
+let queryErrors: Record<string, { message: string }>;
+const readCalls: ReadCall[] = [];
+const makeClient = () => makeFilterAwareSupabaseMock({ tableData, writeCalls: [], queryErrors, readCalls });
 
+const response = (id: string, documentId: string, respondentId: string | null, answers: Record<string, unknown>) => ({
+  id,
+  project_id: "project-1",
+  document_id: documentId,
+  respondent_type: respondentId ? "humano" : "llm",
+  respondent_id: respondentId,
+  is_latest: true,
+  is_partial: false,
+  answers,
+  answer_field_hashes: { outcome: "h-outcome", dose: "h-dose" },
+  justifications: respondentId ? null : { outcome: "Justificativa", dose: { formato: "legado" } },
+});
+
+const document = (id: string) => ({
+  id,
+  project_id: "project-1",
+  title: "Documento",
+  external_id: "EXT-1",
+  text: `Texto de ${id}`,
+  excluded_at: null,
+  exclusion_pending_at: null,
+});
+
+// doc-1: `ownerId` diverge do LLM em outcome, e em dose já decidiu. doc-2 é de
+// outra pessoa.
 function seedQueue(ownerId: string) {
   tableData = {
     projects: [
       {
         id: "project-1",
+        automation_mode: "auto_review_llm",
         pydantic_fields: [
-          { name: "outcome", description: "Resultado", type: "str" },
+          { name: "outcome", description: "Resultado", type: "text", hash: "h-outcome", help_text: "Ajuda" },
+          { name: "dose", description: "Dose", type: "text", hash: "h-dose" },
         ],
       },
     ],
-    project_members: [],
-    documents: [
-      {
-        id: "doc-1",
-        title: "Documento",
-        external_id: "EXT-1",
-        text: "Texto",
-        excluded_at: null,
-        exclusion_pending_at: null,
-      },
+    project_members: [ownerId, "outra"].map((user_id) => ({
+      project_id: "project-1",
+      user_id,
+      profiles: { id: user_id, email: `${user_id}@example.com`, first_name: null, last_name: null },
+    })),
+    documents: [document("doc-1"), document("doc-2")],
+    responses: [
+      response("h1", "doc-1", ownerId, { outcome: "A", dose: "1" }),
+      response("l1", "doc-1", null, { outcome: "B", dose: "2" }),
+      response("h2", "doc-2", "outra", { outcome: "A", dose: "1" }),
+      response("l2", "doc-2", null, { outcome: "B", dose: "1" }),
     ],
     field_reviews: [
       {
-        id: "review-1",
+        id: "decisao",
         project_id: "project-1",
         document_id: "doc-1",
-        field_name: "outcome",
+        field_name: "dose",
+        field_hash: "h-dose",
         self_reviewer_id: ownerId,
+        human_response_id: "h1",
+        llm_response_id: "l1",
         superseded_at: null,
-        self_verdict: null,
-        self_justification: null,
-        human_answer_snapshot: "A",
-        llm_answer_snapshot: "B",
-        llm_justification_snapshot: "Justificativa",
-        "documents.excluded_at": null,
-        "documents.exclusion_pending_at": null,
+        self_verdict: "contesta_llm",
+        self_reviewed_at: "2026-12-01T00:00:00Z",
+        self_justification: "O texto diz 1.",
+        human_answer_snapshot: "1",
+        llm_answer_snapshot: "2",
+        final_verdict: null,
+        final_decided_at: null,
+        arbitrator_comment: null,
       },
     ],
   };
 }
 
+const coordinator = {
+  status: "resolved",
+  userId: "member-1",
+  project: { id: "project-1", name: "Projeto", created_by: "coordinator" },
+  membershipRole: "coordenador",
+  isMaster: false,
+  isCoordinator: true,
+};
+
 type AutoReviewProps = {
   ownQueueUserId: string;
-  docs: Array<{ docId: string }>;
+  docs: AutoReviewDoc[];
   queueUserId: string;
-  docsWithoutLlm?: Promise<number | null>;
+  docsWithoutLlm?: number;
 };
 
 function getAutoReviewProps(result: unknown): AutoReviewProps {
@@ -101,9 +148,9 @@ async function renderRoute(viewAs?: string) {
 beforeEach(() => {
   vi.clearAllMocks();
   tableData = {};
-  createSupabaseServer.mockImplementation(async () =>
-    makeFilterAwareSupabaseMock({ tableData, writeCalls: [] }),
-  );
+  queryErrors = {};
+  readCalls.length = 0;
+  createSupabaseServer.mockImplementation(async () => makeClient());
   authMocks.getAuthUser.mockResolvedValue({
     id: "member-1",
     email: "ana@example.com",
@@ -128,7 +175,7 @@ beforeAll(async () => {
 }, 30_000);
 
 describe("AutoReviewRoute — identidade efetiva", () => {
-  it("filtra ciclos ativos pela própria conta", async () => {
+  it("mostra a fila da própria conta", async () => {
     seedQueue("member-1");
     const props = await renderRoute();
 
@@ -156,14 +203,7 @@ describe("AutoReviewRoute — identidade efetiva", () => {
 
   it("mantém o viewAs de coordenador com precedência e em modo somente leitura", async () => {
     seedQueue("selected-member");
-    authMocks.getProjectAccessContext.mockResolvedValue({
-      status: "resolved",
-      userId: "member-1",
-      project: { id: "project-1", name: "Projeto", created_by: "coordinator" },
-      membershipRole: "coordenador",
-      isMaster: false,
-      isCoordinator: true,
-    });
+    authMocks.getProjectAccessContext.mockResolvedValue(coordinator);
     const props = await renderRoute("selected-member");
     expect(props).toMatchObject({
       ownQueueUserId: "member-1",
@@ -174,105 +214,79 @@ describe("AutoReviewRoute — identidade efetiva", () => {
   });
 });
 
-// A pendência é uma linha por campo, e o PostgREST corta a leitura em 1000
-// sem erro: a fila perdia documentos que o contador de /config/members contava.
-describe("AutoReviewRoute — leitura da fila", () => {
-  it("fila com mais de 1000 campos pendentes vem inteira", async () => {
+describe("AutoReviewRoute — o que chega à tela", () => {
+  it("o campo a decidir, com o que a pessoa vê, e o que ela já decidiu no mesmo documento", async () => {
     seedQueue("member-1");
-    const [template] = tableData.field_reviews as Array<Record<string, unknown>>;
-    tableData.field_reviews = [
-      ...Array.from({ length: 1000 }, (_, i) => ({
-        ...template,
-        id: `review-${String(i).padStart(4, "0")}`,
-        field_name: `campo_${i}`,
-      })),
-      { ...template, id: "review-9999", document_id: "doc-2" },
-    ];
-    (tableData.documents as unknown[]).push({
-      ...(tableData.documents[0] as object),
-      id: "doc-2",
-    });
-
-    const props = await renderRoute();
-
-    expect(props.docs.map((doc) => doc.docId)).toEqual(["doc-1", "doc-2"]);
+    const { docs } = await renderRoute();
+    expect(docs).toEqual([
+      {
+        docId: "doc-1",
+        title: "Documento",
+        externalId: "EXT-1",
+        text: "Texto de doc-1",
+        fields: [
+          {
+            fieldName: "outcome",
+            fieldHash: "h-outcome",
+            fieldDescription: "Resultado",
+            fieldHelpText: "Ajuda",
+            humanAnswer: "A",
+            llmAnswer: "B",
+            llmJustification: "Justificativa",
+            alreadyAnswered: false,
+            selfJustification: null,
+          },
+          expect.objectContaining({
+            fieldName: "dose",
+            // Justificativa que não é texto não é exibível.
+            llmJustification: null,
+            alreadyAnswered: true,
+            selfJustification: "O texto diz 1.",
+          }),
+        ],
+      },
+    ]);
   });
 
-  it("leitura que falha derruba a página em vez de abrir a fila vazia", async () => {
+  it("decisão que já não vale volta à fila", async () => {
     seedQueue("member-1");
-    createSupabaseServer.mockImplementation(async () =>
-      makeFilterAwareSupabaseMock({
-        tableData,
-        writeCalls: [],
-        queryErrors: { "field_reviews:select": { message: "timeout" } },
-      }),
-    );
-
-    await expect(renderRoute()).rejects.toThrow(
-      "Não foi possível carregar a fila de auto-revisão",
-    );
+    Object.assign(tableData.field_reviews[0] as object, { llm_answer_snapshot: "outro valor" });
+    const { docs } = await renderRoute();
+    expect(docs[0].fields[1]).toMatchObject({ fieldName: "dose", alreadyAnswered: false });
   });
+
+  it("o texto só é lido dos documentos da fila exibida", async () => {
+    seedQueue("member-1");
+    await renderRoute();
+    const textReads = readCalls.filter((call) => call.table === "documents" && call.filters.some(([kind]) => kind === "in"));
+    expect(textReads.map((call) => call.filters.find(([kind]) => kind === "in")?.[2])).toEqual([["doc-1"]]);
+  });
+
+  it.each(["responses", "field_reviews", "documents"])(
+    "falha em %s derruba a página em vez de abrir a fila vazia",
+    async (table) => {
+      seedQueue("member-1");
+      queryErrors = { [`${table}:select`]: { message: "timeout" } };
+      await expect(renderRoute()).rejects.toThrow("Não foi possível carregar a fila de auto-revisão");
+    },
+  );
 });
 
 // #889: depois de um round reiniciado (que arquiva toda geração LLM), a fila
 // fica vazia sem dizer por quê. O coordenador vê quantos documentos ficaram
-// fora por falta de geração LLM corrente — o mesmo critério do toast do reparo.
+// fora por falta de geração LLM corrente.
 describe("AutoReviewRoute — fila vazia por falta de geração LLM", () => {
-  const coordinator = {
-    status: "resolved",
-    userId: "member-1",
-    project: { id: "project-1", name: "Projeto", created_by: "coordinator" },
-    membershipRole: "coordenador",
-    isMaster: false,
-    isCoordinator: true,
-  };
-  const humanResponse = (id: string, documentId: string) => ({
-    id,
-    project_id: "project-1",
-    document_id: documentId,
-    respondent_type: "humano",
-    is_latest: true,
-    is_partial: false,
-    "documents.excluded_at": null,
-    "documents.exclusion_pending_at": null,
-  });
-
   function seedRestartedRound() {
-    tableData = {
-      projects: [{ id: "project-1", pydantic_fields: [], automation_mode: "auto_review_llm" }],
-      project_members: [],
-      documents: [],
-      field_reviews: [],
-      responses: [humanResponse("h1", "doc-1"), humanResponse("h2", "doc-2")],
-    };
+    seedQueue("member-1");
+    tableData.responses = tableData.responses.filter(
+      (row) => (row as { respondent_type: string }).respondent_type === "humano",
+    );
   }
 
   it("conta, para o coordenador, os documentos sem geração LLM corrente", async () => {
     seedRestartedRound();
     authMocks.getProjectAccessContext.mockResolvedValue(coordinator);
-    const props = await renderRoute();
-    expect(props.docs).toEqual([]);
-    // Promessa, não número: a contagem pagina as respostas correntes do
-    // projeto e vai por streaming, sem segurar a renderização da página.
-    expect(props.docsWithoutLlm).toBeInstanceOf(Promise);
-    expect(await props.docsWithoutLlm).toBe(2);
-  });
-
-  it("contagem que lança vira aviso de falha, sem derrubar a página", async () => {
-    seedRestartedRound();
-    authMocks.getProjectAccessContext.mockResolvedValue(coordinator);
-    createSupabaseServer.mockImplementation(async () => {
-      const client = makeFilterAwareSupabaseMock({ tableData, writeCalls: [] });
-      const from = client.from;
-      client.from = (table: string) => {
-        if (table === "responses") throw new Error("fetch failed");
-        return from(table);
-      };
-      return client;
-    });
-    const props = await renderRoute();
-    expect(props.docs).toEqual([]);
-    expect(await props.docsWithoutLlm).toBeNull();
+    expect(await renderRoute()).toMatchObject({ docs: [], docsWithoutLlm: 2 });
   });
 
   it("não conta para o pesquisador nem com fila não vazia", async () => {

@@ -5,10 +5,10 @@ import {
   getProjectAccessContext,
   resolveProjectQueueIdentity,
 } from "@/lib/auth";
-import { requirePageAuthUser } from "@/lib/page-auth";
+import { requirePageAuthUser } from "@/lib/auth/page-auth";
 import { requireResolvedProjectAccess } from "@/lib/project-access";
 import { ComparePage } from "@/components/compare/ComparePage";
-import { loadCompareQueue } from "@/lib/compare-queue";
+import { loadCompareQueue } from "@/lib/server/compare-queue";
 import {
   COMPARE_SPLIT_COOKIE,
   parseSplitLayout,

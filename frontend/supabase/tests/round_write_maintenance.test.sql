@@ -48,14 +48,14 @@ WHERE id = '7a100000-0000-0000-0000-000000000001';
 
 INSERT INTO public.responses
   (id, project_id, document_id, respondent_id, respondent_type,
-   answers, is_latest, round_id)
+   answers, is_latest, round_id, schema_version_major, schema_version_minor, schema_version_patch)
 VALUES
   ('7a400000-0000-0000-0000-000000000001',
    '7a100000-0000-0000-0000-000000000001',
    '7a200000-0000-0000-0000-000000000001',
    '7a000000-0000-0000-0000-000000000001', 'humano',
    '{"q1":"antiga"}'::jsonb, true,
-   '7a300000-0000-0000-0000-000000000001');
+   '7a300000-0000-0000-0000-000000000001', 0, 1, 0);
 
 -- A rodada vira. A linha acima passa a ser historico.
 UPDATE public.projects
@@ -122,13 +122,13 @@ BEGIN
   BEGIN
     INSERT INTO public.responses
       (project_id, document_id, respondent_id, respondent_type,
-       answers, is_latest, round_id)
+       answers, is_latest, round_id, schema_version_major, schema_version_minor, schema_version_patch)
     VALUES
       ('7a100000-0000-0000-0000-000000000001',
        '7a200000-0000-0000-0000-000000000001',
        '7a000000-0000-0000-0000-000000000001', 'humano',
        '{"q1":"nova"}'::jsonb, true,
-       '7a300000-0000-0000-0000-000000000001');
+       '7a300000-0000-0000-0000-000000000001', 0, 1, 0);
     RAISE EXCEPTION 'FALHOU: resposta nova entrou em rodada encerrada';
   EXCEPTION
     WHEN SQLSTATE 'P0R01' THEN
