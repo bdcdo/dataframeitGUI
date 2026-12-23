@@ -172,17 +172,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # As NEXT_PUBLIC_* são públicas e saem do fly.toml, como no deploy: valor
-      # malformado ali reprova aqui. A chave das Server Actions é descartável.
-      # `cacheonly` não exporta a imagem, que ninguém usaria.
+      # O Dockerfile exige o id do deploy e a chave das Server Actions, e aqui
+      # a chave é descartável. As NEXT_PUBLIC_* ficam de fora: o build passa
+      # sem elas. `cacheonly` não exporta a imagem, que ninguém usaria.
       - name: docker build
         working-directory: frontend
         run: |
           NEXT_SERVER_ACTIONS_ENCRYPTION_KEY="$(openssl rand -base64 32)"
           export NEXT_SERVER_ACTIONS_ENCRYPTION_KEY
-          args="$(python3 -c 'import tomllib; [print(f"--build-arg={k}={v}") for k, v in tomllib.load(open("fly.toml", "rb"))["build"]["args"].items()]')"
-          mapfile -t build_args <<<"$args"
-          docker build --progress plain --output type=cacheonly "${build_args[@]}" \
+          docker build --progress plain --output type=cacheonly \
             --build-arg "NEXT_DEPLOYMENT_ID=$GITHUB_SHA" \
             --secret id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY .
 
