@@ -72,18 +72,6 @@ const hoisted = vi.hoisted(() => ({
       | { status: "changed" }
     >
   >(async () => ({ status: "unowned" })),
-  retryComparisons: vi.fn<
-    (projectId: string) => Promise<{
-      success: boolean;
-      assigned: number;
-      stillNoPool: number;
-      error?: string;
-    }>
-  >(async () => ({
-    success: true,
-    assigned: 0,
-    stillNoPool: 0,
-  })),
   requireCoordinator: vi.fn<
     (
       projectId: string,
@@ -126,9 +114,6 @@ vi.mock("@/lib/supabase/admin", () => ({
 vi.mock("@/actions/field-reviews", () => ({
   retryPendingArbitrations: hoisted.retry,
 }));
-vi.mock("@/actions/comparisons", () => ({
-  retryPendingComparisons: hoisted.retryComparisons,
-}));
 // Erro do Postgres, PostgREST ou Auth não vai cru ao toast: o texto vai ao log
 // do servidor, e a action devolve a copy pt-BR do fluxo (#502).
 let consoleError: ReturnType<typeof vi.spyOn>;
@@ -160,9 +145,6 @@ beforeEach(() => {
     set_member_arbitration_permission: {
       data: { project_id: "p-derived" },
     },
-    set_member_comparison_permission: {
-      data: { project_id: "p-derived" },
-    },
   };
   adminRpcResults = {};
   adminCreateCalls = 0;
@@ -182,12 +164,6 @@ beforeEach(() => {
   hoisted.preregister.mockResolvedValue("placeholderUid");
   hoisted.reconcileClerkEmailOwner.mockReset();
   hoisted.reconcileClerkEmailOwner.mockResolvedValue({ status: "unowned" });
-  hoisted.retryComparisons.mockReset();
-  hoisted.retryComparisons.mockResolvedValue({
-    success: true,
-    assigned: 0,
-    stillNoPool: 0,
-  });
   hoisted.requireCoordinator.mockReset();
   hoisted.requireCoordinator.mockResolvedValue({
     ok: true,
@@ -363,77 +339,6 @@ describe("setCanArbitrate", () => {
       error: "Membro não encontrado ou sem permissão.",
     });
     expect(hoisted.retry).not.toHaveBeenCalled();
-  });
-});
-
-async function loadSetCompare() {
-  return (await import("@/actions/members")).setCanCompare;
-}
-
-describe("setCanCompare", () => {
-  it("desabilita atomicamente e usa o projeto canônico no retry", async () => {
-    const set = await loadSetCompare();
-    const r = await set("member-1", false);
-
-    expect(r.error).toBeUndefined();
-    expect(rpcArgs("set_member_comparison_permission")).toEqual({
-      p_member_id: "member-1",
-      p_enabled: false,
-    });
-    expect(hoisted.retryComparisons).toHaveBeenCalledWith("p-derived");
-    expect(adminCreateCalls).toBe(0);
-    expect(writeCalls).toEqual([]);
-  });
-
-  it("habilita via RPC e devolve a contagem do retry", async () => {
-    hoisted.retryComparisons.mockResolvedValueOnce({
-      success: true,
-      assigned: 4,
-      stillNoPool: 2,
-    });
-    const set = await loadSetCompare();
-
-    expect(await set("member-1", true)).toEqual({
-      retried: { assigned: 4, stillNoPool: 2 },
-    });
-    expect(rpcArgs("set_member_comparison_permission")).toEqual({
-      p_member_id: "member-1",
-      p_enabled: true,
-    });
-  });
-
-  it("RPC falha → retorna error e não dispara retry", async () => {
-    serverRpcResults.set_member_comparison_permission = {
-      error: { message: "falha atômica" },
-    };
-    const set = await loadSetCompare();
-
-    expect(await set("member-1", false)).toEqual({ error: copyWithRef("Não foi possível alterar a permissão do membro. Tente novamente.") });
-    expectLogged("falha atômica");
-    expect(hoisted.retryComparisons).not.toHaveBeenCalled();
-  });
-
-  it("retry falha após commit → mantém sucesso sem contagem", async () => {
-    hoisted.retryComparisons.mockResolvedValueOnce({
-      success: false,
-      error: "retry indisponível",
-      assigned: 0,
-      stillNoPool: 0,
-    });
-    const set = await loadSetCompare();
-
-    expect(await set("member-1", true)).toEqual({ retried: undefined });
-    expect(hoisted.retryComparisons).toHaveBeenCalledWith("p-derived");
-  });
-
-  it("RPC sem linha → erro fail-closed e não dispara retry", async () => {
-    serverRpcResults.set_member_comparison_permission = { data: null };
-    const set = await loadSetCompare();
-
-    expect(await set("missing", true)).toEqual({
-      error: "Membro não encontrado ou sem permissão.",
-    });
-    expect(hoisted.retryComparisons).not.toHaveBeenCalled();
   });
 });
 

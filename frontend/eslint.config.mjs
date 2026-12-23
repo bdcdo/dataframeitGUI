@@ -172,8 +172,6 @@ const eslintConfig = defineConfig([
       "**/__tests__/**",
       "**/*.test.{ts,tsx}",
       "src/test-utils/**",
-      // Cinco leituras por corrigir depois do #999, que mexe no mesmo arquivo.
-      "src/lib/auto-comparison.ts",
     ],
     plugins: {
       "supabase-reads": {

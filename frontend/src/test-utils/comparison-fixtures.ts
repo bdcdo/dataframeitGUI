@@ -15,7 +15,7 @@ const DEFAULT_FIELDS: PydanticField[] = [
 // Versão corrente do projeto nas fixtures. Projeto e respostas usam a mesma
 // constante: divergindo, as respostas sairiam do piso de versão e um teste de
 // "não materializa" passaria pelo motivo errado.
-export const CURRENT_VERSION = {
+const CURRENT_VERSION = {
   schema_version_major: 0,
   schema_version_minor: 1,
   schema_version_patch: 0,
@@ -26,7 +26,6 @@ export function makeProjectRow(over: Record<string, unknown> = {}) {
     id: "p1",
     pydantic_fields: DEFAULT_FIELDS,
     min_responses_for_comparison: 2,
-    comparison_includes_llm: true,
     automation_mode: "compare_humans",
     ...CURRENT_VERSION,
     ...over,
@@ -81,53 +80,5 @@ export function makeEquivalenceRow(
     reviewer_id: "rev1",
     source: "comparacao",
     origin_document_id: "doc1",
-  };
-}
-
-export function makeProjectMember(userId: string) {
-  return { user_id: userId, project_id: "p1", can_compare: true };
-}
-
-function makeActiveComparisonDocument(id: string) {
-  return {
-    id,
-    project_id: "p1",
-    excluded_at: null,
-    exclusion_pending_at: null,
-  };
-}
-
-export function makeEmptyComparisonTableData(
-  documentIds: readonly string[] = ["doc1"],
-): Record<string, unknown[]> {
-  return {
-    projects: [makeProjectRow()],
-    project_members: [],
-    assignments: [],
-    responses: [],
-    value_equivalences: [],
-    documents: documentIds.map(makeActiveComparisonDocument),
-  };
-}
-
-export function makeIncompleteCoderComparisonScenario() {
-  return {
-    responses: [
-      makeHumanResponse("userA", "A"),
-      makeHumanResponse("userB", "B"),
-      // Parcial pela régua de completude do envio: fica fora da contagem,
-      // mas segue codificador do documento (fora do pool de revisores).
-      { ...makeHumanResponse("userC", "C"), answers: {}, is_partial: true },
-    ],
-    members: [makeProjectMember("userC"), makeProjectMember("userD")],
-    openAssignments: [
-      {
-        document_id: "doc2",
-        user_id: "userD",
-        project_id: "p1",
-        type: "comparacao",
-        status: "pendente",
-      },
-    ],
   };
 }

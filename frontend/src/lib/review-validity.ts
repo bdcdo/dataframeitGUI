@@ -9,7 +9,7 @@
 // revisor ("Nenhuma correta") com o hash atual vale mesmo fora das opções: as
 // opções entram no hash, então o hash igual prova que o texto foi digitado sob
 // as opções atuais. O copiado fora das opções é resposta recodificada depois
-// sob outra versão, que o backfill pode ter carimbado com o hash novo. A
+// sob outra versão, que o backfill do hash pode ter carimbado com o novo. A
 // rodada não entra na regra, e editar a resposta escolhida depois da
 // arbitragem não invalida o veredito.
 //

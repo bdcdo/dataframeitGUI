@@ -10,8 +10,7 @@ import {
 
 // Estes testes cobrem a peça que liga a Comparação de "1 humano + 1 LLM": o
 // piso de "mín. humanos" passa a ser derivado do automation_mode do projeto
-// (compareDefaultsForMode), espelhando o gatilho createAutoComparisonIfDiverges
-// (lib/auto-comparison.ts). Sem isto, compare_llm (1 codificador) nunca
+// (compareDefaultsForMode). Sem isto, compare_llm (1 codificador) nunca
 // alcançaria o piso fixo de 2 e a aba ficaria vazia.
 
 describe("compareDefaultsForMode", () => {

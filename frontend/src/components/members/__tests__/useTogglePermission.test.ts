@@ -3,13 +3,13 @@ import { buildRetriableToggleMessage } from "../useTogglePermission";
 
 describe("buildRetriableToggleMessage", () => {
   it("sem retried, retorna só o verbo", () => {
-    expect(buildRetriableToggleMessage("Arbitragem habilitada", "árbitro")).toBe(
+    expect(buildRetriableToggleMessage("Arbitragem habilitada")).toBe(
       "Arbitragem habilitada."
     );
   });
 
   it("com casos realocados e ainda sem pool, detalha os dois números", () => {
-    const msg = buildRetriableToggleMessage("Arbitragem habilitada", "árbitro", {
+    const msg = buildRetriableToggleMessage("Arbitragem habilitada", {
       assigned: 2,
       stillNoPool: 1,
     });
@@ -19,18 +19,18 @@ describe("buildRetriableToggleMessage", () => {
   });
 
   it("com casos realocados e nenhum restante sem pool, omite a segunda parte", () => {
-    const msg = buildRetriableToggleMessage("Comparação habilitada", "revisor", {
+    const msg = buildRetriableToggleMessage("Arbitragem habilitada", {
       assigned: 3,
       stillNoPool: 0,
     });
-    expect(msg).toBe("Comparação habilitada. 3 caso(s) realocado(s).");
+    expect(msg).toBe("Arbitragem habilitada. 3 caso(s) realocado(s).");
   });
 
   it("com retried mas assigned=0, degrada para a mensagem simples", () => {
-    const msg = buildRetriableToggleMessage("Comparação desabilitada", "revisor", {
+    const msg = buildRetriableToggleMessage("Arbitragem desabilitada", {
       assigned: 0,
       stillNoPool: 0,
     });
-    expect(msg).toBe("Comparação desabilitada.");
+    expect(msg).toBe("Arbitragem desabilitada.");
   });
 });

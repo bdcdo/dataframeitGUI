@@ -100,12 +100,8 @@ export function computeCapacity(opts: {
 
 /**
  * Gate de elegibilidade do sorteio de COMPARAÇÃO, derivado do modo de
- * automação do projeto (projects.automation_mode). Espelha o *critério de
- * elegibilidade* do gatilho que cria a comparação automática
- * (createAutoComparisonIfDiverges em lib/auto-comparison.ts) — quem é candidato
- * a virar comparação — mas NÃO a condição de divergência: o sorteio manual
- * libera por presença de respostas, de propósito, justamente para distribuir a
- * revisão que a automação não cobriu (não exige que os codificadores divirjam).
+ * automação do projeto (projects.automation_mode). Libera por presença de
+ * respostas, de propósito: não exige que os codificadores divirjam.
  *   - compare_llm    → 1 humano + resposta do LLM (a 2ª resposta é o LLM)
  *   - demais modos   → min_responses_for_comparison humanos (piso de 1)
  * Compõe ANTES de filterEligibleDocs (que não recebe esse limiar). `mode` é

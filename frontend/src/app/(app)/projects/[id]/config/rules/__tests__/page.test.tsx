@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // A página só monta o RulesForm com a linha real do projeto: o form grava os
-// seis campos juntos, e um valor inventado viraria escrita no primeiro "Salvar".
+// cinco campos juntos, e um valor inventado viraria escrita no primeiro "Salvar".
 
 type Result = { data: unknown; error: { message: string; code?: string } | null };
 
@@ -68,7 +68,6 @@ describe("RulesPage", () => {
         min_responses_for_comparison: 2,
         allow_researcher_review: false,
         automation_mode: "none",
-        comparison_includes_llm: true,
         out_of_scope_enabled: true,
       },
       error: null,

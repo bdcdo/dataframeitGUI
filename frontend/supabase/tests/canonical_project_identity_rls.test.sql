@@ -1532,8 +1532,7 @@ VALUES
 -- Mesmo chamadas diretas das RPCs precisam revalidar o estado completo. A
 -- aplicação filtra o pool; a transação é o backstop da mesma invariante.
 UPDATE public.project_members
-SET can_arbitrate = true,
-    can_compare = true
+SET can_arbitrate = true
 WHERE project_id = '20000000-0000-0000-0000-000000000001'
   AND user_id IN (
     '10000000-0000-0000-0000-000000000002',
@@ -1721,38 +1720,7 @@ BEGIN
     RAISE EXCEPTION 'FALHOU RPC: nova arbitragem não reabriu assignment';
   END IF;
 
-  IF public.assign_comparison_if_eligible(
-    '20000000-0000-0000-0000-000000000001',
-    '40000000-0000-0000-0000-000000000002',
-    '10000000-0000-0000-0000-000000000008'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU RPC: codificador foi atribuído à própria comparação';
-  END IF;
-
-  IF NOT public.assign_comparison_if_eligible(
-    '20000000-0000-0000-0000-000000000001',
-    '40000000-0000-0000-0000-000000000002',
-    '10000000-0000-0000-0000-000000000006'
-  ) THEN
-    RAISE EXCEPTION 'FALHOU RPC: resposta apenas histórica bloqueou comparação';
-  END IF;
-
-  IF public.assign_comparison_if_eligible(
-    '20000000-0000-0000-0000-000000000001',
-    '40000000-0000-0000-0000-000000000002',
-    '10000000-0000-0000-0000-000000000002'
-  ) OR (
-    SELECT count(*)
-    FROM public.assignments
-    WHERE project_id = '20000000-0000-0000-0000-000000000001'
-      AND document_id = '40000000-0000-0000-0000-000000000002'
-      AND type = 'comparacao'
-      AND status <> 'concluido'
-  ) <> 1 THEN
-    RAISE EXCEPTION 'FALHOU RPC: auto-sorteio criou segunda comparação ativa';
-  END IF;
-
-  RAISE NOTICE 'OK: RPCs validam estado, autoria vigente e auto-sorteio único';
+  RAISE NOTICE 'OK: RPC de arbitragem valida estado e autoria vigente';
 END;
 $$;
 
@@ -1765,8 +1733,7 @@ SET arbitrator_id = NULL,
 WHERE id = '43000000-0000-0000-0000-000000000002';
 
 UPDATE public.project_members
-SET can_arbitrate = false,
-    can_compare = false
+SET can_arbitrate = false
 WHERE project_id = '20000000-0000-0000-0000-000000000001'
   AND user_id IN (
     '10000000-0000-0000-0000-000000000002',
@@ -2557,20 +2524,6 @@ BEGIN
       'FALHOU contrato: unificação não fecha concorrência ou não preserva reviews';
   END IF;
 
-  SELECT pg_get_functiondef(
-    'public.assign_comparison_if_eligible(uuid,uuid,uuid)'::regprocedure
-  ) INTO definition;
-  IF definition NOT ILIKE '%lock table public.responses, public.assignments in row exclusive mode%'
-     OR pg_catalog.strpos(definition, 'FROM public.project_members') = 0
-     OR pg_catalog.strpos(definition, 'LOCK TABLE public.responses') = 0
-     OR pg_catalog.strpos(definition, 'FROM public.project_members') >
-        pg_catalog.strpos(definition, 'LOCK TABLE public.responses')
-     OR definition ILIKE '%dataframeit.unifying_project_members%'
-  THEN
-    RAISE EXCEPTION
-      'FALHOU contrato: comparison não segue membership→tabelas→advisory';
-  END IF;
-
   -- Caminho de produção da arbitragem: o app chama a função por ciclos
   -- diretamente (src/actions/field-reviews.ts), então as guardas de
   -- elegibilidade/autoria vivem — e são fixadas — aqui.
@@ -2596,20 +2549,6 @@ BEGIN
   THEN
     RAISE EXCEPTION
       'FALHOU contrato: arbitragem não usa advisory compartilhado';
-  END IF;
-
-  SELECT pg_get_functiondef(
-    'public.assign_comparison_if_eligible(uuid,uuid,uuid)'::regprocedure
-  ) INTO definition;
-  IF definition NOT ILIKE '%respondent_id = p_user_id%'
-     OR definition NOT ILIKE '%is_latest = true%'
-     OR definition NOT ILIKE '%can_compare = true%'
-     OR definition NOT ILIKE '%lock_comparison_document%'
-     OR definition NOT ILIKE '%status IS DISTINCT FROM ''concluido''%'
-     OR definition NOT ILIKE '%for update%'
-  THEN
-    RAISE EXCEPTION
-      'FALHOU contrato: RPC de comparação não revalida elegibilidade e autoria';
   END IF;
 
   SELECT pg_get_functiondef(
