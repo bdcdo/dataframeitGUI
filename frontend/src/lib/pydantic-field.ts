@@ -147,8 +147,8 @@ export const PYTHON_IDENTIFIER = /^[a-z_][a-z0-9_]*$/;
 
 // Nomes que casam com PYTHON_IDENTIFIER mas não servem para campo nem subcampo.
 //
-// Palavra reservada do Python: no código que a tela mostra, `class: str` é erro
-// de sintaxe. As palavras-chave leves (`match`, `case`, `type`) servem.
+// Palavra reservada do Python: o modelo montado do JSON a aceita, e a recusa vem
+// de quando o schema também virava código Python. As palavras-chave leves (`match`, `case`, `type`) servem.
 export const PYTHON_KEYWORDS: readonly string[] = Object.freeze([
   "and", "as", "assert", "async", "await", "break", "class", "continue", "def",
   "del", "elif", "else", "except", "finally", "for", "from", "global", "if",
@@ -475,28 +475,25 @@ export function resolveAllowOther(value: boolean | null | undefined): boolean {
   return value ?? false;
 }
 
-// `options`: lista vazia e ausente são o mesmo campo. O gerador só emite a lista
-// não vazia e o hash do campo trata a vazia como ausente (`if options` do
-// Python), mas `snapshotOf` as distinguia: trocar `null` por `[]` num campo de
-// texto ou de data gravava versão nova e entrada de histórico sem mudar um byte
-// do código.
+// `options`: lista vazia e ausente são o mesmo campo. O hash do campo trata a
+// vazia como ausente (`if options` do Python), mas `snapshotOf` as distinguia:
+// trocar `null` por `[]` num campo de texto ou de data gravava versão nova e
+// entrada de histórico sem o campo ter mudado.
 export function resolveOptions(
   value: readonly string[] | null | undefined,
 ): string[] | null {
   return value?.length ? [...value] : null;
 }
 
-// `help_text` e `justification_prompt`: vazio e ausente são o mesmo campo, porque
-// o gerador não emite texto vazio. Normalizar de dois jeitos deixava o editor
+// `help_text` e `justification_prompt`: vazio e ausente são o mesmo campo: o
+// LLM não recebe instrução vazia. Normalizar de dois jeitos deixava o editor
 // sujo para sempre com `""` persistido, e o save sem diff não gravava nada (#503).
 export function resolveOptionalText(value: string | null | undefined): string | null {
   return value || null;
 }
 
-// A quarta, e a que faltava: `_assemble_field_dict` grava `subfield_rule or "all"`
-// sempre que ha subcampos, o `EditFieldDialog` promove `?? "all"` ao salvar, e o
-// gerador omite a chave quando e "all" — tres consumidores concordando que ausente
-// significa "all", enquanto `snapshotOf` normalizava para `null`. Bastava um
+// A quarta, e a que faltava: o `EditFieldDialog` promove `?? "all"` ao salvar,
+// enquanto `snapshotOf` normalizava ausente para `null`. Bastava um
 // coordenador corrigir a descricao de um campo legado pela aba Comentarios para o
 // default virar explicito e o save inteiro ser classificado como MINOR, com
 // entrada de auditoria de uma mudanca que ninguem fez.
@@ -511,8 +508,8 @@ export function resolveSubfieldRule(
 }
 
 // Default de subcampo é `false` — o OPOSTO do `required` de campo
-// (`resolveRequired`, acima, resolve para `true`). O gerador e o
-// `FieldRenderer` sempre trataram ausente como opcional; o `SubfieldsEditor`
+// (`resolveRequired`, acima, resolve para `true`). O
+// `FieldRenderer` sempre tratou ausente como opcional; o `SubfieldsEditor`
 // cria subcampos com `required: true` explícito, então `undefined` só existe
 // em dado legado (issue #491).
 //

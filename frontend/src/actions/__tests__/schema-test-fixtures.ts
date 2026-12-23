@@ -11,7 +11,6 @@ export const FIELD: PydanticField = {
 const PROJECT_SELECT = {
   data: {
     pydantic_fields: [],
-    pydantic_code: null,
     schema_version_major: 0,
     schema_version_minor: 1,
     schema_version_patch: 0,

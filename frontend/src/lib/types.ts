@@ -70,8 +70,6 @@ export interface Project {
   description: string | null;
   created_by: string;
   created_at: string;
-  pydantic_code: string | null;
-  pydantic_hash: string | null;
   pydantic_fields: PydanticField[] | null;
   prompt_template: string | null;
   llm_provider: string;

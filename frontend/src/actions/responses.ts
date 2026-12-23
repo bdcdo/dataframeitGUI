@@ -97,7 +97,7 @@ async function fetchSaveContext(
     supabase
       .from("projects")
       .select(
-        "pydantic_hash, pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, current_round_id",
+        "pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, current_round_id",
       )
       .eq("id", projectId)
       .single(),
@@ -125,7 +125,6 @@ async function fetchSaveContext(
 }
 
 interface SaveResponseProjectFields {
-  pydantic_hash: string | null;
   schema_version_major: number | null;
   schema_version_minor: number | null;
   schema_version_patch: number | null;
@@ -144,7 +143,7 @@ interface BuildResponsePayloadParams {
   notes?: string;
 }
 
-// Decide as colunas de versão (`pydantic_hash`, `schema_version_*`,
+// Decide as colunas de versão (`schema_version_*`,
 // `version_inferred_from`) a gravar. Devolve `{}` — omitindo-as do UPDATE, o que
 // PRESERVA os valores já na linha — quando este save não gravou proveniência do
 // schema de hoje no mapa per-campo (`!stampsCurrentSchema`). Só vale para UPDATE:
@@ -175,9 +174,6 @@ interface BuildResponsePayloadParams {
 // Custo assumido (#548): preservar prende a linha fora do gate `latest_major` até
 // que ela seja de fato recodificada. É o comportamento desejado — uma codificação
 // não revisada sob o novo schema não deve contar como da versão nova.
-//
-// `pydantic_hash` segue gravado, mas nenhum leitor de respostas o consulta: o
-// texto do código muda sem o schema mudar (#657).
 function resolveSchemaProvenance({
   project,
   stampsCurrentSchema,
@@ -186,7 +182,6 @@ function resolveSchemaProvenance({
   if (!!existing && !stampsCurrentSchema) return {};
   const version = projectSchemaVersion(project ?? {});
   return {
-    pydantic_hash: project?.pydantic_hash ?? null,
     schema_version_major: version.major,
     schema_version_minor: version.minor,
     schema_version_patch: version.patch,

@@ -17,7 +17,7 @@ import {
 } from "@/lib/pydantic-field";
 
 // O mesmo aviso do nome do campo no FieldCard, para a chave do subcampo, que
-// também vira nome no código Pydantic gerado. A validação do save já recusa
+// também vira nome de campo no modelo do LLM. A validação do save já recusa
 // esses casos (#900); o aviso mostra o motivo enquanto se digita.
 function subfieldKeyWarning(key: string, duplicate: boolean): string | null {
   if (!key) return "Informe a chave do subcampo.";

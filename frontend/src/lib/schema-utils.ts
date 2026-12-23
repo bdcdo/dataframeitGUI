@@ -1,6 +1,4 @@
 import type {
-  ConditionScalar,
-  FieldCondition,
   PydanticField,
   SubfieldDef,
 } from "@/lib/types";
@@ -10,235 +8,9 @@ import {
   resolveOptionalText,
   resolveOptions,
   resolveRequired,
-  resolveSubfieldRequired,
   resolveSubfieldRule,
   resolveTarget,
-  stripLikePython,
 } from "@/lib/pydantic-field";
-
-// ---------- Geração de código Pydantic (pure, client-safe) ----------
-
-// O NUL é o único controle que o Python não aceita cru dentro de um literal
-// ("source code string cannot contain null bytes"); os demais, inclusive
-// `\x1c`–`\x1f` e `\x85`, compilam e voltam iguais. Escapar só ele deixa o
-// texto — e o `pydantic_hash` — byte-idêntico para quem não o usa (#525).
-function escapeString(s: string): string {
-  return s
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .replace(/\n/g, "\\n")
-    .replace(/\r/g, "\\r")
-    .replace(/\t/g, "\\t")
-    .replace(/\0/g, "\\x00");
-}
-
-function subfieldClassName(fieldName: string): string {
-  return `_${fieldName}_fields`;
-}
-
-function baseAnnotation(field: PydanticField): string {
-  // Lista vazia é ausente, como em `snapshotOf`: os dois não podem divergir
-  // sobre o que é "o mesmo campo". (Campo de escolha sem opção não passa na
-  // validação do save.)
-  const options = resolveOptions(field.options);
-  if (field.type === "single" && options) {
-    return `Literal[${options.map((o) => `"${escapeString(o)}"`).join(", ")}]`;
-  }
-  if (field.type === "multi" && options) {
-    return `list[Literal[${options.map((o) => `"${escapeString(o)}"`).join(", ")}]]`;
-  }
-  if (field.subfields && field.subfields.length > 0) {
-    return subfieldClassName(field.name);
-  }
-  return "str";
-}
-
-function fieldAnnotation(field: PydanticField): string {
-  const base = baseAnnotation(field);
-  if (field.condition) return `Optional[${base}]`;
-  return base;
-}
-
-function pythonScalar(value: ConditionScalar): string {
-  if (typeof value === "boolean") return value ? "True" : "False";
-  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "None";
-  return `"${escapeString(value)}"`;
-}
-
-function pythonScalarList(values: ConditionScalar[]): string {
-  return `[${values.map(pythonScalar).join(", ")}]`;
-}
-
-function conditionToPython(condition: FieldCondition): string {
-  const parts: string[] = [`"field": "${escapeString(condition.field)}"`];
-  if ("equals" in condition) {
-    parts.push(`"equals": ${pythonScalar(condition.equals)}`);
-  } else if ("not_equals" in condition) {
-    parts.push(`"not_equals": ${pythonScalar(condition.not_equals)}`);
-  } else if ("in" in condition) {
-    parts.push(`"in": ${pythonScalarList(condition.in)}`);
-  } else if ("not_in" in condition) {
-    parts.push(`"not_in": ${pythonScalarList(condition.not_in)}`);
-  } else if ("exists" in condition) {
-    parts.push(`"exists": ${condition.exists ? "True" : "False"}`);
-  }
-  return `{${parts.join(", ")}}`;
-}
-
-function fieldExtra(field: PydanticField): string {
-  const extras: string[] = [];
-  // `id` nao tem default e e identidade, nao conteudo: e emitido sempre. O que
-  // nao pode acontecer e reescrever codigo/hash em massa fora de um save.
-  extras.push(`"id": "${escapeString(field.id)}"`);
-  if (resolveTarget(field.target) !== "all") {
-    extras.push(`"target": "${field.target}"`);
-  }
-  // Só o caso não-default entra, como em `target` e `allowOther`. Emitir
-  // `"required": True` mudaria o texto do código, e o `pydantic_hash` derivado
-  // dele, de TODO projeto sem o schema ter mudado.
-  if (!resolveRequired(field.required)) {
-    extras.push(`"required": False`);
-  }
-  if (field.type === "date") {
-    extras.push(`"field_type": "date"`);
-  }
-  // Em data (sentinelas como "Não identificável") e em texto (respostas
-  // padronizadas) a anotação é `str`, e não Literal: as opções só chegam ao
-  // código por aqui (#747). Só a lista não vazia sai, e o texto fica
-  // byte-idêntico para quem não as usa.
-  const extraOptions =
-    field.type === "date" || field.type === "text" ? resolveOptions(field.options) : null;
-  if (extraOptions) {
-    const opts = extraOptions.map((o) => `"${escapeString(o)}"`).join(", ");
-    extras.push(`"options": [${opts}]`);
-  }
-  if ((field.type === "single" || field.type === "multi") && resolveAllowOther(field.allow_other)) {
-    extras.push(`"allowOther": True`);
-  }
-  // A guarda de subcampos fica aqui, e não no resolvedor: sem subcampos, a
-  // regra não quer dizer nada.
-  if (
-    field.subfields?.length &&
-    resolveSubfieldRule(field.subfield_rule) === "at_least_one"
-  ) {
-    extras.push(`"subfield_rule": "at_least_one"`);
-  }
-  extras.push(...trailingExtras(field));
-  if (extras.length === 0) return "";
-  return `, json_schema_extra={${extras.join(", ")}}`;
-}
-
-// As chaves que fecham o `json_schema_extra`, na ordem em que sempre saíram: a
-// ordem é parte do texto de que o `pydantic_hash` deriva. Separadas de
-// `fieldExtra` só para manter a complexidade dele sob o limiar do fallow.
-function trailingExtras(field: PydanticField): string[] {
-  const extras: string[] = [];
-  const helpText = stripLikePython(field.help_text ?? "");
-  if (helpText) {
-    extras.push(`"help_text": "${escapeString(helpText)}"`);
-  }
-  // `visible_if`, e não `condition`: a biblioteca dataframeit usa `condition`
-  // em `json_schema_extra` com outro sentido. O código não chega mais a ela, mas
-  // trocar a chave mudaria o `pydantic_hash` sem o schema ter mudado.
-  if (field.condition) {
-    extras.push(`"visible_if": ${conditionToPython(field.condition)}`);
-  }
-  const justificationPrompt = stripLikePython(field.justification_prompt ?? "");
-  if (justificationPrompt) {
-    extras.push(`"justification_prompt": "${escapeString(justificationPrompt)}"`);
-  }
-  // Por último e só quando existe, pelo mesmo motivo de `required`: o texto do
-  // código fica byte-idêntico para campo sem revisão.
-  if (field.question_revision) {
-    extras.push(`"question_revision": ${field.question_revision}`);
-  }
-  return extras;
-}
-
-export function generatePydanticCode(
-  fields: PydanticField[],
-  modelName = "Analysis"
-): string {
-  const lines = [
-    "from pydantic import BaseModel, Field",
-    "from typing import Literal, Optional",
-    "",
-  ];
-
-  // Generate nested BaseModel classes for composite text fields.
-  // Note: fields with target="none" are emitted in the Pydantic code, which
-  // shows the whole schema, but are filtered out in the backend before the LLM
-  // run and in the UI renderers that show fields to humans.
-  for (const field of fields) {
-    if (field.subfields && field.subfields.length > 0) {
-      lines.push("");
-      lines.push(`class ${subfieldClassName(field.name)}(BaseModel):`);
-      const rule = resolveSubfieldRule(field.subfield_rule);
-      for (const sf of field.subfields) {
-        const required = resolveSubfieldRequired(sf.required);
-        const ann = required && rule !== "at_least_one" ? "str" : "Optional[str]";
-        // Sob at_least_one a anotação é sempre Optional e não consegue carregar
-        // o `required` individual — ele viaja em json_schema_extra, só no caso
-        // não-default (`True`; o default de subcampo é `false`), para manter o
-        // texto — e portanto o pydantic_hash — byte-idêntico para quem não usa
-        // a propriedade (issue #491; mesmo racional do `required` de campo em
-        // `fieldExtra`).
-        //
-        // A chave é `subfield_required`, e não `required`, porque
-        // `_flatten_nested_basemodels` (backend/services/llm_runner.py)
-        // reaproveita o FieldInfo do subcampo inteiro ao achatar o modelo: o
-        // extra sobe para uma *property* do JSON Schema enviado ao provider, e
-        // `required` ali é palavra reservada (posição válida é no nível do
-        // objeto, valor é array de strings). Nome inerte evita depender de o
-        // conversor do provider descartar a chave — o do google_genai descarta,
-        // um provider em strict mode recusaria.
-        const extra =
-          rule === "at_least_one" && required
-            ? `, json_schema_extra={"subfield_required": True}`
-            : "";
-        lines.push(
-          `    ${sf.key}: ${ann} = Field(${ann === "Optional[str]" ? "default=None, " : ""}description="${escapeString(sf.label)}"${extra})`
-        );
-      }
-    }
-  }
-
-  lines.push("");
-  lines.push(`class ${modelName}(BaseModel):`);
-
-  if (fields.length === 0) {
-    lines.push("    pass");
-  }
-
-  for (const field of fields) {
-    const ann = fieldAnnotation(field);
-    let desc = escapeString(field.description);
-    if (field.type === "date") {
-      desc += ". Formato: DD/MM/AAAA (use XX para partes desconhecidas)";
-    }
-    const sentinels = field.type === "date" ? resolveOptions(field.options) : null;
-    if (sentinels) {
-      const sentinelList = sentinels
-        .map((o) => `\\"${escapeString(o)}\\"`)
-        .join(", ");
-      desc += `. Caso não seja possível informar a data, usar um dos seguintes valores: ${sentinelList}`;
-    }
-    const helpText = stripLikePython(field.help_text ?? "");
-    if (helpText) {
-      desc += `. Instrucoes: ${escapeString(helpText)}`;
-    }
-    const extra = fieldExtra(field);
-    // Optional[...] sem default=None continua required no Pydantic v2; o
-    // default=None garante que o código gerado seja utilizável standalone
-    // e compatível com LLM que omita o campo (Optional).
-    const defaultPart = field.condition ? "default=None, " : "";
-    lines.push(
-      `    ${field.name}: ${ann} = Field(${defaultPart}description="${desc}"${extra})`
-    );
-  }
-
-  return lines.join("\n") + "\n";
-}
 
 // O schema Zod é a fonte única das regras estruturais e semânticas de campos.
 export { validatePydanticFields as validateGUIFields } from "./pydantic-field";
@@ -452,7 +224,6 @@ function sha256Hex(input: string): string {
 //   - classifyChange (estrutural=minor vs textual=patch)
 //   - diffFields (entradas de auditoria por campo)
 //   - fieldDiffIsStructural (classificação de uma entrada já gravada)
-// junto com generatePydanticCode (acima).
 
 // O hash de campo põe as opções na string pelo `repr(sorted(options))` do
 // Python, onde a fórmula nasceu. As funções abaixo reproduzem esse `repr`
@@ -927,13 +698,11 @@ export interface SchemaPersistencePlan {
   changeType: ChangeType | null;
   bumped: { major: number; minor: number; patch: number };
   logEntries: SchemaLogEntry[];
-  code: string;
-  hash: string;
   fieldsWithHash: PydanticField[];
 }
 
 // Calcula tudo que uma troca de schema precisa persistir — classificação,
-// versão, log de auditoria, código Pydantic e hash — sem escrever nada.
+// versão, log de auditoria e hash por campo — sem escrever nada.
 // Extraído para eliminar a duplicação entre `saveSchemaFromGUI`
 // (src/actions/schema.ts, autenticado via Clerk/RLS) e o script
 // `apply-decisions.ts` (fora do runtime Next, service-role key): os dois
@@ -949,11 +718,9 @@ export function planSchemaPersistence(
   const changeType = classifyChange(oldFields, newFields);
   const bumped = changeType ? bumpVersion(current, changeType) : current;
   const logEntries = diffFields(oldFields, newFields);
-  const code = generatePydanticCode(newFields);
-  const hash = sha256Hex(code).slice(0, 16);
   const fieldsWithHash = newFields.map((f) => ({
     ...f,
     hash: fieldHashOf(f),
   }));
-  return { changeType, bumped, logEntries, code, hash, fieldsWithHash };
+  return { changeType, bumped, logEntries, fieldsWithHash };
 }

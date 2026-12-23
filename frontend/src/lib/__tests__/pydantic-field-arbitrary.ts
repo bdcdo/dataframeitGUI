@@ -11,11 +11,10 @@ import {
 } from "@/lib/pydantic-field";
 
 // Gerador de schemas arbitrários e salváveis (passam por
-// `parseSaveablePydanticFields`) para os testes de propriedade do código
-// gerado e da codificação condicional (#525).
+// `parseSaveablePydanticFields`) para os testes de propriedade (#525).
 //
-// Os textos misturam o que o escape do gerador precisa tratar (aspas, barra
-// invertida, quebras de linha, tab, chaves, acento, emoji) e os
+// Os textos misturam pontuação e escapes (aspas, barra invertida,
+// quebras de linha, tab, chaves, acento, emoji) e os
 // brancos em que o `trim()` do JS e o `strip()` do Python discordam (`\x1c`,
 // `\x1f`, `\x85`, `\ufeff`).
 const TEXT_UNIT = fc.constantFrom(
@@ -33,8 +32,7 @@ const trimmedText = nonBlankText.map(stripLikePython);
 // `model_config`...) ficam fora pela própria `pydanticFieldNameIssue`, e não por
 // uma lista copiada aqui: o gerador sorteia exatamente os nomes que a GUI salva.
 
-// Nomes que sombreiam algo que o código gerado usa (`str`, `list`, `Field`
-// minúsculo não colide) ou um atributo do BaseModel: a GUI os aceita, e
+// Nomes que sombreiam um tipo do Python ou um atributo do BaseModel: a GUI os aceita, e
 // é bom que o gerador os sorteie com frequência.
 const TRICKY_NAMES = ["str", "list", "optional", "literal", "analysis", "json", "copy", "fields"];
 const identifier = fc
@@ -75,10 +73,8 @@ const target = fc.constantFrom<PydanticFieldTarget>("all", "llm_only", "human_on
 // As escolhas independentes que definem um campo. `buildField` descarta as que
 // não fazem sentido para o tipo sorteado (`allow_other` fora de escolha,
 // subcampos fora de texto, opções em texto com subcampos), então todo campo
-// construído está na forma canônica que a GUI grava, e trocar uma escolha só
-// por outra (o que o teste de injetividade faz) continua produzindo um campo
-// válido.
-export interface FieldSpec {
+// construído está na forma canônica que a GUI grava.
+interface FieldSpec {
   id: string;
   name: string;
   type: PydanticField["type"];
@@ -123,7 +119,7 @@ function conditionOn(trigger: PydanticField): fc.Arbitrary<FieldCondition> {
 
 // `triggers` são os campos anteriores ao que está sendo gerado: a condição só
 // pode apontar para eles.
-export function fieldSpec(triggers: PydanticField[]): fc.Arbitrary<FieldSpec> {
+function fieldSpec(triggers: PydanticField[]): fc.Arbitrary<FieldSpec> {
   const condition = triggers.length
     ? optional(fc.constantFrom(...triggers).chain(conditionOn))
     : fc.constant(undefined);
@@ -147,7 +143,7 @@ export function fieldSpec(triggers: PydanticField[]): fc.Arbitrary<FieldSpec> {
   });
 }
 
-export function buildField(spec: FieldSpec): PydanticField {
+function buildField(spec: FieldSpec): PydanticField {
   const isChoice = spec.type === "single" || spec.type === "multi";
   const hasSubfields = spec.type === "text" && spec.subfields !== undefined;
   // Em texto, subcampos e respostas padronizadas são excludentes na GUI.

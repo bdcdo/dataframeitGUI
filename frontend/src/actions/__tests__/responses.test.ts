@@ -123,7 +123,6 @@ vi.mock("@/lib/supabase/server", () => ({
             eq: () => ({
               single: async () => ({
                 data: {
-                  pydantic_hash: "hash-1",
                   pydantic_fields: state.pydanticFields,
                   schema_version_major: state.schemaVersion.major,
                   schema_version_minor: state.schemaVersion.minor,
@@ -472,7 +471,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     await saveResponse("proj-1", "doc-1", { q1: "b" });
 
     const payload = state.responseUpdatePayload ?? {};
-    expect(payload).not.toHaveProperty("pydantic_hash");
     expect(payload).not.toHaveProperty("schema_version_major");
     expect(payload).not.toHaveProperty("schema_version_minor");
     expect(payload).not.toHaveProperty("schema_version_patch");
@@ -502,7 +500,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "b" });
 
-    expect(state.responseUpdatePayload?.pydantic_hash).toBe("hash-1");
     expect(state.responseUpdatePayload?.schema_version_major).toBe(1);
     expect(state.responseUpdatePayload?.version_inferred_from).toBe("live_save");
   });
@@ -530,7 +527,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     await saveResponse("proj-1", "doc-1", { q1: "a" });
 
     const payload = state.responseUpdatePayload ?? {};
-    expect(payload).not.toHaveProperty("pydantic_hash");
     expect(payload).not.toHaveProperty("schema_version_major");
     expect(payload).not.toHaveProperty("schema_version_minor");
     expect(payload).not.toHaveProperty("schema_version_patch");
@@ -548,7 +544,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     await saveResponse("proj-1", "doc-1", {});
 
     expect(state.responseInsertPayload).not.toHaveProperty("answer_field_hashes");
-    expect(state.responseInsertPayload?.pydantic_hash).toBe("hash-1");
     expect(state.responseInsertPayload?.schema_version_major).toBe(1);
     expect(state.responseInsertPayload?.version_inferred_from).toBe("live_save");
   });
@@ -577,7 +572,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     // (a) proveniência corrente estampada — deixa de ser o sentinela.
     expect(state.responseUpdatePayload?.answer_field_hashes).toEqual({ q1: "h1" });
     // (b) colunas de versão promovidas.
-    expect(state.responseUpdatePayload?.pydantic_hash).toBe("hash-1");
     expect(state.responseUpdatePayload?.schema_version_major).toBe(1);
     expect(state.responseUpdatePayload?.version_inferred_from).toBe("live_save");
 

@@ -99,7 +99,7 @@ function isSubfieldGroupAnswered(field: PydanticField, value: unknown): boolean 
   );
 }
 
-// Subcampo é sempre texto livre no gerador (`str`/`Optional[str]`), então só
+// Subcampo é sempre texto livre, também no modelo do LLM, então só
 // espaço em branco é vazio — mesma normalização que `_normalize_optional_str`
 // aplica no backend ao ler o valor de volta.
 function isSubfieldFilled(value: unknown): boolean {

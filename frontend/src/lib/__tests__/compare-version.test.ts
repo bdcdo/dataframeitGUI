@@ -229,13 +229,6 @@ describe("responseQualifiesForVersion", () => {
   it("sem piso (minVersion null), resposta sem versão passa", () => {
     expect(responseQualifiesForVersion(semVersao, null)).toBe(true);
   });
-  // O hash do texto do código não participa: o texto muda sem o schema mudar
-  // (#657). Antes, a linha sem hash caía fora mesmo com versão no piso.
-  it("a versão decide sozinha, com hash nulo ou de outro texto", () => {
-    for (const pydantic_hash of [null, "hash-de-outro-texto"]) {
-      expect(responseQualifiesForVersion({ ...resp({}), pydantic_hash } as VersionedResponse, floor)).toBe(true);
-    }
-  });
   it("regressão B3: resposta humana de minor antiga (0.19.x) reprovada sob piso 0.20.0", () => {
     const old = resp({
       respondent_type: "humano",

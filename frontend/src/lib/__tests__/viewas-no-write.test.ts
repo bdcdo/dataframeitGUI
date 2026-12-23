@@ -47,7 +47,6 @@ describe("saveResponse — escrita persiste o ator real, nunca o viewAs", () => 
       projects: [
         {
           id: "project-1",
-          pydantic_hash: null,
           pydantic_fields: [],
           schema_version_major: 1,
           schema_version_minor: 0,

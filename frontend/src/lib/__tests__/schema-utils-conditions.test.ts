@@ -320,7 +320,7 @@ describe("validateGUIFields — opções repetidas", () => {
   });
 });
 
-// O gerador e o backend aparam `help_text` e `justification_prompt`, e é
+// O editor e o backend aparam `help_text` e `justification_prompt`, e é
 // aparados que eles ficam gravados (#525).
 describe("validateGUIFields — instruções e prompt de justificativa", () => {
   it.each([

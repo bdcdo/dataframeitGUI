@@ -185,7 +185,7 @@ def mark_stale_runs_as_error(sb, project_id: str) -> int:
 
 
 def _persist_run_snapshot(sb, job_id: str, project: dict, doc_count: int) -> None:
-    """Backfill provider/model/pydantic snapshot after the project is loaded.
+    """Backfill provider/model snapshot after the project is loaded.
 
     Não engolir erro: se essa atualização falhar, a aba Execuções fica sem
     metadados da run e o usuário não consegue diagnosticar nada depois.
@@ -200,7 +200,6 @@ def _persist_run_snapshot(sb, job_id: str, project: dict, doc_count: int) -> Non
             # não a cada gravação de progresso: o fallback de status (backend
             # reiniciado) nunca lê "5/0 documentos processados".
             "total": doc_count,
-            "pydantic_code": project.get("pydantic_code"),
             # A rodada é capturada junto do restante do snapshot da execução.
             # Mesmo que o coordenador inicie outra rodada enquanto o provider
             # processa os documentos, todas as respostas desta run continuam
@@ -411,8 +410,6 @@ class _RunMetadata:
     round_id: str
     llm_provider: str
     llm_model: str
-    # O do projeto, como está no banco; None em projeto sem código gravado.
-    pydantic_hash: str | None
     # None quando o projeto não tem `pydantic_fields`: legado, sem proveniência
     # por campo. Nunca `{}`, que diria a mesma coisa com outro valor.
     answer_field_hashes: dict[str, str | None] | None
@@ -472,8 +469,8 @@ def _build_llm_response_row(
     """Monta o dict de insert em `responses` para uma resposta LLM.
 
     Extraído para teste unitário (tests/test_llm_runner_response_row.py): a
-    construção do payload era inline no save loop e gravava `pydantic_hash` mas
-    NÃO a versão semver, deixando toda resposta LLM com schema_version NULL — o
+    construção do payload era inline no save loop e não
+    gravava a versão semver, deixando toda resposta LLM com schema_version NULL — o
     que cegava o filtro de versão da aba Comparar (B1 do PR de mistura de
     versões).
     """
@@ -493,7 +490,6 @@ def _build_llm_response_row(
         # "cobertura baixa" mesmo depois que uma run posterior supersede esta
         # resposta (ver migration 20260425000000).
         "is_partial": is_partial,
-        "pydantic_hash": run.pydantic_hash,
         "answer_field_hashes": run.answer_field_hashes,
         # Correlaciona a resposta com a execução que a produziu para a aba
         # LLM > Respostas (ver migration 20260424000000).
@@ -2117,7 +2113,7 @@ def run_llm(
         project = (
             sb.table("projects")
             .select(
-                "pydantic_code, pydantic_hash, prompt_template, llm_provider, llm_model, llm_kwargs, description, pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, current_round_id"
+                "prompt_template, llm_provider, llm_model, llm_kwargs, description, pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, current_round_id"
             )
             .eq("id", project_id)
             .single()
@@ -2180,7 +2176,6 @@ def run_llm(
             round_id=project["current_round_id"],
             llm_provider=llm_provider,
             llm_model=llm_model,
-            pydantic_hash=project["pydantic_hash"],
             answer_field_hashes=answer_field_hashes,
             schema_version_major=schema_version_major,
             schema_version_minor=schema_version_minor,

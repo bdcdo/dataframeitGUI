@@ -7,8 +7,8 @@ listado é recusado, e todo outro atributo do BaseModel serve. Uma versão nova 
 Pydantic que reserve mais um nome reprova no segundo teste, antes de a GUI deixar
 salvar um schema com que a run não começa.
 
-As palavras-chave do Python só valem para o código gerado, que a GUI mostra: o
-modelo montado do JSON as aceita.
+As palavras-chave do Python ficam fora: a GUI as recusa, mas o modelo montado do
+JSON as aceita.
 """
 
 import json

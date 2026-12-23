@@ -253,7 +253,7 @@ describe("SubfieldsEditor — respostas padronizadas", () => {
   });
 });
 
-// A chave do subcampo vira nome no código Pydantic gerado: chave reservada é
+// A chave do subcampo vira nome de campo no modelo do LLM: chave reservada é
 // recusada no save (#900), e o aviso aparece ao digitar, como no FieldCard.
 describe("SubfieldsEditor — aviso de chave reservada", () => {
   it("avisa a chave reservada e a ligada ao campo; some ao corrigir", async () => {

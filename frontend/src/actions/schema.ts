@@ -39,7 +39,6 @@ type SupabaseServerClient = Awaited<ReturnType<typeof createSupabaseServer>>;
 
 interface SchemaProjectRow {
   pydantic_fields: PydanticField[];
-  pydantic_code: string | null;
   schema_version_major: number | null;
   schema_version_minor: number | null;
   schema_version_patch: number | null;
@@ -51,7 +50,7 @@ interface SchemaProjectRow {
 }
 
 const SCHEMA_PROJECT_SELECT =
-  "pydantic_fields, pydantic_code, schema_version_major, schema_version_minor, schema_version_patch, schema_revision";
+  "pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, schema_revision";
 
 // Todo caminho que vá escrever schema recusa antes de escrever quando o que
 // está persistido não passa no Zod: a RPC commita antes de o chamador ver o
@@ -109,8 +108,8 @@ async function loadSchemaSaveContext(
   projectId: string,
   expectedBaseline: SchemaBaselineIdentity,
 ): Promise<SchemaContextLoad> {
-  // O snapshot completo também atende a publicação MAJOR, que reapresenta o
-  // mesmo código e os mesmos campos à RPC ao alterar somente a versão.
+  // O snapshot completo também atende a publicação MAJOR, que reapresenta os
+  // mesmos campos à RPC ao alterar somente a versão.
   // `maybeSingle` e não `single`: com `single`, zero linhas é um ERRO
   // (`PGRST116`, 406), então nenhuma leitura conseguiria separar "projeto
   // inexistente ou filtrado pela RLS" de "a query falhou" sem casar com o código
@@ -392,7 +391,6 @@ function schemaCommitArgs(
     p_project_id: projectId,
     p_expected_revision: expectedRevision,
     p_pydantic_fields: plan.fieldsWithHash,
-    p_pydantic_code: plan.code,
     p_version_major: targetVersion.major,
     p_version_minor: targetVersion.minor,
     p_version_patch: targetVersion.patch,
@@ -513,11 +511,9 @@ export async function publishMajorVersion(
   if ("result" in loaded) return loaded.result;
   const { supabase, userId, context } = loaded;
   const typedProject = context.project;
-  // Publicar MAJOR reapresenta à RPC o código já armazenado, sem regerá-lo. Um
-  // projeto sem código não tem o que publicar, e deixar passar gravaria
-  // `pydantic_hash` nulo.
-  const storedCode = typedProject.pydantic_code;
-  if (!storedCode) {
+  // Publicar MAJOR reapresenta à RPC os campos já gravados. Projeto sem pergunta
+  // nenhuma não tem o que publicar.
+  if (typedProject.pydantic_fields.length === 0) {
     return {
       status: "error",
       message:
@@ -532,7 +528,6 @@ export async function publishMajorVersion(
       p_project_id: projectId,
       p_expected_revision: expectedBaseline.revision,
       p_pydantic_fields: fields,
-      p_pydantic_code: storedCode,
       p_version_major: bumped.major,
       p_version_minor: bumped.minor,
       p_version_patch: bumped.patch,

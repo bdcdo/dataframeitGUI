@@ -3,7 +3,7 @@
 O runner monta a resposta em `_build_llm_response_row` e a manda inteira, como
 um jsonb, para a RPC, que lê chave por chave (`p_response->>'...'`). Chave
 renomeada de um lado só não dá erro: a RPC lê NULL e grava o default da coluna
-(versão 0.1.0, `llm_job_id` nulo, sem `pydantic_hash`). Os testes de `run_llm`
+(versão 0.1.0, `llm_job_id` nulo). Os testes de `run_llm`
 usam um fake que aceita qualquer nome de RPC e qualquer payload, então nada ali
 pega isso. Aqui o envio passa por `_RowPublisher._send` (o nome da RPC e do
 parâmetro são os do runner) contra o Supabase local, e cada chave do payload é
@@ -39,7 +39,6 @@ def _run(project: dict, round_id: str | None = None) -> _RunMetadata:
         round_id=round_id or project["current_round_id"],
         llm_provider="google_genai",
         llm_model="gemini-contrato",
-        pydantic_hash="0123456789abcdef",
         answer_field_hashes={"resposta": "aaaaaaaaaaaa"},
         schema_version_major=2,
         schema_version_minor=3,

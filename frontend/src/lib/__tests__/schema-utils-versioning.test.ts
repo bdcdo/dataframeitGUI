@@ -9,7 +9,6 @@ import {
   snapshotOf,
   diffFields,
   fieldDiffIsStructural,
-  generatePydanticCode,
   isProjectScopedLogEntry,
   ORDER_LOG_FIELD_NAME,
   planSchemaPersistence,
@@ -23,8 +22,7 @@ import type { FieldCondition, PydanticField } from "@/lib/types";
 // Ids determinísticos por chamada: a auditoria (`diffFields`/`classifyChange`)
 // segue chaveada por NOME e `snapshotOf` exclui o id, então ids distintos entre
 // arrays old/new não fabricam diff — o contador só garante unicidade dentro de
-// um mesmo array. Testes que exigem texto gerado byte-idêntico passam o id
-// explícito.
+// um mesmo array.
 let fieldIdCounter = 0;
 const nextFieldId = (): string =>
   `00000000-0000-4000-8000-0000000000${String(++fieldIdCounter).padStart(2, "0")}`;
@@ -196,7 +194,6 @@ describe("computeFieldHash: revisão da pergunta", () => {
       const plan = planSchemaPersistence([saved], [submitted], current);
       expect(plan.fieldsWithHash[0].hash).toBe("7f1c62b839bb");
       expect(plan.fieldsWithHash[0].question_revision).toBe(2);
-      expect(plan.code).toContain('"question_revision": 2');
       expect(plan.changeType).toBeNull();
       expect(plan.logEntries).toEqual([]);
     }
@@ -257,8 +254,7 @@ describe("classifyChange", () => {
   // salvar (`useEditFieldForm` inicializa o select com o default resolvido), então
   // corrigir SÓ a descrição pela aba Comentários gravava `subfield_rule: "all"`.
   // Sem o resolvedor, `null !== "all"` virava mudança estrutural: o save saía como
-  // MINOR, com entrada de auditoria de uma regra que ninguém tocou, enquanto o
-  // `pydantic_hash` ficava idêntico porque o gerador nunca emite o default.
+  // MINOR, com entrada de auditoria de uma regra que ninguém tocou.
   const withSubfields = (over: Partial<PydanticField> = {}) =>
     baseField({
       name: "q1",
@@ -440,16 +436,15 @@ describe("snapshotOf", () => {
     expect(classifyChange([persistido], [editado])).toBeNull();
   });
 
-  // `options: []` e `options: null` geram o mesmo código e o mesmo hash de
-  // campo, mas o snapshot os distinguia: trocar um pelo outro subia a versão e
-  // gravava histórico de uma mudança que não existe no código.
+  // `options: []` e `options: null` têm o mesmo hash de campo,
+  // mas o snapshot os distinguia: trocar um pelo outro subia a versão e
+  // gravava histórico de uma mudança que não existe.
   it.each(["text", "date"] as const)(
     "lista de opções vazia e ausente são o mesmo campo de %s",
     (type) => {
       const id = "00000000-0000-4000-8000-000000000989";
       const ausente = baseField({ id, name: "q1", type, options: null });
       const vazia = baseField({ id, name: "q1", type, options: [] });
-      expect(generatePydanticCode([vazia])).toBe(generatePydanticCode([ausente]));
       expect(snapshotOf(vazia)).toEqual(snapshotOf(ausente));
       expect(serializeSchemaFields([vazia])).toBe(serializeSchemaFields([ausente]));
       expect(diffFields([ausente], [vazia])).toEqual([]);
@@ -659,184 +654,5 @@ describe("fieldDiffIsStructural", () => {
         { justification_prompt: "b" },
       ),
     ).toBe(false);
-  });
-});
-
-describe("generatePydanticCode: propriedades emitidas", () => {
-  it("emits justification_prompt in json_schema_extra", () => {
-    const code = generatePydanticCode([
-      baseField({
-        name: "q1",
-        options: ["A", "B"],
-        justification_prompt: "Cite o trecho do parecer.",
-      }),
-    ]);
-    expect(code).toContain(
-      '"justification_prompt": "Cite o trecho do parecer."',
-    );
-  });
-
-  // Sem revisão, o texto fica
-  // byte-idêntico, como em `required`, porque `pydantic_hash` é sha256 dele.
-  it("emits question_revision last, only when the field has one", () => {
-    const id = "00000000-0000-4000-8000-0000000000ac";
-    const semRevisao = generatePydanticCode([
-      baseField({ id, name: "q1", options: ["A", "B"], help_text: "Ajuda" }),
-    ]);
-    const comRevisao = generatePydanticCode([
-      baseField({ id, name: "q1", options: ["A", "B"], help_text: "Ajuda", question_revision: 2 }),
-    ]);
-    expect(semRevisao).not.toContain("question_revision");
-    expect(comRevisao).toContain(
-      `json_schema_extra={"id": "${id}", "help_text": "Ajuda", "question_revision": 2})`,
-    );
-    expect(comRevisao.replace(', "question_revision": 2', "")).toBe(semRevisao);
-  });
-
-  // A condição de visibilidade sai como `visible_if`, e não `condition`, que a
-  // biblioteca dataframeit reserva para outra coisa e recusa. A posição é a da
-  // chave antiga, e a migração que renomeou a chave nos projetos gravados
-  // depende disso para que o código regenerado saia byte-idêntico ao migrado.
-  it("emits the visibility condition as visible_if, between help_text and justification_prompt", () => {
-    const id = "00000000-0000-4000-8000-0000000000ad";
-    const code = generatePydanticCode([
-      baseField({ name: "q0", options: ["Sim", "Não"] }),
-      baseField({
-        id,
-        name: "q1",
-        options: ["A", "B"],
-        help_text: "Ajuda",
-        condition: { field: "q0", equals: "Sim" },
-        justification_prompt: "Cite o trecho.",
-      }),
-    ]);
-    expect(code).toContain(
-      `json_schema_extra={"id": "${id}", "help_text": "Ajuda", "visible_if": {"field": "q0", "equals": "Sim"}, "justification_prompt": "Cite o trecho."})`,
-    );
-    expect(code).not.toContain('"condition"');
-  });
-
-  // As respostas padronizadas do campo de texto entram no hash do campo, e o
-  // código tem de carregá-las para reconstruí-lo (#747). Sem elas o texto fica
-  // byte-idêntico, porque `pydantic_hash` é sha256 dele.
-  it("emits the options of a text field, only when it has them", () => {
-    const id = "00000000-0000-4000-8000-0000000000ae";
-    const text = { id, name: "q1", type: "text" as const, help_text: "Ajuda" };
-    const semOpcoes = generatePydanticCode([baseField({ ...text, options: null })]);
-    const listaVazia = generatePydanticCode([baseField({ ...text, options: [] })]);
-    const comOpcoes = generatePydanticCode([
-      baseField({ ...text, options: ["Não consta", 'Com "aspas"'] }),
-    ]);
-    expect(semOpcoes).not.toContain('"options"');
-    expect(listaVazia).toBe(semOpcoes);
-    expect(comOpcoes).toContain(
-      `q1: str = Field(description="x. Instrucoes: Ajuda", json_schema_extra={"id": "${id}", "options": ["Não consta", "Com \\"aspas\\""], "help_text": "Ajuda"})`,
-    );
-    expect(
-      comOpcoes.replace(', "options": ["Não consta", "Com \\"aspas\\""]', ""),
-    ).toBe(semOpcoes);
-  });
-
-  it("emits required in json_schema_extra when the field is optional", () => {
-    const code = generatePydanticCode([
-      baseField({ name: "q1", options: ["A", "B"], required: false }),
-    ]);
-    expect(code).toContain('"required": False');
-  });
-
-  // `pydantic_hash` é sha256 do texto do código. Emitir a chave no caso default
-  // mudaria o texto, e com ele o hash, de todo projeto no próximo save, sem o schema ter mudado. O texto tem que ficar
-  // byte-idêntico para quem não usa campo opcional.
-  it("never emits required for the implicit default", () => {
-    // Mesmo id explícito nos dois lados: `id` é sempre emitido, então a
-    // igualdade byte a byte só vale para o MESMO campo.
-    const id = "00000000-0000-4000-8000-0000000000aa";
-    const implicito = generatePydanticCode([
-      baseField({ id, name: "q1", options: ["A", "B"] }),
-    ]);
-    const explicito = generatePydanticCode([
-      baseField({ id, name: "q1", options: ["A", "B"], required: true }),
-    ]);
-    expect(implicito).not.toContain('"required"');
-    expect(explicito).not.toContain('"required"');
-    expect(explicito).toBe(implicito);
-  });
-
-  // `id` é identidade, não conteúdo com default: é emitido SEMPRE, como
-  // primeira chave do json_schema_extra (#473).
-  it("always emits id as the first json_schema_extra key", () => {
-    const id = "00000000-0000-4000-8000-0000000000ab";
-    const code = generatePydanticCode([
-      baseField({ id, name: "q1", options: ["A", "B"] }),
-    ]);
-    expect(code).toContain(`json_schema_extra={"id": "${id}"`);
-  });
-
-  // Issue #491: sob at_least_one a anotação é sempre Optional[str] e não
-  // consegue carregar o `required` individual do subcampo — ele viaja em
-  // json_schema_extra, só no caso não-default (o default de subcampo é
-  // `false`, o oposto do required de campo). A chave é `subfield_required`
-  // porque o backend achata o subcampo em property do JSON Schema do provider,
-  // onde `required` é palavra reservada — ver comentário em generatePydanticCode.
-  const subfieldGroup = (
-    subfields: PydanticField["subfields"],
-    subfield_rule?: "all" | "at_least_one",
-  ) =>
-    // `id` fixo: ele é sempre emitido, e a comparação byte a byte entre dois
-    // códigos gerados só vale para o mesmo campo.
-    baseField({
-      id: "00000000-0000-4000-8000-0000000000bb",
-      name: "doc",
-      type: "text",
-      options: null,
-      subfields,
-      subfield_rule,
-    });
-
-  it("emits subfield required in json_schema_extra under at_least_one", () => {
-    const code = generatePydanticCode([
-      subfieldGroup(
-        [
-          { key: "a", label: "A", required: true },
-          { key: "b", label: "B", required: false },
-        ],
-        "at_least_one",
-      ),
-    ]);
-    expect(code).toContain(
-      '    a: Optional[str] = Field(default=None, description="A", json_schema_extra={"subfield_required": True})',
-    );
-    expect(code).toContain(
-      '    b: Optional[str] = Field(default=None, description="B")',
-    );
-    // `required` cru colidiria com a palavra reservada do JSON Schema quando o
-    // backend achata o subcampo para mandar ao provider.
-    expect(code).not.toContain('{"required"');
-  });
-
-  it("keeps subfield text byte-identical when required is default", () => {
-    // Sob "all" a anotação já carrega o required (str vs Optional[str]);
-    // sob at_least_one sem subcampo obrigatório não há o que emitir. Nos
-    // dois casos o texto — e portanto o pydantic_hash — não pode mudar.
-    const all = generatePydanticCode([
-      subfieldGroup([
-        { key: "a", label: "A", required: true },
-        { key: "b", label: "B", required: false },
-      ]),
-    ]);
-    expect(all).toContain('    a: str = Field(description="A")');
-    expect(all).toContain(
-      '    b: Optional[str] = Field(default=None, description="B")',
-    );
-    expect(all).not.toContain('"required"');
-
-    const explicito = generatePydanticCode([
-      subfieldGroup([{ key: "a", label: "A", required: false }], "at_least_one"),
-    ]);
-    const legado = generatePydanticCode([
-      subfieldGroup([{ key: "a", label: "A" }], "at_least_one"),
-    ]);
-    expect(explicito).not.toContain('"required"');
-    expect(legado).toBe(explicito);
   });
 });

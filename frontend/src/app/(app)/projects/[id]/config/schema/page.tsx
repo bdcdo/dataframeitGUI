@@ -21,7 +21,7 @@ export default async function SchemaPage({
   const projectRead = await supabase
     .from("projects")
     .select(
-      "pydantic_code, pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, schema_revision",
+      "pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, schema_revision",
     )
     .eq("id", id)
     .maybeSingle();
@@ -36,7 +36,6 @@ export default async function SchemaPage({
     <SchemaEditorSession
       projectId={id}
       userId={user.id}
-      initialCode={project?.pydantic_code}
       initialFields={fields}
       currentVersion={version}
       currentRevision={project?.schema_revision ?? 0}

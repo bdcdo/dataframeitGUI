@@ -40,14 +40,14 @@ const verdict = (id: string, reviewer: string, role: string | null, decided_at: 
 async function bothOutputs(reviews: Row[], options: { fields?: PydanticField[]; resolutions?: ErrorResolutionRow[]; equivalences?: Row[] } = {}) {
   const answer = (id: string, type: string, respondent: string | null, value: string) => ({
     id, project_id: "p1", document_id: "doc1", respondent_id: respondent, respondent_type: type, respondent_name: id,
-    answers: { x: value }, justifications: null, is_latest: true, is_partial: false, pydantic_hash: null,
+    answers: { x: value }, justifications: null, is_latest: true, is_partial: false,
     answer_field_hashes: { x: HASH }, created_at: "2026-01-01T00:00:00Z",
   });
   state.client = makeFilterAwareSupabaseMock({
     projectColumns: true, writeCalls: [],
     rpcResults: { read_error_resolutions: { data: options.resolutions ?? [] } },
     tableData: {
-      projects: [{ id: "p1", name: "P", pydantic_fields: options.fields ?? [field("x")], pydantic_hash: null, created_by: "coord",
+      projects: [{ id: "p1", name: "P", pydantic_fields: options.fields ?? [field("x")], created_by: "coord",
         min_responses_for_comparison: 2, automation_mode: "compare_llm", current_round_id: null }],
       documents: [{ id: "doc1", project_id: "p1", title: "Documento", external_id: null, created_at: "2026-01-01", metadata: null, excluded_at: null, exclusion_pending_at: null }],
       responses: [answer("rllm", "llm", null, "LLM"), answer("rh", "humano", "caio", "Humano")],

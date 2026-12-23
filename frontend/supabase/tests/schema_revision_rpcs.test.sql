@@ -68,49 +68,37 @@ INSERT INTO public.projects (
   id,
   name,
   created_by,
-  pydantic_fields,
-  pydantic_code,
-  pydantic_hash
+  pydantic_fields
 ) VALUES
   (
     '82000000-0000-0000-0000-000000000001',
     'schema rpc test',
     '81000000-0000-0000-0000-000000000001',
-    '[{"id":"00000000-0000-4000-8000-000000000001","name":"old_field"}]',
-    'class Analysis: old',
-    'hash-old'
+    '[{"id":"00000000-0000-4000-8000-000000000001","name":"old_field"}]'
   ),
   (
     '82000000-0000-0000-0000-000000000002',
     'schema trigger test',
     '81000000-0000-0000-0000-000000000001',
-    '[]',
-    'class Analysis: pass',
-    'hash-trigger'
+    '[]'
   ),
   (
     '82000000-0000-0000-0000-000000000004',
     'schema suggestion atomic test',
     '81000000-0000-0000-0000-000000000001',
-    '[{"id":"00000000-0000-4000-8000-000000000002","name":"suggested_field","type":"text","options":null,"description":"Antes"}]',
-    'class Analysis: before',
-    'hash-before'
+    '[{"id":"00000000-0000-4000-8000-000000000002","name":"suggested_field","type":"text","options":null,"description":"Antes"}]'
   ),
   (
     '82000000-0000-0000-0000-000000000006',
     'schema master bypass test',
     '81000000-0000-0000-0000-000000000001',
-    '[]',
-    'class Analysis: pass',
-    'hash-master'
+    '[]'
   ),
   (
     '82000000-0000-0000-0000-000000000007',
     'schema service role test',
     '81000000-0000-0000-0000-000000000001',
-    '[]',
-    'class Analysis: pass',
-    'hash-service'
+    '[]'
   ),
   (
     -- Projeto próprio para `resolve_schema_suggestion`: os testes de aprovação
@@ -119,9 +107,7 @@ INSERT INTO public.projects (
     '82000000-0000-0000-0000-000000000008',
     'schema suggestion no-op test',
     '81000000-0000-0000-0000-000000000001',
-    '[{"id":"00000000-0000-4000-8000-000000000003","name":"suggested_field","type":"text","options":null,"description":"Depois"}]',
-    'class Analysis: after',
-    'hash-noop'
+    '[{"id":"00000000-0000-4000-8000-000000000003","name":"suggested_field","type":"text","options":null,"description":"Depois"}]'
   );
 
 INSERT INTO public.project_members (project_id, user_id, role) VALUES
@@ -217,13 +203,21 @@ GRANT SELECT, INSERT ON schema_rpc_results TO authenticated, service_role;
 -- ----- ACL -----
 DO $$
 BEGIN
+  -- Uma assinatura só de cada: com a antiga ao lado, um cliente ainda gravaria
+  -- `pydantic_code`.
+  IF (SELECT count(*) FROM pg_proc
+      WHERE pronamespace = 'public'::regnamespace
+        AND proname IN ('commit_project_schema', 'approve_schema_suggestion')) <> 2 THEN
+    RAISE EXCEPTION 'FALHOU assinatura: RPC de schema com mais de uma versão';
+  END IF;
+
   IF NOT has_function_privilege(
     'authenticated',
-    'public.commit_project_schema(uuid,bigint,jsonb,text,integer,integer,integer,text,jsonb,uuid)',
+    'public.commit_project_schema(uuid,bigint,jsonb,integer,integer,integer,text,jsonb,uuid)',
     'EXECUTE'
   ) OR NOT has_function_privilege(
     'authenticated',
-    'public.approve_schema_suggestion(uuid,uuid,bigint,jsonb,text,integer,integer,integer,text,jsonb,uuid)',
+    'public.approve_schema_suggestion(uuid,uuid,bigint,jsonb,integer,integer,integer,text,jsonb,uuid)',
     'EXECUTE'
   ) OR NOT has_function_privilege(
     'authenticated',
@@ -235,11 +229,11 @@ BEGIN
 
   IF has_function_privilege(
     'anon',
-    'public.commit_project_schema(uuid,bigint,jsonb,text,integer,integer,integer,text,jsonb,uuid)',
+    'public.commit_project_schema(uuid,bigint,jsonb,integer,integer,integer,text,jsonb,uuid)',
     'EXECUTE'
   ) OR has_function_privilege(
     'anon',
-    'public.approve_schema_suggestion(uuid,uuid,bigint,jsonb,text,integer,integer,integer,text,jsonb,uuid)',
+    'public.approve_schema_suggestion(uuid,uuid,bigint,jsonb,integer,integer,integer,text,jsonb,uuid)',
     'EXECUTE'
   ) OR has_function_privilege(
     'anon',
@@ -277,7 +271,7 @@ BEGIN
 
   IF NOT has_function_privilege(
     'service_role',
-    'public.commit_project_schema(uuid,bigint,jsonb,text,integer,integer,integer,text,jsonb,uuid)',
+    'public.commit_project_schema(uuid,bigint,jsonb,integer,integer,integer,text,jsonb,uuid)',
     'EXECUTE'
   ) THEN
     RAISE EXCEPTION 'FALHOU ACL: service_role sem EXECUTE nas RPCs de schema';
@@ -301,7 +295,6 @@ FROM public.commit_project_schema(
   '82000000-0000-0000-0000-000000000001',
   0,
   '[{"id":"00000000-0000-4000-8000-000000000011","name":"new_field"}]',
-  'class Analysis: new',
   0,
   2,
   0,
@@ -316,7 +309,6 @@ DO $$
 DECLARE
   v_result schema_rpc_results%ROWTYPE;
   v_log record;
-  v_hash text;
 BEGIN
   SELECT * INTO v_result
   FROM schema_rpc_results
@@ -342,16 +334,6 @@ BEGIN
     RAISE EXCEPTION 'FALHOU commit: metadados do histórico não foram preenchidos pela RPC';
   END IF;
 
-  SELECT pydantic_hash INTO v_hash
-  FROM public.projects
-  WHERE id = '82000000-0000-0000-0000-000000000001';
-  IF v_hash <> substring(
-    encode(extensions.digest('class Analysis: new', 'sha256'), 'hex')
-    FROM 1 FOR 16
-  ) THEN
-    RAISE EXCEPTION 'FALHOU commit: hash não foi derivado do código persistido';
-  END IF;
-
   RAISE NOTICE 'OK commit: schema, revisão e histórico foram persistidos atomicamente';
 END;
 $$;
@@ -370,7 +352,6 @@ FROM public.commit_project_schema(
   '82000000-0000-0000-0000-000000000001',
   0,
   '[{"id":"00000000-0000-4000-8000-000000000012","name":"stale_field"}]',
-  'class Analysis: stale',
   0,
   3,
   0,
@@ -430,7 +411,6 @@ BEGIN
     '82000000-0000-0000-0000-000000000001',
     1,
     '{}',
-    'class Analysis: malformed',
     0,
     3,
     0,
@@ -452,7 +432,6 @@ BEGIN
     '82000000-0000-0000-0000-000000000001',
     1,
     '[{"id":"00000000-0000-4000-8000-000000000013","name":"invalid_semver"}]',
-    'class Analysis: invalid_semver',
     9,
     0,
     0,
@@ -474,7 +453,6 @@ BEGIN
     '82000000-0000-0000-0000-000000000001',
     1,
     '[{"id":"00000000-0000-4000-8000-000000000014","name":"must_rollback"}]',
-    'class Analysis: must_rollback',
     0,
     3,
     0,
@@ -496,7 +474,6 @@ BEGIN
     '82000000-0000-0000-0000-000000000001',
     1,
     '[{"id":"00000000-0000-4000-8000-000000000015","name":"without_audit"}]',
-    'class Analysis: without_audit',
     0,
     3,
     0,
@@ -523,7 +500,6 @@ BEGIN
     '82000000-0000-0000-0000-000000000001',
     1,
     '[{"id":"00000000-0000-4000-8000-000000000011","name":"new_field"},{"id":"00000000-0000-4000-8000-000000000016","name":"reordered_field"}]',
-    'class Analysis: reordered',
     0,
     2,
     1,
@@ -535,33 +511,6 @@ BEGIN
 EXCEPTION
   WHEN invalid_parameter_value THEN
     RAISE NOTICE 'OK auditoria: patch sem entradas de histórico foi rejeitado';
-END;
-$$;
-
--- `pydantic_hash` é derivado do código e de nada mais. Aceitar código nulo
--- gravaria hash nulo, que `compare-version.ts` interpreta como "projeto anterior
--- ao versionamento" — o schema recém-salvo seria lido como legado e a comparação
--- por versão passaria a mentir. Nulo não descreve nenhum estado legítimo, então
--- a RPC o recusa em vez de derivar hash de string vazia.
-DO $$
-BEGIN
-  PERFORM *
-  FROM public.commit_project_schema(
-    '82000000-0000-0000-0000-000000000001',
-    1,
-    '[{"id":"00000000-0000-4000-8000-000000000017","name":"null_code"}]',
-    NULL,
-    0,
-    3,
-    0,
-    'minor',
-    '[{"field_name":"null_code","change_summary":"código nulo","before_value":{},"after_value":{}}]',
-    '81000000-0000-0000-0000-000000000001'
-  );
-  RAISE EXCEPTION 'TESTE FALHOU: pydantic_code nulo deveria ser rejeitado';
-EXCEPTION
-  WHEN invalid_parameter_value THEN
-    RAISE NOTICE 'OK contrato: pydantic_code nulo foi rejeitado';
 END;
 $$;
 
@@ -605,7 +554,6 @@ FROM public.commit_project_schema(
   '82000000-0000-0000-0000-000000000001',
   1,
   '[{"id":"00000000-0000-4000-8000-000000000018","name":"forbidden"}]',
-  'forbidden',
   0,
   3,
   0,
@@ -629,7 +577,6 @@ FROM public.commit_project_schema(
   '82000000-0000-0000-0000-000000000001',
   1,
   '[]',
-  'not visible',
   0,
   3,
   0,
@@ -658,7 +605,6 @@ FROM public.commit_project_schema(
   '82000000-0000-0000-0000-000000000001',
   1,
   '[{"id":"00000000-0000-4000-8000-000000000019","name":"impersonated"}]',
-  'class Analysis: impersonated',
   0,
   3,
   0,
@@ -724,7 +670,6 @@ BEGIN
     '82000000-0000-0000-0000-000000000004',
     0,
     '[{"id":"00000000-0000-4000-8000-000000000002","name":"suggested_field","type":"text","options":null,"description":"Depois"}]',
-    'class Analysis: after',
     0,
     1,
     1,
@@ -794,7 +739,6 @@ BEGIN
       '82000000-0000-0000-0000-000000000004',
       1,
       '[{"id":"00000000-0000-4000-8000-000000000002","name":"suggested_field","type":"text","options":null,"description":"Não persistir"}]',
-      'class Analysis: rollback',
       0,
       1,
       2,
@@ -856,7 +800,6 @@ FROM public.approve_schema_suggestion(
   '82000000-0000-0000-0000-000000000004',
   1,
   '[{"id":"00000000-0000-4000-8000-000000000002","name":"suggested_field","type":"text","options":null,"description":"Nunca aprovada"}]',
-  'class Analysis: forbidden',
   0,
   1,
   2,
@@ -881,7 +824,6 @@ FROM public.approve_schema_suggestion(
   '82000000-0000-0000-0000-000000000004',
   1,
   '[{"id":"00000000-0000-4000-8000-000000000002","name":"suggested_field","type":"text","options":null,"description":"Nunca aprovada"}]',
-  'class Analysis: not_found',
   0,
   1,
   2,
@@ -949,7 +891,6 @@ FROM public.commit_project_schema(
   '82000000-0000-0000-0000-000000000006',
   0,
   '[{"id":"00000000-0000-4000-8000-000000000020","name":"master_field"}]',
-  'class Analysis: master',
   0,
   2,
   0,
@@ -999,7 +940,6 @@ FROM public.commit_project_schema(
   '82000000-0000-0000-0000-000000000007',
   0,
   '[{"id":"00000000-0000-4000-8000-000000000021","name":"service_field"}]',
-  'class Analysis: service',
   0,
   2,
   0,
@@ -1083,7 +1023,7 @@ BEGIN
 
   BEGIN
     UPDATE public.projects
-    SET pydantic_code = 'mudança sem revisão'
+    SET pydantic_fields = '[{"name":"mudança sem revisão"}]'
     WHERE id = '82000000-0000-0000-0000-000000000002';
     RAISE EXCEPTION 'TESTE FALHOU: schema mudou sem revisão';
   EXCEPTION
@@ -1102,10 +1042,6 @@ BEGIN
   END;
 
   UPDATE public.projects
-  SET pydantic_hash = 'hash-runner'
-  WHERE id = '82000000-0000-0000-0000-000000000002';
-
-  UPDATE public.projects
   SET schema_version_patch = schema_version_patch + 1,
       schema_revision = schema_revision + 1
   WHERE id = '82000000-0000-0000-0000-000000000002';
@@ -1113,7 +1049,6 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM public.projects
     WHERE id = '82000000-0000-0000-0000-000000000002'
-      AND pydantic_hash = 'hash-runner'
       AND schema_revision = 1
       AND schema_version_patch = 1
   ) THEN
@@ -1309,14 +1244,12 @@ RESET ROLE;
 -- Fixtures próprias. O projeto 09 é criado pelo coordenador, que NÃO é membro
 -- dele: cobre o criador sem linha em project_members.
 INSERT INTO public.projects
-  (id, name, created_by, pydantic_fields, pydantic_code, pydantic_hash)
+  (id, name, created_by, pydantic_fields)
 VALUES (
   '82000000-0000-0000-0000-000000000009',
   'schema actor test',
   '81000000-0000-0000-0000-000000000001',
-  '[]',
-  'class Analysis: pass',
-  'hash-actor'
+  '[]'
 );
 INSERT INTO public.project_members (project_id, user_id, role) VALUES (
   '82000000-0000-0000-0000-000000000009',
@@ -1417,13 +1350,13 @@ BEGIN
       SELECT jsonb_agg(to_jsonb(r)) INTO v_rows
       FROM (
         SELECT * FROM public.commit_project_schema(
-          v_project, 0, '[]', 'x', 0, 2, 0, 'minor',
+          v_project, 0, '[]', 0, 2, 0, 'minor',
           '[{"field_name":"x","change_summary":"x"}]', v_actor
         )
         UNION ALL
         SELECT * FROM public.approve_schema_suggestion(
           '85000000-0000-0000-0000-000000000011',
-          v_project, 0, '[]', 'x', 0, 2, 0, 'minor',
+          v_project, 0, '[]', 0, 2, 0, 'minor',
           '[{"field_name":"x","change_summary":"x"}]', v_actor
         )
         UNION ALL
