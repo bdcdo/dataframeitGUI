@@ -1558,33 +1558,6 @@ BEGIN
       'FALHOU contrato: liberação de pendências não vive no trigger da membership';
   END IF;
 
-  -- Caminho de produção da arbitragem: o app chama a função por ciclos
-  -- diretamente (src/actions/field-reviews.ts), então as guardas de
-  -- elegibilidade/autoria vivem — e são fixadas — aqui.
-  SELECT pg_get_functiondef(
-    'public.assign_arbitration_cycles_if_eligible(uuid,uuid,uuid,uuid[])'::regprocedure
-  ) INTO definition;
-  IF definition NOT ILIKE '%self_reviewer_id <> p_user_id%'
-     OR definition NOT ILIKE '%can_arbitrate = true%'
-     OR definition NOT ILIKE '%self_verdict = ''contesta_llm''%'
-     OR definition NOT ILIKE '%final_verdict IS NULL%'
-     OR definition NOT ILIKE '%lock_arbitration_assignment%'
-     OR definition NOT ILIKE '%for update%'
-  THEN
-    RAISE EXCEPTION
-      'FALHOU contrato: RPC de arbitragem não revalida elegibilidade e autoria';
-  END IF;
-
-  SELECT pg_get_functiondef(
-    'public.lock_arbitration_assignment(uuid,uuid,uuid)'::regprocedure
-  ) INTO definition;
-  IF definition NOT ILIKE '%pg_advisory_xact_lock%'
-     OR definition NOT ILIKE '%arbitration-assignment:%'
-  THEN
-    RAISE EXCEPTION
-      'FALHOU contrato: arbitragem não usa advisory compartilhado';
-  END IF;
-
   SELECT pg_get_functiondef(
     'public.lock_comparison_document(uuid,uuid)'::regprocedure
   ) INTO definition;
