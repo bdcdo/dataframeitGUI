@@ -560,6 +560,52 @@ describe("o servidor mudou com a tela aberta", () => {
   });
 });
 
+// O refresh que todo envio dispara tira o documento concluído da fila, ou o reordena.
+// Mutação vermelha: voltar a guardar o documento aberto pela posição na lista.
+describe("a fila muda de tamanho ou de ordem depois do envio", () => {
+  const A = assignedDoc(DOC);
+  const B = assignedDoc("d2");
+  const C = assignedDoc("d3");
+  const answersByDoc = { d1: { q1: "de A" }, d2: { q1: "de B" }, d3: { q1: "de C" } };
+  const submit = async () => {
+    await userEvent.setup().click(screen.getByRole("button", { name: /enviar respostas/i }));
+    await waitFor(() => expect(saveResponse).toHaveBeenCalled());
+  };
+
+  it("enviar A abre B, e o refresh sem A não pula para C", async () => {
+    const { refresh } = renderPage(answersByDoc, [A, B, C]);
+    await submit();
+    await waitFor(() => expect(answerInput()).toHaveProperty("value", "de B"));
+    refresh({ documents: [B, C] });
+    expect(answerInput()).toHaveProperty("value", "de B");
+    expect(urlParams.current.doc).toBe("d2");
+  });
+
+  it("restando só B, o refresh sem A mostra B, e não a tela vazia", async () => {
+    const { refresh } = renderPage(answersByDoc, [A, B]);
+    await submit();
+    await waitFor(() => expect(answerInput()).toHaveProperty("value", "de B"));
+    refresh({ documents: [B] });
+    expect(answerInput()).toHaveProperty("value", "de B");
+  });
+
+  it("envio incompleto continua no documento quando a ordem recente o leva ao topo", async () => {
+    urlParams.current = { doc: "d2" };
+    saveResponse.mockResolvedValue({ success: true, missingRequiredFields: ["q1"] });
+    const { refresh } = renderPage(answersByDoc, [A, B, C]);
+    await submit();
+    refresh({ codedAtByDoc: { d2: "2026-12-23T00:00:00Z" } });
+    expect(answerInput()).toHaveProperty("value", "de B");
+  });
+
+  it("documento aberto que saiu da fila dá lugar ao que ficou na posição dele", () => {
+    urlParams.current = { doc: "d3" };
+    const { refresh } = renderPage(answersByDoc, [A, B, C]);
+    refresh({ documents: [A, B] });
+    expect(answerInput()).toHaveProperty("value", "de B");
+  });
+});
+
 describe("envio confirmado", () => {
   // Mutação vermelha: preservar o rascunho quando ainda faltam obrigatórias. A
   // escrita aconteceu; manter o envelope deixaria o indicador aceso sobre
