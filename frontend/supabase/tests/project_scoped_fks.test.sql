@@ -167,7 +167,6 @@ INSERT INTO cruzados VALUES
        '60330000-0000-0000-0000-000000000002')$q$,
    'assignments_project_batch_fk'),
   ('responses.document_id',
-   -- Humana: a do LLM já era recusada por validate_auto_review_reconciliation_request.
    $q$INSERT INTO public.responses (project_id, document_id, respondent_type, respondent_id, answers, schema_version_major, schema_version_minor, schema_version_patch) VALUES
       ('60310000-0000-0000-0000-000000000001', '60320000-0000-0000-0000-000000000002', 'humano',
        '60300000-0000-0000-0000-000000000001', '{}', 0, 1, 0)$q$,

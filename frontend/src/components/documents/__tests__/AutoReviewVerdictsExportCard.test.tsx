@@ -5,7 +5,11 @@ import { stubRadixJsdomApis } from "@/test-utils/radix-jsdom";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AutoReviewVerdictsExportCard } from "@/components/documents/AutoReviewVerdictsExportCard";
-import type { AutoReviewVerdictData, AutoReviewVerdictRow } from "@/lib/export/auto-review-verdicts";
+import {
+  AUTO_REVIEW_COLUMN_WIDTHS,
+  type AutoReviewVerdictData,
+  type AutoReviewVerdictRow,
+} from "@/lib/export/auto-review-verdicts";
 import type { PydanticField } from "@/lib/types";
 
 const hoisted = vi.hoisted(() => ({
@@ -60,6 +64,16 @@ function makeData(over: Partial<AutoReviewVerdictData> = {}): AutoReviewVerdictD
     ],
     ...over,
   };
+}
+
+// O Blob do jsdom não tem arrayBuffer().
+function readBuffer(blob: Blob): Promise<ArrayBuffer> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = () => reject(reader.error ?? new Error("Falha ao ler a planilha"));
+    reader.readAsArrayBuffer(blob);
+  });
 }
 
 // Exigido pela regra test-jsdom-warm-up (eslint-rules/test-jsdom-warm-up.mjs).
@@ -147,7 +161,7 @@ describe("AutoReviewVerdictsExportCard", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("Apenas coordenadores");
   });
 
-  it("baixar gera o XLSX com o nome do projeto", async () => {
+  it("baixar gera o XLSX com o nome do projeto e o acabamento da planilha", async () => {
     hoisted.getAutoReviewVerdicts.mockResolvedValue(makeData());
     render(<AutoReviewVerdictsExportCard projectId="p1" />);
     await userEvent.click(screen.getByRole("button", { name: "Carregar vereditos" }));
@@ -160,7 +174,30 @@ describe("AutoReviewVerdictsExportCard", () => {
     await waitFor(() => expect(hoisted.downloadBlob).toHaveBeenCalledTimes(1), { timeout: 4_000 });
     const [blob, filename] = hoisted.downloadBlob.mock.calls[0] as [Blob, string];
     expect(filename).toMatch(/^Proj-vereditos-auto-revisao-.+\.xlsx$/);
-    expect(blob.size).toBeGreaterThan(0);
+
+    const { Workbook } = (await import("exceljs")).default;
+    const workbook = new Workbook();
+    await workbook.xlsx.load(await readBuffer(blob));
+    expect(workbook.worksheets.map((sheet) => sheet.name)).toEqual(["Para revisar", "Resumo"]);
+    const [verdicts, summary] = workbook.worksheets;
+
+    const headers = Object.keys(AUTO_REVIEW_COLUMN_WIDTHS).filter((header) => header !== "Situação");
+    headers.forEach((header, index) => {
+      const cell = verdicts.getRow(1).getCell(index + 1);
+      expect(cell.value).toBe(header);
+      expect(cell.font).toMatchObject({ bold: true, color: { argb: "FFFFFFFF" } });
+      expect(cell.fill).toMatchObject({ pattern: "solid", fgColor: { argb: "FF2F6868" } });
+      expect(verdicts.getColumn(index + 1).width).toBe(AUTO_REVIEW_COLUMN_WIDTHS[header]);
+      expect(verdicts.getRow(2).getCell(index + 1).alignment).toEqual({ wrapText: true, vertical: "top" });
+    });
+    expect(verdicts.getRow(2).values).toEqual(expect.arrayContaining(["N-1", "Sim", "Não"]));
+    expect(verdicts.views[0]).toMatchObject({ state: "frozen", xSplit: 1, ySplit: 1 });
+    expect(verdicts.autoFilter).toBe(`A1:${verdicts.getColumn(headers.length).letter}3`);
+
+    expect(summary.getRow(1).getCell(1).font.bold).toBe(true);
+    expect(summary.getColumn(1).width).toBe(40);
+    // As contagens são números, e não texto.
+    expect(summary.getRow(2).getCell(2).value).toEqual(expect.any(Number));
   });
 
   it("sem célula nos filtros o botão de baixar fica desabilitado", async () => {

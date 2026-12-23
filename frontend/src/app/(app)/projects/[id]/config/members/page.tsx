@@ -2,6 +2,7 @@ import { createSupabaseServer } from "@/lib/supabase/server";
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { getProjectAccessContext } from "@/lib/auth";
 import { requirePageAuthUser } from "@/lib/page-auth";
+import { usesAutoReview } from "@/lib/auto-review-computed";
 import { fetchPendingAutoReviews } from "@/lib/auto-review-pending";
 import { MemberList } from "@/components/members/MemberList";
 import { AddMemberDialog } from "@/components/members/AddMemberDialog";
@@ -64,9 +65,7 @@ export default async function MembersPage({
   );
   if (!access.isCoordinator) notFound();
 
-  // Fora do Promise.all de propósito: ver PendingAutoReviewsBanner.
-  const pendingAutoReviews = fetchPendingAutoReviews(supabase, id);
-  const [membersResult, reviewsResult] = await Promise.all([
+  const [membersResult, reviewsResult, projectResult] = await Promise.all([
       supabase
         .from("project_members")
         .select(
@@ -80,8 +79,9 @@ export default async function MembersPage({
         .eq("self_verdict", "contesta_llm")
         .is("superseded_at", null)
         .is("arbitrator_id", null),
+      supabase.from("projects").select("automation_mode").eq("id", id).single(),
     ]);
-  const pageError = membersResult.error ?? reviewsResult.error;
+  const pageError = membersResult.error ?? reviewsResult.error ?? projectResult.error;
   if (pageError) throw new Error(pageError.message);
 
   const members = (membersResult.data ?? []) as unknown as MemberQueryRow[];
@@ -103,13 +103,15 @@ export default async function MembersPage({
           alocá-los.
         </div>
       ) : null}
-      <Suspense fallback={null}>
-        <PendingAutoReviewsBanner
-          projectId={id}
-          pending={pendingAutoReviews}
-          members={typedMembers}
-        />
-      </Suspense>
+      {usesAutoReview(projectResult.data?.automation_mode ?? null) ? (
+        <Suspense fallback={null}>
+          <PendingAutoReviewsBanner
+            projectId={id}
+            pending={fetchPendingAutoReviews(supabase, id)}
+            members={typedMembers}
+          />
+        </Suspense>
+      ) : null}
       <MemberList
         projectId={id}
         members={typedMembers}

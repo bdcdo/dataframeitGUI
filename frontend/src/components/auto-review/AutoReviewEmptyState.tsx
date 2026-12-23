@@ -1,6 +1,5 @@
 "use client";
 
-import { Suspense, use } from "react";
 import { WarningNote } from "@/components/shared/WarningNote";
 import {
   Select,
@@ -20,11 +19,10 @@ interface AutoReviewEmptyStateProps {
   onViewAsChange: (userId: string) => void;
   /**
    * Documentos com codificação humana fora da auto-revisão por não terem
-   * geração LLM corrente (#690) — o reinício do round arquiva todas. Chega
-   * por streaming. `null`: a contagem falhou; `undefined`: não calculada
-   * (só o coordenador a vê, e só com a fila vazia).
+   * geração LLM corrente (#690) — o reinício do round arquiva todas. Só o
+   * coordenador a recebe, e só com a fila vazia.
    */
-  docsWithoutLlm?: Promise<number | null>;
+  docsWithoutLlm?: number;
 }
 
 export function AutoReviewEmptyState({
@@ -52,9 +50,7 @@ export function AutoReviewEmptyState({
       {isCoordinator ? (
         <div className="mt-6 space-y-3 border-t pt-4 text-left">
           {docsWithoutLlm ? (
-            <Suspense fallback={null}>
-              <DocsWithoutLlmNote count={docsWithoutLlm} />
-            </Suspense>
+            <DocsWithoutLlmNote count={docsWithoutLlm} />
           ) : null}
           {reviewers.length > 1 ? (
             <div>
@@ -76,24 +72,19 @@ export function AutoReviewEmptyState({
               </Select>
             </div>
           ) : null}
-          <p className="text-xs text-muted-foreground">
-            Coordenador: o backlog pode ser reexecutado em{" "}
-            <span className="font-medium">Reviews → Erros LLM</span>.
-          </p>
         </div>
       ) : null}
     </div>
   );
 }
 
-function DocsWithoutLlmNote({ count }: { count: Promise<number | null> }) {
-  const docsWithoutLlm = use(count);
-  if (docsWithoutLlm === 0) return null;
+function DocsWithoutLlmNote({ count }: { count: number }) {
   return (
     <WarningNote>
-      {docsWithoutLlm === null
-        ? "Não foi possível verificar se há documentos fora da auto-revisão por não ter geração LLM corrente."
-        : `No projeto, ${docsWithoutLlm} documento(s) com codificação humana estão fora da auto-revisão por não ter geração LLM corrente (por exemplo, depois de reiniciar o round, que arquiva as gerações LLM). Rode o LLM neles para que as divergências entrem na auto-revisão.`}
+      No projeto, {count} documento(s) com codificação humana estão fora da
+      auto-revisão por não ter geração LLM corrente (por exemplo, depois de
+      reiniciar o round, que arquiva as gerações LLM). Rode o LLM neles para que
+      as divergências entrem na auto-revisão.
     </WarningNote>
   );
 }

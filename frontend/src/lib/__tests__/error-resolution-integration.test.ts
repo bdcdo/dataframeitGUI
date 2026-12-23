@@ -29,11 +29,11 @@ function results(resolutions: ErrorResolutionRow[], autoReview = false, llmValue
   const reviews = autoReview ? [] : [{ ...review, field_hash: reviewFieldHash, verdict: human.verdict,
     chosen_response_id: human.chosenResponseId ?? review.chosen_response_id }];
   const autoReviewCells: AutoReviewCell[] = autoReview ? [{ documentId: "doc1", fieldName: "x", provenance: "arbitrado",
-    answer: "Humano", llmResponseId: "rllm", awaiting: [], decision: { id: "fr", document_id: "doc1", field_name: "x",
+    answer: "Humano", llmResponseId: "rllm", awaiting: [], lapsedDecisionId: null, decision: { id: "fr", document_id: "doc1", field_name: "x",
       field_hash: null, self_reviewer_id: "person", human_response_id: "rh", llm_response_id: "rllm",
       human_answer_snapshot: "Humano", llm_answer_snapshot: "LLM", self_verdict: "contesta_llm",
       self_reviewed_at: "2026-09-02T00:00:00Z", final_verdict: "humano", final_decided_at: "2026-09-03T00:00:00Z",
-      arbitrator_comment: null } }] : [];
+      arbitrator_comment: null, self_justification: null } }] : [];
   const metrics = computeLlmErrorMetrics({ fields: [field],
     documentTitles: new Map([["doc1", "Documento"]]), responses: currentResponses as MetricsResponse[], reviews, autoReviewCells,
     equivalences: [], errorResolutions: new Map(resolutions.map((r) => [`${r.document_id}:${r.field_name}`, r])) });

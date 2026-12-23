@@ -239,9 +239,6 @@ BEGIN
     RAISE EXCEPTION 'LLM response document does not belong to project';
   END IF;
 
-  DELETE FROM public.auto_review_reconciliation_requests AS request
-  WHERE request.document_id = v_document_id;
-
   UPDATE public.responses AS response
   SET is_latest = false
   WHERE response.project_id = v_project_id

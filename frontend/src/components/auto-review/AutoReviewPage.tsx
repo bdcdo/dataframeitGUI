@@ -46,7 +46,7 @@ export interface AutoReviewPageProps {
   /** dono da fila própria: a conta logada */
   ownQueueUserId: string;
   /** ver `AutoReviewEmptyState`; calculado só com a fila vazia */
-  docsWithoutLlm?: Promise<number | null>;
+  docsWithoutLlm?: number;
 }
 
 const STORAGE_KEY_PREFIX = "autoReview:docId:";
@@ -85,8 +85,7 @@ function AutoReviewPageInner({
     );
   // Estado compartilhado entre a contagem de pendentes da sidebar
   // (docListEntries) e a interação de campo (AutoReviewPageContent); por isso
-  // vive aqui, no pai, e não no Content. A chave é fieldReviewId, portanto um
-  // ciclo novo nunca herda o rascunho mantido para o snapshot anterior.
+  // vive aqui, no pai, e não no Content. A chave é `choiceKey`.
   const [choices, setChoices] = useState<Record<string, SelfVerdict>>({});
   const [justifications, setJustifications] = useState<Record<string, string>>(
     {},
@@ -111,7 +110,7 @@ function AutoReviewPageInner({
         totalFields: d.fields.length,
         // Um contesta_llm sem justificativa ainda não está pronto para enviar.
         decidedFields: d.fields.filter((f) => {
-          const k = choiceKey(f.fieldReviewId);
+          const k = choiceKey(d.docId, f);
           return isAutoReviewFieldDecided(f.alreadyAnswered, choices[k], justifications[k]);
         }).length,
       })),

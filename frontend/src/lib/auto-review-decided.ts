@@ -16,8 +16,7 @@ export function verdictRequiresJustification(
 // obrigatoria estiver preenchida (espelha a validacao server-side de
 // submitAutoReview).
 //
-// Este módulo é puro e client-safe; a reconciliação server-only vive em
-// lib/auto-review-reconciler.ts.
+// Este módulo é puro e client-safe.
 export function isAutoReviewFieldDecided(
   alreadyAnswered: boolean,
   choice: SelfVerdict | null | undefined,
@@ -29,9 +28,13 @@ export function isAutoReviewFieldDecided(
   return true;
 }
 
-// O id identifica o ciclo, não apenas o campo. Quando uma edição rotaciona o
-// ciclo, a escolha incompleta da versão anterior não pode migrar para o novo
-// snapshot durante um refresh do RSC.
-export function choiceKey(fieldReviewId: string): string {
-  return fieldReviewId;
+/**
+ * O que a escolha local julga: o campo, a pergunta e os dois valores. Se um
+ * deles muda durante um refresh do RSC, a escolha anterior não migra.
+ */
+export function choiceKey(
+  documentId: string,
+  field: { fieldName: string; fieldHash: string | null; humanAnswer: unknown; llmAnswer: unknown },
+): string {
+  return JSON.stringify([documentId, field.fieldName, field.fieldHash, field.humanAnswer, field.llmAnswer]);
 }

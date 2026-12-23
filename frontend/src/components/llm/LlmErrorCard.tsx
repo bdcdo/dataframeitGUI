@@ -11,15 +11,11 @@ import {
 } from "@/components/ui/collapsible";
 import { AlertCircle, ChevronRight, Copy, X, Check } from "lucide-react";
 import { toast } from "sonner";
-import { cn } from "@/lib/utils";
 
 export interface LlmErrorInfo {
   message: string;
   type: string | null;
   traceback: string | null;
-  line: number | null;
-  column: number | null;
-  pydanticCode: string | null;
 }
 
 interface LlmErrorCardProps {
@@ -28,50 +24,13 @@ interface LlmErrorCardProps {
   onDismiss: () => void;
 }
 
-function getCodeWindow(
-  code: string,
-  targetLine: number,
-  radius = 3
-): { lineNumber: number; text: string; highlighted: boolean }[] {
-  const lines = code.split("\n");
-  const start = Math.max(1, targetLine - radius);
-  const end = Math.min(lines.length, targetLine + radius);
-  const out: { lineNumber: number; text: string; highlighted: boolean }[] = [];
-  for (let i = start; i <= end; i++) {
-    out.push({
-      lineNumber: i,
-      text: lines[i - 1] ?? "",
-      highlighted: i === targetLine,
-    });
-  }
-  return out;
-}
-
 export function LlmErrorCard({ id, error, onDismiss }: LlmErrorCardProps) {
   const [copied, setCopied] = useState(false);
-
-  const codeWindow =
-    error.line && error.pydanticCode
-      ? getCodeWindow(error.pydanticCode, error.line)
-      : null;
 
   const handleCopy = async () => {
     const parts: string[] = [];
     if (error.type) parts.push(`Tipo: ${error.type}`);
     parts.push(`Mensagem: ${error.message}`);
-    if (error.line) {
-      parts.push(
-        `Local: linha ${error.line}${
-          error.column != null ? `, coluna ${error.column}` : ""
-        } do código Pydantic`
-      );
-    }
-    if (codeWindow) {
-      parts.push("", "Trecho:");
-      for (const l of codeWindow) {
-        parts.push(`${l.highlighted ? ">>" : "  "} ${l.lineNumber} | ${l.text}`);
-      }
-    }
     if (error.traceback) parts.push("", "Traceback:", error.traceback);
     try {
       await navigator.clipboard.writeText(parts.join("\n"));
@@ -93,12 +52,6 @@ export function LlmErrorCard({ id, error, onDismiss }: LlmErrorCardProps) {
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <Badge variant="destructive">{error.type ?? "Erro"}</Badge>
-              {error.line != null && (
-                <span className="text-xs text-muted-foreground">
-                  linha {error.line}
-                  {error.column != null ? `, coluna ${error.column}` : ""}
-                </span>
-              )}
             </div>
             <p className="text-sm font-medium leading-snug">
               Falha ao rodar o LLM
@@ -120,43 +73,6 @@ export function LlmErrorCard({ id, error, onDismiss }: LlmErrorCardProps) {
         <pre className="whitespace-pre-wrap rounded-md border bg-background p-3 text-xs font-mono">
           {error.message}
         </pre>
-
-        {codeWindow && (
-          <div className="space-y-1">
-            <p className="text-xs font-medium text-muted-foreground">
-              Trecho do código Pydantic
-            </p>
-            <div className="overflow-x-auto rounded-md border bg-background font-mono text-xs">
-              <table className="w-full border-collapse">
-                <tbody>
-                  {codeWindow.map((l) => (
-                    <tr
-                      key={l.lineNumber}
-                      className={
-                        l.highlighted
-                          ? "bg-destructive/20"
-                          : "hover:bg-muted/30"
-                      }
-                    >
-                      <td
-                        className={cn(
-                          "select-none border-r px-2 py-0.5 text-right text-muted-foreground",
-                          l.highlighted &&
-                            "border-l-2 border-l-destructive font-medium text-destructive"
-                        )}
-                      >
-                        {l.lineNumber}
-                      </td>
-                      <td className="whitespace-pre px-2 py-0.5">
-                        {l.text || " "}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
 
         {error.traceback && (
           <Collapsible>

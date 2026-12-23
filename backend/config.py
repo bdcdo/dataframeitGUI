@@ -10,10 +10,6 @@ class Settings(BaseSettings):
 
     supabase_url: str = ""
     supabase_service_key: str = ""
-    # Rota interna do Next.js que drena a fila de auto-revisão (ver
-    # services/auto_review_reconciliation.py). Vazio desliga o sinal.
-    frontend_internal_url: str = ""
-    auto_review_reconciliation_secret: str = ""
 
     model_config = {"env_file": ".env", "extra": "ignore"}
 

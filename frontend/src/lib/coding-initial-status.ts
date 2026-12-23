@@ -38,8 +38,7 @@ export interface InitialCodingStatus {
  *   esconderia a re-rodada que o coordenador acabou de pedir.
  * - `isCodingComplete` (lib/coding-completeness) decide se a codificação está
  *   completa. A avaliação aqui é RETROATIVA (schema atual × codificação
- *   antiga), daí passar `answer_field_hashes` — mesmo motivo de
- *   `computeBacklogRows` em lib/auto-review-backlog: sem o snapshot, um campo
+ *   antiga), daí passar `answer_field_hashes`: sem o snapshot, um campo
  *   obrigatório adicionado depois da codificação a faria parecer incompleta.
  *
  * Não dispara automação (auto-revisão/auto-comparação): ela já rodou no submit
