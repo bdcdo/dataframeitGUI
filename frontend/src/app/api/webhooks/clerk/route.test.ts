@@ -1,9 +1,9 @@
+import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const hoisted = vi.hoisted(() => ({
   reconcile: vi.fn(),
   revoke: vi.fn(),
-  verify: vi.fn(),
 }));
 
 // importOriginal preserva a classe REAL de ClerkIdentityConflictError: a rota
@@ -15,21 +15,10 @@ vi.mock("@/lib/auth/clerk-sync", async (importOriginal) => ({
   revokeClerkUserAccess: (...args: unknown[]) => hoisted.revoke(...args),
 }));
 
-vi.mock("next/headers", () => ({
-  headers: async () =>
-    new Headers({
-      "svix-id": "msg_1",
-      "svix-timestamp": "123",
-      "svix-signature": "signature",
-    }),
-}));
-
-vi.mock("svix", () => ({
-  Webhook: class {
-    verify(...args: unknown[]) {
-      return hoisted.verify(...args);
-    }
-  },
+// Aqui a verificação sempre passa: este arquivo cobre o que a rota faz com o
+// evento. A verificação real está em route.signature.test.ts.
+vi.mock("@clerk/nextjs/webhooks", () => ({
+  verifyWebhook: (request: Request) => request.json(),
 }));
 
 import { POST } from "@/app/api/webhooks/clerk/route";
@@ -65,14 +54,15 @@ function userEvent(
   };
 }
 
-function webhookRequest() {
-  return new Request("http://localhost", { body: "{}", method: "POST" });
+function webhookRequest(event: unknown = userEvent()) {
+  return new NextRequest("http://localhost", {
+    body: JSON.stringify(event),
+    method: "POST",
+  });
 }
 
 beforeEach(() => {
   process.env.CLERK_WEBHOOK_SECRET = "test-secret";
-  hoisted.verify.mockReset();
-  hoisted.verify.mockReturnValue(userEvent());
   hoisted.reconcile.mockReset();
   hoisted.reconcile.mockResolvedValue("accountUid");
   hoisted.revoke.mockReset();
@@ -93,10 +83,10 @@ describe("webhook Clerk — reconciliação de acesso", () => {
   });
 
   it("reprocessa user.updated pela mesma reconciliação idempotente", async () => {
-    hoisted.verify.mockReturnValue(userEvent("user.updated"));
+    const event = userEvent("user.updated");
 
-    const firstResponse = await POST(webhookRequest());
-    const retryResponse = await POST(webhookRequest());
+    const firstResponse = await POST(webhookRequest(event));
+    const retryResponse = await POST(webhookRequest(event));
 
     expect(firstResponse.status).toBe(200);
     expect(retryResponse.status).toBe(200);
@@ -107,10 +97,10 @@ describe("webhook Clerk — reconciliação de acesso", () => {
   it.each(["user.created", "user.updated"] as const)(
     "faz ACK 200 em %s quando o estado atual ainda não tem identidade utilizável",
     async (eventType) => {
-      hoisted.verify.mockReturnValue(userEvent(eventType, "unverified"));
+      const event = userEvent(eventType, "unverified");
       hoisted.reconcile.mockResolvedValueOnce(null);
 
-      const response = await POST(webhookRequest());
+      const response = await POST(webhookRequest(event));
 
       expect(response.status).toBe(200);
       await expect(response.text()).resolves.toBe("OK");
@@ -119,20 +109,23 @@ describe("webhook Clerk — reconciliação de acesso", () => {
   );
 
   it("payload atrasado não vira autoridade sobre e-mails nem metadata", async () => {
-    hoisted.verify.mockReturnValue(
-      userEvent("user.updated", "verified", "unverified", "accountUid"),
+    const event = userEvent(
+      "user.updated",
+      "verified",
+      "unverified",
+      "accountUid",
     );
 
-    const response = await POST(webhookRequest());
+    const response = await POST(webhookRequest(event));
 
     expect(response.status).toBe(200);
     expect(hoisted.reconcile).toHaveBeenCalledWith("clerk_1");
   });
 
   it("user.deleted revoga o mapping sem tentar reler a conta", async () => {
-    hoisted.verify.mockReturnValue(userEvent("user.deleted"));
+    const event = userEvent("user.deleted");
 
-    const response = await POST(webhookRequest());
+    const response = await POST(webhookRequest(event));
 
     expect(response.status).toBe(200);
     expect(hoisted.revoke).toHaveBeenCalledWith("clerk_1");
@@ -140,10 +133,10 @@ describe("webhook Clerk — reconciliação de acesso", () => {
   });
 
   it("falha ao revogar user.deleted responde 500 para retry", async () => {
-    hoisted.verify.mockReturnValue(userEvent("user.deleted"));
+    const event = userEvent("user.deleted");
     hoisted.revoke.mockRejectedValueOnce(new Error("database unavailable"));
 
-    const response = await POST(webhookRequest());
+    const response = await POST(webhookRequest(event));
 
     expect(response.status).toBe(500);
   });
@@ -177,14 +170,24 @@ describe("webhook Clerk — reconciliação de acesso", () => {
   });
 
   it("user.deleted sem id é no-op 200, não retry de um evento sem ação possível", async () => {
-    hoisted.verify.mockReturnValueOnce({
+    const event = {
       type: "user.deleted",
       data: {},
-    });
+    };
 
-    const response = await POST(webhookRequest());
+    const response = await POST(webhookRequest(event));
 
     expect(response.status).toBe(200);
+    expect(hoisted.revoke).not.toHaveBeenCalled();
+  });
+
+  it("evento sem ação responde 200 sem tocar no acesso", async () => {
+    const response = await POST(
+      webhookRequest({ type: "session.created", data: { id: "sess_1" } }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(hoisted.reconcile).not.toHaveBeenCalled();
     expect(hoisted.revoke).not.toHaveBeenCalled();
   });
 });
