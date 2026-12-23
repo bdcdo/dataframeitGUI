@@ -139,6 +139,19 @@ describe("getExportDataset — monta o dataset a partir das queries", () => {
     expect(respondentOf(r.csv)).toEqual(["Ana Lima", "Ana Lima"]);
   });
 
+  it("exporta o texto do PDF importado, que não está em metadata", async () => {
+    server = {
+      tableData: withOthers({
+        projects: [projectRow()],
+        documents: [doc("d1", { pdf_hash: "a".repeat(64), text: "Texto do PDF" }), doc("d2", { pdf_hash: null, text: "Sem PDF" })],
+      }),
+    };
+    const r = await (await loadAction())("proj-1");
+    if ("error" in r) throw new Error(`esperava dataset, veio erro: ${r.error}`);
+    const column = r.documents.headers.indexOf("document_text");
+    expect(r.documents.rows.map((row) => row[column])).toEqual(["Texto do PDF", ""]);
+  });
+
   it("retorna o shape do contrato com colunas originais e linhas por origem", async () => {
     server = {
       tableData: withOthers({
@@ -220,7 +233,8 @@ describe("getExportDataset — monta o dataset a partir das queries", () => {
     expect(exportedIds).toContain("EXT-1000");
     expect(exportedIds).not.toContain("NOVA");
     expect(new Set(exportedIds).size).toBe(1001);
-    expect(reads).toBe(2);
+    // Duas páginas da base e a leitura dos textos de PDF.
+    expect(reads).toBe(3);
   });
 
   it("falha na segunda página de documents sem devolver exportação parcial", async () => {
@@ -231,12 +245,12 @@ describe("getExportDataset — monta o dataset a partir das queries", () => {
         projects: [projectRow()],
         documents: Array.from({ length: 1001 }, (_, i) => doc(`d${String(i).padStart(4, "0")}`)),
       }),
-      queryErrorForCall: ({ table }) => table === "documents" && ++reads === 2
+      queryErrorForCall: ({ table }) => table === "documents" && ++reads === 3 // a 2ª é a dos textos de PDF
         ? { message: "segunda página falhou" } : undefined,
     };
     const getExportDataset = await loadAction();
     expect(await getExportDataset("proj-1")).toEqual({ error: copyWithRef("Não foi possível carregar os dados da exportação. Tente novamente.") });
-    expect(reads).toBe(2);
+    expect(reads).toBe(3);
     consoleError.mockRestore();
   });
 

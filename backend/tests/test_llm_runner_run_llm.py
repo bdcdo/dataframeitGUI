@@ -1656,7 +1656,7 @@ def test_run_llm_le_o_texto_do_pdf_e_pula_o_pdf_sem_texto_dizendo_por_que(monkey
     assert completion is not None
     assert (
         completion["error_message"]
-        == "1 documento(s) pulado(s): PDF sem texto extraído, que o LLM não tem como ler."
+        == "1 documento(s) sem texto ficaram fora da execução: o LLM não tem como lê-los."
     )
 
 
@@ -1671,7 +1671,7 @@ def test_run_llm_so_com_pdf_sem_texto_termina_sem_chamar_o_llm(monkeypatch):
     assert _jobs[JOB_ID]["skipped_without_text"] == 1
     completion = _last_update_where(sb.table("llm_runs"), status="completed")
     assert completion is not None
-    assert "PDF sem texto" in completion["error_message"]
+    assert "1 documento(s) sem texto" in completion["error_message"]
 
 
 def test_run_llm_partial_run_does_not_fail(monkeypatch):

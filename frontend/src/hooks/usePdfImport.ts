@@ -5,8 +5,8 @@ import { preparePdfUpload, registerPdfDocument } from "@/actions/document-pdfs";
 import { revalidateProjectDocuments } from "@/actions/documents";
 import { openPdfFileReader, sendPdf, type PdfFileReader } from "@/lib/browser/pdf-file";
 import { titleFromFileName } from "@/lib/document-pdf";
-import { UserFacingError } from "@/lib/server-error";
-import { uploadFailureMessage } from "@/lib/upload-chunking";
+import { UserFacingError, withErrorCode } from "@/lib/server-error";
+import { utf8Bytes } from "@/lib/upload-chunking";
 
 export interface PdfImportResult {
   fileName: string;
@@ -20,12 +20,25 @@ type PdfImportState =
   | { kind: "importing"; done: number; total: number }
   | { kind: "finished"; results: PdfImportResult[] };
 
+// Folga sobre o teto de corpo da Server Action (`SERVER_ACTION_BODY_LIMIT`), que
+// leva o texto escapado em JSON.
+const MAX_TEXT_BYTES = 8 * 1024 * 1024;
+
+const failureReason = (error: unknown): string =>
+  error instanceof UserFacingError
+    ? error.message
+    : withErrorCode(error, "Não foi possível importar o arquivo. Tente novamente.");
+
 async function importPdf(
   projectId: string,
   file: File,
   reader: PdfFileReader,
 ): Promise<PdfImportResult["outcome"]> {
   const { hash: pdfHash, text } = await reader.read(file);
+  // Antes do envio, para não deixar no Storage um arquivo que não será gravado.
+  if (utf8Bytes(text) > MAX_TEXT_BYTES) {
+    throw new UserFacingError("O texto extraído do PDF é grande demais para importar.");
+  }
   const upload = await preparePdfUpload({ projectId, pdfHash });
   if (upload.status === "error") throw new UserFacingError(upload.error);
   if (upload.status === "duplicate") return "duplicate";
@@ -66,7 +79,7 @@ export function usePdfImport(projectId: string) {
           results.push({
             fileName: file.name,
             outcome: "failed",
-            reason: uploadFailureMessage(error, "Não foi possível importar o arquivo."),
+            reason: failureReason(error),
           });
         }
         setState({ kind: "importing", done: results.length, total: files.length });

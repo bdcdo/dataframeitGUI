@@ -214,8 +214,8 @@ def _without_text_notice(count: int) -> str | None:
     if not count:
         return None
     return (
-        f"{count} documento(s) pulado(s): PDF sem texto extraído, "
-        "que o LLM não tem como ler."
+        f"{count} documento(s) sem texto ficaram fora da execução: "
+        "o LLM não tem como lê-los."
     )
 
 

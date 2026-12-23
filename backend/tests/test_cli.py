@@ -121,7 +121,7 @@ def test_run_diz_quantos_documentos_pulou_por_falta_de_texto(
     monkeypatch.setattr(llm_runner, "run_llm", run_llm)
 
     assert cli.main(["run", "--project", PROJECT]) == 0
-    assert "3 documento(s) pulado(s): PDF sem texto" in capsys.readouterr().out
+    assert "3 documento(s) sem texto ficaram fora" in capsys.readouterr().out
 
 
 def test_run_com_erro_sai_com_1_e_mostra_a_mensagem(calls, monkeypatch, capsys):

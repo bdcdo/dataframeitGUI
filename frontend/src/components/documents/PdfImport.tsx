@@ -63,7 +63,11 @@ export function PdfImport({ projectId }: { projectId: string }) {
   return (
     <div className="space-y-4">
       <Card
-        onDragOver={(event) => event.preventDefault()}
+        onDragOver={(event) => {
+          // Sempre cancelado: solto na página, o PDF abriria no lugar dela.
+          event.preventDefault();
+          if (importing) event.dataTransfer.dropEffect = "none";
+        }}
         onDrop={(event) => {
           event.preventDefault();
           void importFiles([...event.dataTransfer.files]);
@@ -72,7 +76,9 @@ export function PdfImport({ projectId }: { projectId: string }) {
       >
         <CardContent className="flex flex-col items-center gap-2 py-8">
           <p className="text-sm text-muted-foreground">
-            Arraste PDFs ou clique para selecionar (até {MAX_PDF_BYTES / 1024 / 1024} MB cada)
+            {importing
+              ? "Espere esta importação terminar para enviar mais PDFs."
+              : `Arraste PDFs ou clique para selecionar (até ${MAX_PDF_BYTES / 1024 / 1024} MB cada)`}
           </p>
           <input
             type="file"

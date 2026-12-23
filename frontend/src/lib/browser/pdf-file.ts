@@ -18,12 +18,25 @@ const toHex = (buffer: ArrayBuffer) =>
 
 /** Um worker para o lote inteiro: a biblioteca de extração só carrega uma vez. */
 export function openPdfFileReader(): PdfFileReader {
-  const worker = new Worker(new URL("./pdf-text.worker.ts", import.meta.url), { type: "module" });
+  let worker: Worker | null = null;
+
+  const close = () => {
+    worker?.terminate();
+    worker = null;
+  };
 
   const extract = (bytes: ArrayBuffer) =>
     new Promise<PdfTextReply>((resolve, reject) => {
+      // Criado aqui, junto dos handlers: o erro de carregamento de um worker
+      // criado antes se perderia, e a importação esperaria para sempre.
+      worker ??= new Worker(new URL("./pdf-text.worker.ts", import.meta.url), { type: "module" });
       worker.onmessage = ({ data }: MessageEvent<PdfTextReply>) => resolve(data);
-      worker.onerror = (event) => reject(new Error(event.message || "o leitor de PDF não carregou"));
+      worker.onerror = (event) => {
+        console.error("[pdf-file] o leitor de PDF parou", event.message);
+        // Worker com erro não responde mais; o próximo arquivo ganha um novo.
+        close();
+        reject(new UserFacingError("O leitor de PDF não carregou ou parou. Tente novamente."));
+      };
       worker.postMessage(bytes, [bytes]);
     });
 
@@ -41,7 +54,7 @@ export function openPdfFileReader(): PdfFileReader {
       }
       return { hash, text: reply.text };
     },
-    close: () => worker.terminate(),
+    close,
   };
 }
 

@@ -70,6 +70,20 @@ it("grava o título do nome do arquivo, o texto extraído e o hash do arquivo en
   });
 });
 
+it("erro do navegador sai em português, e texto grande demais nem chega a ser enviado", async () => {
+  reader.read.mockImplementation(async ({ name }: File) => ({
+    hash: name, text: name === "enorme.pdf" ? "x".repeat(9 * 1024 * 1024) : "texto",
+  }));
+  vi.mocked(sendPdf).mockRejectedValue(new TypeError("Failed to fetch"));
+  expect(await run(["enorme.pdf", "sem-rede.pdf"])).toMatchObject({
+    results: [
+      { reason: "O texto extraído do PDF é grande demais para importar." },
+      { reason: "Não foi possível importar o arquivo. Tente novamente." },
+    ],
+  });
+  expect(vi.mocked(sendPdf)).toHaveBeenCalledTimes(1);
+});
+
 it("lote sem nada importado não revalida a lista", async () => {
   vi.mocked(preparePdfUpload).mockResolvedValue({ status: "error", error: "Apenas coordenador" });
   expect(await run(["a.pdf"])).toMatchObject({ results: [{ outcome: "failed", reason: "Apenas coordenador" }] });

@@ -97,6 +97,8 @@ export interface AssembleInput {
   fields: PydanticField[];
   minResponses: number;
   documents: ExportDocument[];
+  /** id do documento -> texto extraído do PDF, que não está em `metadata`. */
+  pdfTexts?: ReadonlyMap<string, string>;
   responses: ExportResponse[];
   reviews: ExportReview[];
   /** id do revisor -> nome do perfil, para a coluna de divergência. */
@@ -823,7 +825,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
   let hasText = false;
   for (const d of baseDocs) {
     const metadata = d.metadata;
-    if (metadata?.text_column) hasText = true;
+    if (metadata?.text_column || input.pdfTexts?.get(d.id)) hasText = true;
     for (const col of metadata?.original_columns ?? []) {
       if (col !== metadata?.text_column) auxiliaryColumns.add(col);
     }
@@ -855,7 +857,9 @@ export function assembleExport(input: AssembleInput): ExportDataset {
   // Texto do documento (uma vez por doc, só na aba Documentos).
   const documentText = (docId: string): string => {
     const meta = docById.get(docId)?.metadata;
-    return meta?.text_column ? formatExportValue(meta.original_row?.[meta.text_column]) : "";
+    return meta?.text_column
+      ? formatExportValue(meta.original_row?.[meta.text_column])
+      : (input.pdfTexts?.get(docId) ?? "");
   };
 
   // Filtragem à base: descarta respostas/reviews de docs fora dela.
