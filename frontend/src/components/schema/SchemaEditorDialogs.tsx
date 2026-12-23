@@ -35,9 +35,6 @@ import type {
 } from "@/lib/schema-merge";
 
 interface SchemaEditorDialogsProps {
-  backfillOpen: boolean;
-  onBackfillOpenChange: (open: boolean) => void;
-  onConfirmBackfill: () => void;
   majorOpen: boolean;
   onMajorOpenChange: (open: boolean) => void;
   onConfirmPublishMajor: () => void;
@@ -129,11 +126,8 @@ function readableConflictValue(
   return readableValue(value);
 }
 
-/** Dialogs de confirmação do editor de schema: backfill de histórico e MAJOR. */
+/** Dialogs do editor de schema: publicar MAJOR e resolver conflito. */
 export function SchemaEditorDialogs({
-  backfillOpen,
-  onBackfillOpenChange,
-  onConfirmBackfill,
   majorOpen,
   onMajorOpenChange,
   onConfirmPublishMajor,
@@ -147,30 +141,6 @@ export function SchemaEditorDialogs({
 }: SchemaEditorDialogsProps) {
   return (
     <>
-      <AlertDialog open={backfillOpen} onOpenChange={onBackfillOpenChange}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Reconstruir versão pelo histórico?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Percorre o histórico de mudanças em ordem cronológica, classifica cada
-              entrada (MINOR em mudanças estruturais; PATCH em texto; MAJOR preservado)
-              e reconstrói o schema em cada versão. Para atribuir versão a cada resposta,
-              tenta match por <strong>answer_field_hashes</strong> (proveniência herdada da
-              codificação, completada a cada save); se não bater, cai em{" "}
-              <strong>created_at</strong>. Respostas salvas
-              diretamente na plataforma (live_save) preservam a versão original.
-              Idempotente: pode rodar de novo sem problemas.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={isPending}>Cancelar</AlertDialogCancel>
-            <AlertDialogAction onClick={onConfirmBackfill} disabled={isPending}>
-              Reconstruir
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
       <AlertDialog open={majorOpen} onOpenChange={onMajorOpenChange}>
         <AlertDialogContent>
           <AlertDialogHeader>

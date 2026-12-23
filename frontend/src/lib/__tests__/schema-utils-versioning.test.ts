@@ -528,8 +528,7 @@ describe("classifyChange — concordância com diffFields", () => {
 describe("fieldDiffIsStructural — multiconjunto de opções", () => {
   // Mesmo Set, contagens diferentes: some uma opção duplicada. Muda o que o
   // respondente pode escolher, então é estrutural — e precisa bater com o que
-  // classifyChange decide, senão o backfill reclassifica o histórico divergindo
-  // do save que o gravou.
+  // classifyChange decide.
   it("perder uma opção duplicada é estrutural", () => {
     expect(
       fieldDiffIsStructural(
@@ -571,7 +570,7 @@ describe("diffFields", () => {
 describe("sentinelas de entrada de escopo do projeto", () => {
   // A segurança do sentinel vem de os parênteses serem rejeitados como
   // identificador Python: nenhum campo real pode se chamar "(ordem)", então o
-  // replay do backfill nunca confunde a entrada com um campo.
+  // replay do log nunca confunde a entrada com um campo.
   it.each([PROJECT_LOG_FIELD_NAME, ORDER_LOG_FIELD_NAME])(
     "%s não é um nome de campo válido",
     (sentinel) => {

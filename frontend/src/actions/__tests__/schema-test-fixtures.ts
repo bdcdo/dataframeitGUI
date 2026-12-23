@@ -8,7 +8,7 @@ export const FIELD: PydanticField = {
   description: "Pergunta 1",
 };
 
-export const PROJECT_SELECT = {
+const PROJECT_SELECT = {
   data: {
     pydantic_fields: [],
     pydantic_code: null,

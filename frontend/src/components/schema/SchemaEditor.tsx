@@ -164,8 +164,6 @@ function SchemaEditor({
   const {
     majorDialogOpen,
     setMajorDialogOpen,
-    backfillDialogOpen,
-    setBackfillDialogOpen,
     helpDismissed,
     dismissHelp,
   } = useSchemaEditorDialogs();
@@ -173,7 +171,6 @@ function SchemaEditor({
   const {
     isPending,
     handlePublishMajor,
-    handleBackfill,
     handleSave,
     instructionDialogProps,
   } = useSchemaEditorActions({
@@ -186,7 +183,6 @@ function SchemaEditor({
     prepareSubmission,
     setValidationAttempted,
     setMajorDialogOpen,
-    setBackfillDialogOpen,
   });
 
   // Cada proveniência anuncia o que de fato aconteceu. Antes as duas caíam na
@@ -256,7 +252,6 @@ function SchemaEditor({
         fieldCount={fields.length}
         llmOnlyCount={fields.filter((f) => f.target === "llm_only").length}
         isPending={isPending}
-        onOpenBackfill={() => setBackfillDialogOpen(true)}
         onOpenMajor={() => setMajorDialogOpen(true)}
       />
 
@@ -313,9 +308,6 @@ function SchemaEditor({
       />
 
       <SchemaEditorDialogs
-        backfillOpen={backfillDialogOpen}
-        onBackfillOpenChange={setBackfillDialogOpen}
-        onConfirmBackfill={handleBackfill}
         majorOpen={majorDialogOpen}
         onMajorOpenChange={setMajorDialogOpen}
         onConfirmPublishMajor={handlePublishMajor}

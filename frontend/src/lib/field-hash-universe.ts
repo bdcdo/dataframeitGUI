@@ -3,7 +3,7 @@
 // (scripts/invariants/check-invariants.ts), que fica aqui e não no script
 // porque o script conecta ao banco no import e não é testável.
 
-import { byChangeOrder } from "@/lib/schema-backfill";
+import { byChangeOrder } from "@/lib/schema-timeline";
 import { computeFieldHash } from "@/lib/schema-utils";
 
 export type FieldChangeLogRow = {
