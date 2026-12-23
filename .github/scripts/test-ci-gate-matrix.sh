@@ -179,11 +179,13 @@ ruby -ryaml -e '
 
   # O build não tem hook de onde derivar a célula: sem esta guarda, apagar o
   # job (e o nome dele no ci-required) passaria verde. `continue-on-error`
-  # daria success a um build quebrado, e `--target` pararia antes dele.
+  # e `||` dariam success a um build quebrado, `--target` e `--check` parariam
+  # antes dele, e `-f` montaria outro Dockerfile.
   build = jobs["build"] or abort("o ci.yml precisa do job build: sem ele, o next build só roda no deploy, depois do merge")
   image = build.fetch("steps").find { |step| step["run"].to_s =~ /^\s*docker build / } or abort("o job build precisa rodar o docker build do frontend")
   abort("o docker build precisa rodar em frontend/, o contexto do deploy") unless image["working-directory"] == "frontend"
-  abort("o docker build não pode usar --target: precisa montar o Dockerfile inteiro") if image["run"].include?("--target")
+  bypass = image["run"][/\|\||--target|--check|\s(?:-f|--file)\b/]
+  abort("o docker build não pode usar #{bypass.strip}: precisa montar o Dockerfile do deploy inteiro e reprovar com ele") if bypass
   [build, image].each do |node|
     loose = node.keys & %w[if continue-on-error]
     abort("o job build não pode ter #{loose.join(", ")}: o build quebrado passaria") unless loose.empty?
