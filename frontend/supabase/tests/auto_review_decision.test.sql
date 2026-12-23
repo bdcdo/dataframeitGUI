@@ -218,7 +218,7 @@ DECLARE
 BEGIN
   PERFORM pg_temp.submit(jsonb_build_array(jsonb_build_object(
     'field_name', 'q2', 'field_hash', 'h2', 'human_answer', 'y', 'llm_answer', 'b',
-    'verdict', 'ambiguo', 'justification', 'dúbio',
+    'verdict', 'ambiguo', 'justification', 'dúbio', 'comment_body', 'nota 2',
     'replaces', (SELECT id FROM public.field_reviews WHERE field_name = 'q2' AND document_id = v_doc))));
   IF (SELECT pg_catalog.string_agg(cycle_no || ':' || self_verdict, ',' ORDER BY cycle_no)
       FROM public.field_review_cycle_history_entries WHERE field_name = 'q2' AND document_id = v_doc)
