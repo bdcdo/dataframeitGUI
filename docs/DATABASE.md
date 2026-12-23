@@ -123,7 +123,7 @@ O PDF original de um documento fica no bucket privado `document-pdfs`, em `<proj
 
 - **Ler** exige a policy de SELECT de `storage.objects`, com o mesmo recorte de quem lê a linha em `documents`. A tela usa o endereço fixo `/api/projects/<projeto>/documents/<documento>/pdf`, que confere o acesso a cada abertura e redireciona para um endereço assinado de uma hora. Quem tiver o endereço assinado abre o arquivo até ele vencer.
 - **Enviar** é só da coordenação. O navegador manda o arquivo direto ao Storage, num endereço assinado sob a policy de INSERT, e só depois a linha é gravada (`frontend/src/actions/document-pdfs.ts`).
-- **Trocar e apagar** não têm policy. O PDF de um documento não muda (gatilho em `pdf_hash`), porque as respostas valem para o que foi lido; juntar PDF a um documento que só tinha texto é permitido pelo banco. Quem apaga é o servidor, com a service key, antes de apagar a linha (`hardDeleteDocuments`). `DELETE` por SQL em `documents` ou em `projects` deixa o arquivo no bucket.
+- **Trocar e apagar** não têm policy. O PDF de um documento não muda (gatilho em `pdf_hash`), porque as respostas valem para o que foi lido; juntar PDF a um documento que só tinha texto é permitido, e a importação faz isso quando o nome do arquivo é igual ao `external_id` (`attachPdf`). Quem apaga é o servidor, com a service key, antes de apagar a linha (`hardDeleteDocuments`). `DELETE` por SQL em `documents` ou em `projects` deixa o arquivo no bucket.
 - **Sobra conhecida**: fechar a aba entre o envio e a gravação deixa um arquivo privado sem documento.
 
 O PDF sem texto grava `text = ''`, e é esse vazio que o CLI de LLM pula.

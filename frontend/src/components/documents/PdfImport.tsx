@@ -1,6 +1,6 @@
 "use client";
 
-import { usePdfImport, type PdfImportResult } from "@/hooks/usePdfImport";
+import { usePdfImport, wasImported, type PdfImportResult } from "@/hooks/usePdfImport";
 import { MAX_PDF_BYTES } from "@/lib/document-pdf";
 import { FileDropzone } from "./FileDropzone";
 
@@ -10,6 +10,11 @@ const GROUPS = [
     outcome: "failed",
     title: (count: number) => `${count} não importado(s)`,
     note: null,
+  },
+  {
+    outcome: "attached",
+    title: (count: number) => `${count} juntado(s) a documentos que já estavam no projeto`,
+    note: "O nome do arquivo é igual ao ID externo do documento. O texto e as respostas dele não mudaram.",
   },
   {
     outcome: "without-text",
@@ -24,9 +29,7 @@ const GROUPS = [
 ] as const;
 
 function PdfImportReport({ results }: { results: PdfImportResult[] }) {
-  const imported = results.filter(
-    ({ outcome }) => outcome === "imported" || outcome === "without-text",
-  ).length;
+  const imported = results.filter(({ outcome }) => wasImported(outcome)).length;
   return (
     <div className="space-y-3 text-sm">
       <p className="font-medium">
@@ -74,6 +77,10 @@ export function PdfImport({ projectId }: { projectId: string }) {
         disabled={importing}
         onFiles={(files) => void importFiles(files)}
       />
+      <p className="text-xs text-muted-foreground">
+        Se o nome do arquivo for igual ao ID externo de um documento só de texto, o PDF entra nesse
+        documento. Os demais viram documentos novos.
+      </p>
 
       <div role="status">
         {state.kind === "importing" && (

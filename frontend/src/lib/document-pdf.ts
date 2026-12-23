@@ -19,8 +19,14 @@ export function documentPdfUrl(
   return pdfHash ? `/api/projects/${projectId}/documents/${documentId}/pdf` : null;
 }
 
+/**
+ * O nome do arquivo sem a extensão: título do documento novo e o ID externo que
+ * o casa com um documento já existente. NFC porque o macOS entrega o nome com os
+ * acentos decompostos, que não casariam com os do CSV.
+ */
 export function titleFromFileName(fileName: string): string {
-  return fileName.replace(/\.pdf$/i, "").trim() || fileName;
+  const name = fileName.normalize("NFC");
+  return name.replace(/\.pdf$/i, "").trim() || name;
 }
 
 /** Por que o arquivo não pode ser importado, pelo tamanho e pelos primeiros bytes. */

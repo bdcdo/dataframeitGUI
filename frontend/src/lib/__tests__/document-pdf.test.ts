@@ -25,4 +25,5 @@ it("o endereço do PDF só existe para documento com PDF", () => {
 it("o título é o nome do arquivo sem a extensão", () => {
   expect(titleFromFileName("Parecer 12.2024.PDF")).toBe("Parecer 12.2024");
   expect(titleFromFileName(".pdf")).toBe(".pdf");
+  expect(titleFromFileName("Acórdão.pdf".normalize("NFD"))).toBe("Acórdão".normalize("NFC"));
 });
