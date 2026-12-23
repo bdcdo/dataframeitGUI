@@ -1,4 +1,4 @@
-import { requirePageAuthUser } from "@/lib/page-auth";
+import { requirePageAuthUser } from "@/lib/auth/page-auth";
 import { ReviewsNav } from "@/components/reviews/ReviewsNav";
 
 export default async function ReviewsLayout({

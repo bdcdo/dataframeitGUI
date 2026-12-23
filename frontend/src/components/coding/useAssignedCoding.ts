@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { sortByRecent } from "@/lib/coding-sort";
 import { saveCodingResponse } from "@/hooks/coding-save";
 import { clearHiddenConditionalAnswers } from "@/lib/conditional";
-import { notifyDraftRemains, notifySaved } from "@/lib/coding-save-feedback";
+import { notifyDraftRemains, notifySaved } from "@/lib/browser/coding-save-feedback";
 import type { CodingSnapshot } from "@/lib/coding-draft";
 import { toast } from "sonner";
 import type { CodingSortMode } from "./CodingPage";

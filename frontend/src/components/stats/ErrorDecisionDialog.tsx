@@ -13,7 +13,7 @@ import {
   type ErrorDecision, type ErrorResolutionContext, type ValueChoosingDecision,
 } from "@/lib/error-resolution";
 import { parsePydanticFields } from "@/lib/pydantic-field";
-import { formatAnswer } from "@/lib/reviews/queries";
+import { formatAnswer } from "@/lib/reviews/gabarito";
 import { formatVerdictDisplay } from "@/lib/verdict-display";
 import type { LlmError } from "@/lib/llm-error-metrics";
 import { CurrentHumanAnswers } from "./CurrentHumanAnswers";

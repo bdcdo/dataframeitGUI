@@ -1,40 +1,21 @@
 import { currentUser } from "@clerk/nextjs/server";
 import { unstable_rethrow } from "next/navigation";
 import { cache } from "react";
-import { getVerifiedPrimaryEmail } from "@/lib/clerk-primary-email";
-import { readSupabaseUidFromMetadata } from "@/lib/clerk-supabase-uid";
+import { getVerifiedPrimaryEmail } from "@/lib/auth/clerk-primary-email";
+import { readSupabaseUidFromMetadata } from "@/lib/auth/clerk-supabase-uid";
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { createSupabaseServer } from "@/lib/supabase/server";
-import type { Project, ProjectMember } from "@/lib/types";
+import type { ProjectMember } from "@/lib/types";
 import { PROJECT_IDENTITY_UNAVAILABLE_MESSAGE } from "@/lib/project-access";
+import type {
+  AuthResolution,
+  AuthUser,
+  ProjectAccessContext,
+  ResolvedProjectAccessContext,
+  UnavailableProjectAccessContext,
+} from "@/lib/auth-types";
 
-export interface AuthUser {
-  id: string; // Supabase UUID
-  email: string;
-  firstName: string | null;
-  lastName: string | null;
-  clerkId: string;
-  isMaster: boolean;
-}
-
-// Resultado observável da resolução de identidade.
-// É a fonte única que distingue os estados que a feature precisa separar —
-// substitui o antigo `AuthUser | null`, que colapsava "sem sessão", "vínculo
-// pendente" e "falha técnica" num único `null` e escondia a diferença dos
-// layouts protegidos.
-export type AuthResolution =
-  | { status: "signed-out" }
-  | { status: "authenticated"; user: AuthUser }
-  | {
-      status: "access-completion-required";
-      reason: "link-pending" | "link-divergent";
-      actorEmail: string;
-    }
-  | {
-      status: "technical-sync-failure";
-      reason: "sync-temporary-failure";
-      actorEmail?: string;
-    };
+export type { AuthUser, ProjectAccessContext };
 
 function technicalSyncFailure(actorEmail?: string): AuthResolution {
   return {
@@ -204,23 +185,6 @@ export const getAuthUser = cache(async (): Promise<AuthUser | null> => {
   const resolution = await resolveAuth();
   return resolution.status === "authenticated" ? resolution.user : null;
 });
-
-export interface ResolvedProjectAccessContext {
-  status: "resolved";
-  userId: string;
-  project: Pick<Project, "id" | "name" | "created_by"> | null;
-  membershipRole: ProjectMember["role"] | null;
-  isMaster: boolean;
-  isCoordinator: boolean;
-  canResolve: boolean;
-}
-
-export interface UnavailableProjectAccessContext {
-  status: "unavailable";
-}
-
-export type ProjectAccessContext =
-  ResolvedProjectAccessContext | UnavailableProjectAccessContext;
 
 type ProjectAccessRead =
   | {

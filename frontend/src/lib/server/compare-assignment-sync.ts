@@ -18,7 +18,7 @@ import {
   groupValueEquivalencesByField,
   type ValueEquivalencesByField,
 } from "@/lib/equivalence";
-import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
+import { fetchProjectValueEquivalences } from "@/lib/server/value-equivalence-query";
 import { comparisonSet, type ComparisonCandidate } from "@/lib/comparison-set";
 import {
   resolveCompareStatus,

@@ -116,12 +116,12 @@ afterEach(() => {
 });
 
 async function loadLib() {
-  return import("@/lib/compare-sync");
+  return import("@/lib/server/compare-sync");
 }
 
 // Carga a frio fora do primeiro teste (eslint-rules/test-cold-imports.mjs).
 beforeAll(async () => {
-  await import("@/lib/compare-sync");
+  await import("@/lib/server/compare-sync");
 }, 30_000);
 
 describe("syncCompareAssignment — piso de versão latest_major (#247/#286)", () => {

@@ -13,8 +13,9 @@ import {
   type ValueEquivalencesByField,
 } from "@/lib/equivalence";
 import { comparisonSet, type ComparisonSet } from "@/lib/comparison-set";
-import { readCompareTexts } from "@/lib/compare-document-text";
-import { readProfileNames, withProfileNames } from "@/lib/respondent-names";
+import { readCompareTexts } from "@/lib/server/compare-document-text";
+import { withProfileNames } from "@/lib/respondent-names";
+import { readProfileNames } from "@/lib/server/respondent-names";
 import {
   assignedCompareDocIds,
   compareDefaultsForMode,
@@ -39,7 +40,7 @@ import { serverErrorScope } from "@/lib/server-error";
 import { fetchAllAfterId, fetchAllIn } from "@/lib/supabase/fetch-all-paged";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import type { PydanticField } from "@/lib/types";
-import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
+import { fetchProjectValueEquivalences } from "@/lib/server/value-equivalence-query";
 import type { CompareDocument, CompareResponse, DocCoverage } from "@/lib/compare-types";
 
 // A row da fila é o tipo wire (`CompareResponse`, o mesmo que <ComparePage>

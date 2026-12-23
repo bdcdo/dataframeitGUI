@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { loadReviewerNames } from "@/lib/reviews/reviewer-names";
+import { loadReviewerNames } from "@/lib/server/reviews/reviewer-names";
 import {
   makeFilterAwareSupabaseMock,
   type ReadCall,

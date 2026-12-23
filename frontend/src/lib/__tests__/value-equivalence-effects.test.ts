@@ -14,13 +14,13 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/supabase/admin", () => ({
   createSupabaseAdmin: () => makeFilterAwareSupabaseMock({ tableData, writeCalls, queryErrors }),
 }));
-vi.mock("@/lib/auto-review-queue", () => ({ loadAutoReviewQueue: mockQueue }));
-vi.mock("@/lib/compare-assignment-sync", () => ({
+vi.mock("@/lib/server/auto-review-queue", () => ({ loadAutoReviewQueue: mockQueue }));
+vi.mock("@/lib/server/compare-assignment-sync", () => ({
   resyncProjectCompareAssignments: mockResync,
 }));
 
 beforeAll(async () => {
-  await import("@/lib/value-equivalence-effects");
+  await import("@/lib/server/value-equivalence-effects");
   await import("@/lib/supabase/admin");
 }, 30_000);
 
@@ -54,7 +54,7 @@ const filteredOut = (field: string, value: unknown) => [
 
 describe("documentsWithValues", () => {
   it("documentos com resposta vigente num dos valores, pela chave normalizada", async () => {
-    const { documentsWithValues } = await import("@/lib/value-equivalence-effects");
+    const { documentsWithValues } = await import("@/lib/server/value-equivalence-effects");
     tableData.responses = [
       answer("r1", "d1", "q1", "Não Informado "),
       answer("r2", "d2", "q1", "outra"),
@@ -74,7 +74,7 @@ describe("documentsWithValues", () => {
 
   // O nome entra no select como caminho JSON do PostgREST.
   it("recusa nome de campo que não é identificador", async () => {
-    const { documentsWithValues } = await import("@/lib/value-equivalence-effects");
+    const { documentsWithValues } = await import("@/lib/server/value-equivalence-effects");
     const { createSupabaseAdmin } = await import("@/lib/supabase/admin");
     await expect(
       documentsWithValues(createSupabaseAdmin(), "p1", "q1,answers", new Set([key("x")])),
@@ -94,7 +94,7 @@ describe("propagateValueEquivalenceChange", () => {
   const affected = () => mockResync.mock.calls.map((call) => (call as unknown[])[2]);
 
   it("ressincroniza só os documentos afetados", async () => {
-    const { propagateValueEquivalenceChange } = await import("@/lib/value-equivalence-effects");
+    const { propagateValueEquivalenceChange } = await import("@/lib/server/value-equivalence-effects");
     tableData = {
       projects,
       value_equivalences: [],
@@ -108,7 +108,7 @@ describe("propagateValueEquivalenceChange", () => {
   });
 
   it("expande a classe pelas equivalências do campo, já com a nova", async () => {
-    const { propagateValueEquivalenceChange } = await import("@/lib/value-equivalence-effects");
+    const { propagateValueEquivalenceChange } = await import("@/lib/server/value-equivalence-effects");
     tableData = {
       projects,
       // A equivalência de outro projeto não entra na classe.
@@ -122,7 +122,7 @@ describe("propagateValueEquivalenceChange", () => {
   // Desfazer: a equivalência já saiu da tabela, mas a classe ANTIGA (com ela)
   // é onde a divergência pode reaparecer.
   it("equivalência desfeita entra no cálculo da classe antiga", async () => {
-    const { propagateValueEquivalenceChange } = await import("@/lib/value-equivalence-effects");
+    const { propagateValueEquivalenceChange } = await import("@/lib/server/value-equivalence-effects");
     tableData = {
       projects,
       value_equivalences: [equivalence("e2", "N/A", "não se aplica")],
@@ -140,7 +140,7 @@ describe("propagateValueEquivalenceChange", () => {
   });
 
   it("sem documento afetado não faz nada", async () => {
-    const { propagateValueEquivalenceChange } = await import("@/lib/value-equivalence-effects");
+    const { propagateValueEquivalenceChange } = await import("@/lib/server/value-equivalence-effects");
     tableData = { projects, value_equivalences: [], responses: filteredOut("q1", "x") };
     await propagateValueEquivalenceChange({ projectId: "p1", changes: [{ fieldName: "q1", values: ["x"] }] });
     expect(mockResync).not.toHaveBeenCalled();
@@ -149,7 +149,7 @@ describe("propagateValueEquivalenceChange", () => {
   // Um envio de auto-revisão com vários "equivalente" vira UMA propagação:
   // documentos unidos e uma ressincronização.
   it("várias mudanças: uma ressincronização, com os documentos unidos", async () => {
-    const { propagateValueEquivalenceChange } = await import("@/lib/value-equivalence-effects");
+    const { propagateValueEquivalenceChange } = await import("@/lib/server/value-equivalence-effects");
     tableData = {
       value_equivalences: [],
       projects: [{ id: "p1", pydantic_fields: [] }],
@@ -170,7 +170,7 @@ describe("propagateValueEquivalenceChange", () => {
   });
 
   it("lê só as respostas que têm a chave do campo", async () => {
-    const { documentsWithValues } = await import("@/lib/value-equivalence-effects");
+    const { documentsWithValues } = await import("@/lib/server/value-equivalence-effects");
     const { createSupabaseAdmin } = await import("@/lib/supabase/admin");
     // Sem a chave, `answers->q1` é SQL NULL e o alias `value` viria null: o
     // filtro é o que impede a resposta de casar com o valor null.
@@ -182,7 +182,7 @@ describe("propagateValueEquivalenceChange", () => {
     id, project_id: "p1", document_id: "d1", self_verdict: "contesta_llm", final_verdict: null, superseded_at: null, ...overrides,
   });
   const propagateNi = async () => {
-    const { propagateValueEquivalenceChange } = await import("@/lib/value-equivalence-effects");
+    const { propagateValueEquivalenceChange } = await import("@/lib/server/value-equivalence-effects");
     await propagateValueEquivalenceChange({ projectId: "p1", changes: [{ fieldName: "q1", values: ["ni"] }] });
   };
 

@@ -9,8 +9,8 @@ const hoisted = vi.hoisted(() => ({
 // importOriginal preserva a classe REAL de ClerkIdentityConflictError: a rota
 // decide o status por `instanceof`, então uma classe dublê faria a checagem
 // passar por construção do teste, sem provar nada sobre o código.
-vi.mock("@/lib/clerk-sync", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/clerk-sync")>()),
+vi.mock("@/lib/auth/clerk-sync", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/auth/clerk-sync")>()),
   reconcileClerkUserAccess: (...args: unknown[]) => hoisted.reconcile(...args),
   revokeClerkUserAccess: (...args: unknown[]) => hoisted.revoke(...args),
 }));
@@ -33,7 +33,7 @@ vi.mock("svix", () => ({
 }));
 
 import { POST } from "@/app/api/webhooks/clerk/route";
-import { ClerkIdentityConflictError } from "@/lib/clerk-sync";
+import { ClerkIdentityConflictError } from "@/lib/auth/clerk-sync";
 
 function userEvent(
   type: "user.created" | "user.updated" | "user.deleted" = "user.created",

@@ -16,7 +16,7 @@ vi.mock("@/lib/supabase/server", () => ({
 vi.mock("@/lib/auth", () =>
   projectAccessAuthModuleMock(mocks.getAuthUser, mocks.getProjectAccessContext),
 );
-vi.mock("@/lib/page-auth", () => ({
+vi.mock("@/lib/auth/page-auth", () => ({
   requirePageAuthUser: mocks.getAuthUser,
 }));
 

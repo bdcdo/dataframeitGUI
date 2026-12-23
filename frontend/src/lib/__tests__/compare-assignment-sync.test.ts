@@ -10,7 +10,7 @@ import {
   type QueryError,
   type WriteCall,
 } from "@/test-utils/supabase-mock";
-import { resyncProjectCompareAssignments } from "@/lib/compare-assignment-sync";
+import { resyncProjectCompareAssignments } from "@/lib/server/compare-assignment-sync";
 import { parseResyncArgs, resyncProjects } from "../../../scripts/compare-assignments/resync";
 
 const HASH = "aaaaaaaaaaaa";

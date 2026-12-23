@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { toast } from "sonner";
-import { notifySaved } from "@/lib/coding-save-feedback";
+import { notifySaved } from "@/lib/browser/coding-save-feedback";
 import type { PydanticField } from "@/lib/types";
 
 vi.mock("sonner", () => ({

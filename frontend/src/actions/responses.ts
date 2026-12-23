@@ -9,7 +9,7 @@ import {
 } from "@/lib/answer-staleness";
 import { buildPersistedResponseSnapshot } from "@/lib/response-snapshot";
 import { missingRequiredHumanFields } from "@/lib/coding-completeness";
-import { syncCodingAssignmentStatus } from "@/lib/coding-sync";
+import { syncCodingAssignmentStatus } from "@/lib/server/coding-sync";
 import { projectSchemaVersion } from "@/lib/compare-version";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import { caughtErrorCopy, serverErrorCopy, type ServerError } from "@/lib/server-error";

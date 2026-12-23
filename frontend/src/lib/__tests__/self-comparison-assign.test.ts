@@ -6,7 +6,7 @@ import {
   planSelfComparisons,
   runSelfComparisonCli,
   type SelfComparisonArgs,
-} from "@/lib/self-comparison-assign";
+} from "@/lib/server/self-comparison-assign";
 import { makeFilterAwareSupabaseMock, type WriteCall } from "@/test-utils/supabase-mock";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import { makeHumanResponse } from "@/test-utils/comparison-fixtures";

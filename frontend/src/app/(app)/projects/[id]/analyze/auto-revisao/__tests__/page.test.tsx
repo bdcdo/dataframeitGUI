@@ -22,7 +22,7 @@ vi.mock("@/lib/auth", () =>
     authMocks.getProjectAccessContext,
   ),
 );
-vi.mock("@/lib/page-auth", () => ({
+vi.mock("@/lib/auth/page-auth", () => ({
   requirePageAuthUser: authMocks.getAuthUser,
 }));
 

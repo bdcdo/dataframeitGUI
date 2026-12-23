@@ -12,7 +12,7 @@ import {
   DRAFT_TTL_DAYS,
   MAX_DRAFTS_PER_USER,
   type CodingDraftsApi,
-} from "@/lib/coding-draft-storage";
+} from "@/lib/browser/coding-draft-storage";
 import { formatAnswerDisplay } from "@/lib/format-answer";
 import type { PydanticField } from "@/lib/types";
 

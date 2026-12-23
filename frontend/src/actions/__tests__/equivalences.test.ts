@@ -53,7 +53,7 @@ const {
   mockPropagate: vi.fn(async () => {}),
   afterCallbacks: [] as Array<() => unknown>,
 }));
-vi.mock("@/lib/compare-sync", () => ({
+vi.mock("@/lib/server/compare-sync", () => ({
   syncCompareAssignment: mockSyncCompareAssignment,
 }));
 // A equivalência vale no projeto inteiro: reconciliar e ressincronizar os
@@ -64,7 +64,7 @@ vi.mock("next/server", () => ({
     afterCallbacks.push(callback);
   },
 }));
-vi.mock("@/lib/value-equivalence-effects", () => ({
+vi.mock("@/lib/server/value-equivalence-effects", () => ({
   propagateValueEquivalenceChange: mockPropagate,
 }));
 

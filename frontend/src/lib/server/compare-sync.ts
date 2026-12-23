@@ -4,14 +4,14 @@ import type { SupabaseServerClient } from "@/lib/supabase/server";
 import type { ComparisonCandidate } from "@/lib/comparison-set";
 import { groupValueEquivalencesByField } from "@/lib/equivalence";
 import { rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
-import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
+import { fetchProjectValueEquivalences } from "@/lib/server/value-equivalence-query";
 import {
   COMPARE_PROJECT_SELECT,
   COMPARE_RESPONSE_SELECT,
   compareAssignmentStatusFor,
   updateCompareAssignmentStatus,
   type CompareProjectRow,
-} from "@/lib/compare-assignment-sync";
+} from "@/lib/server/compare-assignment-sync";
 
 type SyncProjectRow = CompareProjectRow & { current_round_id: string | null };
 

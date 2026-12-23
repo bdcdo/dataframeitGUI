@@ -1,5 +1,5 @@
 import { beforeAll, describe, it, expect, vi, beforeEach } from "vitest";
-import { verdictOfSide } from "@/lib/arbitration-order";
+import { verdictOfSide } from "@/lib/server/arbitration-order";
 import { copyWithRef, loggedLine } from "@/test-utils/error-ref";
 import {
   makeFilterAwareSupabaseMock,
@@ -68,8 +68,8 @@ const { afterTasks, loadAutoReviewQueue, propagateValueEquivalenceChange } = vi.
   propagateValueEquivalenceChange: vi.fn(async () => {}),
 }));
 vi.mock("next/server", () => ({ after: (task: () => unknown) => { afterTasks.push(task); } }));
-vi.mock("@/lib/auto-review-queue", () => ({ loadAutoReviewQueue }));
-vi.mock("@/lib/value-equivalence-effects", () => ({ propagateValueEquivalenceChange }));
+vi.mock("@/lib/server/auto-review-queue", () => ({ loadAutoReviewQueue }));
+vi.mock("@/lib/server/value-equivalence-effects", () => ({ propagateValueEquivalenceChange }));
 vi.mock("@/lib/auth", () => ({
   resolveActor: async () => ({
     ok: true,

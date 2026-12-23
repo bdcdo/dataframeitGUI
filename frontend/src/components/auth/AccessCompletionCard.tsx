@@ -7,7 +7,7 @@ import {
   completeAccess,
   type CompleteAccessResult,
 } from "@/actions/complete-access";
-import type { AuthResolution } from "@/lib/auth";
+import type { AuthResolution } from "@/lib/auth-types";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 

@@ -5,7 +5,7 @@ import {
   type CodingDraftSession,
   type CodingDraftsApi,
   type UseCodingDraftsParams,
-} from "@/lib/coding-draft-storage";
+} from "@/lib/browser/coding-draft-storage";
 
 export type { CodingDraftsApi, UseCodingDraftsParams };
 

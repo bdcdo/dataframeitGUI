@@ -1,6 +1,6 @@
 // Montagem pura da aba "Meus vereditos" (reviews/my-verdicts/page.tsx): os
 // vereditos que valem como gabarito sobre as respostas de um respondente.
-import { isAnswerCorrect } from "@/lib/reviews/queries";
+import { isAnswerCorrect } from "@/lib/reviews/gabarito";
 import { resolveValidCells, type ReviewerRole } from "@/lib/review-validity";
 import { acknowledgmentIsCurrent, type PinnedAcknowledgment } from "@/lib/reviews/verdict-acknowledgment";
 import type { PydanticField } from "@/lib/types";

@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { requireProjectPageAccess } from "@/lib/page-auth";
+import { requireProjectPageAccess } from "@/lib/auth/page-auth";
 import { ConfigNav } from "./ConfigNav";
 
 // Guard server-side centralizado para todas as rotas `config/*`. As abas

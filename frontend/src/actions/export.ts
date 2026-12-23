@@ -11,12 +11,13 @@ import { fetchAllAfterId } from "@/lib/supabase/fetch-all-paged";
 import { fetchLatestResponses } from "@/lib/supabase/fetch-latest-responses";
 import { serverErrorCopy } from "@/lib/server-error";
 import type { ErrorResolutionRow } from "@/lib/error-resolution";
-import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
+import { fetchProjectValueEquivalences } from "@/lib/server/value-equivalence-query";
 import { computeAutoReviewCells } from "@/lib/auto-review-computed";
-import { fetchAutoReviewDecisions } from "@/lib/auto-review-query";
+import { fetchAutoReviewDecisions } from "@/lib/server/auto-review-query";
 import { groupValueEquivalencesByField } from "@/lib/equivalence";
-import { readProfileNames, withProfileNames } from "@/lib/respondent-names";
-import { readReviewerNames } from "@/lib/reviews/reviewer-names";
+import { withProfileNames } from "@/lib/respondent-names";
+import { readProfileNames } from "@/lib/server/respondent-names";
+import { readReviewerNames } from "@/lib/server/reviews/reviewer-names";
 import {
   assembleExport,
   type ExportDataset,

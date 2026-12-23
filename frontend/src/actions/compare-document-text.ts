@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import { getProjectAccessContext, resolveAuth, resolveProjectQueueIdentity } from "@/lib/auth";
-import { readCompareTexts } from "@/lib/compare-document-text";
+import { readCompareTexts } from "@/lib/server/compare-document-text";
 import { resolveShowAllQueue } from "@/lib/compare-filters";
 import { serverErrorScope } from "@/lib/server-error";
 import { createSupabaseServer } from "@/lib/supabase/server";

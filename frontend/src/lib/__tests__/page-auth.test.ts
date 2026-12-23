@@ -30,7 +30,7 @@ beforeEach(() => {
 
 // Carga a frio fora do primeiro teste (eslint-rules/test-cold-imports.mjs).
 beforeAll(async () => {
-  await import("@/lib/page-auth");
+  await import("@/lib/auth/page-auth");
 }, 30_000);
 
 describe("requirePageAuthUser", () => {
@@ -44,7 +44,7 @@ describe("requirePageAuthUser", () => {
       isMaster: false,
     };
     state.resolution = { status: "authenticated", user };
-    const { requirePageAuthUser } = await import("@/lib/page-auth");
+    const { requirePageAuthUser } = await import("@/lib/auth/page-auth");
 
     await expect(requirePageAuthUser()).resolves.toBe(user);
     expect(state.redirects).toEqual([]);
@@ -52,7 +52,7 @@ describe("requirePageAuthUser", () => {
 
   it("envia apenas ausência real de sessão ao login", async () => {
     state.resolution = { status: "signed-out" };
-    const { requirePageAuthUser } = await import("@/lib/page-auth");
+    const { requirePageAuthUser } = await import("@/lib/auth/page-auth");
 
     await expect(requirePageAuthUser()).rejects.toThrow(
       "REDIRECT:/auth/login",
@@ -67,7 +67,7 @@ describe("requirePageAuthUser", () => {
   ])("preserva $status/$reason na rota de conclusão", async (resolution) => {
     state.resolution = resolution;
     state.pathname = "/projects/project-1/analyze/code?round=current";
-    const { requirePageAuthUser } = await import("@/lib/page-auth");
+    const { requirePageAuthUser } = await import("@/lib/auth/page-auth");
 
     await expect(requirePageAuthUser()).rejects.toThrow(
       "REDIRECT:/auth/post-login?next=%2Fprojects%2Fproject-1%2Fanalyze%2Fcode%3Fround%3Dcurrent",
@@ -82,7 +82,7 @@ describe("requirePageAuthUser", () => {
       status: "technical-sync-failure",
       reason: "sync-temporary-failure",
     };
-    const { requirePageAuthUser } = await import("@/lib/page-auth");
+    const { requirePageAuthUser } = await import("@/lib/auth/page-auth");
 
     await expect(requirePageAuthUser()).rejects.toThrow(
       "REDIRECT:/auth/post-login",

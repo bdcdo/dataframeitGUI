@@ -3,7 +3,7 @@ import type { User } from "@clerk/nextjs/server";
 import {
   getVerifiedEmailIdentity,
   getVerifiedPrimaryEmail,
-} from "@/lib/clerk-primary-email";
+} from "@/lib/auth/clerk-primary-email";
 
 type RuntimeUserEmailIdentity = Pick<User, "primaryEmailAddressId"> & {
   emailAddresses: Array<{

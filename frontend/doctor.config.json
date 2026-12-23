@@ -40,7 +40,7 @@
           "src/actions/assignments.ts",
           "src/actions/members.ts",
           "src/actions/projects.ts",
-          "src/lib/compare-sync.ts"
+          "src/lib/server/compare-sync.ts"
         ],
         "rules": [
           "react-doctor/supabase-client-owned-authz-field"
@@ -48,7 +48,7 @@
       },
       {
         "files": [
-          "src/lib/clerk-sync.ts",
+          "src/lib/auth/clerk-sync.ts",
           "src/lib/schema-utils.ts"
         ],
         "rules": [

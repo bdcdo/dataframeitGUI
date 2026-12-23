@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { auth, currentUser } from "@clerk/nextjs/server";
-import { readSupabaseUidFromMetadata } from "@/lib/clerk-supabase-uid";
+import { readSupabaseUidFromMetadata } from "@/lib/auth/clerk-supabase-uid";
 
 /** O contrato que a RLS exige do session token do Clerk:
  *  - `supabase_uid`: lido por `clerk_uid()` (migration 20260401200000), que toda

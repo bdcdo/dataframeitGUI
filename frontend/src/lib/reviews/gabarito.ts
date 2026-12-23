@@ -1,30 +1,29 @@
 import { normalizeForComparison } from "@/lib/utils";
-import { buildFieldHashMap, isFieldStale, parseAnswerProvenance } from "@/lib/answer-staleness";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import { isFieldStale, parseAnswerProvenance } from "@/lib/answer-staleness";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import type {
   ReviewedDocument,
   ReviewedField,
   RespondentAnswer,
 } from "./types";
-import { buildReviewLookupMaps } from "./lookup-maps";
-import { fetchActiveDocuments } from "@/lib/supabase/fetch-active-documents";
-import { fetchAllAfterId, readAllOrThrow, type PagedRead } from "@/lib/supabase/fetch-all-paged";
-import { fetchLatestResponses } from "@/lib/supabase/fetch-latest-responses";
-import { decisionUnderVerdict, effectiveErrorResolution, errorResolutionComment, ERROR_DECISION_LABELS, isBlankAnswer, type ErrorResolutionRow, type EffectiveErrorResolution } from "@/lib/error-resolution";
+import {
+  decisionUnderVerdict,
+  effectiveErrorResolution,
+  errorResolutionComment,
+  ERROR_DECISION_LABELS,
+  isBlankAnswer,
+  type ErrorResolutionRow,
+  type EffectiveErrorResolution,
+} from "@/lib/error-resolution";
 import { resolveValidCells, type ReviewerRole } from "@/lib/review-validity";
-import { loadReviewerNames } from "@/lib/reviews/reviewer-names";
 import { verdictDivergence, type VerdictDivergence } from "@/lib/reviews/verdict-divergence";
-import { fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
 import type { ValueEquivalence } from "@/lib/equivalence";
 import { stableStringify } from "@/lib/schema-utils";
-import { isComparedField } from "@/lib/compare-divergence";
-import { responseVersion, projectSchemaVersion, type SchemaVersion } from "@/lib/compare-version";
-import { fetchProfileNames, respondentDisplayName } from "@/lib/respondent-names";
+import { responseVersion, type SchemaVersion } from "@/lib/compare-version";
 
 /* ── Raw row shapes ── */
 
-interface ResponseRow {
+export interface ReviewResponseRow {
   id: string;
   document_id: string;
   respondent_id: string | null;
@@ -66,7 +65,7 @@ export interface ReviewComputationContext {
   currentFieldHashes: Record<string, string | null>;
   fieldMap: Map<string, PydanticField>;
   docMap: Map<string, string>;
-  responsesByDoc: Map<string, ResponseRow[]>;
+  responsesByDoc: Map<string, ReviewResponseRow[]>;
   uniqueReviews: ReviewRow[];
   errorResolutions?: ErrorResolutionRow[];
 }
@@ -154,8 +153,6 @@ function getRespondentKey(r: {
     : r.respondent_name || "llm";
 }
 
-/* ── Fetch base data ── */
-
 /**
  * A review vigente de cada (documento, campo) do Gabarito, pela regra única de
  * `review-validity.ts`: vale o veredito enquanto a pergunta não muda, de
@@ -173,100 +170,6 @@ export function gabaritoReviews(
     ...decision.review,
     divergence: verdictDivergence(decision, equivalences, reviewerNames),
   }));
-}
-
-// Metade das linhas renderizaria um Gabarito com cara de completo.
-function gabaritoRows<T>(read: PagedRead<T>, what: string): Promise<T[]> {
-  return readAllOrThrow(`Não foi possível carregar ${what}`, read);
-}
-
-// As tabelas são lidas inteiras, página a página: o PostgREST corta cada
-// resposta em `max_rows` sem erro, e um `.limit()` acima disso não muda o corte.
-export async function fetchReviewBaseData(
-  supabase: SupabaseClient,
-  projectId: string,
-): Promise<ReviewComputationContext> {
-  const reviewsRead = gabaritoRows(
-    fetchAllAfterId<ReviewRow>(() =>
-      supabase
-        .from("reviews")
-        .select(
-          "id, document_id, field_name, verdict, chosen_response_id, comment, reviewer_id, reviewer_role, decided_at, field_hash",
-        )
-        .eq("project_id", projectId),
-    ),
-    "as revisões",
-  );
-  const [
-    { data: project, error: projectError },
-    responses,
-    reviews,
-    documents,
-    errorResolutions,
-    equivalences,
-    profileNames,
-    reviewerNames,
-  ] = await Promise.all([
-    supabase
-      .from("projects")
-      .select("pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, created_by")
-      .eq("id", projectId)
-      .single(),
-    gabaritoRows(
-      fetchLatestResponses<ResponseRow>(
-        supabase,
-        projectId,
-        "respondent_name, answers, justifications, schema_version_major, schema_version_minor, schema_version_patch, answer_field_hashes, created_at",
-      ),
-      "as respostas",
-    ),
-    reviewsRead,
-    gabaritoRows(fetchActiveDocuments(supabase, projectId), "os documentos"),
-    gabaritoRows(
-      fetchAllAfterId<ErrorResolutionRow>(() => supabase.rpc("read_error_resolutions", { p_project_id: projectId })),
-      "as decisões",
-    ),
-    gabaritoRows(fetchProjectValueEquivalences(supabase, projectId), "as equivalências"),
-    fetchProfileNames(supabase, projectId),
-    reviewsRead.then((rows) => loadReviewerNames(supabase, rows.map((row) => row.reviewer_id))),
-  ]);
-  const fields = (project?.pydantic_fields || []) as PydanticField[];
-  const projectVersion = projectSchemaVersion(project ?? {});
-
-  const { fieldMap, docMap } = buildReviewLookupMaps(fields, documents);
-  const currentFieldHashes = buildFieldHashMap(fields);
-
-  // Sem o projeto não há schema, e todo veredito sairia como de campo removido.
-  if (projectError) throw new Error(`Não foi possível carregar o projeto: ${projectError.message}`, { cause: projectError });
-
-  const responsesByDoc = new Map<string, ResponseRow[]>();
-  for (const r of responses) {
-    const list = responsesByDoc.get(r.document_id) || [];
-    list.push({ ...r, respondent_name: respondentDisplayName(r, profileNames) });
-    responsesByDoc.set(r.document_id, list);
-  }
-  // O cursor devolve as respostas na ordem da PK, que é aleatória. A ordem
-  // dos respondentes de cada documento na tela segue a de gravação, por
-  // instante e não pelo texto do timestamp, como em `pickCellReview`.
-  for (const list of responsesByDoc.values()) {
-    list.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || (a.id < b.id ? -1 : 1));
-  }
-
-  const uniqueReviews = gabaritoReviews(reviews, fieldMap, equivalences, reviewerNames);
-
-  const comparableFields = fields.filter(isComparedField);
-
-  return {
-    fields,
-    comparableFields,
-    projectVersion,
-    currentFieldHashes,
-    fieldMap,
-    docMap,
-    responsesByDoc,
-    uniqueReviews,
-    errorResolutions,
-  };
 }
 
 /* ── Computation: Reviewed Documents ── */

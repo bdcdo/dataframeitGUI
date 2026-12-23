@@ -16,7 +16,7 @@ import { Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { getAutoReviewVerdicts } from "@/actions/auto-review-export";
 import { formatDateForFilename } from "@/lib/date-format";
-import { downloadBlob } from "@/lib/download-blob";
+import { downloadBlob } from "@/lib/browser/download-blob";
 import { ExportOption } from "@/components/documents/ExportOption";
 import {
   AUTO_REVIEW_COLUMN_WIDTHS,

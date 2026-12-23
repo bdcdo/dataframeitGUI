@@ -25,7 +25,7 @@ describe("gate de regressão do render path autenticado", () => {
     // A decisão de navegação fica em uma única fronteira: page-auth consome a
     // resolução discriminada, enquanto layouts não projetam estados em null nem
     // voltam a chamar currentUser()/auth() por conta própria.
-    const pageAuth = read("lib/page-auth.ts");
+    const pageAuth = read("lib/auth/page-auth.ts");
     expect(pageAuth).toMatch(/\bresolveAuth\s*\(/);
     expect(pageAuth).not.toMatch(/\b(?:currentUser|getAuthUser)\s*\(/);
 
@@ -44,7 +44,7 @@ describe("gate de regressão do render path autenticado", () => {
   it("getAuthUser não repara vínculo no render (sem sync no auth.ts)", () => {
     // A resolução read-only não pode voltar a chamar syncClerkUserToSupabase —
     // o reparo mora só na Server Action de conclusão de acesso.
-    const auth = read("lib/auth.ts");
+    const auth = read("lib/auth/index.ts");
     // Casa a CHAMADA (com parêntese), não menções em comentário — a doc do
     // próprio arquivo cita o nome ao explicar por que não o chama.
     expect(auth).not.toMatch(/syncClerkUserToSupabase\s*\(/);

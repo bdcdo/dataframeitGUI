@@ -11,7 +11,7 @@ import { ExportOption } from "@/components/documents/ExportOption";
 import { WarningNote } from "@/components/shared/WarningNote";
 import { getExportDataset } from "@/actions/export";
 import { formatDateForFilename } from "@/lib/date-format";
-import { downloadBlob } from "@/lib/download-blob";
+import { downloadBlob } from "@/lib/browser/download-blob";
 import type { ExportDataset, ExportSheet } from "@/lib/export/assemble";
 
 // BOM + escaping manual herdados do antigo ExportPanel (comportamento validado

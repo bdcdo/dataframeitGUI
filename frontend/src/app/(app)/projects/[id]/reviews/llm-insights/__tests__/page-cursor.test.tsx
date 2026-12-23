@@ -9,7 +9,7 @@ let rpcCalls: RpcCall[];
 let afterRead: ((source: string) => void) | undefined;
 let rpcResults: Parameters<typeof makeFilterAwareSupabaseMock>[0]["rpcResults"];
 
-vi.mock("@/lib/page-auth", () => ({ requirePageAuthUser: async () => ({ id: "u1" }) }));
+vi.mock("@/lib/auth/page-auth", () => ({ requirePageAuthUser: async () => ({ id: "u1" }) }));
 vi.mock("@/lib/auth", () => ({ getProjectAccessContext: async () => ({ status: "resolved", canResolve: true }) }));
 vi.mock("@/lib/project-access", () => ({ coordinatorGate: () => true }));
 vi.mock("@/components/stats/LlmInsightsView", () => ({

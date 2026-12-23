@@ -2,13 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PendingSelfReview } from "@/lib/auto-review-computed";
 
 const loadAutoReviewQueue = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/auto-review-queue", () => ({ loadAutoReviewQueue }));
+vi.mock("@/lib/server/auto-review-queue", () => ({ loadAutoReviewQueue }));
 
 import {
   breakDownPendingAutoReviews,
-  fetchPendingAutoReviews,
   summarizePendingAutoReviews,
 } from "@/lib/auto-review-pending";
+import { fetchPendingAutoReviews } from "@/lib/server/auto-review-pending";
 
 // #681: o coordenador não via quantas auto-revisões estavam pendentes nem com
 // quem.

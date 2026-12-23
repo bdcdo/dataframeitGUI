@@ -7,14 +7,14 @@ import {
   requireCoordinator,
   resolveActor,
 } from "@/lib/auth";
-import { verdictOfSide, type ArbitrationSide } from "@/lib/arbitration-order";
+import { verdictOfSide, type ArbitrationSide } from "@/lib/server/arbitration-order";
 import { verdictRequiresJustification } from "@/lib/auto-review-decided";
 import type { AutoReviewCell } from "@/lib/auto-review-computed";
-import { loadAutoReviewQueue, type AutoReviewQueue } from "@/lib/auto-review-queue";
+import { loadAutoReviewQueue, type AutoReviewQueue } from "@/lib/server/auto-review-queue";
 import { formatAnswerTechnical } from "@/lib/format-answer";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
-import { propagateValueEquivalenceChange } from "@/lib/value-equivalence-effects";
+import { propagateValueEquivalenceChange } from "@/lib/server/value-equivalence-effects";
 import { caughtErrorCopy, serverErrorScope } from "@/lib/server-error";
 import { PostgrestWriteError } from "@/lib/supabase/rls-guard";
 import { fetchAllAfterId, fetchAllIn, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
