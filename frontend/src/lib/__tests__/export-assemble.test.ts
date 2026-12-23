@@ -493,6 +493,13 @@ describe("assembleExport — inteiro teor só na aba Documentos", () => {
     ).toBe(false);
   });
 
+  it("valor não textual em original_row sai como texto (o jsonb não garante string)", () => {
+    const row = { ano: 2024, vazio: null, teor: 123 } as unknown as Record<string, string>;
+    const d = run({ documents: [doc("d1", { columns: ["ano", "vazio", "teor"], row, textColumn: "teor" })] });
+    expect(d.documents.rows[0].slice(2)).toEqual(["2024", "", "123"]);
+    expect(d.csv.rows[0].every((cell) => typeof cell === "string")).toBe(true);
+  });
+
   it("document_text colide com coluna auxiliar homônima → original_document_text", () => {
     const d = run({
       documents: [

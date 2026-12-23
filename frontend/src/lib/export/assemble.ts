@@ -844,16 +844,18 @@ export function assembleExport(input: AssembleInput): ExportDataset {
   // auxiliar chamada `document_text` mantém seu nome.
   const auxReserved = hasText ? new Set([...reserved, "document_text"]) : reserved;
   const auxHeaders = resolveOriginalHeaders(auxRaw, auxReserved);
+  // `original_row` é jsonb: documento gravado por script pode trazer número, e as
+  // abas são `string[][]`.
   const auxCells = (docId: string): string[] => {
     const metadata = docById.get(docId)?.metadata;
     return auxRaw.map((col) =>
-      col === metadata?.text_column ? "" : (metadata?.original_row[col] ?? "")
+      col === metadata?.text_column ? "" : formatExportValue(metadata?.original_row[col])
     );
   };
   // Texto do documento (uma vez por doc, só na aba Documentos).
   const documentText = (docId: string): string => {
     const meta = docById.get(docId)?.metadata;
-    return meta?.text_column ? (meta.original_row?.[meta.text_column] ?? "") : "";
+    return meta?.text_column ? formatExportValue(meta.original_row?.[meta.text_column]) : "";
   };
 
   // Filtragem à base: descarta respostas/reviews de docs fora dela.
