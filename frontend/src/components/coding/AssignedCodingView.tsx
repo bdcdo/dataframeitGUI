@@ -87,7 +87,6 @@ export function AssignedCodingView({
     return (
       <CodingEmptyStates
         kind="all-done"
-        count={total}
         onExploreMore={onExploreMore}
       />
     );
