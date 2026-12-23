@@ -3,12 +3,11 @@
 
 export const MAX_PDF_BYTES = 50 * 1024 * 1024;
 
-/**
- * Onde fica o arquivo no bucket. Com o hash no caminho, dois arquivos diferentes
- * enviados ao mesmo tempo para um documento não disputam o lugar.
- */
-export function pdfObjectPath(projectId: string, documentId: string, pdfHash: string): string {
-  return `${projectId}/${documentId}/${pdfHash}.pdf`;
+/** O envio assinado que o servidor entrega e o navegador usa. */
+export interface SignedPdfUpload {
+  url: string;
+  /** Fazem parte da assinatura: sem eles, ou com outro valor, o bucket recusa o envio. */
+  headers: Record<string, string>;
 }
 
 /** Endereço do PDF no app, que confere o acesso; null = documento só de texto. */

@@ -3,14 +3,13 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { requireCoordinator } from "@/lib/auth";
-import { MAX_PDF_BYTES } from "@/lib/document-pdf";
+import { MAX_PDF_BYTES, type SignedPdfUpload } from "@/lib/document-pdf";
 import { md5 } from "@/lib/hash";
 import { serverErrorScope } from "@/lib/server-error";
 import {
   pdfIsStored,
   removeDocumentPdfs,
   signPdfUpload,
-  type SignedPdfUpload,
   type StoredPdf,
 } from "@/lib/server/document-pdfs";
 import { createSupabaseServer, type SupabaseServerClient } from "@/lib/supabase/server";
@@ -103,10 +102,10 @@ export async function preparePdfUpload(input: z.infer<typeof uploadRequest>): Pr
 async function openUploadedPdf(
   pdf: StoredPdf,
 ): Promise<{ supabase: SupabaseServerClient; error: null } | { supabase: null; error: string }> {
-  const gate = await requireCoordinator(pdf.projectId, DENIED);
+  // Sem a conferência do arquivo, um envio perdido viraria documento que não abre.
+  // Em paralelo: o resultado dela só é usado depois que o portão passa.
+  const [gate, stored] = await Promise.all([requireCoordinator(pdf.projectId, DENIED), pdfIsStored(pdf)]);
   if (!gate.ok) return { supabase: null, error: gate.error };
-  // Sem esta conferência, um envio perdido viraria documento que não abre.
-  const stored = await pdfIsStored(pdf);
   if (stored.data) return { supabase: await createSupabaseServer(), error: null };
   const cause = stored.error ?? { message: "o arquivo não chegou" };
   return { supabase: null, error: pdfServerError("conferência do envio", cause, UPLOAD_FAILED) };

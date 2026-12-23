@@ -49,5 +49,6 @@ export async function GET(
     console.error("[document-pdf] assinatura da leitura falhou", { projectId, documentId, error });
     return plain("Não foi possível abrir o PDF.", 500);
   }
+  if (!data) return plain("PDF não encontrado.", 404);
   return NextResponse.redirect(data, { headers: { "cache-control": "no-store" } });
 }

@@ -2,8 +2,9 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 import { AwsClient, AwsV4Signer } from "aws4fetch";
-import { pdfObjectPath } from "@/lib/document-pdf";
+import type { SignedPdfUpload } from "@/lib/document-pdf";
 import type { ServerError } from "@/lib/server-error";
+import { errorMessage } from "@/lib/utils";
 
 // Tudo o que o app faz com o arquivo do PDF passa por aqui. O arquivo fica no
 // R2, que não conhece a RLS: quem chama já conferiu, pelo banco, que a pessoa lê
@@ -15,15 +16,11 @@ export interface StoredPdf {
   pdfHash: string;
 }
 
-export interface SignedPdfUpload {
-  url: string;
-  /** Fazem parte da assinatura: sem eles, ou com outro valor, o R2 recusa o envio. */
-  headers: Record<string, string>;
-}
-
 type Result<T> = { data: T; error: null } | { data: null; error: ServerError };
 
-const UPLOAD_SECONDS = 2 * 60 * 60;
+// O endereço é assinado antes da extração do texto, que leva até um minuto num
+// PDF grande; o envio só precisa começar dentro do prazo.
+const UPLOAD_SECONDS = 15 * 60;
 const REQUEST_TIMEOUT_MS = 10_000;
 
 function config() {
@@ -31,16 +28,17 @@ function config() {
   if (!bucketUrl || !accessKeyId || !secretAccessKey) {
     throw new Error("Os PDFs exigem R2_BUCKET_URL, R2_ACCESS_KEY_ID e R2_SECRET_ACCESS_KEY");
   }
-  return { bucketUrl, credentials: { accessKeyId, secretAccessKey, service: "s3", region: "auto" } };
+  return { bucketUrl: bucketUrl.replace(/\/+$/, ""), credentials: { accessKeyId, secretAccessKey, service: "s3", region: "auto" } };
 }
 
-const pathOf = ({ projectId, documentId, pdfHash }: StoredPdf) => pdfObjectPath(projectId, documentId, pdfHash);
+// Com o hash no caminho, dois arquivos enviados ao mesmo tempo para um documento não disputam o lugar.
+const pathOf = ({ projectId, documentId, pdfHash }: StoredPdf) => `${projectId}/${documentId}/${pdfHash}.pdf`;
 
 async function attempt<T>(run: () => Promise<T>): Promise<Result<T>> {
   try {
     return { data: await run(), error: null };
   } catch (error) {
-    return { data: null, error: { message: error instanceof Error ? error.message : String(error) } };
+    return { data: null, error: { message: errorMessage(error) } };
   }
 }
 
@@ -62,7 +60,8 @@ async function presign(
 
 async function request(path: string, init: RequestInit): Promise<Response> {
   const { bucketUrl, credentials } = config();
-  return new AwsClient({ ...credentials, retries: 2 }).fetch(`${bucketUrl}${path}`, {
+  // Sem novas tentativas: o AwsClient as faria com o mesmo `signal`, já quase vencido.
+  return new AwsClient({ ...credentials, retries: 0 }).fetch(`${bucketUrl}${path}`, {
     ...init,
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
@@ -88,16 +87,19 @@ export async function signPdfUpload(pdf: StoredPdf, size: number): Promise<Resul
   }));
 }
 
-export async function signPdfRead(pdf: StoredPdf, seconds: number): Promise<Result<string>> {
-  return attempt(() => presign(pdf, { method: "GET", seconds }));
-}
-
 export async function pdfIsStored(pdf: StoredPdf): Promise<Result<boolean>> {
   return attempt(async () => {
     const { ok, status } = await request(`/${pathOf(pdf)}`, { method: "HEAD" });
     if (!ok && status !== 404) throw new Error(`HEAD respondeu ${status}`);
     return ok;
   });
+}
+
+/** Endereço de leitura; null quando o arquivo não está no bucket (assinar não confere). */
+export async function signPdfRead(pdf: StoredPdf, seconds: number): Promise<Result<string | null>> {
+  const stored = await pdfIsStored(pdf);
+  if (!stored.data) return stored.error ? stored : { data: null, error: null };
+  return attempt(() => presign(pdf, { method: "GET", seconds }));
 }
 
 /** Apaga PDFs, até 1.000 por chamada; arquivo que não existe não é erro. */

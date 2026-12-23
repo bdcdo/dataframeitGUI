@@ -119,7 +119,7 @@ O supabase-js **não rejeita a promise** quando a query falha: devolve `{ data: 
 
 ## PDFs no R2
 
-O PDF original de um documento fica num bucket privado do Cloudflare R2, em `<project_id>/<document_id>/<pdf_hash>.pdf`. O plano gratuito do Supabase tem 1 GB de arquivos e 5 GB de tráfego por mês; o do R2 tem 10 GB, e o tráfego não é cobrado. `documents.pdf_hash`, o SHA-256 do arquivo, diz que o documento tem PDF e serve para achar duplicata: o texto não identifica um PDF escaneado, que não tem texto.
+O PDF original de um documento fica num bucket privado do Cloudflare R2, em `<project_id>/<document_id>/<pdf_hash>.pdf`. O R2 não cobra o tráfego, e cada abertura baixa o arquivo de novo. `documents.pdf_hash`, o SHA-256 do arquivo, diz que o documento tem PDF e serve para achar duplicata: o texto não identifica um PDF escaneado, que não tem texto.
 
 O R2 não conhece a RLS. Todo acesso passa por `frontend/src/lib/server/document-pdfs.ts`, e quem o chama confere antes, no banco, o que a pessoa pode:
 
@@ -127,9 +127,9 @@ O R2 não conhece a RLS. Todo acesso passa por `frontend/src/lib/server/document
 - **Enviar** é só da coordenação (`requireCoordinator`). O navegador manda o arquivo direto ao R2, num endereço que só aceita o tipo, o tamanho e o SHA-256 declarados, e só depois a linha é gravada (`frontend/src/actions/document-pdfs.ts`).
 - **Trocar** não existe. O PDF de um documento não muda (gatilho em `pdf_hash`), porque as respostas valem para o que foi lido; juntar PDF a um documento que só tinha texto é permitido, e a importação faz isso quando o nome do arquivo é igual ao `external_id` (`attachPdf`).
 - **Apagar** é do servidor, antes de apagar a linha (`hardDeleteDocuments`). `DELETE` por SQL em `documents` ou em `projects` deixa o arquivo no bucket.
-- **Sobra conhecida**: fechar a aba entre o envio e a gravação deixa um arquivo privado sem documento.
+- **Sobra conhecida**: fechar a aba entre o envio e a gravação deixa um arquivo privado sem documento. O mesmo acontece se o endereço de envio, que vale 15 minutos, for reusado depois de o arquivo ser descartado.
 
-O bucket aceita `PUT` do navegador só a partir da origem do app (CORS). Os testes usam o endpoint S3 do Supabase local no lugar do R2.
+O CORS do bucket libera só o envio do navegador: origem `https://dataframeit.com.br`, método `PUT` e cabeçalhos `content-type` e `x-amz-checksum-sha256`. Sem o segundo cabeçalho, todo envio falha. A leitura é navegação (iframe e nova aba) e não precisa de CORS. A chave S3 do app tem leitura e escrita só nesse bucket, e `R2_BUCKET_URL` é `https://<conta>.r2.cloudflarestorage.com/<bucket>`. Os testes usam o endpoint S3 do Supabase local no lugar do R2.
 
 O PDF sem texto grava `text = ''`, e é esse vazio que o CLI de LLM pula.
 

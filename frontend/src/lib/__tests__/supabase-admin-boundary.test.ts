@@ -428,7 +428,6 @@ describe("fronteira do Supabase admin client", () => {
     // assignments de peers, fora da RLS do chamador. A #648 tira 2: vincular
     // e-mail e unificar membros saíram do app. O fim do gatilho
     // automático de comparação tira 2.
-    // A #1100 acrescenta 1: apagar o PDF junto com o documento.
     expect(adminFactoryCalls).toBe(15);
   });
 

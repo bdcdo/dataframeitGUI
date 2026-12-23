@@ -222,10 +222,13 @@ it("PDF: do envio assinado à leitura pelo membro, e o arquivo some com o docume
   const late = pdfFile(randomUUID());
   const second = await prepare(late, "Outro");
   await sendPdf(second.file!, late.file);
-  await db.from("documents").insert({ project_id: projectId, title: "Outra aba", text: "", pdf_hash: late.pdfHash }).throwOnError();
+  const otherTab = randomUUID();
+  await db.from("documents").insert({ id: otherTab, project_id: projectId, title: "Outra aba", text: "", pdf_hash: late.pdfHash }).throwOnError();
   expect(await registerPdfDocument({ ...document, documentId: second.documentId, pdfHash: late.pdfHash }))
     .toEqual({ status: "duplicate" });
   expect(await isStored(second.documentId, late.pdfHash)).toBe(false);
+  // Linha com hash e sem arquivo: 404 do app, e não o XML de erro do bucket.
+  expect((await open(otherTab)).status).toBe(404);
 
   signIn(researcher);
   const redirect = await open(upload.documentId);

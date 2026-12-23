@@ -30,9 +30,21 @@ it("o envio assina tipo, tamanho e SHA-256, sem expor a chave", async () => {
   expect(data!.url).not.toContain("segredo");
 });
 
-it("a leitura vale pelo tempo pedido", async () => {
+it("a barra no fim do endereço do bucket não muda o caminho do arquivo", async () => {
+  vi.stubEnv("R2_BUCKET_URL", "https://conta.example.test/bucket/");
+  answer.mockResolvedValueOnce(new Response(null, { status: 200 }));
+  expect(new URL((await signPdfRead(pdf, 60)).data!).pathname).toBe(`/bucket/p1/d1/${pdf.pdfHash}.pdf`);
+  expect(new URL(answer.mock.calls[0][0].url).pathname).toBe(`/bucket/p1/d1/${pdf.pdfHash}.pdf`);
+});
+
+it("a leitura vale pelo tempo pedido, e só é assinada se o arquivo estiver no bucket", async () => {
+  answer.mockResolvedValueOnce(new Response(null, { status: 200 }));
   const { data } = await signPdfRead(pdf, 60);
   expect(new URL(data!).searchParams.get("X-Amz-Expires")).toBe("60");
+  answer.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  expect(await signPdfRead(pdf, 60)).toEqual({ data: null, error: null });
+  answer.mockResolvedValueOnce(new Response(null, { status: 403 }));
+  expect(await signPdfRead(pdf, 60)).toEqual({ data: null, error: { message: "HEAD respondeu 403" } });
 });
 
 it("arquivo ausente é resposta, e falha do bucket é erro", async () => {
