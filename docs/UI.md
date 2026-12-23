@@ -38,6 +38,12 @@ Quando mais de um revisor deu veredito na mesma célula, vale o do coordenador e
 
 O Gabarito e o export mostram o veredito que vale e avisam quando outro revisor decidiu diferente, com autor, papel e data. A alternativa de só aplicar a regra foi descartada: a plataforma existe para expor divergência, e antes dela um veredito podia substituir outro sem que nenhuma tela o dissesse. Vereditos marcados como equivalentes ("=") não contam como divergência. "Ambos corretos", do LLM Insights, é sobre um veredito: se passa a valer outro, a decisão perde a validade e o caso volta à triagem, porque ninguém comparou o novo com o LLM.
 
+## Texto acima do limite do Excel continua em outra coluna
+
+O Excel recusa o XLSX que tem célula acima de 32.767 caracteres: avisa que há um problema no conteúdo e oferece recuperá-lo. Os dois exports em XLSX dividem esse texto em colunas "(continuação 2)", "(continuação 3)" etc., no fim da aba, e a tela diz quantas células foram divididas. A regra está em `lib/export/xlsx-cell-limit.ts`.
+
+Cortar no limite, com aviso, foi descartado porque o texto não teria outra saída: o inteiro teor só vai no XLSX, e o export de vereditos não tem CSV. As colunas novas só existem quando alguma célula passa do limite, e as demais ficam na mesma posição.
+
 ## A equivalência "=" é de valor, e desfazê-la não apaga veredito
 
 Marcar respostas como equivalentes grava que, naquele campo e na versão atual da pergunta, os **valores** são a mesma resposta, no projeto inteiro. A equivalência ligava duas respostas até a migration `20261112120000_value_equivalences.sql`. Nesse modelo, uma execução nova do LLM apagava todas as equivalências do projeto, mesmo quando o LLM repetia os valores, e as mesmas fusões tinham de ser refeitas documento a documento. O hash do campo cobre enunciado, opções, tipo e revisão da pergunta, mas não o `help_text`, como nos demais julgamentos presos à versão.

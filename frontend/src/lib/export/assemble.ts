@@ -27,7 +27,7 @@ import { parseAnswerProvenance, withProvenance } from "@/lib/answer-staleness";
 import { isComparedField, isFieldApplicable } from "@/lib/compare-divergence";
 import { isFieldVisible } from "@/lib/conditional";
 import type { AutoReviewCell, AutoReviewProvenance } from "@/lib/auto-review-computed";
-import { formatExportValue, formatVerdict } from "./format";
+import { claimHeader, formatExportValue, formatVerdict } from "./format";
 import { decisionUnderVerdict, effectiveErrorResolution, errorResolutionComment, type EffectiveErrorResolution, type ErrorResolutionRow } from "@/lib/error-resolution";
 import { resolveValidCells, reviewIsValid, type CellDecision, type ReviewerRole } from "@/lib/review-validity";
 import { verdictDivergence, type VerdictDivergence } from "@/lib/reviews/verdict-divergence";
@@ -181,16 +181,7 @@ export function resolveOriginalHeaders(
   reserved: Set<string>
 ): string[] {
   const taken = new Set(reserved);
-  return rawCols.map((col) => {
-    let name = reserved.has(col) ? `original_${col}` : col;
-    if (taken.has(name)) {
-      let n = 2;
-      while (taken.has(`${name}_${n}`)) n++;
-      name = `${name}_${n}`;
-    }
-    taken.add(name);
-    return name;
-  });
+  return rawCols.map((col) => claimHeader(reserved.has(col) ? `original_${col}` : col, taken));
 }
 
 interface DocIdentity {
@@ -853,16 +844,18 @@ export function assembleExport(input: AssembleInput): ExportDataset {
   // auxiliar chamada `document_text` mantém seu nome.
   const auxReserved = hasText ? new Set([...reserved, "document_text"]) : reserved;
   const auxHeaders = resolveOriginalHeaders(auxRaw, auxReserved);
+  // `original_row` é jsonb: documento gravado por script pode trazer número, e as
+  // abas são `string[][]`.
   const auxCells = (docId: string): string[] => {
     const metadata = docById.get(docId)?.metadata;
     return auxRaw.map((col) =>
-      col === metadata?.text_column ? "" : (metadata?.original_row[col] ?? "")
+      col === metadata?.text_column ? "" : formatExportValue(metadata?.original_row[col])
     );
   };
   // Texto do documento (uma vez por doc, só na aba Documentos).
   const documentText = (docId: string): string => {
     const meta = docById.get(docId)?.metadata;
-    return meta?.text_column ? (meta.original_row?.[meta.text_column] ?? "") : "";
+    return meta?.text_column ? formatExportValue(meta.original_row?.[meta.text_column]) : "";
   };
 
   // Filtragem à base: descarta respostas/reviews de docs fora dela.

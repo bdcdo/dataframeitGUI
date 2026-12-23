@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from "vitest";
 import { warmUpJsdom } from "@/test-utils/jsdom-warm-up";
+import { readBuffer } from "@/test-utils/read-blob";
 import { render, screen, cleanup, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import Papa from "papaparse";
 import { ExportCard } from "@/components/documents/ExportCard";
 import type { ExportDataset, ExportSheet } from "@/lib/export/assemble";
+import { XLSX_CELL_LIMIT } from "@/lib/export/xlsx-cell-limit";
 import ExcelJS from "exceljs";
 import * as downloads from "@/lib/browser/download-blob";
 import { toast } from "sonner";
@@ -184,12 +186,7 @@ describe("ExportCard", () => {
       render(<ExportCard projectId="p1" />);
       await userEvent.click(screen.getByRole("button", { name: /Baixar CSV/ }));
       await waitFor(() => expect(downloaded).toBeTruthy());
-      return await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(reader.error);
-        reader.readAsText(downloaded!);
-      });
+      return new TextDecoder().decode(await readBuffer(downloaded!));
     } finally {
       click.mockRestore();
       vi.unstubAllGlobals();
@@ -223,32 +220,53 @@ describe("ExportCard", () => {
     expect(data).toEqual([{ x: "Sim, em parte", vereditos_divergentes: cell }]);
   });
 
-  it("o XLSX baixado leva a decisão à aba Gabarito e preserva a resposta original", async () => {
+  // A planilha que "Baixar XLSX" entrega para o dataset.
+  async function downloadedWorkbook(dataset: ExportDataset): Promise<ExcelJS.Workbook> {
     const download = vi.spyOn(downloads, "downloadBlob").mockImplementation(() => {});
-    const column = ["observacao"];
-    hoisted.getExportDataset.mockResolvedValue(makeDataset({
-      responses: { headers: column, rows: [["Resposta humana"]] },
-      verdicts: { headers: column, rows: [["Resposta LLM"]] },
-    }));
+    hoisted.getExportDataset.mockResolvedValue(dataset);
     try {
       render(<ExportCard projectId="p1" />);
       await userEvent.click(screen.getByLabelText("XLSX"));
       await userEvent.click(screen.getByRole("button", { name: "Baixar XLSX" }));
       await waitFor(() => expect(download).toHaveBeenCalledOnce());
-      const [blob] = download.mock.calls[0];
-      const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result as ArrayBuffer);
-        reader.onerror = () => reject(reader.error);
-        reader.readAsArrayBuffer(blob);
-      });
       const workbook = new ExcelJS.Workbook();
-      await workbook.xlsx.load(buffer);
-      expect(workbook.getWorksheet("Gabarito")?.getCell("A2").text).toBe("Resposta LLM");
-      expect(workbook.getWorksheet("Respostas")?.getCell("A2").text).toBe("Resposta humana");
+      await workbook.xlsx.load(await readBuffer(download.mock.calls[0][0]));
+      return workbook;
     } finally {
       download.mockRestore();
     }
+  }
+
+  it("o XLSX baixado leva a decisão à aba Gabarito e preserva a resposta original", async () => {
+    const column = ["observacao"];
+    const workbook = await downloadedWorkbook(makeDataset({
+      responses: { headers: column, rows: [["Resposta humana"]] },
+      verdicts: { headers: column, rows: [["Resposta LLM"]] },
+    }));
+    expect(workbook.getWorksheet("Gabarito")?.getCell("A2").text).toBe("Resposta LLM");
+    expect(workbook.getWorksheet("Respostas")?.getCell("A2").text).toBe("Resposta humana");
+    // Sem texto acima do limite, nem coluna nova nem aviso.
+    expect(workbook.getWorksheet("Documentos")?.columnCount).toBe(2);
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
+  it("o XLSX divide o texto acima do limite do Excel em toda aba, e só o XLSX avisa", async () => {
+    const long = `${"a".repeat(XLSX_CELL_LIMIT)}fim`;
+    const workbook = await downloadedWorkbook(makeDataset({
+      documents: { headers: ["document_id", "document_text"], rows: [["EXT-1", long]] },
+      responses: { headers: ["observacao"], rows: [[long]] },
+      verdicts: { headers: ["reviewer_comments"], rows: [[long]] },
+    }));
+    for (const [name, header] of [["Documentos", "document_text"], ["Respostas", "observacao"], ["Gabarito", "reviewer_comments"]]) {
+      const sheet = workbook.getWorksheet(name)!;
+      const last = sheet.columnCount;
+      expect(sheet.getRow(1).getCell(last).text).toBe(`${header} (continuação 2)`);
+      expect(sheet.getRow(2).getCell(last - 1).text).toBe("a".repeat(XLSX_CELL_LIMIT));
+      expect(sheet.getRow(2).getCell(last).text).toBe("fim");
+    }
+    expect((await screen.findByRole("note")).textContent).toContain("3 células do XLSX passam do limite do Excel, de 32.767");
+    await userEvent.click(screen.getByLabelText("CSV"));
+    expect(screen.queryByRole("note")).toBeNull();
   });
 
   it("dataset vazio mostra estado vazio e desabilita o download", async () => {

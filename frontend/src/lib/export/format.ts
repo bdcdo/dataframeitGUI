@@ -17,6 +17,14 @@ export function formatExportValue(val: unknown): string {
   return String(val);
 }
 
+// Reserva em `taken` um nome de coluna livre: `base`, ou `base_2`, `base_3`...
+export function claimHeader(base: string, taken: Set<string>): string {
+  let name = base;
+  for (let n = 2; taken.has(name); n++) name = `${base}_${n}`;
+  taken.add(name);
+  return name;
+}
+
 // Formata o veredicto do revisor para exibição no gabarito: os sentinelas
 // `ambiguo`/`pular` viram rótulos entre colchetes; um veredicto multi é gravado
 // como JSON de flags booleanas ({opcao: true}) e vira a lista das selecionadas.

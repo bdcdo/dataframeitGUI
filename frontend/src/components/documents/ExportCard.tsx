@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -8,11 +8,13 @@ import { Label } from "@/components/ui/label";
 import { Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { ExportOption } from "@/components/documents/ExportOption";
+import { SplitCellsNote } from "@/components/documents/SplitCellsNote";
 import { WarningNote } from "@/components/shared/WarningNote";
 import { getExportDataset } from "@/actions/export";
 import { formatDateForFilename } from "@/lib/date-format";
 import { downloadBlob } from "@/lib/browser/download-blob";
 import type { ExportDataset, ExportSheet } from "@/lib/export/assemble";
+import { fitSheetToExcel, type FittedSheet } from "@/lib/export/xlsx-cell-limit";
 
 // BOM + escaping manual herdados do antigo ExportPanel (comportamento validado
 // em produção): garante acentuação correta ao abrir o CSV no Excel.
@@ -31,21 +33,30 @@ function buildCsv(sheet: ExportSheet): string {
   return bom + [headerLine, ...dataLines].join("\n");
 }
 
-// Monta o XLSX com exceljs (import dinâmico — pesado, lazy). Aba Documentos
-// sempre presente; Respostas/Gabarito/Pendências/Só LLM só quando houver linhas.
+// As abas do XLSX que têm linhas, já dentro do limite de célula do Excel. Sem
+// documento não há download, então Documentos está sempre entre elas.
+function xlsxSheets(data: ExportDataset): Array<FittedSheet & { name: string }> {
+  const sheets: Array<[string, ExportSheet]> = [
+    ["Documentos", data.documents],
+    ["Respostas", data.responses],
+    ["Gabarito", data.verdicts],
+    ["Pendências", data.pending],
+    ["Só LLM", data.llmOnly],
+  ];
+  return sheets
+    .filter(([, sheet]) => sheet.rows.length > 0)
+    .map(([name, sheet]) => ({ name, ...fitSheetToExcel(sheet) }));
+}
+
+// Monta o XLSX com exceljs (import dinâmico — pesado, lazy).
 async function buildXlsxBlob(data: ExportDataset): Promise<Blob> {
   const ExcelJS = (await import("exceljs")).default;
   const wb = new ExcelJS.Workbook();
-  const addSheet = (name: string, sheet: ExportSheet) => {
+  for (const { name, sheet } of xlsxSheets(data)) {
     const ws = wb.addWorksheet(name);
     ws.addRow(sheet.headers);
     ws.addRows(sheet.rows);
-  };
-  addSheet("Documentos", data.documents);
-  if (data.responses.rows.length > 0) addSheet("Respostas", data.responses);
-  if (data.verdicts.rows.length > 0) addSheet("Gabarito", data.verdicts);
-  if (data.pending.rows.length > 0) addSheet("Pendências", data.pending);
-  if (data.llmOnly.rows.length > 0) addSheet("Só LLM", data.llmOnly);
+  }
   const buffer = await wb.xlsx.writeBuffer();
   return new Blob([buffer], {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -201,6 +212,14 @@ export function ExportCard({ projectId }: { projectId: string }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const splitCells = useMemo(
+    () =>
+      dataset && format === "xlsx"
+        ? xlsxSheets(dataset).reduce((total, sheet) => total + sheet.splitCells, 0)
+        : 0,
+    [dataset, format],
+  );
+
   // Busca o dataset SÓ em interação explícita — nunca no mount — para a página
   // Documentos não pagar o custo (metadata + respostas) em toda visita.
   const loadDataset = async (): Promise<ExportDataset | null> => {
@@ -314,6 +333,8 @@ export function ExportCard({ projectId }: { projectId: string }) {
         {dataset !== null && dataset.divergentCells > 0 && (
           <DivergenceNote count={dataset.divergentCells} />
         )}
+
+        <SplitCellsNote count={splitCells} />
 
         {dataset !== null && !isEmpty && (
           <PreviewTable sheet={dataset.csv} limit={PREVIEW_LIMIT} />
