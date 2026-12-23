@@ -17,8 +17,8 @@ import { schemaArbitrary } from "./pydantic-field-arbitrary";
 
 // Propriedades das duas réguas da codificação: `dropHiddenConditionals` (a
 // fronteira de leitura e escrita das respostas) e `isCodingComplete` (quando a
-// codificação conta como concluída). Os schemas saem do mesmo gerador do
-// código Pydantic (#525), com condição sobre campo anterior nos 5 operadores, e as
+// codificação conta como concluída). Os schemas saem do gerador de
+// casos (#525), com condição sobre campo anterior nos 5 operadores, e as
 // respostas sorteiam, por campo, os valores que mexem nas duas réguas.
 
 type Answers = Record<string, unknown>;

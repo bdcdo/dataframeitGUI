@@ -147,8 +147,8 @@ export const PYTHON_IDENTIFIER = /^[a-z_][a-z0-9_]*$/;
 
 // Nomes que casam com PYTHON_IDENTIFIER mas não servem para campo nem subcampo.
 //
-// Palavra reservada do Python: no código que a tela mostra, `class: str` é erro
-// de sintaxe. As palavras-chave leves (`match`, `case`, `type`) servem.
+// Palavra reservada do Python: o modelo montado do JSON a aceita, e a recusa vem
+// de quando o schema também virava código Python. As palavras-chave leves (`match`, `case`, `type`) servem.
 export const PYTHON_KEYWORDS: readonly string[] = Object.freeze([
   "and", "as", "assert", "async", "await", "break", "class", "continue", "def",
   "del", "elif", "else", "except", "finally", "for", "from", "global", "if",

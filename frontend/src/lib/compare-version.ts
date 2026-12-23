@@ -220,8 +220,7 @@ export function isSubmittedResponse(r: Pick<VersionedResponse, "is_partial">): b
 //      de voltar a contar rascunho em silêncio;
 //   3. sem filtro de versão (minVersion null = filtro "all"), qualifica;
 //   4. com piso, a versão gravada na resposta precisa ser >= ele, e resposta
-//      sem versão fica de fora. O hash do texto do código Pydantic não entra:
-//      o texto muda sem o schema mudar (#657).
+//      sem versão fica de fora.
 // NÃO inclui os filtros efêmeros de UI (`since`, `respondent`): esses são
 // aplicados só na página, não na decisão de conclusão do assignment.
 export function responseQualifiesForVersion(

@@ -73,7 +73,6 @@ beforeAll(async () => {
   researcher = await createMember();
   await db.from("projects").insert({
     id: projectId, created_by: coordinator, name: "Persistência", automation_mode: "none",
-    pydantic_hash: "test",
     pydantic_fields: [
       { id: randomUUID(), hash: "666b31814034", name: "resumo", type: "text", description: "Resumo do documento" },
       { id: randomUUID(), hash: "0feea7dd6b3d", name: "observacao", type: "text", description: "Observação livre" },

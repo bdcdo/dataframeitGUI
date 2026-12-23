@@ -11,11 +11,10 @@ import {
 } from "@/lib/pydantic-field";
 
 // Gerador de schemas arbitrários e salváveis (passam por
-// `parseSaveablePydanticFields`) para os testes de propriedade do código
-// gerado e da codificação condicional (#525).
+// `parseSaveablePydanticFields`) para os testes de propriedade (#525).
 //
-// Os textos misturam o que o escape do gerador precisa tratar (aspas, barra
-// invertida, quebras de linha, tab, chaves, acento, emoji) e os
+// Os textos misturam pontuação e escapes (aspas, barra invertida,
+// quebras de linha, tab, chaves, acento, emoji) e os
 // brancos em que o `trim()` do JS e o `strip()` do Python discordam (`\x1c`,
 // `\x1f`, `\x85`, `\ufeff`).
 const TEXT_UNIT = fc.constantFrom(
@@ -33,8 +32,7 @@ const trimmedText = nonBlankText.map(stripLikePython);
 // `model_config`...) ficam fora pela própria `pydanticFieldNameIssue`, e não por
 // uma lista copiada aqui: o gerador sorteia exatamente os nomes que a GUI salva.
 
-// Nomes que sombreiam algo que o código gerado usa (`str`, `list`, `Field`
-// minúsculo não colide) ou um atributo do BaseModel: a GUI os aceita, e
+// Nomes que sombreiam um tipo do Python ou um atributo do BaseModel: a GUI os aceita, e
 // é bom que o gerador os sorteie com frequência.
 const TRICKY_NAMES = ["str", "list", "optional", "literal", "analysis", "json", "copy", "fields"];
 const identifier = fc

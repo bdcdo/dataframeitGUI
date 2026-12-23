@@ -1,7 +1,7 @@
 """Tests for _build_llm_response_row — payload de insert de uma resposta LLM.
 
 Regressão do B1 (mistura de versões na Comparar): o payload era inline e
-gravava pydantic_hash mas NÃO a versão semver, deixando toda resposta LLM com
+não gravava a versão semver, deixando toda resposta LLM com
 schema_version NULL e cegando o filtro de versão da aba Comparar.
 """
 
@@ -14,7 +14,6 @@ def _run(**overrides) -> _RunMetadata:
         round_id="round-1",
         llm_provider="google_genai",
         llm_model="gemini-3.7-flash",
-        pydantic_hash="3c5e901f76547135",
         answer_field_hashes={"q1": "h1"},
         schema_version_major=0,
         schema_version_minor=20,
@@ -67,7 +66,6 @@ def test_campos_basicos_preservados():
     assert row["respondent_type"] == "llm"
     assert "respondent_id" not in row
     assert row["respondent_name"] == "google_genai/gemini-3.7-flash"
-    assert row["pydantic_hash"] == "3c5e901f76547135"
     assert row["llm_job_id"] == "job-1"
     assert row["llm_error"] is None
     assert row["round_id"] == "round-1"

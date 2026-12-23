@@ -134,7 +134,7 @@ Mapa do que existe e para que serve, conferido contra as migrations por `fronten
 
 | Tabela | Para que serve |
 |---|---|
-| `projects` | configuração do projeto: schema (`pydantic_code` é a fonte de verdade, `pydantic_fields` o JSON derivado para a UI), prompt, LLM, regras de comparação e automação, versão do schema |
+| `projects` | configuração do projeto: schema (`pydantic_fields` é a fonte de verdade; `pydantic_code` e `pydantic_hash` estão congeladas, sem uso), prompt, LLM, regras de comparação e automação, versão do schema |
 | `schema_change_log` | histórico versionado das mudanças de schema (ver `CLAUDE.md`, regras do schema) |
 | `schema_suggestions` | sugestões de mudança numa pergunta, feitas por membros e decididas pela coordenação; numa sessão de usuário, `resolved_by` só muda para o próprio usuário, por gatilho |
 | `researcher_field_orders` | ordem das perguntas escolhida por cada pesquisador |

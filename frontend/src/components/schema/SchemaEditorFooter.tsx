@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/button";
 import type { DraftOrigin } from "@/hooks/useSchemaDraft";
 
 interface SchemaEditorFooterProps {
-  mode: "gui" | "code";
   saveDisabled: boolean;
   isDirty: boolean;
   conflictCount: number | null;
@@ -29,7 +28,7 @@ function statusMessage({
   storageBlocked,
   draftPersisted,
   origin,
-}: Omit<SchemaEditorFooterProps, "mode" | "saveDisabled" | "onSave">) {
+}: Omit<SchemaEditorFooterProps, "saveDisabled" | "onSave">) {
   if (conflictCount !== null) {
     return conflictCount > 0
       ? `${conflictCount} conflito(s) pendente(s) · resolva antes de salvar`
@@ -47,7 +46,6 @@ function statusMessage({
 }
 
 export function SchemaEditorFooter({
-  mode,
   saveDisabled,
   isDirty,
   conflictCount,
@@ -57,8 +55,6 @@ export function SchemaEditorFooter({
   origin,
   onSave,
 }: SchemaEditorFooterProps) {
-  if (mode === "code") return null;
-
   const message = statusMessage({
     isDirty,
     conflictCount,

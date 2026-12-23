@@ -14,15 +14,11 @@ O motivo é a natureza do material: a ordem em que as informações aparecem var
 
 Não reabrir sem novo levantamento com os pesquisadores que usam a plataforma.
 
-## O código Pydantic é gerado pela GUI e somente-leitura
+## O schema só tem o editor visual
 
-O schema é editado pelo editor visual; o código Pydantic correspondente é gerado a partir dele e exibido sem permitir edição manual, decisão tomada no PR [#197](https://github.com/bdcdo/dataframeitGUI/pull/197).
+A aba Schema não mostra código Pydantic. Até dezembro de 2026 havia um modo "Código", somente leitura desde o PR [#197](https://github.com/bdcdo/dataframeitGUI/pull/197), que exibia um texto gerado dos campos. Ninguém o editava nem o executava: a fonte de verdade é o JSON do schema (`projects.pydantic_fields`), e o modelo do LLM é montado dele. Manter o texto obrigava cada propriedade nova de pergunta a ser emitida em dois formatos.
 
-Foi uma decisão de segurança: compilar no backend código Python editável por usuário era superfície de ataque. Desde dezembro de 2026 nada compila esse código: a fonte de verdade é o JSON do schema (`projects.pydantic_fields`), e o modelo do LLM é montado dele. Uma edição manual do código, portanto, não teria efeito nenhum.
-
-A tela mostra o código como texto puro, sem editor embutido. Até dezembro de 2026 ela usava o Monaco, baixado de um CDN de terceiros a cada abertura, para um texto que ninguém edita. O que se perdeu foi o colorido da sintaxe e a numeração de linhas, e a troca é deliberada: não acrescentar outra biblioteca só para isso.
-
-O código continua mostrando o schema inteiro. As regras estão no `CLAUDE.md`, na seção de convenções.
+Aceitar código Python escrito pelo usuário continua fora de questão, por segurança.
 
 ## O veredito da Comparação exige confirmação em dois passos
 

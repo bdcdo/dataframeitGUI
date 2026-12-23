@@ -155,7 +155,6 @@ describe("gravar o schema ressincroniza os assignments de comparação", () => {
     state.tableData = {
       projects: [projectRow({
         pydantic_fields: [FIELD],
-        pydantic_code: "class Analysis(BaseModel):\n    q1: str\n",
         schema_revision: 7,
       })],
     };
@@ -408,7 +407,6 @@ describe("publishMajorVersion", () => {
     state.tableData = {
       projects: [projectRow({
         pydantic_fields: [FIELD],
-        pydantic_code: "class Analysis(BaseModel):\n    q1: str\n",
         schema_version_minor: 18,
         schema_revision: 7,
       })],
@@ -446,13 +444,10 @@ describe("publishMajorVersion", () => {
     expect(state.writes).toHaveLength(0);
   });
 
-  // A RPC deriva pydantic_hash do código; sem código o hash sairia nulo, que
-  // compare-version.ts lê como "projeto anterior ao versionamento".
-  it("recusa publicar MAJOR em projeto sem schema salvo", async () => {
+  it("recusa publicar MAJOR em projeto sem pergunta", async () => {
     state.tableData = {
       projects: [projectRow({
-        pydantic_fields: [FIELD],
-        pydantic_code: null,
+        pydantic_fields: [],
         schema_revision: 7,
       })],
     };

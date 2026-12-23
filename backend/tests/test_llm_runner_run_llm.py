@@ -346,8 +346,6 @@ class _FakeSupabase:
 
 def _project_row(**overrides) -> dict:
     row: dict = {
-        "pydantic_code": "class Analysis(BaseModel): ...",
-        "pydantic_hash": "hash-do-projeto",
         "prompt_template": None,
         "llm_provider": "google",
         "llm_model": "gemini-2.5-flash",
@@ -754,9 +752,7 @@ def test_run_llm_happy_path(monkeypatch):
     assert completion is not None
     assert "error_message" not in completion  # sem warnings no happy path
 
-    # O hash é o do projeto, e a run não o regrava: um schema salvo durante a
-    # run voltaria ao hash antigo.
-    assert all(row["pydantic_hash"] == "hash-do-projeto" for row in inserts)
+    # A run não escreve no projeto: desfaria um schema salvo durante ela.
     assert sb.table("projects").update_calls == []
 
     snapshot = next(
@@ -1146,7 +1142,6 @@ def test_run_llm_linha_do_callback_publica_o_mesmo_que_o_laco_do_frame():
         round_id="round-1",
         llm_provider="google",
         llm_model="gemini",
-        pydantic_hash="h",
         answer_field_hashes={},
         schema_version_major=1,
         schema_version_minor=0,

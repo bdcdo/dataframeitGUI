@@ -2,13 +2,9 @@
 
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { LayoutGrid, Code, Rocket } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { Rocket } from "lucide-react";
 
 interface SchemaEditorHeaderProps {
-  mode: "gui" | "code";
-  onSwitchToGUI: () => void;
-  onSwitchToCode: () => void;
   currentVersion: string;
   fieldCount: number;
   llmOnlyCount: number;
@@ -16,11 +12,8 @@ interface SchemaEditorHeaderProps {
   onOpenMajor: () => void;
 }
 
-/** Header do editor de schema: toggle Visual/Código, versão, contadores e ações. */
+/** Header do editor de schema: versão, contadores e ações. */
 export function SchemaEditorHeader({
-  mode,
-  onSwitchToGUI,
-  onSwitchToCode,
   currentVersion,
   fieldCount,
   llmOnlyCount,
@@ -30,32 +23,6 @@ export function SchemaEditorHeader({
   return (
     <div className="flex items-center justify-between border-b px-4 py-2">
       <div className="flex items-center gap-2">
-        <div className="flex items-center gap-1 rounded-lg bg-muted p-0.5">
-          <Button
-            variant="ghost"
-            size="sm"
-            className={cn(
-              "h-7 text-xs gap-1.5",
-              mode === "gui" && "bg-background shadow-sm"
-            )}
-            onClick={() => (mode === "code" ? onSwitchToGUI() : undefined)}
-          >
-            <LayoutGrid className="size-3.5" />
-            Visual
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className={cn(
-              "h-7 text-xs gap-1.5",
-              mode === "code" && "bg-background shadow-sm"
-            )}
-            onClick={() => (mode === "gui" ? onSwitchToCode() : undefined)}
-          >
-            <Code className="size-3.5" />
-            Código
-          </Button>
-        </div>
         <Badge
           variant="outline"
           className="h-6 px-2 font-mono text-xs"

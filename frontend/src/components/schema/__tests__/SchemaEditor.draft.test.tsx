@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi, beforeAll } from "vite
 import { warmUpJsdom } from "@/test-utils/jsdom-warm-up";
 import { SchemaEditorSession } from "../SchemaEditor";
 import { schemaDraftStorageKey } from "@/hooks/useSchemaDraft";
-import { generatePydanticCode } from "@/lib/schema-utils";
 import type { PydanticField } from "@/lib/types";
 import type { SchemaDraftConflict } from "@/hooks/useSchemaDraft";
 import {
@@ -31,14 +30,8 @@ vi.mock("@/actions/schema", () => ({
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: hoisted.refresh }) }));
 vi.mock("sonner", () => ({ toast: hoisted.toast }));
 vi.mock("../SchemaEditorHeader", () => ({
-  SchemaEditorHeader: ({ currentVersion, onSwitchToCode }: {
-    currentVersion: string;
-    onSwitchToCode: () => void;
-  }) => (
-    <div>
-      Versão {currentVersion}
-      <button onClick={onSwitchToCode}>Código</button>
-    </div>
+  SchemaEditorHeader: ({ currentVersion }: { currentVersion: string }) => (
+    <div>Versão {currentVersion}</div>
   ),
 }));
 // SchemaEditorBanners fica real: é presentacional e leve, e o mock que havia
@@ -123,7 +116,6 @@ async function renderEditor(fields = BASE_FIELDS, version = "0.1.0", revision = 
     <SchemaEditorSession
       projectId="project-1"
       userId="user-1"
-      initialCode={null}
       initialFields={fields}
       currentVersion={version}
       currentRevision={revision}
@@ -164,23 +156,6 @@ describe("SchemaEditor — avisos do storage do rascunho", () => {
     expect(
       await screen.findByText("Este projeto está aberto em outra aba."),
     ).toBeTruthy();
-  });
-});
-
-describe("SchemaEditor — modo código", () => {
-  it("mostra o código gerado dos campos num bloco focável e sem edição", async () => {
-    await renderEditor();
-    await userEvent.click(screen.getByRole("button", { name: "Editar campo" }));
-    await userEvent.click(screen.getByRole("button", { name: "Código" }));
-
-    const code = screen.getByRole("region", { name: "Código Pydantic do schema" });
-    expect(code.textContent).toBe(
-      generatePydanticCode([{ ...BASE_FIELDS[0], description: "Editada" }]),
-    );
-    expect(code.textContent).toContain("Editada");
-    // Rolar pelo teclado depende do foco.
-    expect(code.tabIndex).toBe(0);
-    expect(screen.queryByRole("textbox")).toBeNull();
   });
 });
 
@@ -321,7 +296,6 @@ describe("SchemaEditor — ciclo do draft", () => {
       <SchemaEditorSession
         projectId="project-1"
         userId="user-1"
-        initialCode={null}
         initialFields={[{ ...BASE_FIELDS[0], description: "Remota" }]}
         currentVersion="0.2.0"
         currentRevision={1}
@@ -345,7 +319,6 @@ describe("SchemaEditor — ciclo do draft", () => {
         <SchemaEditorSession
           projectId="project-1"
           userId="user-1"
-          initialCode={null}
           initialFields={[{ ...BASE_FIELDS[0], help_text }]}
           currentVersion={`0.1.${revision}`}
           currentRevision={revision}
@@ -378,7 +351,6 @@ describe("SchemaEditor — ciclo do draft", () => {
         <SchemaEditorSession
           projectId="project-1"
           userId="user-1"
-          initialCode={null}
           initialFields={[field]}
           currentVersion={`0.1.${revision}`}
           currentRevision={revision}
@@ -423,7 +395,6 @@ describe("SchemaEditorSession — schema persistido inválido", () => {
         <SchemaEditorSession
           projectId="project-1"
           userId="user-1"
-          initialCode={null}
           initialFields={invalido}
           currentVersion="0.1.0"
           currentRevision={0}
@@ -440,7 +411,6 @@ describe("SchemaEditorSession — schema persistido inválido", () => {
       <SchemaEditorSession
         projectId="project-1"
         userId="user-1"
-        initialCode={null}
         initialFields={BASE_FIELDS}
         currentVersion="0.1.0"
         currentRevision={0}

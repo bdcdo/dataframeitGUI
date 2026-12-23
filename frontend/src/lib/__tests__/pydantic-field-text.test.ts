@@ -3,11 +3,9 @@ import {
   parseSaveablePydanticFields,
   stripLikePython,
 } from "@/lib/pydantic-field";
-import { generatePydanticCode } from "@/lib/schema-utils";
 import type { PydanticField } from "@/lib/types";
 
-// Os textos do schema atravessam duas linguagens: o gerador os escreve em
-// literais Python, e o backend os apara com `str.strip()` antes de mandá-los ao
+// Os textos do schema atravessam duas linguagens: o backend os apara com `str.strip()` antes de mandá-los ao
 // LLM. Aqui ficam os casos de regressão nomeados (#525).
 
 const field = (over: Partial<PydanticField>): PydanticField => ({
@@ -35,27 +33,6 @@ describe("stripLikePython", () => {
   it("remove os brancos comuns e mantém os internos", () => {
     expect(stripLikePython(" \t\n\r\v\f 　a \x1f b ")).toBe("a \x1f b");
     expect(stripLikePython(" \x85 ")).toBe("");
-  });
-});
-
-describe("generatePydanticCode — textos", () => {
-  it("escapa o NUL, que o Python não aceita cru no código", () => {
-    const code = generatePydanticCode([field({ description: "a\x00b" })]);
-    expect(code).not.toContain("\x00");
-    expect(code).toContain('description="a\\x00b"');
-  });
-
-  it("apara help_text como o Python, para o sufixo da description não acumular", () => {
-    const code = generatePydanticCode([field({ help_text: "Leia\x1f" })]);
-    expect(code).toContain('description="Pergunta. Instrucoes: Leia"');
-    expect(code).toContain('"help_text": "Leia"');
-  });
-
-  it("não apara \\ufeff de justification_prompt, que o Python devolveria", () => {
-    const code = generatePydanticCode([
-      field({ target: "llm_only", justification_prompt: "﻿" }),
-    ]);
-    expect(code).toContain('"justification_prompt": "﻿"');
   });
 });
 

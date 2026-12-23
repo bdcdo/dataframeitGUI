@@ -220,9 +220,8 @@ function mergeFieldProperties(
   for (const rawProperty of PYDANTIC_FIELD_PROPERTY_KEYS) {
     if (NON_MERGEABLE_PROPERTIES.has(rawProperty)) continue;
     const property = rawProperty as MergeableFieldProperty;
-    // O valor CRU é o que vai para o campo e para o conflito: a forma persistida é
-    // o texto de que o `pydantic_hash` deriva, e é o valor original que o usuário
-    // reconhece. Só a comparação passa pelo snapshot.
+    // O valor CRU é o que vai para o campo e para o conflito: é o valor
+    // original que o usuário reconhece. Só a comparação passa pelo snapshot.
     const baseValue = baseField[property];
     const localValue = localField[property];
     const remoteValue = remoteField[property];
