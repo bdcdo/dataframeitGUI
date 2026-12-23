@@ -3,9 +3,16 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { requireCoordinator } from "@/lib/auth";
+import { MAX_PDF_BYTES } from "@/lib/document-pdf";
 import { md5 } from "@/lib/hash";
 import { serverErrorScope } from "@/lib/server-error";
-import { missingPdfError, removeDocumentPdfs, signPdfUpload, type StoredPdf } from "@/lib/server/document-pdfs";
+import {
+  pdfIsStored,
+  removeDocumentPdfs,
+  signPdfUpload,
+  type SignedPdfUpload,
+  type StoredPdf,
+} from "@/lib/server/document-pdfs";
 import { createSupabaseServer, type SupabaseServerClient } from "@/lib/supabase/server";
 
 const pdfServerError = serverErrorScope("document-pdfs");
@@ -19,7 +26,12 @@ const REPLACED_DURING_UPLOAD = "O documento foi excluído ou recebeu outro PDF d
 const UNIQUE_VIOLATION = "23505";
 
 const pdfHash = z.string().regex(/^[0-9a-f]{64}$/);
-const uploadRequest = z.strictObject({ projectId: z.guid(), pdfHash, externalId: z.string().min(1) });
+const uploadRequest = z.strictObject({
+  projectId: z.guid(),
+  pdfHash,
+  externalId: z.string().min(1),
+  size: z.number().int().positive().max(MAX_PDF_BYTES),
+});
 const attachment = z.strictObject({ projectId: z.guid(), documentId: z.guid(), pdfHash });
 const registration = attachment.extend({
   title: z.string().min(1),
@@ -28,8 +40,8 @@ const registration = attachment.extend({
 
 type PdfUpload =
   /** `attach`: o documento já existe só com texto, e o PDF entra nele.
-   *  `uploadUrl` null: o arquivo já chegou, falta só registrar. */
-  | { status: "upload"; documentId: string; uploadUrl: string | null; attach: boolean }
+   *  `file` null: o arquivo já chegou, falta só registrar. */
+  | { status: "upload"; documentId: string; file: SignedPdfUpload | null; attach: boolean }
   | { status: "duplicate" }
   | { status: "error"; error: string };
 
@@ -38,14 +50,13 @@ type PdfAttachment = { status: "attached" | "duplicate" } | { status: "error"; e
 
 /**
  * Primeira metade da importação: o endereço assinado para o navegador enviar o
- * arquivo direto ao Storage (a Server Action tem teto de corpo). Quem autoriza
- * é a policy de INSERT do bucket, conferida ao assinar. O documento ativo cujo ID
+ * arquivo direto ao R2 (a Server Action tem teto de corpo). O documento ativo cujo ID
  * externo é o nome do arquivo recebe o PDF; sem ele, nasce um documento novo.
  */
 export async function preparePdfUpload(input: z.infer<typeof uploadRequest>): Promise<PdfUpload> {
   const parsed = uploadRequest.safeParse(input);
   if (!parsed.success) return { status: "error", error: UPLOAD_FAILED };
-  const { projectId, pdfHash, externalId } = parsed.data;
+  const { projectId, pdfHash, externalId, size } = parsed.data;
   const gate = await requireCoordinator(projectId, DENIED);
   if (!gate.ok) return { status: "error", error: gate.error };
 
@@ -77,9 +88,15 @@ export async function preparePdfUpload(input: z.infer<typeof uploadRequest>): Pr
 
   const attach = target !== null;
   const documentId = target?.id ?? randomUUID();
-  const { url, error } = await signPdfUpload(supabase, { projectId, documentId, pdfHash });
+  const pdf = { projectId, documentId, pdfHash };
+  if (attach) {
+    // Um envio anterior pode ter parado antes do registro.
+    const stored = await pdfIsStored(pdf);
+    if (stored.data) return { status: "upload", documentId, file: null, attach };
+  }
+  const { data: file, error } = await signPdfUpload(pdf, size);
   if (error) return { status: "error", error: pdfServerError("assinatura do envio", error, UPLOAD_FAILED) };
-  return { status: "upload", documentId, uploadUrl: url, attach };
+  return { status: "upload", documentId, file, attach };
 }
 
 /** O que as duas gravações conferem antes: a pessoa coordena o projeto, e o arquivo chegou. */
@@ -88,12 +105,11 @@ async function openUploadedPdf(
 ): Promise<{ supabase: SupabaseServerClient; error: null } | { supabase: null; error: string }> {
   const gate = await requireCoordinator(pdf.projectId, DENIED);
   if (!gate.ok) return { supabase: null, error: gate.error };
-  const supabase = await createSupabaseServer();
   // Sem esta conferência, um envio perdido viraria documento que não abre.
-  const missing = await missingPdfError(supabase, pdf);
-  return missing
-    ? { supabase: null, error: pdfServerError("conferência do envio", missing, UPLOAD_FAILED) }
-    : { supabase, error: null };
+  const stored = await pdfIsStored(pdf);
+  if (stored.data) return { supabase: await createSupabaseServer(), error: null };
+  const cause = stored.error ?? { message: "o arquivo não chegou" };
+  return { supabase: null, error: pdfServerError("conferência do envio", cause, UPLOAD_FAILED) };
 }
 
 /** Segunda metade, no documento que já existia: só o PDF entra; texto e respostas ficam. */
@@ -158,6 +174,6 @@ async function discardUnregisteredPdf(
   const owner = await supabase.from("documents").select("pdf_hash").eq("id", pdf.documentId).maybeSingle();
   if (owner.data?.pdf_hash === pdf.pdfHash) return true;
   const error = owner.error ?? (await removeDocumentPdfs([pdf]));
-  if (error) console.error("[document-pdfs] PDF sem documento ficou no Storage", { ...pdf, error });
+  if (error) console.error("[document-pdfs] PDF sem documento ficou no bucket", { ...pdf, error });
   return false;
 }

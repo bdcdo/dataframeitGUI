@@ -1,12 +1,13 @@
 import "server-only";
 
-import { PDF_BUCKET, pdfObjectPath } from "@/lib/document-pdf";
+import { createHash } from "node:crypto";
+import { AwsClient, AwsV4Signer } from "aws4fetch";
+import { pdfObjectPath } from "@/lib/document-pdf";
 import type { ServerError } from "@/lib/server-error";
-import { createSupabaseAdmin } from "@/lib/supabase/admin";
-import type { SupabaseServerClient } from "@/lib/supabase/server";
 
-// Tudo o que o app faz com o arquivo do PDF passa por aqui. Enviar e ler usam o
-// cliente da pessoa: quem autoriza são as policies do bucket, ao assinar.
+// Tudo o que o app faz com o arquivo do PDF passa por aqui. O arquivo fica no
+// R2, que não conhece a RLS: quem chama já conferiu, pelo banco, que a pessoa lê
+// o documento (ler) ou coordena o projeto (enviar e apagar).
 
 export interface StoredPdf {
   projectId: string;
@@ -14,37 +15,110 @@ export interface StoredPdf {
   pdfHash: string;
 }
 
+export interface SignedPdfUpload {
+  url: string;
+  /** Fazem parte da assinatura: sem eles, ou com outro valor, o R2 recusa o envio. */
+  headers: Record<string, string>;
+}
+
+type Result<T> = { data: T; error: null } | { data: null; error: ServerError };
+
+const UPLOAD_SECONDS = 2 * 60 * 60;
+const REQUEST_TIMEOUT_MS = 10_000;
+
+function config() {
+  const { R2_BUCKET_URL: bucketUrl, R2_ACCESS_KEY_ID: accessKeyId, R2_SECRET_ACCESS_KEY: secretAccessKey } = process.env;
+  if (!bucketUrl || !accessKeyId || !secretAccessKey) {
+    throw new Error("Os PDFs exigem R2_BUCKET_URL, R2_ACCESS_KEY_ID e R2_SECRET_ACCESS_KEY");
+  }
+  return { bucketUrl, credentials: { accessKeyId, secretAccessKey, service: "s3", region: "auto" } };
+}
+
 const pathOf = ({ projectId, documentId, pdfHash }: StoredPdf) => pdfObjectPath(projectId, documentId, pdfHash);
 
-/** Endereço para o navegador enviar o arquivo; `url` null = ele já chegou num envio anterior. */
-export async function signPdfUpload(
-  supabase: SupabaseServerClient,
+async function attempt<T>(run: () => Promise<T>): Promise<Result<T>> {
+  try {
+    return { data: await run(), error: null };
+  } catch (error) {
+    return { data: null, error: { message: error instanceof Error ? error.message : String(error) } };
+  }
+}
+
+async function presign(
   pdf: StoredPdf,
-): Promise<{ url: string | null; error: null } | { url: null; error: ServerError }> {
-  const { data, error } = await supabase.storage.from(PDF_BUCKET).createSignedUploadUrl(pathOf(pdf));
-  if (!error) return { url: data.signedUrl, error: null };
-  // O Storage não assina por cima de arquivo que já existe, e ali só pode estar
-  // este mesmo, porque o caminho leva o hash.
-  return (await missingPdfError(supabase, pdf)) ? { url: null, error } : { url: null, error: null };
+  { method, seconds, headers }: { method: "GET" | "PUT"; seconds: number; headers?: Record<string, string> },
+): Promise<string> {
+  const { bucketUrl, credentials } = config();
+  const signer = new AwsV4Signer({
+    ...credentials,
+    method,
+    url: `${bucketUrl}/${pathOf(pdf)}?X-Amz-Expires=${seconds}`,
+    headers,
+    signQuery: true,
+    allHeaders: true,
+  });
+  return (await signer.sign()).url.toString();
 }
 
-/** O erro de quem procura um arquivo que não chegou, ou null quando ele está lá. */
-export async function missingPdfError(supabase: SupabaseServerClient, pdf: StoredPdf): Promise<ServerError | null> {
-  const { error } = await supabase.storage.from(PDF_BUCKET).info(pathOf(pdf));
-  return error;
-}
-
-export async function signPdfRead(supabase: SupabaseServerClient, pdf: StoredPdf, seconds: number) {
-  return supabase.storage.from(PDF_BUCKET).createSignedUrl(pathOf(pdf), seconds);
+async function request(path: string, init: RequestInit): Promise<Response> {
+  const { bucketUrl, credentials } = config();
+  return new AwsClient({ ...credentials, retries: 2 }).fetch(`${bucketUrl}${path}`, {
+    ...init,
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
 }
 
 /**
- * Apaga PDFs; arquivo que não existe não é erro. Usa a service key porque o
- * bucket não tem policy de DELETE: assim ninguém tira pela API do Storage o
- * arquivo de um documento que ainda existe. Quem chama já conferiu que a pessoa
- * é coordenadora do projeto.
+ * Endereço para o navegador enviar o arquivo. Tamanho, tipo e SHA-256 entram na
+ * assinatura: o arquivo que chega é o que foi declarado, ou não chega.
  */
+export async function signPdfUpload(pdf: StoredPdf, size: number): Promise<Result<SignedPdfUpload>> {
+  const headers = {
+    "content-type": "application/pdf",
+    "x-amz-checksum-sha256": Buffer.from(pdf.pdfHash, "hex").toString("base64"),
+  };
+  return attempt(async () => ({
+    headers,
+    // `content-length` fica fora do retorno: o navegador o põe sozinho e não deixa a página pôr.
+    url: await presign(pdf, {
+      method: "PUT",
+      seconds: UPLOAD_SECONDS,
+      headers: { ...headers, "content-length": String(size) },
+    }),
+  }));
+}
+
+export async function signPdfRead(pdf: StoredPdf, seconds: number): Promise<Result<string>> {
+  return attempt(() => presign(pdf, { method: "GET", seconds }));
+}
+
+export async function pdfIsStored(pdf: StoredPdf): Promise<Result<boolean>> {
+  return attempt(async () => {
+    const { ok, status } = await request(`/${pathOf(pdf)}`, { method: "HEAD" });
+    if (!ok && status !== 404) throw new Error(`HEAD respondeu ${status}`);
+    return ok;
+  });
+}
+
+/** Apaga PDFs, até 1.000 por chamada; arquivo que não existe não é erro. */
 export async function removeDocumentPdfs(pdfs: readonly StoredPdf[]): Promise<ServerError | null> {
-  const { error } = await createSupabaseAdmin().storage.from(PDF_BUCKET).remove(pdfs.map(pathOf));
+  // Os caminhos são só UUIDs e hexadecimais: não há o que escapar no XML.
+  const keys = pdfs.map((pdf) => `<Object><Key>${pathOf(pdf)}</Key></Object>`).join("");
+  const body = `<Delete><Quiet>true</Quiet>${keys}</Delete>`;
+  const { error } = await attempt(async () => {
+    const response = await request("?delete=", {
+      method: "POST",
+      headers: {
+        "content-type": "application/xml",
+        "content-md5": createHash("md5").update(body).digest("base64"),
+      },
+      body,
+    });
+    const answer = await response.text();
+    // A falha de um arquivo vem no corpo de uma resposta 200.
+    if (!response.ok || answer.includes("<Error>")) {
+      throw new Error(`DELETE respondeu ${response.status}: ${answer.slice(0, 500)}`);
+    }
+  });
   return error;
 }
