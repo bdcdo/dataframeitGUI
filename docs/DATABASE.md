@@ -136,7 +136,7 @@ Mapa do que existe e para que serve, conferido contra as migrations por `fronten
 |---|---|
 | `projects` | configuração do projeto: schema (`pydantic_code` é a fonte de verdade, `pydantic_fields` o JSON derivado para a UI), prompt, LLM, regras de comparação e automação, versão do schema |
 | `schema_change_log` | histórico versionado das mudanças de schema (ver `CLAUDE.md`, regras do schema) |
-| `schema_suggestions` | sugestões de mudança numa pergunta, feitas por membros e decididas pela coordenação |
+| `schema_suggestions` | sugestões de mudança numa pergunta, feitas por membros e decididas pela coordenação; numa sessão de usuário, `resolved_by` só muda para o próprio usuário, por gatilho |
 | `researcher_field_orders` | ordem das perguntas escolhida por cada pesquisador |
 | `rounds` | rodadas de codificação de um projeto; `projects.current_round_id` aponta a atual |
 
@@ -154,7 +154,7 @@ O formato de cada item de `projects.pydantic_fields` é o schema Zod `PydanticFi
 
 | Tabela | Para que serve |
 |---|---|
-| `responses` | respostas de humanos e do LLM por documento; `is_latest` marca a vigente, `answer_field_hashes` a versão de cada pergunta respondida, e `schema_version_*` a versão do schema inteiro, obrigatória na vigente |
+| `responses` | respostas de humanos e do LLM por documento; `is_latest` marca a vigente, `answer_field_hashes` a versão de cada pergunta respondida (NULL quando não se sabe; o banco recusa `{}`), e `schema_version_*` a versão do schema inteiro, obrigatória na vigente |
 | `llm_runs` | execuções do CLI de LLM (status, progresso, erro) |
 
 **Comparação**

@@ -1305,4 +1305,313 @@ $$;
 
 RESET ROLE;
 
+-- ===== Autoria e visibilidade explícitas (#504) =====
+-- Fixtures próprias. O projeto 09 é criado pelo coordenador, que NÃO é membro
+-- dele: cobre o criador sem linha em project_members.
+INSERT INTO public.projects
+  (id, name, created_by, pydantic_fields, pydantic_code, pydantic_hash)
+VALUES (
+  '82000000-0000-0000-0000-000000000009',
+  'schema actor test',
+  '81000000-0000-0000-0000-000000000001',
+  '[]',
+  'class Analysis: pass',
+  'hash-actor'
+);
+INSERT INTO public.project_members (project_id, user_id, role) VALUES (
+  '82000000-0000-0000-0000-000000000009',
+  '81000000-0000-0000-0000-000000000002',
+  'pesquisador'
+);
+INSERT INTO public.schema_suggestions
+  (id, project_id, field_name, suggested_by, suggested_changes)
+SELECT id::uuid,
+       '82000000-0000-0000-0000-000000000009',
+       'campo',
+       '81000000-0000-0000-0000-000000000002',
+       '{}'
+FROM (VALUES
+  ('85000000-0000-0000-0000-000000000011'),
+  ('85000000-0000-0000-0000-000000000012'),
+  ('85000000-0000-0000-0000-000000000013'),
+  ('85000000-0000-0000-0000-000000000014')
+) AS suggestion(id);
+
+GRANT SELECT, UPDATE ON public.schema_suggestions TO service_role;
+
+-- O gate chamado por uma função do dono, em que a RLS de `projects` não se
+-- aplica: a resposta tem de sair da checagem do próprio gate.
+CREATE FUNCTION pg_temp.gate_without_rls(p_project_id uuid)
+RETURNS text
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT g.status
+  FROM public.schema_revision_gate(p_project_id, 0) AS g
+$$;
+GRANT EXECUTE ON FUNCTION pg_temp.gate_without_rls(uuid)
+  TO authenticated, service_role;
+
+-- ----- Gate sem a RLS: cada papel recebe a resposta certa -----
+DO $$
+DECLARE
+  v_case record;
+  v_status text;
+BEGIN
+  FOR v_case IN
+    SELECT * FROM (VALUES
+      ('coordenador membro', 'authenticated', 'user_schema_coordinator', '81000000-0000-0000-0000-000000000001', '82000000-0000-0000-0000-000000000008', 'ok'),
+      ('criador sem membership', 'authenticated', 'user_schema_coordinator', '81000000-0000-0000-0000-000000000001', '82000000-0000-0000-0000-000000000009', 'ok'),
+      ('master', 'authenticated', 'user_schema_master', '81000000-0000-0000-0000-000000000004', '82000000-0000-0000-0000-000000000009', 'ok'),
+      ('pesquisador', 'authenticated', 'user_schema_researcher', '81000000-0000-0000-0000-000000000002', '82000000-0000-0000-0000-000000000009', 'forbidden'),
+      ('não membro', 'authenticated', 'user_schema_outsider', '81000000-0000-0000-0000-000000000003', '82000000-0000-0000-0000-000000000009', 'not_found'),
+      ('não membro, projeto inexistente', 'authenticated', 'user_schema_outsider', '81000000-0000-0000-0000-000000000003', '82000000-0000-0000-0000-000000000099', 'not_found'),
+      ('master, projeto inexistente', 'authenticated', 'user_schema_master', '81000000-0000-0000-0000-000000000004', '82000000-0000-0000-0000-000000000099', 'not_found'),
+      ('identidade sem vínculo', 'authenticated', 'user_schema_unmapped', '81000000-0000-0000-0000-000000000001', '82000000-0000-0000-0000-000000000009', 'not_found'),
+      ('sem claims', 'authenticated', NULL, NULL, '82000000-0000-0000-0000-000000000009', 'not_found'),
+      ('serviço', 'service_role', NULL, NULL, '82000000-0000-0000-0000-000000000009', 'ok'),
+      ('serviço, projeto inexistente', 'service_role', NULL, NULL, '82000000-0000-0000-0000-000000000099', 'not_found')
+    ) AS c(label, role_name, sub, uid, project_id, expected)
+  LOOP
+    PERFORM set_config(
+      'request.jwt.claims',
+      jsonb_strip_nulls(
+        jsonb_build_object('sub', v_case.sub, 'supabase_uid', v_case.uid)
+      )::text,
+      true
+    );
+    PERFORM set_config('role', v_case.role_name, true);
+    v_status := pg_temp.gate_without_rls(v_case.project_id::uuid);
+    PERFORM set_config('role', 'none', true);
+
+    IF v_status IS DISTINCT FROM v_case.expected THEN
+      RAISE EXCEPTION 'FALHOU gate explícito (%): esperado %, veio %',
+        v_case.label, v_case.expected, v_status;
+    END IF;
+  END LOOP;
+
+  RAISE NOTICE 'OK gate explícito: papel e identidade decidem sem depender da RLS';
+END;
+$$;
+
+-- ----- RPCs: projeto fora do alcance responde igual a projeto inexistente -----
+-- Vale para quem não é membro e para a sessão sem identidade resolvida.
+DO $$
+DECLARE
+  v_claims text;
+  v_actor uuid := '81000000-0000-0000-0000-000000000003';
+  v_project uuid;
+  v_rows jsonb;
+BEGIN
+  FOREACH v_claims IN ARRAY ARRAY[
+    '{"sub":"user_schema_outsider","supabase_uid":"81000000-0000-0000-0000-000000000003"}',
+    '{"sub":"user_schema_unmapped","supabase_uid":"81000000-0000-0000-0000-000000000001"}'
+  ] LOOP
+    FOREACH v_project IN ARRAY ARRAY[
+      '82000000-0000-0000-0000-000000000009',
+      '82000000-0000-0000-0000-000000000099'
+    ]::uuid[] LOOP
+      PERFORM set_config('request.jwt.claims', v_claims, true);
+      PERFORM set_config('role', 'authenticated', true);
+      SELECT jsonb_agg(to_jsonb(r)) INTO v_rows
+      FROM (
+        SELECT * FROM public.commit_project_schema(
+          v_project, 0, '[]', 'x', 0, 2, 0, 'minor',
+          '[{"field_name":"x","change_summary":"x"}]', v_actor
+        )
+        UNION ALL
+        SELECT * FROM public.approve_schema_suggestion(
+          '85000000-0000-0000-0000-000000000011',
+          v_project, 0, '[]', 'x', 0, 2, 0, 'minor',
+          '[{"field_name":"x","change_summary":"x"}]', v_actor
+        )
+        UNION ALL
+        SELECT * FROM public.resolve_schema_suggestion(
+          '85000000-0000-0000-0000-000000000011', v_project, 0, v_actor
+        )
+      ) AS r;
+      PERFORM set_config('role', 'none', true);
+
+      IF jsonb_array_length(v_rows) <> 3 OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(v_rows) AS e(r)
+        WHERE jsonb_strip_nulls(e.r) <> '{"status":"not_found"}'
+      ) THEN
+        RAISE EXCEPTION 'FALHOU resposta uniforme (%, %): %',
+          v_claims, v_project, v_rows;
+      END IF;
+    END LOOP;
+  END LOOP;
+
+  RAISE NOTICE 'OK resposta uniforme: as três RPCs devolvem not_found sem distinguir';
+END;
+$$;
+
+-- ----- resolve_schema_suggestion: o autor é o usuário da sessão -----
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"user_schema_coordinator","supabase_uid":"81000000-0000-0000-0000-000000000001"}',
+  true
+);
+SET LOCAL ROLE authenticated;
+
+DO $$
+DECLARE
+  v_actor uuid;
+  v_status text;
+BEGIN
+  FOREACH v_actor IN ARRAY ARRAY[
+    '81000000-0000-0000-0000-000000000002', NULL
+  ]::uuid[] LOOP
+    SELECT r.status INTO v_status
+    FROM public.resolve_schema_suggestion(
+      '85000000-0000-0000-0000-000000000011',
+      '82000000-0000-0000-0000-000000000009',
+      0,
+      v_actor
+    ) AS r;
+    IF v_status IS DISTINCT FROM 'forbidden' THEN
+      RAISE EXCEPTION 'FALHOU resolve autoria: autor % recebeu %', v_actor, v_status;
+    END IF;
+  END LOOP;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.schema_suggestions
+    WHERE id = '85000000-0000-0000-0000-000000000011'
+      AND status = 'pending'
+      AND resolved_by IS NULL
+  ) THEN
+    RAISE EXCEPTION 'FALHOU resolve autoria: a recusa escreveu na sugestão';
+  END IF;
+  RAISE NOTICE 'OK resolve autoria: autor divergente é recusado sem escrita';
+END;
+$$;
+
+-- ----- resolved_by: guarda de coluna no UPDATE direto -----
+DO $$
+DECLARE
+  v_count int;
+BEGIN
+  BEGIN
+    UPDATE public.schema_suggestions
+    SET status = 'rejected',
+        resolved_by = '81000000-0000-0000-0000-000000000002',
+        resolved_at = now()
+    WHERE id = '85000000-0000-0000-0000-000000000012';
+    RAISE EXCEPTION 'TESTE FALHOU: resolved_by aceitou outro usuário';
+  EXCEPTION
+    WHEN insufficient_privilege THEN
+      IF SQLERRM <> 'resolved_by must be the authenticated user' THEN
+        RAISE;
+      END IF;
+  END;
+
+  -- A rejeição como `rejectSchemaSuggestion` a grava.
+  UPDATE public.schema_suggestions
+  SET status = 'rejected',
+      resolved_by = '81000000-0000-0000-0000-000000000001',
+      resolved_at = now(),
+      rejection_reason = 'não se aplica'
+  WHERE id = '85000000-0000-0000-0000-000000000012'
+    AND status = 'pending';
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+  IF v_count <> 1 THEN
+    RAISE EXCEPTION 'FALHOU resolved_by: rejeição legítima não gravou';
+  END IF;
+
+  BEGIN
+    UPDATE public.schema_suggestions
+    SET resolved_by = NULL
+    WHERE id = '85000000-0000-0000-0000-000000000012';
+    RAISE EXCEPTION 'TESTE FALHOU: resolved_by aceitou ser apagado';
+  EXCEPTION
+    WHEN insufficient_privilege THEN
+      IF SQLERRM <> 'resolved_by must be the authenticated user' THEN
+        RAISE;
+      END IF;
+  END;
+  RAISE NOTICE 'OK resolved_by: só muda para o próprio usuário';
+END;
+$$;
+
+RESET ROLE;
+
+-- Outro gestor edita uma sugestão já resolvida sem tocar em `resolved_by`: a
+-- guarda é da coluna, não da linha.
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"user_schema_master","supabase_uid":"81000000-0000-0000-0000-000000000004"}',
+  true
+);
+SET LOCAL ROLE authenticated;
+
+DO $$
+DECLARE
+  v_count int;
+  v_status text;
+BEGIN
+  UPDATE public.schema_suggestions
+  SET rejection_reason = 'motivo corrigido'
+  WHERE id = '85000000-0000-0000-0000-000000000012';
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+  IF v_count <> 1 THEN
+    RAISE EXCEPTION 'FALHOU resolved_by: edição de outra coluna foi barrada';
+  END IF;
+
+  SELECT r.status INTO v_status
+  FROM public.resolve_schema_suggestion(
+    '85000000-0000-0000-0000-000000000013',
+    '82000000-0000-0000-0000-000000000009',
+    0,
+    '81000000-0000-0000-0000-000000000004'
+  ) AS r;
+  IF v_status IS DISTINCT FROM 'saved' THEN
+    RAISE EXCEPTION 'FALHOU resolve master: recebeu %', v_status;
+  END IF;
+  RAISE NOTICE 'OK resolve master: resolve em nome próprio';
+END;
+$$;
+
+RESET ROLE;
+
+-- ----- Serviço: resolve em nome de quem decidiu -----
+-- Os claims de usuário ficam de propósito no segundo passo: quem decide é o
+-- papel da requisição, não o que sobrou no contexto da sessão.
+SELECT set_config('request.jwt.claims', '{}', true);
+SET LOCAL ROLE service_role;
+
+DO $$
+DECLARE
+  v_status text;
+BEGIN
+  SELECT r.status INTO v_status
+  FROM public.resolve_schema_suggestion(
+    '85000000-0000-0000-0000-000000000014',
+    '82000000-0000-0000-0000-000000000009',
+    0,
+    '81000000-0000-0000-0000-000000000001'
+  ) AS r;
+  IF v_status IS DISTINCT FROM 'saved' THEN
+    RAISE EXCEPTION 'FALHOU resolve serviço: recebeu %', v_status;
+  END IF;
+
+  PERFORM set_config(
+    'request.jwt.claims',
+    '{"sub":"user_schema_researcher","supabase_uid":"81000000-0000-0000-0000-000000000002"}',
+    true
+  );
+  UPDATE public.schema_suggestions
+  SET status = 'approved',
+      resolved_by = '81000000-0000-0000-0000-000000000001',
+      resolved_at = now()
+  WHERE id = '85000000-0000-0000-0000-000000000011';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'FALHOU resolve serviço: UPDATE direto não gravou';
+  END IF;
+  RAISE NOTICE 'OK resolve serviço: service_role grava a autoria informada';
+END;
+$$;
+
+RESET ROLE;
+
 ROLLBACK;

@@ -485,16 +485,18 @@ function isAllowedOption(field: PydanticField, value: unknown): boolean {
 /**
  * Se o valor do seletor basta para ir ao gabarito. Segue a validação de
  * `set_error_resolution` e, fora das duas regras do último parágrafo, é igual
- * a ela ou mais restritiva. É mais restritiva em quatro pontos:
+ * a ela ou mais restritiva. É mais restritiva em três pontos:
  * - grupo de subcampos: a RPC aceita qualquer texto não vazio no lugar do
  *   registro, e aqui só entram o registro de subcampos ou `NOT_INFORMED`
  *   (`hasGroupValue`);
  * - texto simples: "Outro: " sem complemento não conta como preenchido, e a
  *   RPC o aceita;
  * - branco: aqui se mede pelo `trim()` do JS, que tira também tabulação e
- *   NBSP, e o `btrim` da RPC só tira o espaço comum;
- * - data: parte completa fora do intervalo, como dia 32, mês 13 ou ano 0999,
- *   fica de fora (`arePartsValid`), e a RPC a aceita.
+ *   NBSP, e o `btrim` da RPC só tira o espaço comum.
+ *
+ * A faixa da data (dia 32, mês 13 ou ano 0999 ficam de fora) é a mesma dos dois
+ * lados, `arePartsValid` aqui e `error_resolution_value_problem` no banco. As
+ * listas de datas de `llm_error_decisions.test.sql` prendem as duas.
  *
  * Duas regras da RPC não moram aqui. A data só de dígitos (até 2/2/4) é
  * garantida pelo controle de data do FieldRenderer: um valor pré-carregado

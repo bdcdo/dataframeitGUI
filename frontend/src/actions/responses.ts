@@ -233,11 +233,9 @@ function buildResponsePayload({
   const payload = {
     answers: answersToPersist,
     justifications,
-    // Legado não grava a coluna: no INSERT ela nasce NULL, no UPDATE fica como
-    // está. Trocar um `{}` antigo por NULL aqui mudaria o `responses_hash` de
-    // `llm_error_context`, que lê o valor cru, e a decisão do LLM Insights
-    // cairia como "Fontes alteradas" sem resposta nenhuma ter mudado. A troca
-    // é da migration do passo 2 da #654, junto com esse hash.
+    // Sem proveniência por campo, a coluna fica de fora: no INSERT ela nasce
+    // NULL, no UPDATE fica como está. Mandar `{}` seria erro para quem codifica:
+    // `responses_answer_field_hashes_not_empty_check` recusa.
     ...(provenance.kind === "per_field" && { answer_field_hashes: provenance.hashes }),
     ...resolveSchemaProvenance({ project, stampsCurrentSchema, existing }),
     // O id vem da tela, não da releitura feita durante o save. O trigger do
