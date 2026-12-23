@@ -177,6 +177,18 @@ ruby -ryaml -e '
   light = jobs.fetch("lint").fetch("steps").map { |step| step["run"].to_s }.find { |text| text.include?("--hook-stage pre-commit --all-files") } or abort("o lint não roda os hooks de pre-commit com --all-files")
   abort("o lint precisa tirar o SKIP de ci-exempt-gates.json") unless light =~ /SKIP="\$\(jq -r .keys \| join\(","\). \.github\/ci-exempt-gates\.json\)"/
 
+  # O build não tem hook de onde derivar a célula: sem esta guarda, apagar o
+  # job (e o nome dele no ci-required) passaria verde. `continue-on-error`
+  # daria success a um build quebrado, e `--target` pararia antes dele.
+  build = jobs["build"] or abort("o ci.yml precisa do job build: sem ele, o next build só roda no deploy, depois do merge")
+  image = build.fetch("steps").find { |step| step["run"].to_s =~ /^\s*docker build / } or abort("o job build precisa rodar o docker build do frontend")
+  abort("o docker build precisa rodar em frontend/, o contexto do deploy") unless image["working-directory"] == "frontend"
+  abort("o docker build não pode usar --target: precisa montar o Dockerfile inteiro") if image["run"].include?("--target")
+  [build, image].each do |node|
+    loose = node.keys & %w[if continue-on-error]
+    abort("o job build não pode ter #{loose.join(", ")}: o build quebrado passaria") unless loose.empty?
+  end
+
   # As exceções db-tests, llm-runs-contract e gitleaks apontam para os jobs
   # que chamam outro workflow. Workflow chamado que deixe de aceitar a chamada,
   # ou peça permissão que o job não concede, derruba o ci.yml inteiro na
