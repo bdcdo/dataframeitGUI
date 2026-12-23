@@ -2,7 +2,6 @@ import "server-only";
 
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import { isCodingComplete } from "@/lib/coding-completeness";
-import { drainAutoReviewReconciliationRequests } from "@/lib/auto-review-reconciler";
 import type { PydanticField } from "@/lib/types";
 import { serverErrorScope, type ServerError } from "@/lib/server-error";
 
@@ -14,68 +13,13 @@ const codingSyncError = serverErrorScope("coding-sync");
 const syncError = (step: string, error: ServerError) =>
   codingSyncError(step, error, SYNC_FAILED);
 
-async function drainAutoReviewForProject(projectId: string): Promise<void> {
-  const result = await drainAutoReviewReconciliationRequests({ projectId });
-  if (result.failed > 0) {
-    throw new Error(
-      `${result.failed} pedido(s) de reconciliação permaneceram na fila`,
-    );
-  }
-}
-
-// Primeiro envio completo em projeto de auto-revisão: materializa a fila de quem
-// codificou. Falha não bloqueia o submit, porque o pedido continua na fila de
-// reconciliação e o coordenador pode regenerar o backlog
-// (regenerateAutoReviewBacklog).
-async function startAutoReview(
-  params: Pick<SyncCodingAssignmentParams, "projectId" | "documentId" | "userId">,
-): Promise<void> {
-  try {
-    await drainAutoReviewForProject(params.projectId);
-  } catch (err) {
-    console.error(
-      `[auto-review] ${JSON.stringify({
-        event: "inline_call_failed",
-        projectId: params.projectId,
-        documentId: params.documentId,
-        userId: params.userId,
-        error: err instanceof Error ? err.message : String(err),
-      })}`,
-    );
-  }
-}
-
 export interface SyncCodingAssignmentParams {
   projectId: string;
   documentId: string;
   userId: string;
   fields: PydanticField[];
   sanitizedAnswers: Record<string, unknown>;
-  automationMode: string | null | undefined;
-  hadCompletedResponse: boolean;
   roundId: string;
-}
-
-async function reconcileEditedResponse(
-  params: Pick<SyncCodingAssignmentParams, "projectId" | "documentId" | "userId">,
-): Promise<{ error?: string }> {
-  try {
-    await drainAutoReviewForProject(params.projectId);
-    return {};
-  } catch (error) {
-    console.error(
-      `[auto-review] ${JSON.stringify({
-        event: "edit_reconcile_failed",
-        projectId: params.projectId,
-        documentId: params.documentId,
-        userId: params.userId,
-        error: error instanceof Error ? error.message : String(error),
-      })}`,
-    );
-    return {
-      error: "Resposta salva e revisão anterior invalidada, mas a nova fila não pôde ser reconciliada. Tente salvar novamente.",
-    };
-  }
 }
 
 async function completeCodingAssignment(
@@ -90,15 +34,7 @@ async function completeCodingAssignment(
     .eq("user_id", params.userId)
     .eq("type", "codificacao")
     .eq("round_id", params.roundId);
-  if (error) return { error: syncError("conclusão do assignment", error) };
-
-  // Reenvio não passa por aqui: syncCodingAssignmentStatus já drenou a fila
-  // antes, inclusive quando o primeiro envio gravou a resposta e falhou no
-  // UPDATE acima.
-  if (!params.hadCompletedResponse && params.automationMode === "auto_review_llm") {
-    await startAutoReview(params);
-  }
-  return {};
+  return error ? { error: syncError("conclusão do assignment", error) } : {};
 }
 
 async function keepCodingAssignmentInProgress(
@@ -129,8 +65,7 @@ async function keepCodingAssignmentInProgress(
 }
 
 // Recalcula o status do assignment de "codificacao" logo depois de um save:
-// conclui (e inicia a auto-revisão, se for o modo) quando todo campo está
-// respondido; caso contrário regride para em_andamento — mas nunca para fora
+// conclui quando todo campo está respondido; caso contrário regride para em_andamento — mas nunca para fora
 // de concluido. Mesma forma "recalcula + atualiza assignment" já estabelecida
 // por syncCompareAssignment (compare-sync.ts) para o tipo "comparacao".
 export async function syncCodingAssignmentStatus(
@@ -138,16 +73,8 @@ export async function syncCodingAssignmentStatus(
   params: SyncCodingAssignmentParams,
 ): Promise<{ error?: string }> {
   // Definição única de "codificação completa" — ver lib/coding-completeness.
-  // O mesmo helper gateia o backlog de auto-revisão (issue #174).
+  // O mesmo helper gateia a fila de auto-revisão (issue #174).
   const allAnswered = isCodingComplete(params.fields, params.sanitizedAnswers);
-
-  // A response humana continua sendo a mesma row depois do primeiro submit.
-  // Portanto, qualquer save posterior precisa reconciliar imediatamente os
-  // ciclos que dependiam do valor anterior.
-  if (params.hadCompletedResponse) {
-    const reconciliation = await reconcileEditedResponse(params);
-    if (reconciliation.error) return reconciliation;
-  }
 
   // Até o #608 a promoção era gateada também pelo canal de escrita
   // (`allAnswered && !isAutoSave`): sair da página disparava

@@ -50,6 +50,7 @@ function decision(overrides: Partial<AutoReviewDecision> = {}): AutoReviewDecisi
     final_verdict: null,
     final_decided_at: null,
     arbitrator_comment: null,
+    self_justification: null,
     ...overrides,
   };
 }

@@ -13,8 +13,8 @@ import { AutoReviewJustificationInput } from "./AutoReviewJustificationInput";
 import { AutoReviewFooter } from "./AutoReviewFooter";
 
 export interface AutoReviewField {
-  fieldReviewId: string;
   fieldName: string;
+  fieldHash: string | null;
   fieldDescription: string | null;
   fieldHelpText: string | null;
   humanAnswer: unknown;

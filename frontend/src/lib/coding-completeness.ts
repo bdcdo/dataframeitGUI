@@ -133,9 +133,9 @@ export function missingRequiredHumanFields(
 
 // True quando todos os campos obrigatórios e visíveis para o humano estão
 // respondidos. Fonte única da regra de "codificação completa", espelhada pelo
-// gate inline de saveResponse (promoção a "concluido") e pelo backlog de
-// auto-revisão (regenerateAutoReviewBacklog). Ver issue #174: sem esse gate, o
-// backlog varria codificações em andamento (parciais) para a arbitragem, onde
+// gate inline de saveResponse (promoção a "concluido") e pela fila de
+// auto-revisão (auto-review-computed.ts). Ver issue #174: sem esse gate, a
+// fila levava codificações em andamento (parciais) para a arbitragem, onde
 // apareciam como "(vazio)" em diversos campos. Puro/client-safe — usado tanto
 // em server actions quanto em testes Vitest.
 //

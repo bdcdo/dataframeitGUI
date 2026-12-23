@@ -1,9 +1,10 @@
 import "server-only";
 
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
+import { loadAutoReviewQueue } from "@/lib/auto-review-queue";
+import { fetchAllIn, rowsOrThrow, writeIn } from "@/lib/supabase/fetch-all-paged";
 import { fetchFieldAnswers, fetchProjectValueEquivalences } from "@/lib/value-equivalence-query";
 import { fetchFieldDefinition } from "@/lib/reviews/field-definition";
-import { drainAutoReviewReconciliationRequests } from "@/lib/auto-review-reconciler";
 import { resyncProjectCompareAssignments } from "@/lib/compare-assignment-sync";
 import { affectedValueKeys, equivalenceValueKey, type ValueEquivalence } from "@/lib/equivalence";
 import { errorMessage } from "@/lib/utils";
@@ -11,8 +12,9 @@ import { PostgrestWriteError } from "@/lib/supabase/rls-guard";
 
 // O que muda fora do documento quando uma equivalência de valor nasce ou é
 // desfeita. Ela vale no projeto inteiro, então a divergência muda em todo
-// documento que tem um dos valores da classe: a fila da Comparação e a
-// auto-revisão desses documentos precisam ser recalculadas.
+// documento que tem um dos valores da classe. A auto-revisão é calculada na
+// leitura; o que está gravado, e precisa acompanhar, são as tarefas de
+// comparação e as contestações à espera de um árbitro.
 
 type AdminClient = ReturnType<typeof createSupabaseAdmin>;
 
@@ -73,14 +75,42 @@ async function affectedKeysByField(
   );
 }
 
+// Contestação à espera do árbitro cujos dois valores ficaram iguais: não há mais
+// o que julgar. Quem diz isso é o cálculo da fila, e a decisão que já não vale
+// sai da tabela; o banco a guarda no histórico e fecha a tarefa do árbitro.
+async function withdrawSettledContests(
+  admin: AdminClient,
+  projectId: string,
+  documentIds: readonly string[],
+): Promise<void> {
+  const contests = rowsOrThrow("contestações abertas", await fetchAllIn<{ id: string }>(documentIds, (ids) =>
+    admin
+      .from("field_reviews")
+      .select("id")
+      .eq("project_id", projectId)
+      .in("document_id", ids)
+      .eq("self_verdict", "contesta_llm")
+      .is("final_verdict", null)
+      .is("superseded_at", null),
+  ));
+  // O projeto inteiro só é lido quando há contestação que possa ter caído.
+  if (contests.length === 0) return;
+  const { cells } = await loadAutoReviewQueue(admin, projectId);
+  const lapsed = new Set(cells.map((cell) => cell.lapsedDecisionId));
+  const settled = contests.map((contest) => contest.id).filter((id) => lapsed.has(id));
+  // O voto do árbitro pode ter chegado depois da leitura: a decidida fica.
+  const { error } = await writeIn(settled, (ids) =>
+    admin.from("field_reviews").delete().eq("project_id", projectId).in("id", ids).is("final_verdict", null).select("id"),
+  );
+  if (error) throw new PostgrestWriteError(error);
+}
+
 /**
- * Pós-commit, fora do caminho da resposta ao clique: enfileira e drena UMA vez
- * a reconciliação da auto-revisão dos documentos afetados pelas mudanças e
- * ressincroniza as comparações só desses documentos. Admin client porque a
- * RLS de quem clicou não alcança os assignments de outros revisores nem a
- * fila de reconciliação; a autorização da mudança já foi provada pela RPC que
- * a gravou. Falha só é registrada: a equivalência já está gravada, e o
- * próximo save ou o reparo do coordenador recalculam.
+ * Pós-commit, fora do caminho da resposta ao clique: retira da arbitragem o que
+ * a equivalência resolveu e ressincroniza as comparações, só nos documentos
+ * afetados. Admin client porque a RLS de quem clicou não alcança as tarefas dos
+ * outros; a autorização da mudança já foi provada pela RPC que a gravou. Falha
+ * só é registrada: a equivalência já está gravada.
  */
 export async function propagateValueEquivalenceChange(input: {
   projectId: string;
@@ -105,15 +135,10 @@ export async function propagateValueEquivalenceChange(input: {
     );
     const documentIds = [...new Set(perField.flat())];
     if (documentIds.length === 0) return;
-    const { error } = await admin.rpc("enqueue_auto_review_reconciliation_for_documents", {
-      p_project_id: projectId,
-      p_document_ids: documentIds,
-    });
-    if (error) throw new PostgrestWriteError(error);
-    // Auto-revisão e comparação são independentes: as duas correm juntas, e a
+    // Arbitragem e comparação são independentes: as duas correm juntas, e a
     // falha de uma não esconde a outra.
     const results = await Promise.allSettled([
-      drainAutoReviewReconciliationRequests({ projectId }),
+      withdrawSettledContests(admin, projectId, documentIds),
       resyncProjectCompareAssignments(admin, projectId, { documentIds }),
     ]);
     for (const result of results) if (result.status === "rejected") logFailure(result.reason);

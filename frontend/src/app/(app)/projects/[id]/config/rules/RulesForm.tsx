@@ -143,8 +143,8 @@ export function RulesForm(props: RulesFormProps) {
           )}
           <p className="text-xs text-muted-foreground">
             Determina quais abas de revisão aparecem no projeto. Só a
-            auto-revisão começa sozinha, e mudar o modo só afeta novas
-            codificações.
+            auto-revisão começa sozinha, e a mudança vale na hora, também para
+            o que já foi codificado.
           </p>
         </div>
 
