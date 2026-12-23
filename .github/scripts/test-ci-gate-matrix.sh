@@ -251,11 +251,10 @@ ruby -ryaml -e '
   # O texto sai do YAML lido, e não do arquivo, para não casar com comentário.
   reached.each do |file|
     workflow = workflows.fetch(file)
-    text = workflow.to_yaml
-    secrets = text.scan(/\bsecrets\s*(?:\.\s*|\[\s*\W*)(\w+)/).flatten.uniq - ["GITHUB_TOKEN"]
-    abort("#{file} roda em PR e não pode usar o secret #{secrets.join(", ")}: PR de fork não o recebe") unless secrets.empty?
     jobs = workflow.fetch("jobs").values
-    abort("#{file} roda em PR e não pode usar secrets: inherit") if jobs.any? { |job| job["secrets"] == "inherit" }
+    text = workflow.to_yaml.gsub(/\bsecrets\.GITHUB_TOKEN\b/, "")
+    uses_secret = text.match?(/\$\{\{[^}]*\bsecrets\b/) || jobs.any? { |job| job["secrets"] == "inherit" }
+    abort("#{file} roda em PR e não pode usar secret além do GITHUB_TOKEN: PR de fork não o recebe") if uses_secret
     writes = [workflow, *jobs].any? { |node| node["permissions"].to_s.include?("write") }
     abort("#{file} roda em PR e não pode pedir permissão de escrita") if writes
   end
