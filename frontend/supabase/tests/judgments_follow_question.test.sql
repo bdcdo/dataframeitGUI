@@ -141,14 +141,14 @@ INSERT INTO public.responses (id, project_id, document_id, respondent_id, respon
    '7a200000-0000-0000-0000-000000000006', '7a000000-0000-0000-0000-000000000003', 'humano',
    '{"a":"outro","q":"outro","e":"outro"}', '{"a":"a00000000001","q":"q00000000001","e":"e00000000001"}', false, 0, 1, 0);
 
--- Documento 7: geracao LLM legada, com mapa de hashes vazio.
+-- Documento 7: geracao LLM legada, sem mapa de hashes.
 INSERT INTO public.documents (id, project_id, title, text) VALUES
   ('7a200000-0000-0000-0000-000000000007', '7a100000-0000-0000-0000-000000000001', 'Doc 7', 'Texto');
 INSERT INTO public.responses (id, project_id, document_id, respondent_id, respondent_type, answers, answer_field_hashes, is_partial, schema_version_major, schema_version_minor, schema_version_patch) VALUES
   ('7a300000-0000-0000-0000-000000000007', '7a100000-0000-0000-0000-000000000001',
-   '7a200000-0000-0000-0000-000000000007', NULL, 'llm', '{"a":"llm"}', '{}', false, 0, 1, 0),
+   '7a200000-0000-0000-0000-000000000007', NULL, 'llm', '{"a":"llm"}', NULL, false, 0, 1, 0),
   ('7a300000-0000-0000-0000-000000000017', '7a100000-0000-0000-0000-000000000001',
-   '7a200000-0000-0000-0000-000000000007', '7a000000-0000-0000-0000-000000000002', 'humano', '{"a":"llm"}', '{}', false, 0, 1, 0);
+   '7a200000-0000-0000-0000-000000000007', '7a000000-0000-0000-0000-000000000002', 'humano', '{"a":"llm"}', NULL, false, 0, 1, 0);
 
 -- Documento 8: LLM e humano divergem so em `q`, e uma equivalencia "=" funde
 -- os valores, entao nao ha ciclo.
@@ -269,7 +269,7 @@ INSERT INTO public.responses (id, project_id, document_id, respondent_id, respon
    '{"a":"outra versao"}', '{"a":"a0000000000f"}', false, false, 0, 1, 0),
   ('7a300000-0000-0000-0000-000000000033', '7a100000-0000-0000-0000-000000000001',
    '7a200000-0000-0000-0000-000000000001', '7a000000-0000-0000-0000-000000000003', 'humano',
-   '{"a":"sem hash"}', '{}', false, false, 0, 1, 0);
+   '{"a":"sem hash"}', NULL, false, false, 0, 1, 0);
 
 CREATE FUNCTION pg_temp.pair_row(p_a TEXT, p_b TEXT) RETURNS JSONB LANGUAGE sql AS $$
   SELECT jsonb_build_object(

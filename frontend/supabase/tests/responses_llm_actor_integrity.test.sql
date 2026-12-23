@@ -5,7 +5,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
-SELECT plan(14);
+SELECT plan(22);
 
 CREATE OR REPLACE FUNCTION pg_temp.rejected_sqlstate(statement TEXT)
 RETURNS TEXT
@@ -107,6 +107,11 @@ INSERT INTO public.documents (id, project_id, title, text, text_hash) VALUES
     '48330000-0000-0000-0000-000000000004',
     '48320000-0000-0000-0000-000000000001',
     'schema version', 'texto', 'hash-483-4'
+  ),
+  (
+    '48330000-0000-0000-0000-000000000005',
+    '48320000-0000-0000-0000-000000000001',
+    'field hashes', 'texto', 'hash-483-5'
   );
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.responses TO authenticated;
@@ -365,6 +370,87 @@ SELECT is(
   ),
   'responses_latest_has_schema_version_check',
   'resposta sem versão não volta a ser a vigente'
+);
+
+-- Hashes por campo (#648): NULL ou um objeto com ao menos uma pergunta.
+CREATE FUNCTION pg_temp.insert_with_hashes(p_id UUID, p_hashes JSONB)
+RETURNS VOID LANGUAGE sql AS $$
+  INSERT INTO public.responses (
+    id, project_id, document_id, respondent_type, answers, answer_field_hashes, is_latest
+  ) VALUES (
+    p_id, '48320000-0000-0000-0000-000000000001',
+    '48330000-0000-0000-0000-000000000005', 'llm', '{}', p_hashes, false
+  );
+$$;
+
+SELECT is(
+  pg_temp.rejected_constraint(
+    $sql$SELECT pg_temp.insert_with_hashes('48340000-0000-0000-0000-000000000011', '{}')$sql$
+  ),
+  'responses_answer_field_hashes_not_empty_check',
+  'INSERT com mapa de hashes vazio é recusado'
+);
+SELECT is(
+  pg_temp.rejected_constraint(
+    $sql$SELECT pg_temp.insert_with_hashes('48340000-0000-0000-0000-000000000011', '["h1"]')$sql$
+  ),
+  'responses_answer_field_hashes_not_empty_check',
+  'INSERT com hashes que não são objeto é recusado'
+);
+SELECT is(
+  pg_temp.rejected_constraint(
+    $sql$SELECT pg_temp.insert_with_hashes('48340000-0000-0000-0000-000000000011', 'null')$sql$
+  ),
+  'responses_answer_field_hashes_not_empty_check',
+  'INSERT com o null do JSON é recusado: legado é o NULL do SQL'
+);
+SELECT lives_ok(
+  $sql$SELECT pg_temp.insert_with_hashes('48340000-0000-0000-0000-000000000012', NULL)$sql$,
+  'resposta sem proveniência por campo grava NULL'
+);
+SELECT lives_ok(
+  $sql$SELECT pg_temp.insert_with_hashes('48340000-0000-0000-0000-000000000013', '{"q1":null}')$sql$,
+  'mapa com pergunta sem hash conhecido é aceito'
+);
+SELECT is(
+  pg_temp.rejected_constraint(
+    $sql$
+      UPDATE public.responses SET answer_field_hashes = '{}'
+      WHERE id = '48340000-0000-0000-0000-000000000013'
+    $sql$
+  ),
+  'responses_answer_field_hashes_not_empty_check',
+  'UPDATE para mapa de hashes vazio é recusado'
+);
+
+-- O CLI anterior ao #1039 publica `{}` em projeto sem perguntas: a publicação
+-- não pode falhar, e grava NULL.
+CREATE FUNCTION pg_temp.published_hashes(p_hashes JSONB)
+RETURNS JSONB LANGUAGE plpgsql AS $$
+DECLARE
+  v_id UUID;
+BEGIN
+  SELECT public.publish_latest_llm_response(jsonb_build_object(
+    'project_id', project.id,
+    'document_id', '48330000-0000-0000-0000-000000000005',
+    'round_id', project.current_round_id,
+    'respondent_name', 'test/hashes',
+    'answers', '{}'::JSONB,
+    'answer_field_hashes', p_hashes
+  )) INTO v_id
+  FROM public.projects AS project
+  WHERE project.id = '48320000-0000-0000-0000-000000000001';
+  RETURN (SELECT COALESCE(answer_field_hashes, '"NULL do SQL"')
+          FROM public.responses WHERE id = v_id);
+END;
+$$;
+SELECT is(
+  pg_temp.published_hashes('{}'), '"NULL do SQL"'::JSONB,
+  'publicação do LLM com mapa vazio grava NULL'
+);
+SELECT is(
+  pg_temp.published_hashes('{"q1":"h1"}'), '{"q1":"h1"}'::JSONB,
+  'publicação do LLM conserva o mapa preenchido'
 );
 
 SELECT * FROM finish();
