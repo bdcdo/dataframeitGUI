@@ -78,8 +78,8 @@ ALTER POLICY "Users and teammates view profiles" ON public.profiles
   );
 
 -- auth_user_member_identity_ids(projeto) devolvia as identidades da conta num
--- projeto. Sem vínculo é a própria conta, então os três usos passam a comparar
--- com clerk_uid() e o helper sai.
+-- projeto. Sem vínculo é a própria conta, então os dois usos que restam passam a
+-- comparar com clerk_uid() e o helper sai.
 CREATE OR REPLACE FUNCTION public.enforce_project_members_column_guard()
  RETURNS trigger
  LANGUAGE plpgsql
@@ -256,54 +256,6 @@ BEGIN
       public.value_equivalences.value_b
   )
   SELECT inserted.field_name, inserted.value_a, inserted.value_b FROM inserted;
-END;
-$function$;
-
-CREATE OR REPLACE FUNCTION public.remove_value_equivalence(p_project_id uuid, p_equivalence_id uuid)
- RETURNS TABLE(field_name text, field_hash text, value_a jsonb, value_b jsonb)
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
--- As colunas de saida tem os nomes das colunas da tabela.
-#variable_conflict use_column
-DECLARE
-  v_removed public.value_equivalences%ROWTYPE;
-BEGIN
-  SELECT equivalence.*
-  INTO v_removed
-  FROM public.value_equivalences AS equivalence
-  WHERE equivalence.id = p_equivalence_id
-    AND equivalence.project_id = p_project_id
-    AND (
-      (
-        equivalence.reviewer_id = public.clerk_uid()
-        AND equivalence.project_id IN (SELECT public.auth_user_project_ids())
-      )
-      OR equivalence.project_id IN (
-        SELECT public.auth_user_coordinator_or_creator_project_ids()
-      )
-      OR public.is_master()
-    )
-  FOR UPDATE;
-
-  IF NOT FOUND THEN
-    RETURN;
-  END IF;
-
-  -- O gatilho de historico grava 'manually_removed' quando o motivo nao vem.
-  DELETE FROM public.value_equivalences AS equivalence
-  WHERE equivalence.id = p_equivalence_id;
-
-  DELETE FROM public.field_reviews AS review
-  WHERE review.project_id = p_project_id
-    AND review.field_name = v_removed.field_name
-    AND review.field_hash = v_removed.field_hash
-    AND review.self_verdict = 'equivalente'
-    AND LEAST(review.human_answer_snapshot, review.llm_answer_snapshot) = v_removed.value_a
-    AND GREATEST(review.human_answer_snapshot, review.llm_answer_snapshot) = v_removed.value_b;
-
-  RETURN QUERY SELECT v_removed.field_name, v_removed.field_hash, v_removed.value_a, v_removed.value_b;
 END;
 $function$;
 
