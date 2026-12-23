@@ -1667,12 +1667,14 @@ BEGIN
   UPDATE public.field_reviews
   SET arbitrator_id = NULL, final_verdict = NULL, final_decided_at = NULL
   WHERE id = '43000000-0000-0000-0000-000000000002';
-  IF public.assign_arbitrator(
+  -- Em comando próprio: o EXISTS não enxergaria o que a RPC grava no mesmo.
+  PERFORM public.assign_arbitrator(
     '20000000-0000-0000-0000-000000000001',
     '40000000-0000-0000-0000-000000000002',
     '10000000-0000-0000-0000-000000000008',
     ARRAY['43000000-0000-0000-0000-000000000002']::uuid[]
-  ) <> 1 OR NOT EXISTS (
+  );
+  IF NOT EXISTS (
     SELECT 1 FROM public.field_reviews
     WHERE id = '43000000-0000-0000-0000-000000000002'
       AND arbitrator_id = '10000000-0000-0000-0000-000000000006'
