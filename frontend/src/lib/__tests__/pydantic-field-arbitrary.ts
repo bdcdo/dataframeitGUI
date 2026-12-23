@@ -76,7 +76,7 @@ const target = fc.constantFrom<PydanticFieldTarget>("all", "llm_only", "human_on
 // construído está na forma canônica que a GUI grava, e trocar uma escolha só
 // por outra (o que o teste de injetividade faz) continua produzindo um campo
 // válido.
-export interface FieldSpec {
+interface FieldSpec {
   id: string;
   name: string;
   type: PydanticField["type"];
@@ -121,7 +121,7 @@ function conditionOn(trigger: PydanticField): fc.Arbitrary<FieldCondition> {
 
 // `triggers` são os campos anteriores ao que está sendo gerado: a condição só
 // pode apontar para eles.
-export function fieldSpec(triggers: PydanticField[]): fc.Arbitrary<FieldSpec> {
+function fieldSpec(triggers: PydanticField[]): fc.Arbitrary<FieldSpec> {
   const condition = triggers.length
     ? optional(fc.constantFrom(...triggers).chain(conditionOn))
     : fc.constant(undefined);
@@ -145,7 +145,7 @@ export function fieldSpec(triggers: PydanticField[]): fc.Arbitrary<FieldSpec> {
   });
 }
 
-export function buildField(spec: FieldSpec): PydanticField {
+function buildField(spec: FieldSpec): PydanticField {
   const isChoice = spec.type === "single" || spec.type === "multi";
   const hasSubfields = spec.type === "text" && spec.subfields !== undefined;
   // Em texto, subcampos e respostas padronizadas são excludentes na GUI.
