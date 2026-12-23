@@ -27,7 +27,7 @@ import { parseAnswerProvenance, withProvenance } from "@/lib/answer-staleness";
 import { isComparedField, isFieldApplicable } from "@/lib/compare-divergence";
 import { isFieldVisible } from "@/lib/conditional";
 import type { AutoReviewCell, AutoReviewProvenance } from "@/lib/auto-review-computed";
-import { formatExportValue, formatVerdict } from "./format";
+import { claimHeader, formatExportValue, formatVerdict } from "./format";
 import { decisionUnderVerdict, effectiveErrorResolution, errorResolutionComment, type EffectiveErrorResolution, type ErrorResolutionRow } from "@/lib/error-resolution";
 import { resolveValidCells, reviewIsValid, type CellDecision, type ReviewerRole } from "@/lib/review-validity";
 import { verdictDivergence, type VerdictDivergence } from "@/lib/reviews/verdict-divergence";
@@ -181,16 +181,7 @@ export function resolveOriginalHeaders(
   reserved: Set<string>
 ): string[] {
   const taken = new Set(reserved);
-  return rawCols.map((col) => {
-    let name = reserved.has(col) ? `original_${col}` : col;
-    if (taken.has(name)) {
-      let n = 2;
-      while (taken.has(`${name}_${n}`)) n++;
-      name = `${name}_${n}`;
-    }
-    taken.add(name);
-    return name;
-  });
+  return rawCols.map((col) => claimHeader(reserved.has(col) ? `original_${col}` : col, taken));
 }
 
 interface DocIdentity {

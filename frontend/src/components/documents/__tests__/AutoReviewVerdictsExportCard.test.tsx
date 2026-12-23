@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { warmUpJsdom } from "@/test-utils/jsdom-warm-up";
+import { readBuffer } from "@/test-utils/read-blob";
 import { stubRadixJsdomApis } from "@/test-utils/radix-jsdom";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -10,6 +11,7 @@ import {
   type AutoReviewVerdictData,
   type AutoReviewVerdictRow,
 } from "@/lib/export/auto-review-verdicts";
+import { XLSX_CELL_LIMIT } from "@/lib/export/xlsx-cell-limit";
 import type { PydanticField } from "@/lib/types";
 
 const hoisted = vi.hoisted(() => ({
@@ -64,16 +66,6 @@ function makeData(over: Partial<AutoReviewVerdictData> = {}): AutoReviewVerdictD
     ],
     ...over,
   };
-}
-
-// O Blob do jsdom não tem arrayBuffer().
-function readBuffer(blob: Blob): Promise<ArrayBuffer> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as ArrayBuffer);
-    reader.onerror = () => reject(reader.error ?? new Error("Falha ao ler a planilha"));
-    reader.readAsArrayBuffer(blob);
-  });
 }
 
 // Exigido pela regra test-jsdom-warm-up (eslint-rules/test-jsdom-warm-up.mjs).
@@ -198,6 +190,32 @@ describe("AutoReviewVerdictsExportCard", () => {
     expect(summary.getColumn(1).width).toBe(40);
     // As contagens são números, e não texto.
     expect(summary.getRow(2).getCell(2).value).toEqual(expect.any(Number));
+  });
+
+  it("divide a justificativa que passa do limite do Excel, avisa, e o texto volta inteiro", async () => {
+    const long = `${"a".repeat(XLSX_CELL_LIMIT)}fim`;
+    hoisted.getAutoReviewVerdicts.mockResolvedValue(
+      makeData({ reviews: [review({ id: "1", self_justification: long }), review({ id: "2", self_justification: "curta" })] }),
+    );
+    render(<AutoReviewVerdictsExportCard projectId="p1" />);
+    await userEvent.click(screen.getByRole("button", { name: "Carregar vereditos" }));
+    expect((await screen.findByRole("note")).textContent).toContain("1 célula do XLSX passa do limite do Excel");
+
+    await userEvent.click(screen.getByRole("button", { name: /Baixar XLSX/ }));
+    await waitFor(() => expect(hoisted.downloadBlob).toHaveBeenCalledTimes(1), { timeout: 4_000 });
+    const { Workbook } = (await import("exceljs")).default;
+    const workbook = new Workbook();
+    await workbook.xlsx.load(await readBuffer(hoisted.downloadBlob.mock.calls[0][0] as Blob));
+    const [sheet] = workbook.worksheets;
+    const headers = (sheet.getRow(1).values as string[]).slice(1);
+    const column = headers.indexOf("Justificativa do pesquisador") + 1;
+    // As colunas de sempre não mudam de lugar; a continuação vem depois delas.
+    expect(headers.slice(-2)).toEqual(["Observação", "Justificativa do pesquisador (continuação 2)"]);
+    const cellsOf = (row: number) => [sheet.getRow(row).getCell(column).text, sheet.getRow(row).getCell(headers.length).text];
+    expect(cellsOf(2)).toEqual(["a".repeat(XLSX_CELL_LIMIT), "fim"]);
+    expect(cellsOf(3)).toEqual(["curta", ""]);
+    expect(sheet.autoFilter).toBe(`A1:${sheet.getColumn(headers.length).letter}3`);
+    expect(sheet.getColumn(headers.length).width).toBeGreaterThan(20);
   });
 
   it("sem célula nos filtros o botão de baixar fica desabilitado", async () => {
