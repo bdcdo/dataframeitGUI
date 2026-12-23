@@ -180,3 +180,9 @@ frontend/     # Next.js 16 + shadcn/ui + Tailwind v4
 backend/      # CLI local de LLM (dataframeit)
 docs/         # Especificacoes tecnicas
 ```
+
+## Licença e contribuições
+
+O código está sob a [licença MIT](LICENSE).
+
+Para contribuir, abra uma issue antes do PR: o projeto tem um mantenedor só, e PR sem conversa prévia pode ficar sem revisão. O que roda em PR de fork está em [`docs/CODE_QUALITY_TOOLING.md`](docs/CODE_QUALITY_TOOLING.md#pr-de-fork).

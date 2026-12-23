@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Contrato da matriz de gates do CI (#649): o ci-gate-matrix.sh sobre os
-# arquivos de verdade e sobre fixtures, e a forma do ci.yml de que o check
-# obrigatório depende.
+# arquivos de verdade e sobre fixtures, a forma do ci.yml de que o check
+# obrigatório depende, e a ausência de secret em workflow que roda em PR (#561).
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -220,5 +220,45 @@ ruby -ryaml -e '
   abort("o gate precisa passar o id e o shard da célula ao hook") unless env["HOOK_ID"] == "${{ matrix.id }}" && env["GATE_SHARD"] == "${{ matrix.shard }}"
   abort("o gate precisa de GATE_FAIL_OPEN=0: no servidor, gate que não rodou não passa") unless env["GATE_FAIL_OPEN"] == "0"
 ' "$workflow"
+
+# --- PR de fork (#561) ---
+
+# O GitHub não entrega secret nem token de escrita a PR de fork no evento
+# `pull_request`. A proteção cai com `pull_request_target` ou `workflow_run`, que
+# rodam com os secrets do repositório a partir de um PR alheio.
+ruby -ryaml -e '
+  # YAML 1.1 lê a chave `on` como true.
+  workflows = Dir.glob(File.join(ARGV.fetch(0), "*.{yml,yaml}")).to_h do |path|
+    [File.basename(path), YAML.safe_load(File.read(path), aliases: true)]
+  end
+  events = lambda do |workflow|
+    trigger = workflow["on"] || workflow[true]
+    trigger.is_a?(Hash) ? trigger.keys : Array(trigger)
+  end
+
+  workflows.each do |file, workflow|
+    unsafe = events.call(workflow) & %w[pull_request_target workflow_run]
+    abort("#{file} não pode disparar em #{unsafe.join(", ")}: PR de fork rodaria com os secrets do repositório") unless unsafe.empty?
+  end
+
+  # O que um PR alcança: os workflows de `pull_request` e os que eles chamam.
+  reached = workflows.select { |_, workflow| events.call(workflow).include?("pull_request") }.keys
+  reached.each do |file|
+    called = workflows.fetch(file).fetch("jobs").values.filter_map { |job| job["uses"].to_s[%r{\A\./\.github/workflows/(.+)\z}, 1] }
+    reached.concat(called - reached)
+  end
+
+  # O texto sai do YAML lido, e não do arquivo, para não casar com comentário.
+  reached.each do |file|
+    workflow = workflows.fetch(file)
+    text = workflow.to_yaml
+    secrets = text.scan(/\bsecrets\s*(?:\.\s*|\[\s*\W*)(\w+)/).flatten.uniq - ["GITHUB_TOKEN"]
+    abort("#{file} roda em PR e não pode usar o secret #{secrets.join(", ")}: PR de fork não o recebe") unless secrets.empty?
+    jobs = workflow.fetch("jobs").values
+    abort("#{file} roda em PR e não pode usar secrets: inherit") if jobs.any? { |job| job["secrets"] == "inherit" }
+    writes = [workflow, *jobs].any? { |node| node["permissions"].to_s.include?("write") }
+    abort("#{file} roda em PR e não pode pedir permissão de escrita") if writes
+  end
+' "$repo_root/.github/workflows"
 
 echo "contrato da matriz de gates: ok"
