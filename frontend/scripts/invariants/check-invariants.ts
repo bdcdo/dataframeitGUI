@@ -47,22 +47,10 @@ import {
   type LatestResponseRow,
 } from "@/lib/latest-response-uniqueness";
 import { verdictMatchesAnswer } from "@/lib/llm-error-metrics";
-import {
-  autoReviewCoverageCandidates,
-  autoReviewCoverageViolations,
-  autoReviewDivergences,
-  coverageKey,
-  type CoverageResponseMeta,
-} from "@/lib/auto-review-coverage";
-import {
-  groupValueEquivalencesByField,
-  VALUE_EQUIVALENCE_SELECT,
-  type ValueEquivalence,
-} from "@/lib/equivalence";
 // Mesma primitiva de igualdade que o produto usa para decidir divergência
 // (`lib/compare-divergence.ts`, `lib/equivalence.ts`): se as duas réguas
 // divergirem, é bug de contrato e a invariante deve enxergar.
-import { groupBy, normalizeForComparison } from "@/lib/utils";
+import { normalizeForComparison } from "@/lib/utils";
 import { parseAnswerProvenance } from "@/lib/answer-staleness";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import { loadEnv } from "../comentarios-relatorio/load-env";
@@ -112,11 +100,6 @@ async function fetchAll<T>(
   table: string,
   columns: string,
   filter?: (q: UntypedSelectBuilder) => UntypedSelectBuilder,
-  // Nem toda tabela chaveia por `id`: `auto_review_reconciliation_requests` tem
-  // PK em `document_id`. O default cobre o resto do arquivo; o que a coluna
-  // precisa ser é ÚNICA, senão o ORDER BY volta a não desempatar e o hazard
-  // descrito acima reaparece por outro caminho.
-  orderColumn = "id",
 ): Promise<T[]> {
   const PAGE = 1000;
   const rows: T[] = [];
@@ -124,7 +107,7 @@ async function fetchAll<T>(
     let q: UntypedSelectBuilder = supabase
       .from(table)
       .select(columns)
-      .order(orderColumn, { ascending: true })
+      .order("id", { ascending: true })
       .range(from, from + PAGE - 1);
     if (filter) q = filter(q);
     const { data, error } = await q;
@@ -613,7 +596,7 @@ const invariants: Invariant[] = [
   {
     name: "arbitragem-contestada-tem-assignment-aberto",
     motivation:
-      "a brecha #582: contestação pendente (contesta_llm, final_verdict NULL, superseded NULL) com árbitro designado exige assignment de arbitragem NÃO-concluído do mesmo par, em qualquer rodada como a fila — o outbox trocou o DO UPDATE de reabertura por DO NOTHING e a contestação nova ficava gravada mas invisível na fila (a página filtra status <> 'concluido')",
+      "a brecha #582: contestação pendente (contesta_llm, final_verdict NULL, superseded NULL) com árbitro designado exige assignment de arbitragem NÃO-concluído do mesmo par, em qualquer rodada como a fila — sem reabrir a tarefa concluída, a contestação nova fica gravada mas invisível na fila (a página filtra status <> 'concluido')",
     run: async () => {
       const active = await activeDocIds();
       const [pending, assignments] = await Promise.all([
@@ -729,7 +712,7 @@ const invariants: Invariant[] = [
   {
     name: "equivalencia-de-valor-na-versao-atual-da-pergunta",
     motivation:
-      "a equivalência \"=\" é de VALOR dentro da versão da pergunta (value_equivalences, 20261112120000): ela vale enquanto o hash gravado for o hash atual do campo, e o save do schema (archive_question_changed_field_reviews) leva ao histórico toda equivalência cujo campo saiu do schema ou mudou de hash. Equivalência operacional com campo inexistente ou hash diferente = save que escapou do gatilho (ex.: escrita com session_replication_role = replica) ou guarda dropada por migration futura. A leitura em TS já a ignora (currentValueEquivalences), então o FAIL não muda tela — mas o banco ficou incoerente e o próximo save a arquivará e reenfileirará documentos",
+      "a equivalência \"=\" é de VALOR dentro da versão da pergunta (value_equivalences, 20261112120000): ela vale enquanto o hash gravado for o hash atual do campo, e o save do schema (archive_judgments_on_question_change) leva ao histórico toda equivalência cujo campo saiu do schema ou mudou de hash. Equivalência operacional com campo inexistente ou hash diferente = save que escapou do gatilho (ex.: escrita com session_replication_role = replica) ou guarda dropada por migration futura. A leitura em TS já a ignora (currentValueEquivalences), então o FAIL não muda tela — mas o banco ficou incoerente e o próximo save a arquivará",
     run: async () => {
       const [equivalences, projects] = await Promise.all([
         fetchAll<{ id: string; project_id: string; field_name: string; field_hash: string }>(
@@ -985,156 +968,6 @@ const invariants: Invariant[] = [
         }));
     },
   },
-  {
-    name: "outbox-de-auto-revisao-drena",
-    motivation:
-      "#670: a fila de reconciliação não tem limite de tentativas, TTL nem dead-letter — request que o worker não consegue satisfazer envelhece para sempre com o backoff no teto de 1h, e nada denuncia (o outcome `deferred` não conta como `failed`, e a rota interna só devolve 503 em `failed`). Foi assim que 25 linhas insatisfazíveis passaram dias em retry silencioso no Zolgensma-Judiciário. Com o produtor corrigido, toda request é satisfazível, então FAIL aqui deixou de significar 'estado impossível' e passa a significar CONSUMIDOR parado: worker morto, segredo rotacionado, ou reconcile_auto_review_cycles falhando em série",
-    run: async () => {
-      // Os dois limiares medem coisas diferentes e nenhum cobre o outro.
-      // `attempt_count` pega o loop rápido: o backoff é 5s, 10s, 20s..., então 5
-      // tentativas ≈ 2,5 min de falha contínua — alto o bastante para não morder
-      // um erro transitório isolado (a RPC rejeita input stale por desenho, e
-      // uma rejeição sozinha é normal sob edição concorrente). `requested_at`
-      // pega o caso em que ninguém sequer TENTA: worker parado não incrementa
-      // attempt_count, e a linha ficaria invisível para o primeiro limiar.
-      //
-      // Cuidado ao ler o número: `requested_at` e `attempt_count` são zerados
-      // pelo ON CONFLICT DO UPDATE do trigger a cada nova submissão humana no
-      // mesmo documento. Não medem a idade da fila — medem quanto tempo faz que
-      // o último evento sujo daquele documento está sem drenar, que é o que
-      // interessa aqui.
-      const MAX_ATTEMPTS = 5;
-      const MAX_IDADE_MS = 6 * 60 * 60 * 1000;
-      const rows = await fetchAll<{
-        document_id: string;
-        project_id: string;
-        attempt_count: number;
-        requested_at: string;
-        last_error: string | null;
-      }>(
-        "auto_review_reconciliation_requests",
-        "document_id, project_id, attempt_count, requested_at, last_error",
-        undefined,
-        "document_id",
-      );
-      const corte = Date.now() - MAX_IDADE_MS;
-      return rows
-        .filter((r) => r.attempt_count >= MAX_ATTEMPTS || Date.parse(r.requested_at) < corte)
-        .map((r) => ({
-          key: r.document_id,
-          detail: `${r.attempt_count} tentativa(s) desde ${r.requested_at} (projeto ${r.project_id}): ${r.last_error ?? "nenhuma tentativa registrada"}`,
-        }));
-    },
-  },
-  {
-    name: "divergencia-de-auto-revisao-tem-ciclo-ou-request",
-    motivation:
-      "#683, inversa da anterior: aquela pega a fila que não drena, esta pega o trabalho que sumiu. Em projeto auto_review_llm, documento ativo cujo replay do reconciliador (computeBacklogRows com as equivalências de valor) dá divergência humano×LLM num campo sem ciclo operacional em field_reviews para o (documento, campo) e sem request pendente para a geração LLM corrente. Nesse estado final_answers não acha ciclo e exporta a resposta do LLM como 'consenso'. FAIL = algum caminho deixou de reenfileirar quando devia (inclusive a premissa do #670 de que nada se perde sem LLM), o ACK apagou um reenfileiramento (#682), a RPC recusou criar o ciclo, ou o projeto entrou em auto_review_llm com codificações já feitas e ninguém usou 'Regenerar backlog'. Regra em lib/auto-review-coverage.ts",
-    run: async () => {
-      const projects = await fetchAll<{ id: string; pydantic_fields: PydanticField[] | null }>(
-        "projects",
-        "id, pydantic_fields",
-        (q) => q.eq("automation_mode", "auto_review_llm"),
-      );
-      if (projects.length === 0) return [];
-      const projectIds = projects.map((p) => p.id);
-      const inProjects = (q: UntypedSelectBuilder) => q.in("project_id", projectIds);
-
-      // Fase 1 (metadados leves): respostas correntes e completas, membros e
-      // documentos ativos dos projetos em auto-revisão, para saber de quem
-      // buscar `answers`.
-      const [documents, responses, members, equivalences] = await Promise.all([
-        fetchAll<{ id: string }>("documents", "id", (q) => inProjects(q).is("excluded_at", null)),
-        fetchAll<CoverageResponseMeta>(
-          "responses",
-          "id, project_id, document_id, respondent_type, respondent_id",
-          (q) => inProjects(q).eq("is_latest", true).eq("is_partial", false),
-        ),
-        fetchAll<{ project_id: string; user_id: string }>("project_members", "project_id, user_id", inProjects),
-        fetchAll<ValueEquivalence & { project_id: string }>(
-          "value_equivalences",
-          `project_id, ${VALUE_EQUIVALENCE_SELECT}`,
-          inProjects,
-        ),
-      ]);
-      const membersOf = new Map(
-        [...groupBy(members, (m) => m.project_id)].map(([id, rows]) => [id, new Set(rows.map((m) => m.user_id))]),
-      );
-      const candidates = autoReviewCoverageCandidates(responses, new Set(documents.map((d) => d.id)), membersOf);
-
-      // Fase 2 (campos pesados só dos candidatos) e o replay.
-      const heavyOf = new Map(
-        (await fetchByIds<{ id: string; answers: Record<string, unknown> | null; answer_field_hashes: AnswerFieldHashes }>(
-          "responses",
-          "id, answers, answer_field_hashes",
-          candidates.flatMap((c) => [c.llm, ...c.humans].map((r) => r.id)),
-        )).map((r) => [r.id, r]),
-      );
-      const withAnswers = (r: CoverageResponseMeta) => {
-        const heavy = heavyOf.get(r.id);
-        if (!heavy) throw new Error(`responses(${r.id}): sumiu entre as duas fases`);
-        return { id: r.id, document_id: r.document_id, answers: heavy.answers ?? {}, answer_field_hashes: heavy.answer_field_hashes };
-      };
-      const candidatesOf = groupBy(candidates, (c) => c.llm.project_id);
-      const equivalencesOf = groupBy(equivalences, (e) => e.project_id);
-      const divergences = projects.flatMap((project) => {
-        const docs = candidatesOf.get(project.id) ?? [];
-        return autoReviewDivergences({
-          projectId: project.id,
-          fields: project.pydantic_fields ?? [],
-          humans: docs.flatMap((c) => c.humans.map((h) => ({ ...withAnswers(h), respondent_id: h.respondent_id }))),
-          llmByDocId: new Map(docs.map((c) => [c.llm.document_id, withAnswers(c.llm)])),
-          equivalencesByField: groupValueEquivalencesByField(equivalencesOf.get(project.id)),
-        });
-      });
-
-      // Outbox e ciclos só dos documentos divergentes, lidos DEPOIS das
-      // respostas e nesta ordem, para não fabricar falso positivo com o dreno
-      // correndo: o save grava resposta e request na mesma transação, e o
-      // worker grava os ciclos antes de apagar a request. Uma request que
-      // existia quando as respostas foram lidas ou ainda aparece, ou já foi
-      // apagada, e aí os ciclos gravados antes do ACK aparecem. Sobra o caso de
-      // um save novo e um dreno completo depois da fase 2, que some na execução
-      // seguinte. Ler por documento, e não a tabela paginada, também evita o
-      // salto de página: o worker apaga ciclos e troca o `id` dos que rotaciona.
-      const divergentDocs = [...new Set(divergences.map((d) => d.documentId))];
-      // Mesmo teto de URL do `fetchByIds`; aqui com paginação dentro do lote,
-      // porque 100 documentos podem ter mais de 1000 ciclos.
-      const CHUNK = 100;
-      const inDivergentDocs = async <T,>(
-        table: string,
-        columns: string,
-        filter?: (q: UntypedSelectBuilder) => UntypedSelectBuilder,
-        orderColumn?: string,
-      ) => {
-        const batches = [];
-        for (let i = 0; i < divergentDocs.length; i += CHUNK) batches.push(divergentDocs.slice(i, i + CHUNK));
-        const pages = await Promise.all(
-          batches.map((batch) =>
-            fetchAll<T>(table, columns, (q) => (filter ? filter(q.in("document_id", batch)) : q.in("document_id", batch)), orderColumn),
-          ),
-        );
-        return pages.flat();
-      };
-      const pendingLlmOf = new Map(
-        (await inDivergentDocs<{ document_id: string; llm_response_id: string }>(
-          "auto_review_reconciliation_requests",
-          "document_id, llm_response_id",
-          undefined,
-          "document_id",
-        )).map((r) => [r.document_id, r.llm_response_id]),
-      );
-      const openCycles = new Set(
-        (await inDivergentDocs<{ document_id: string; field_name: string }>(
-          "field_reviews",
-          "document_id, field_name",
-          (q) => q.is("superseded_at", null),
-        )).map((c) => coverageKey(c.document_id, c.field_name)),
-      );
-
-      return autoReviewCoverageViolations({ divergences, openCycles, pendingLlmOf });
-    },
-  },
 ];
 
 invariants.push(
@@ -1168,7 +1001,7 @@ invariants.push(
   {
     name: "ciclo-operacional-e-da-pergunta-atual",
     motivation:
-      "o save do schema encerra, na mesma transação, todo ciclo de `field_reviews` aberto sob outra versão da pergunta ou de campo renomeado/removido (gatilho archive_judgments_on_question_change), e o reconciliador encerra o que escapar. Ciclo operacional de outra versão fica na fila de auto-revisão e de arbitragem, que não conferem o carimbo. FAIL = caminho de escrita de schema que pulou o gatilho",
+      "o save do schema encerra, na mesma transação, todo ciclo de `field_reviews` aberto sob outra versão da pergunta ou de campo renomeado/removido (gatilho archive_judgments_on_question_change). Ciclo operacional de outra versão fica na fila de arbitragem, que não confere o carimbo. FAIL = caminho de escrita de schema que pulou o gatilho",
     run: async () => {
       const [cycles, projects] = await Promise.all([
         fetchAll<{ id: string; project_id: string; document_id: string; field_name: string; field_hash: string | null }>(

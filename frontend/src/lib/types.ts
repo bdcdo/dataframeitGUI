@@ -160,7 +160,6 @@ export interface Document {
 type AssignmentType =
   | "codificacao"
   | "comparacao"
-  | "auto_revisao"
   | "arbitragem";
 
 export interface Assignment {

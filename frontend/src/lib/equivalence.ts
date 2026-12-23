@@ -78,7 +78,7 @@ function unionFind() {
 }
 
 // As listas por campo chegam com a mesma identidade a todo documento de uma
-// leitura (fila da Comparação, export, métricas, reconciliador). Os dois
+// leitura (fila da Comparação, export, métricas, auto-revisão). Os dois
 // caches abaixo, presos à identidade da lista, fazem o recorte pela versão e
 // o union-find rodarem uma vez por lista, e não uma vez por documento.
 const currentCache = new WeakMap<readonly ValueEquivalence[], Map<string, ValueEquivalence[]>>();
@@ -284,7 +284,7 @@ export function affectedValueKeys(
  * As equivalências (já da versão atual) que formam as classes dos valores
  * dados, inclusive os elos do meio de uma cadeia: em A=B=C=D com os valores A
  * e D, entra também B=C. São as que fundem esses valores — as variantes de um
- * card e a versão que o reconciliador confere.
+ * card.
  */
 export function equivalencesInClassesOf(
   current: readonly ValueEquivalence[],

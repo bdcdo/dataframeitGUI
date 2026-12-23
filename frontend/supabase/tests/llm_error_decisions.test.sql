@@ -129,18 +129,6 @@ INSERT INTO public.field_reviews (id, project_id, document_id, field_name, human
    'a9d00000-0000-0000-0000-000000000002', 'a9d00000-0000-0000-0000-000000000001', '"Humano"', '"LLM"',
    'a9a00000-0000-0000-0000-000000000002', 'contesta_llm', now(), 'Revisado',
    'a9a00000-0000-0000-0000-000000000001', 'humano', now(), 'humano', now());
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM public.auto_review_reconciliation_requests WHERE document_id = 'a9c00000-0000-0000-0000-000000000001') THEN
-    RAISE EXCEPTION 'FALHOU: fixture deveria ter reconciliação pendente';
-  END IF;
-  IF public.llm_error_context('a9b00000-0000-0000-0000-000000000001', 'a9c00000-0000-0000-0000-000000000001', 'q',
-    'a9d00000-0000-0000-0000-000000000001', 'a9d00000-0000-0000-0000-000000000002', 'auto_revisao', 'a9f00000-0000-0000-0000-000000000001') IS NOT NULL THEN
-    RAISE EXCEPTION 'FALHOU: contexto de arbitragem foi aceito durante reconciliação';
-  END IF;
-END $$;
--- A partir daqui a fixture representa uma reconciliação concluída.
-DELETE FROM public.auto_review_reconciliation_requests WHERE document_id = 'a9c00000-0000-0000-0000-000000000001';
 SELECT set_config('request.jwt.claims', '{"sub":"a9a00000-0000-0000-0000-000000000005","supabase_uid":"a9a00000-0000-0000-0000-000000000005"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
