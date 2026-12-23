@@ -55,14 +55,12 @@ export function openPdfTextReader(): PdfTextReader {
   };
 }
 
-/** Envia o arquivo com o hash nos metadados, que o servidor confere ao registrar. */
-export async function sendPdf(uploadUrl: string, file: File, pdfHash: string): Promise<void> {
-  // O formulário é o do `uploadToSignedUrl` do supabase-js: o arquivo vai no campo sem nome.
-  const body = new FormData();
-  body.append("metadata", JSON.stringify({ pdfHash }));
-  // Tipo explícito: o do `file` sai da extensão, e o bucket recusa o que não for PDF.
-  body.append("", new Blob([file], { type: "application/pdf" }));
-  const response = await fetch(uploadUrl, { method: "PUT", body });
+export async function sendPdf(uploadUrl: string, file: File): Promise<void> {
+  const response = await fetch(uploadUrl, {
+    method: "PUT",
+    headers: { "content-type": "application/pdf" },
+    body: file,
+  });
   if (!response.ok) {
     console.error("[pdf-file] envio recusado", { file: file.name, status: response.status, body: await response.text() });
     throw new UserFacingError("O envio do arquivo falhou. Tente novamente.");

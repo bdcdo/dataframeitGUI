@@ -711,8 +711,21 @@ export async function hardDeleteDocuments(
   // O arquivo sai antes da linha: se ele falhar, o documento continua na lista
   // e apagar de novo resolve. Na ordem inversa, sobraria um PDF sem documento.
   return mutateDocuments(projectId, documentIds, async (chunk) => {
-    const error = await removeDocumentPdfs(projectId, chunk);
-    if (error) return { data: null, error };
+    const pdfs = await supabase
+      .from("documents")
+      .select("id, pdf_hash")
+      .eq("project_id", projectId)
+      .in("id", chunk)
+      .not("pdf_hash", "is", null)
+      .limit(chunk.length);
+    if (pdfs.error) return pdfs;
+    if (pdfs.data.length > 0) {
+      const error = await removeDocumentPdfs(
+        projectId,
+        pdfs.data.map(({ id, pdf_hash }) => ({ documentId: id, pdfHash: pdf_hash })),
+      );
+      if (error) return { data: null, error };
+    }
     return supabase.from("documents").delete().eq("project_id", projectId).in("id", chunk);
   });
 }

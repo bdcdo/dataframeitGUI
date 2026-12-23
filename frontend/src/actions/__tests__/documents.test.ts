@@ -35,7 +35,7 @@ const hoisted = vi.hoisted(() => ({
   // a fila de Atribuições depende do path para não servir do Router Cache um
   // documento já excluído (#664).
   revalidatePath: vi.fn<(path: string) => void>(),
-  removePdfs: vi.fn<(projectId: string, ids: string[]) => Promise<{ message: string } | null>>(async () => null),
+  removePdfs: vi.fn<(projectId: string, pdfs: { documentId: string; pdfHash: string }[]) => Promise<{ message: string } | null>>(async () => null),
 }));
 vi.mock("@/lib/server/document-pdfs", () => ({ removeDocumentPdfs: hoisted.removePdfs }));
 
@@ -787,6 +787,8 @@ describe("restoreDocuments", () => {
 });
 
 describe("hardDeleteDocuments", () => {
+  const row = (id: string, pdf_hash: string | null) => ({ id, project_id: "proj-1", pdf_hash });
+
   it("não-coordenador → error, sem DELETE", async () => {
     hoisted.isCoord.mockResolvedValueOnce(false);
     const hardDeleteDocuments = await loadHardDelete();
@@ -799,21 +801,23 @@ describe("hardDeleteDocuments", () => {
     expect(writeCalls).toHaveLength(0);
   });
 
-  it("caminho feliz: DELETE e retorna count", async () => {
+  it("caminho feliz: apaga o PDF de quem tem, DELETE e retorna count", async () => {
+    tableData = { documents: [row("doc1", "h1"), row("doc2", null)] };
     const hardDeleteDocuments = await loadHardDelete();
 
-    const r = await hardDeleteDocuments("proj-1", ["doc1"]);
+    const r = await hardDeleteDocuments("proj-1", ["doc1", "doc2"]);
 
-    expect(r).toEqual({ count: 1 });
+    expect(r).toEqual({ count: 2 });
     expect(writeCalls[0]).toMatchObject({
       table: "documents", op: "delete",
-      filters: [["eq", "project_id", "proj-1"], ["in", "id", ["doc1"]]],
+      filters: [["eq", "project_id", "proj-1"], ["in", "id", ["doc1", "doc2"]]],
     });
-    expect(hoisted.removePdfs).toHaveBeenCalledWith("proj-1", ["doc1"]);
+    expect(hoisted.removePdfs).toHaveBeenCalledWith("proj-1", [{ documentId: "doc1", pdfHash: "h1" }]);
   });
 
   it("se o PDF não sai do Storage, o documento fica, para apagar de novo", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    tableData = { documents: [row("doc1", "h1")] };
     hoisted.removePdfs.mockResolvedValueOnce({ message: "storage fora do ar" });
     const hardDeleteDocuments = await loadHardDelete();
 
@@ -842,8 +846,8 @@ describe("ações em massa em lotes", () => {
 
   it.each(actions)("%s: falha no meio para, diz quantos foram e atualiza a lista", async (_name, _op, run) => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    queryErrorForCall = ({ filters }) =>
-      filters.some(([kind, , value]) => kind === "in" && (value as string[]).includes("doc250"))
+    queryErrorForCall = ({ op, filters }) =>
+      op !== "select" && filters.some(([kind, , value]) => kind === "in" && (value as string[]).includes("doc250"))
         ? { message: "timeout" }
         : undefined;
 

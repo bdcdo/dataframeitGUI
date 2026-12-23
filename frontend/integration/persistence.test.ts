@@ -8,6 +8,7 @@ import { saveResponse } from "@/actions/responses";
 import { submitVerdict } from "@/actions/reviews";
 import { attachPdf, preparePdfUpload, registerPdfDocument } from "@/actions/document-pdfs";
 import { sendPdf } from "@/lib/browser/pdf-file";
+import { pdfObjectPath } from "@/lib/document-pdf";
 import { excludeDocuments, hardDeleteDocuments, restoreDocuments } from "@/actions/documents";
 import { GET as openPdf } from "@/app/api/projects/[id]/documents/[documentId]/pdf/route";
 
@@ -176,13 +177,13 @@ it("PDF: do envio assinado à leitura pelo membro, e o arquivo some com o docume
 
   signIn(coordinator);
   const upload = await preparePdfUpload({ projectId, pdfHash, externalId: "Escaneado" });
-  if (upload.status !== "upload") throw new Error(JSON.stringify(upload));
+  if (upload.status !== "upload" || !upload.uploadUrl) throw new Error(JSON.stringify(upload));
   const document = { projectId, documentId: upload.documentId, pdfHash, title: "Escaneado", text: "" };
   // Sem o arquivo no Storage, o documento não nasce.
   expect(await registerPdfDocument(document)).toMatchObject({ status: "error" });
   expect((await send(upload.uploadUrl, "<html>", "text/html")).ok).toBe(false);
   const file = new File([pdf], "a.pdf");
-  await sendPdf(upload.uploadUrl, file, pdfHash);
+  await sendPdf(upload.uploadUrl, file);
   expect(await registerPdfDocument(document)).toEqual({ status: "imported" });
   // O mesmo endereço não sobrescreve o que já chegou.
   expect((await send(upload.uploadUrl, pdf)).ok).toBe(false);
@@ -190,16 +191,18 @@ it("PDF: do envio assinado à leitura pelo membro, e o arquivo some com o docume
 
   // Outro PDF sem texto é outro documento.
   const second = await preparePdfUpload({ projectId, pdfHash: "b".repeat(64), externalId: "Escaneado" });
-  if (second.status !== "upload") throw new Error(JSON.stringify(second));
-  await sendPdf(second.uploadUrl, file, pdfHash);
-  const secondDocument = { ...document, documentId: second.documentId };
+  if (second.status !== "upload" || !second.uploadUrl) throw new Error(JSON.stringify(second));
+  await sendPdf(second.uploadUrl, file);
+  const secondDocument = { ...document, documentId: second.documentId, pdfHash: "b".repeat(64) };
+  await db.from("documents").insert({ project_id: projectId, title: "Outra aba", text: "", pdf_hash: "b".repeat(64) }).throwOnError();
   // Corrida: o hash já foi gravado por outra importação. O arquivo é descartado.
   expect(await registerPdfDocument(secondDocument)).toEqual({ status: "duplicate" });
+  const storedName = pdfObjectPath(projectId, upload.documentId, pdfHash).split("/")[1];
   const stored = async () => (await db.storage.from("document-pdfs").list(projectId)).data?.map(({ name }) => name);
-  expect(await stored()).toEqual([`${upload.documentId}.pdf`]);
+  expect(await stored()).toEqual([storedName]);
   // Repetir o registro que deu certo falha pelo id, e não leva o arquivo junto.
   expect(await registerPdfDocument(document)).toEqual({ status: "duplicate" });
-  expect(await stored()).toEqual([`${upload.documentId}.pdf`]);
+  expect(await stored()).toEqual([storedName]);
 
   signIn(researcher);
   const redirect = await open(upload.documentId);
@@ -220,28 +223,31 @@ it("PDF: do envio assinado à leitura pelo membro, e o arquivo some com o docume
 
 it("PDF com o nome do ID externo entra no documento só de texto, sem mudar o texto", async () => {
   const pdf = new TextEncoder().encode("%PDF-1.4\n%%EOF");
-  const send = (url: string, hash: string) => sendPdf(url, new File([pdf], "a.pdf"), hash);
   const id = randomUUID();
   const externalId = `EXT-${id}`;
   await db.from("documents").insert({ id, project_id: projectId, external_id: externalId, title: "T", text: "Texto do CSV" }).throwOnError();
   const saved = async () =>
     (await db.from("documents").select("text, pdf_hash").eq("id", id).single().throwOnError()).data;
+  const exists = async (hash: string) =>
+    (await db.storage.from("document-pdfs").exists(pdfObjectPath(projectId, id, hash))).data;
+  const prepare = async (hash: string) => {
+    const upload = await preparePdfUpload({ projectId, pdfHash: hash, externalId });
+    if (upload.status !== "upload") throw new Error(JSON.stringify(upload));
+    return upload;
+  };
   const file = { projectId, pdfHash: "d".repeat(64), externalId };
+  const target = { projectId, documentId: id, pdfHash: file.pdfHash };
+  const rival = { ...target, pdfHash: "e".repeat(64) };
 
   signIn(coordinator);
-  const interrupted = await preparePdfUpload(file);
-  if (interrupted.status !== "upload") throw new Error(JSON.stringify(interrupted));
-  expect(interrupted).toMatchObject({ documentId: id, attach: true });
-  const target = { projectId, documentId: id, pdfHash: file.pdfHash };
+  const upload = await prepare(file.pdfHash);
+  expect(upload).toMatchObject({ documentId: id, attach: true });
   expect(await attachPdf(target)).toMatchObject({ status: "error" });
-  await send(interrupted.uploadUrl, "f".repeat(64));
-  // O arquivo que está lá é de outra importação: não vale para este hash.
-  expect(await attachPdf(target)).toMatchObject({ status: "error" });
-
-  // O envio parou antes do registro: tentar de novo limpa o arquivo que sobrou.
-  const retry = await preparePdfUpload(file);
-  if (retry.status !== "upload") throw new Error(JSON.stringify(retry));
-  await send(retry.uploadUrl, file.pdfHash);
+  await sendPdf(upload.uploadUrl!, new File([pdf], "a.pdf"));
+  // O envio parou antes do registro: tentar de novo aproveita o que já chegou.
+  expect(await prepare(file.pdfHash)).toMatchObject({ documentId: id, uploadUrl: null, attach: true });
+  // Outro arquivo, enviado ao mesmo tempo para o mesmo documento, não encosta no primeiro.
+  await sendPdf((await prepare(rival.pdfHash)).uploadUrl!, new File([pdf], "b.pdf"));
 
   signIn(researcher);
   expect(await attachPdf(target)).toMatchObject({ status: "error" });
@@ -249,13 +255,13 @@ it("PDF com o nome do ID externo entra no documento só de texto, sem mudar o te
 
   signIn(coordinator);
   expect(await attachPdf(target)).toEqual({ status: "attached" });
+  expect(await attachPdf(rival)).toMatchObject({ status: "error" });
+  expect(await attachPdf(target)).toEqual({ status: "duplicate" });
   expect(await saved()).toEqual({ text: "Texto do CSV", pdf_hash: file.pdfHash });
+  expect([await exists(file.pdfHash), await exists(rival.pdfHash)]).toEqual([true, false]);
 
-  // Repetir não troca o PDF nem apaga o arquivo; outro arquivo com o mesmo nome é recusado.
-  expect(await attachPdf({ ...target, pdfHash: "e".repeat(64) })).toMatchObject({ status: "error" });
-  expect((await db.storage.from("document-pdfs").exists(`${projectId}/${id}.pdf`)).data).toBe(true);
   expect(await preparePdfUpload(file)).toEqual({ status: "duplicate" });
-  expect(await preparePdfUpload({ ...file, pdfHash: "e".repeat(64) })).toMatchObject({
+  expect(await preparePdfUpload({ ...file, pdfHash: rival.pdfHash })).toMatchObject({
     status: "error", error: expect.stringContaining("já tem outro PDF"),
   });
   // O arquivo já entrou em outro documento: diz isso, em vez de só acusar repetição.

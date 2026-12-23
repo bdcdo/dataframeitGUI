@@ -119,7 +119,7 @@ O supabase-js **não rejeita a promise** quando a query falha: devolve `{ data: 
 
 ## PDFs no Storage
 
-O PDF original de um documento fica no bucket privado `document-pdfs`, em `<project_id>/<document_id>.pdf` (`20261223235000_documents_pdf.sql`, #1100). `documents.pdf_hash`, o SHA-256 do arquivo, diz que o documento tem PDF e serve para achar duplicata: o caminho sai dos ids, e o texto não identifica um PDF escaneado, que não tem texto.
+O PDF original de um documento fica no bucket privado `document-pdfs`, em `<project_id>/<nome>.pdf`, com o nome derivado do id do documento e do hash do arquivo (`pdfObjectPath`; `20261223235000_documents_pdf.sql`, #1100). `documents.pdf_hash`, o SHA-256 do arquivo, diz que o documento tem PDF e serve para achar duplicata: o caminho se recalcula da linha, e o texto não identifica um PDF escaneado, que não tem texto.
 
 - **Ler** exige a policy de SELECT de `storage.objects`, com o mesmo recorte de quem lê a linha em `documents`. A tela usa o endereço fixo `/api/projects/<projeto>/documents/<documento>/pdf`, que confere o acesso a cada abertura e redireciona para um endereço assinado de uma hora. Quem tiver o endereço assinado abre o arquivo até ele vencer.
 - **Enviar** é só da coordenação. O navegador manda o arquivo direto ao Storage, num endereço assinado sob a policy de INSERT, e só depois a linha é gravada (`frontend/src/actions/document-pdfs.ts`).

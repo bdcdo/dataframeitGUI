@@ -28,8 +28,9 @@ const registration = attachment.extend({
 });
 
 type PdfUpload =
-  /** `attach`: o documento já existe só com texto, e o PDF entra nele. */
-  | { status: "upload"; documentId: string; uploadUrl: string; attach: boolean }
+  /** `attach`: o documento já existe só com texto, e o PDF entra nele.
+   *  `uploadUrl` null: o arquivo já chegou, falta só registrar. */
+  | { status: "upload"; documentId: string; uploadUrl: string | null; attach: boolean }
   | { status: "duplicate" }
   | { status: "error"; error: string };
 
@@ -70,44 +71,32 @@ export async function preparePdfUpload(input: z.infer<typeof uploadRequest>): Pr
   if (readError) {
     return { status: "error", error: pdfServerError("busca do documento do PDF", readError, UPLOAD_FAILED) };
   }
-  if (sameFile.data) {
-    return sameId.data && sameId.data.id !== sameFile.data.id
-      ? { status: "error", error: FILE_IN_OTHER_DOCUMENT }
-      : { status: "duplicate" };
-  }
-  if (sameId.data?.pdf_hash) return { status: "error", error: HAS_OTHER_PDF };
+  const target = sameId.data;
+  if (sameFile.data && (!target || target.id === sameFile.data.id)) return { status: "duplicate" };
+  if (target?.pdf_hash) return { status: "error", error: HAS_OTHER_PDF };
+  if (sameFile.data) return { status: "error", error: FILE_IN_OTHER_DOCUMENT };
 
-  const attach = sameId.data !== null;
-  const documentId = sameId.data?.id ?? randomUUID();
-  const sign = () =>
-    supabase.storage.from(PDF_BUCKET).createSignedUploadUrl(pdfObjectPath(projectId, documentId));
-  let signed = await sign();
-  if (signed.error && attach) {
-    // O caminho é o do documento: um envio anterior que parou no meio deixa ali
-    // um arquivo que ninguém registrou, e o Storage recusa assinar por cima.
-    await discardUnregisteredPdf(supabase, projectId, documentId);
-    signed = await sign();
-  }
-  if (signed.error) {
-    return { status: "error", error: pdfServerError("assinatura do envio", signed.error, UPLOAD_FAILED) };
-  }
-  return { status: "upload", documentId, uploadUrl: signed.data.signedUrl, attach };
+  const attach = target !== null;
+  const documentId = target?.id ?? randomUUID();
+  const path = pdfObjectPath(projectId, documentId, pdfHash);
+  const { data, error } = await supabase.storage.from(PDF_BUCKET).createSignedUploadUrl(path);
+  if (!error) return { status: "upload", documentId, uploadUrl: data.signedUrl, attach };
+  // O Storage não assina por cima de arquivo que já existe, e ali só pode estar
+  // este mesmo: um envio anterior parou antes do registro.
+  const { data: arrived } = await supabase.storage.from(PDF_BUCKET).info(path);
+  if (arrived) return { status: "upload", documentId, uploadUrl: null, attach };
+  return { status: "error", error: pdfServerError("assinatura do envio", error, UPLOAD_FAILED) };
 }
 
 type SupabaseServer = Awaited<ReturnType<typeof createSupabaseServer>>;
 
-/**
- * Por que o arquivo no Storage não serve a este registro, ou null. Um envio
- * perdido viraria documento que não abre; e, no documento que já existia, o
- * arquivo pode ser o de outra importação simultânea (o hash vem de `sendPdf`).
- */
-async function uploadProblem(
+/** Sem esta conferência, um envio perdido viraria documento que não abre. */
+async function missingUpload(
   supabase: SupabaseServer,
   { projectId, documentId, pdfHash }: z.infer<typeof attachment>,
 ): Promise<string | null> {
-  const { data, error } = await supabase.storage.from(PDF_BUCKET).info(pdfObjectPath(projectId, documentId));
-  if (error) return pdfServerError("conferência do envio", error, UPLOAD_FAILED);
-  return data.metadata?.pdfHash === pdfHash ? null : REPLACED_DURING_UPLOAD;
+  const { error } = await supabase.storage.from(PDF_BUCKET).info(pdfObjectPath(projectId, documentId, pdfHash));
+  return error && pdfServerError("conferência do envio", error, UPLOAD_FAILED);
 }
 
 /** Segunda metade, no documento que já existia: só o PDF entra; texto e respostas ficam. */
@@ -119,8 +108,8 @@ export async function attachPdf(input: z.infer<typeof attachment>): Promise<PdfA
   if (!gate.ok) return { status: "error", error: gate.error };
 
   const supabase = await createSupabaseServer();
-  const problem = await uploadProblem(supabase, parsed.data);
-  if (problem) return { status: "error", error: problem };
+  const missing = await missingUpload(supabase, parsed.data);
+  if (missing) return { status: "error", error: missing };
 
   const { data, error } = await supabase
     .from("documents")
@@ -132,9 +121,10 @@ export async function attachPdf(input: z.infer<typeof attachment>): Promise<PdfA
     .select("id");
   if (!error && data.length > 0) return { status: "attached" };
 
-  await discardUnregisteredPdf(supabase, projectId, documentId);
+  const registered = await discardUnregisteredPdf(supabase, parsed.data);
+  if (registered) return { status: "duplicate" };
   if (!error) return { status: "error", error: REPLACED_DURING_UPLOAD };
-  if (error.code === UNIQUE_VIOLATION) return { status: "duplicate" };
+  if (error.code === UNIQUE_VIOLATION) return { status: "error", error: FILE_IN_OTHER_DOCUMENT };
   return { status: "error", error: pdfServerError("junção do PDF ao documento", error, UPLOAD_FAILED) };
 }
 
@@ -149,8 +139,8 @@ export async function registerPdfDocument(
   if (!gate.ok) return { status: "error", error: gate.error };
 
   const supabase = await createSupabaseServer();
-  const problem = await uploadProblem(supabase, parsed.data);
-  if (problem) return { status: "error", error: problem };
+  const missing = await missingUpload(supabase, parsed.data);
+  if (missing) return { status: "error", error: missing };
 
   const { error } = await supabase.from("documents").insert({
     id: documentId,
@@ -163,22 +153,22 @@ export async function registerPdfDocument(
   });
   if (!error) return { status: "imported" };
 
-  await discardUnregisteredPdf(supabase, projectId, documentId);
+  await discardUnregisteredPdf(supabase, parsed.data);
   if (error.code === UNIQUE_VIOLATION) return { status: "duplicate" };
   return { status: "error", error: pdfServerError("inserção do documento", error, UPLOAD_FAILED) };
 }
 
-// Só descarta o arquivo que nenhum documento usa: a chamada repetida depois de
-// um sucesso cuja resposta se perdeu também falha no INSERT, pelo id. Best
-// effort: a falha aqui deixa um arquivo privado sobrando, e o erro que importa
-// a quem importa é o da gravação.
+// Descarta o arquivo que o documento não usa, e diz se ele usa: a chamada
+// repetida depois de um sucesso cuja resposta se perdeu também não grava nada.
+// Best effort: a falha aqui deixa um arquivo privado sobrando, e o erro que
+// importa a quem importa é o da gravação.
 async function discardUnregisteredPdf(
   supabase: SupabaseServer,
-  projectId: string,
-  documentId: string,
-): Promise<void> {
+  { projectId, documentId, pdfHash }: z.infer<typeof attachment>,
+): Promise<boolean> {
   const owner = await supabase.from("documents").select("pdf_hash").eq("id", documentId).maybeSingle();
-  if (owner.data?.pdf_hash) return;
-  const error = owner.error ?? (await removeDocumentPdfs(projectId, [documentId]));
+  if (owner.data?.pdf_hash === pdfHash) return true;
+  const error = owner.error ?? (await removeDocumentPdfs(projectId, [{ documentId, pdfHash }]));
   if (error) console.error("[document-pdfs] PDF sem documento ficou no Storage", { projectId, documentId, error });
+  return false;
 }

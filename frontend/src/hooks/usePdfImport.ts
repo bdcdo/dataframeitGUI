@@ -48,7 +48,7 @@ async function importPdf(
   if (upload.attach) {
     // O texto do documento fica, porque as respostas e o LLM se apoiam nele: a
     // leitura do PDF serve só para recusar o que não abre.
-    await sendPdf(upload.uploadUrl, file, pdfHash);
+    if (upload.uploadUrl) await sendPdf(upload.uploadUrl, file);
     const attached = await attachPdf({ projectId, documentId: upload.documentId, pdfHash });
     if (attached.status === "error") throw new UserFacingError(attached.error);
     return attached.status;
@@ -59,7 +59,7 @@ async function importPdf(
     throw new UserFacingError("O texto extraído do PDF é grande demais para importar.");
   }
 
-  await sendPdf(upload.uploadUrl, file, pdfHash);
+  if (upload.uploadUrl) await sendPdf(upload.uploadUrl, file);
   const saved = await registerPdfDocument({
     projectId,
     documentId: upload.documentId,
