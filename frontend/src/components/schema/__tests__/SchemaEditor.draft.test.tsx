@@ -27,7 +27,6 @@ const hoisted = vi.hoisted(() => ({
 vi.mock("@/actions/schema", () => ({
   saveSchemaFromGUI: hoisted.saveSchemaFromGUI,
   publishMajorVersion: vi.fn(),
-  backfillSchemaVersionHistory: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: hoisted.refresh }) }));
 vi.mock("sonner", () => ({ toast: hoisted.toast }));

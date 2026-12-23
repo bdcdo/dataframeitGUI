@@ -78,7 +78,7 @@ export function parseVersionStr(s: string): SchemaVersion | null {
 }
 
 // O rótulo "X.Y.Z" de uma versão. Fonte única do formato (#503): a fila, o
-// filtro, as rodadas, as métricas do LLM e o backfill montam a string daqui.
+// filtro, as rodadas e as métricas do LLM montam a string daqui.
 export function formatVersion(v: SchemaVersion): string {
   return `${v.major}.${v.minor}.${v.patch}`;
 }
