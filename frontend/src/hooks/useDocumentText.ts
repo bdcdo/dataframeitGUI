@@ -6,8 +6,10 @@ import { getDocumentText } from "@/actions/documents";
 const NOT_FOUND = "(Documento não encontrado)";
 const LOAD_ERROR = "(Erro ao carregar o documento)";
 
+type LoadedDocument = { text: string; pdfUrl: string | null };
+
 /**
- * Lazy-load do texto de um documento, com cache por id e flag `loading`.
+ * Lazy-load do texto de um documento e do endereço do PDF, quando há, com cache por id e flag `loading`.
  *
  * O `loading` é derivado (`!!documentId && !(documentId in cache) && !(documentId
  * in failed)`) em vez de guardado num `useState` — isso elimina o `setState`
@@ -49,6 +51,7 @@ export function useDocumentText(
   maxEntries?: number,
 ): {
   text: string | undefined;
+  pdfUrl: string | null;
   loading: boolean;
   error: boolean;
   retry: () => void;
@@ -58,7 +61,7 @@ export function useDocumentText(
   // acesso, que exigiria escrita em tempo de render. O custo é um eventual
   // refetch de chave reaberta após despejo; o ganho é o heap limitado.
   const [cache, setCache] = useState<{
-    entries: Record<string, string>;
+    entries: Record<string, LoadedDocument>;
     order: string[];
   }>({ entries: {}, order: [] });
   const [failed, setFailed] = useState<Record<string, true>>({});
@@ -73,7 +76,8 @@ export function useDocumentText(
         .then((result) => {
           if (cancelled) return;
           setCache((prev) => {
-            const entries = { ...prev.entries, [id]: result?.text ?? NOT_FOUND };
+            const loaded = { text: result?.text ?? NOT_FOUND, pdfUrl: result?.pdfUrl ?? null };
+            const entries = { ...prev.entries, [id]: loaded };
             let order = prev.order.includes(id) ? prev.order : [...prev.order, id];
             if (maxEntries && order.length > maxEntries) {
               const evicted = order.slice(0, order.length - maxEntries);
@@ -111,13 +115,12 @@ export function useDocumentText(
     fetchText(documentId);
   }, [documentId, fetchText]);
 
-  const text = documentId
-    ? (cache.entries[documentId] ??
-      (documentId in failed ? LOAD_ERROR : undefined))
-    : undefined;
+  const loaded = documentId ? cache.entries[documentId] : undefined;
+  const text =
+    loaded?.text ?? (documentId && documentId in failed ? LOAD_ERROR : undefined);
   const loading =
     !!documentId && !(documentId in cache.entries) && !(documentId in failed);
   const error =
     !!documentId && documentId in failed && !(documentId in cache.entries);
-  return { text, loading, error, retry };
+  return { text, pdfUrl: loaded?.pdfUrl ?? null, loading, error, retry };
 }

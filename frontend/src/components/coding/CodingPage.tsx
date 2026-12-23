@@ -213,6 +213,8 @@ export function CodingPage(props: CodingPageProps) {
   );
 }
 
+// Dívida registrada em docs/LINT_CONFIG.md: reduzir pede refatorar o componente.
+// react-doctor-disable-next-line react-doctor/no-high-complexity-react-function
 function CodingPageInner({
   projectId,
   userId,
@@ -547,6 +549,7 @@ function CodingPageInner({
         <AssignedCodingView
           doc={assigned.currentDoc}
           text={assignedText.text}
+          pdfUrl={assignedText.pdfUrl}
           textLoading={assignedText.loading}
           textError={assignedText.error}
           onRetryText={assignedText.retry}

@@ -45,6 +45,7 @@ export interface CompareDocument {
 export interface CompareDocumentText {
   id: string;
   text: string;
+  pdfUrl: string | null;
 }
 
 /**

@@ -27,7 +27,7 @@ function browseDoc(id: string, answers: Record<string, unknown> = {}): CodingDoc
       external_id: `ext-${id}`,
       title: `Doc ${id}`,
       text: `texto-${id}`,
-      exclusionPending: null,
+      pdfUrl: null, exclusionPending: null,
     },
     initialAnswers: answers,
     initialNotes: `nota-do-servidor-${id}`,

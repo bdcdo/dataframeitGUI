@@ -35,7 +35,9 @@ const hoisted = vi.hoisted(() => ({
   // a fila de Atribuições depende do path para não servir do Router Cache um
   // documento já excluído (#664).
   revalidatePath: vi.fn<(path: string) => void>(),
+  removePdfs: vi.fn<(projectId: string, ids: string[]) => Promise<{ message: string } | null>>(async () => null),
 }));
+vi.mock("@/lib/server/document-pdfs", () => ({ removeDocumentPdfs: hoisted.removePdfs }));
 
 vi.mock("next/cache", () => ({
   revalidatePath: (path: string) => hoisted.revalidatePath(path),
@@ -649,7 +651,7 @@ describe("checkDuplicates: duplicatas respondidas com texto novo", () => {
 describe("getDocumentText", () => {
   it("retorna texto e titulo quando o doc existe", async () => {
     tableData = { documents: [
-      { id: "doc-1", project_id: "proj-1", title: "Titulo", text: "conteudo" },
+      { id: "doc-1", project_id: "proj-1", title: "Titulo", text: "conteudo", pdf_hash: "abc" },
       { id: "doc-2", project_id: "proj-1", title: "Outro ID", text: "outro" },
       { id: "doc-1", project_id: "outro", title: "Outro projeto", text: "alheio" },
     ] };
@@ -657,7 +659,7 @@ describe("getDocumentText", () => {
 
     const r = await getDocumentText("proj-1", "doc-1");
 
-    expect(r).toEqual({ text: "conteudo", title: "Titulo" });
+    expect(r).toEqual({ text: "conteudo", title: "Titulo", pdfUrl: "/api/projects/proj-1/documents/doc-1/pdf" });
   });
 
   it("retorna null (sem lancar) quando o doc nao existe", async () => {
@@ -807,6 +809,17 @@ describe("hardDeleteDocuments", () => {
       table: "documents", op: "delete",
       filters: [["eq", "project_id", "proj-1"], ["in", "id", ["doc1"]]],
     });
+    expect(hoisted.removePdfs).toHaveBeenCalledWith("proj-1", ["doc1"]);
+  });
+
+  it("se o PDF não sai do Storage, o documento fica, para apagar de novo", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    hoisted.removePdfs.mockResolvedValueOnce({ message: "storage fora do ar" });
+    const hardDeleteDocuments = await loadHardDelete();
+
+    expect(await hardDeleteDocuments("proj-1", ["doc1"])).toMatchObject({ error: expect.any(String) });
+    expect(writeCalls).toHaveLength(0);
+    consoleError.mockRestore();
   });
 });
 
@@ -849,7 +862,7 @@ describe("restoreDocuments — identificador já ativo no projeto", () => {
   it("diz o que fazer, em vez de mandar repetir o que falharia igual", async () => {
     queryErrors["documents:update"] = { code: "23505", message: "duplicate key value violates unique constraint" };
     const result = await (await loadRestore())("proj-1", ["doc1"]);
-    expect(result).toEqual({ error: expect.stringContaining("mesmo identificador de outro já ativo") });
+    expect(result).toEqual({ error: expect.stringContaining("mesmo identificador ou o mesmo PDF de outro já ativo") });
   });
 });
 

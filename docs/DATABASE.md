@@ -117,6 +117,17 @@ O supabase-js **não rejeita a promise** quando a query falha: devolve `{ data: 
 - `.in(...)` de escrita fora de `writeIn` não é reprovado. O único que resta (`deleteAssignmentsOrThrow`) recebe as atribuições de um par documento e pessoa.
 - As filas de `/analyze` ficam sem a aba quando a leitura que a decide falha: derrubar o layout tiraria também Codificar.
 
+## PDFs no Storage
+
+O PDF original de um documento fica no bucket privado `document-pdfs`, em `<project_id>/<document_id>.pdf` (`20261223235000_documents_pdf.sql`, #1100). `documents.pdf_hash`, o SHA-256 do arquivo, diz que o documento tem PDF e serve para achar duplicata: o caminho sai dos ids, e o texto não identifica um PDF escaneado, que não tem texto.
+
+- **Ler** exige a policy de SELECT de `storage.objects`, com o mesmo recorte de quem lê a linha em `documents`. A tela usa o endereço fixo `/api/projects/<projeto>/documents/<documento>/pdf`, que confere o acesso a cada abertura e redireciona para um endereço assinado de uma hora. Quem tiver o endereço assinado abre o arquivo até ele vencer.
+- **Enviar** é só da coordenação. O navegador manda o arquivo direto ao Storage, num endereço assinado sob a policy de INSERT, e só depois a linha é gravada (`frontend/src/actions/document-pdfs.ts`).
+- **Trocar e apagar** não têm policy. O PDF de um documento não muda (gatilho em `pdf_hash`), porque as respostas valem para o que foi lido; juntar PDF a um documento que só tinha texto é permitido pelo banco. Quem apaga é o servidor, com a service key, antes de apagar a linha (`hardDeleteDocuments`). `DELETE` por SQL em `documents` ou em `projects` deixa o arquivo no bucket.
+- **Sobra conhecida**: fechar a aba entre o envio e a gravação deixa um arquivo privado sem documento.
+
+O PDF sem texto grava `text = ''`, e é esse vazio que o CLI de LLM pula.
+
 ## Tabelas e views
 
 Mapa do que existe e para que serve, conferido contra as migrations por `frontend/src/tooling/__tests__/database-doc.test.ts`.
@@ -146,7 +157,7 @@ O formato de cada item de `projects.pydantic_fields` é o schema Zod `PydanticFi
 
 | Tabela | Para que serve |
 |---|---|
-| `documents` | textos a codificar; exclusão é lógica (`excluded_at`) |
+| `documents` | documentos a codificar: o texto (`text`) e, quando há, o PDF original (`pdf_hash`; ver "PDFs no Storage"); exclusão é lógica (`excluded_at`) |
 | `assignment_batches` | cada sorteio ou distribuição de atribuições, com os parâmetros usados |
 | `assignments` | tarefa de um membro num documento e numa rodada: codificação, comparação ou arbitragem. A fila da auto-revisão não é tarefa gravada: é calculada em `lib/server/auto-review-queue.ts` |
 

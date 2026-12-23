@@ -2,6 +2,8 @@
 
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { DocumentReader } from "@/components/shared/DocumentReader";
+import { cn } from "@/lib/utils";
 import { useDocumentText } from "@/hooks/useDocumentText";
 
 interface DocumentPreviewProps {
@@ -20,14 +22,16 @@ export function DocumentPreview({
   onClose,
   projectId,
 }: DocumentPreviewProps) {
-  const { text, loading, error, retry } = useDocumentText(
+  const { text, pdfUrl, loading, error, retry } = useDocumentText(
     projectId,
     open ? documentId : null,
   );
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[80vh] max-w-2xl overflow-y-auto">
+      <DialogContent
+        className={cn("max-h-[80vh] overflow-y-auto", pdfUrl ? "sm:max-w-5xl" : "max-w-2xl")}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
@@ -43,6 +47,10 @@ export function DocumentPreview({
             <Button variant="outline" size="sm" onClick={retry}>
               Tentar novamente
             </Button>
+          </div>
+        ) : pdfUrl ? (
+          <div className="h-[65vh] overflow-hidden rounded border">
+            <DocumentReader text={text ?? ""} pdfUrl={pdfUrl} />
           </div>
         ) : (
           <div className="whitespace-pre-wrap text-sm leading-relaxed">

@@ -17,5 +17,6 @@ export interface ArbitrationDoc {
   title: string | null;
   externalId: string | null;
   text: string;
+  pdfUrl: string | null;
   fields: ArbitrationField[];
 }

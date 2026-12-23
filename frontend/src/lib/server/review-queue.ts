@@ -1,13 +1,16 @@
 import "server-only";
 
+import { documentPdfUrl } from "@/lib/document-pdf";
 import { fetchAllIn, readAllOrThrow, type PagedRead } from "@/lib/supabase/fetch-all-paged";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 
 export interface ReviewQueueDocumentRow {
   id: string;
+  project_id: string;
   title: string | null;
   external_id: string | null;
   text: string;
+  pdf_hash: string | null;
 }
 
 export interface ReviewQueueDocument<TField> {
@@ -15,6 +18,7 @@ export interface ReviewQueueDocument<TField> {
   title: string | null;
   externalId: string | null;
   text: string;
+  pdfUrl: string | null;
   fields: TField[];
 }
 
@@ -28,7 +32,7 @@ export function loadReviewQueueDocuments(
   return readAllOrThrow(QUEUE_FAILED, fetchAllIn<ReviewQueueDocumentRow>(documentIds, (chunk) =>
     supabase
       .from("documents")
-      .select("id, title, external_id, text")
+      .select("id, project_id, title, external_id, text, pdf_hash")
       .in("id", chunk)
       .is("excluded_at", null)
       .is("exclusion_pending_at", null),
@@ -69,6 +73,7 @@ export function buildReviewQueueDocumentMap<TField>(
         title: document.title,
         externalId: document.external_id,
         text: document.text,
+        pdfUrl: documentPdfUrl(document.project_id, document.id, document.pdf_hash),
         fields: [],
       },
     ]),

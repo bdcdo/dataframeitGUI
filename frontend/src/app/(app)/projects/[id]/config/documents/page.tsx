@@ -1,5 +1,6 @@
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { DocumentUpload } from "@/components/documents/DocumentUpload";
+import { PdfImport } from "@/components/documents/PdfImport";
 import { DocumentsPageClient } from "@/components/documents/DocumentsPageClient";
 import { ExportCard } from "@/components/documents/ExportCard";
 import { AutoReviewVerdictsExportCard } from "@/components/documents/AutoReviewVerdictsExportCard";
@@ -79,6 +80,7 @@ export default async function ConfigDocumentsPage({
   return (
     <div className="mx-auto max-w-4xl space-y-6 p-6">
       <DocumentUpload projectId={id} />
+      <PdfImport projectId={id} />
       <ExportCard projectId={id} />
       {showAutoReviewExport && <AutoReviewVerdictsExportCard projectId={id} />}
       <DocumentsPageClient

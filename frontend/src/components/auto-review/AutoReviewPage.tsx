@@ -25,6 +25,7 @@ export interface AutoReviewDoc {
   title: string | null;
   externalId: string | null;
   text: string;
+  pdfUrl: string | null;
   fields: AutoReviewField[];
 }
 
@@ -162,7 +163,7 @@ function AutoReviewPageInner({
         />
         <ResizablePanelGroup className="flex-1">
           <ResizablePanel defaultSize="50%" minSize="25%">
-            <DocumentReader text={doc.text} />
+            <DocumentReader key={doc.docId} text={doc.text} pdfUrl={doc.pdfUrl} />
           </ResizablePanel>
           <ResizableHandle withHandle />
           <ResizablePanel defaultSize="50%" minSize="25%">

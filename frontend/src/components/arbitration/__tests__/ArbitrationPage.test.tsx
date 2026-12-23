@@ -48,7 +48,7 @@ function field(fieldReviewId: string): ArbitrationField {
 }
 
 function doc(docId: string, fields: ArbitrationField[], text: string): ArbitrationDoc {
-  return { docId, title: docId, externalId: null, text, fields };
+  return { docId, title: docId, externalId: null, text, pdfUrl: null, fields };
 }
 
 function renderPage(over: Partial<ArbitrationPageProps> = {}) {

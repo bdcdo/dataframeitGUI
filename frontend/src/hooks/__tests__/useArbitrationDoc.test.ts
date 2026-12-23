@@ -25,6 +25,7 @@ function makeDoc(docId: string, ...fieldReviewIds: string[]): ArbitrationDoc {
     title: docId,
     externalId: null,
     text: "txt",
+    pdfUrl: null,
     fields: fieldReviewIds.map((id) => ({ fieldReviewId: id, fieldName: `q-${id}`, description: undefined, a: side, b: side })),
   };
 }

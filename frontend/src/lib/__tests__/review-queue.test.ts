@@ -220,8 +220,8 @@ describe("loadReviewQueueRows", () => {
 describe("buildReviewQueueDocumentMap", () => {
   it("constrói o payload base com uma lista de campos independente por documento", () => {
     const map = buildReviewQueueDocumentMap<{ fieldName: string }>([
-      { id: "d1", title: "Um", external_id: null, text: "texto 1" },
-      { id: "d2", title: null, external_id: "EXT-2", text: "texto 2" },
+      { id: "d1", project_id: "p1", title: "Um", external_id: null, text: "texto 1", pdf_hash: "abc" },
+      { id: "d2", project_id: "p1", title: null, external_id: "EXT-2", text: "texto 2", pdf_hash: null },
     ]);
 
     map.get("d1")?.fields.push({ fieldName: "q1" });
@@ -231,6 +231,7 @@ describe("buildReviewQueueDocumentMap", () => {
       title: "Um",
       externalId: null,
       text: "texto 1",
+      pdfUrl: "/api/projects/p1/documents/d1/pdf",
       fields: [{ fieldName: "q1" }],
     });
     expect(map.get("d2")?.fields).toEqual([]);

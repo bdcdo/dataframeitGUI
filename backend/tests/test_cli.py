@@ -46,6 +46,7 @@ def calls(monkeypatch) -> _Calls:
             "processed_complete": 0,
             "processed_partial": 0,
             "processed_empty": 0,
+            "skipped_without_text": 0,
         }
 
     def persist_error(sb, job_id, exc, tb, counters=None, *, only_if_running=False):
@@ -105,6 +106,22 @@ def test_run_sem_documentos_passa_none(calls, monkeypatch):
 
     assert cli.main(["run", "--project", PROJECT]) == 0
     assert calls.run == [(PROJECT, None, "all", None, None)]
+
+
+def test_run_diz_quantos_documentos_pulou_por_falta_de_texto(
+    calls, monkeypatch, capsys
+):
+    _fake_run(calls, monkeypatch)
+    fake = llm_runner.run_llm
+
+    def run_llm(job_id, *args):
+        fake(job_id, *args)
+        llm_runner._jobs[job_id]["skipped_without_text"] = 3
+
+    monkeypatch.setattr(llm_runner, "run_llm", run_llm)
+
+    assert cli.main(["run", "--project", PROJECT]) == 0
+    assert "3 documento(s) pulado(s): PDF sem texto" in capsys.readouterr().out
 
 
 def test_run_com_erro_sai_com_1_e_mostra_a_mensagem(calls, monkeypatch, capsys):

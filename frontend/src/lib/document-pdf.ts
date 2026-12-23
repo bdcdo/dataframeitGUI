@@ -1,0 +1,38 @@
+// O PDF original de um documento: onde fica, que limite tem e que endereço a
+// tela usa. O contrato do banco está em 20261223235000_documents_pdf.sql.
+
+export const PDF_BUCKET = "document-pdfs";
+
+// O mesmo `file_size_limit` do bucket: aqui para recusar antes de enviar.
+export const MAX_PDF_BYTES = 50 * 1024 * 1024;
+
+export function pdfObjectPath(projectId: string, documentId: string): string {
+  return `${projectId}/${documentId}.pdf`;
+}
+
+/** Endereço do PDF no app, que confere o acesso; null = documento só de texto. */
+export function documentPdfUrl(
+  projectId: string,
+  documentId: string,
+  pdfHash: string | null | undefined,
+): string | null {
+  return pdfHash ? `/api/projects/${projectId}/documents/${documentId}/pdf` : null;
+}
+
+export function titleFromFileName(fileName: string): string {
+  return fileName.replace(/\.pdf$/i, "").trim() || fileName;
+}
+
+/** Por que o arquivo não pode ser importado, pelo tamanho e pelos primeiros bytes. */
+export function pdfFileProblem(size: number, head: Uint8Array): string | null {
+  if (size === 0) return "O arquivo está vazio.";
+  if (size > MAX_PDF_BYTES) {
+    return `O arquivo tem ${(size / 1024 / 1024).toFixed(1)} MB, acima do limite de ${MAX_PDF_BYTES / 1024 / 1024} MB.`;
+  }
+  // A assinatura pode vir depois de lixo no começo do arquivo, e os leitores a
+  // procuram nos primeiros 1024 bytes.
+  if (!new TextDecoder("latin1").decode(head.subarray(0, 1024)).includes("%PDF-")) {
+    return "O arquivo não é um PDF.";
+  }
+  return null;
+}

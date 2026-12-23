@@ -5,6 +5,8 @@ import * as ResizablePrimitive from "react-resizable-panels"
 
 import { cn } from "@/lib/utils"
 
+// Durante o arraste, um iframe no painel (o PDF do documento) receberia o
+// ponteiro assim que ele saísse do divisor, e o arraste pararia ali.
 function ResizablePanelGroup({
   className,
   ...props
@@ -13,7 +15,7 @@ function ResizablePanelGroup({
     <ResizablePrimitive.Group
       data-slot="resizable-panel-group"
       className={cn(
-        "flex h-full w-full aria-[orientation=vertical]:flex-col",
+        "flex h-full w-full aria-[orientation=vertical]:flex-col has-data-[separator=active]:[&_iframe]:pointer-events-none",
         className
       )}
       {...props}

@@ -95,6 +95,7 @@ GATE_SUITES=(
   schema_revision_serialization
   value_equivalences
   rls_fk_cost_guards
+  document_pdfs
 )
 
 # Suíte vermelha no formato "suíte:#N". Roda e é reportada, mas NÃO

@@ -136,7 +136,7 @@ export function BrowseDocCoder({
       )}
       <ResizablePanelGroup className="flex-1">
         <ResizablePanel defaultSize="55%" minSize="25%">
-          <DocumentReader text={doc.document.text} />
+          <DocumentReader text={doc.document.text} pdfUrl={doc.document.pdfUrl} />
         </ResizablePanel>
         <ResizableHandle withHandle />
         <ResizablePanel defaultSize="45%" minSize="25%">

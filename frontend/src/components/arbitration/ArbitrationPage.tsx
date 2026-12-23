@@ -64,7 +64,7 @@ export function ArbitrationPage({ projectId, docs }: ArbitrationPageProps) {
         />
         <ResizablePanelGroup className="flex-1">
           <ResizablePanel defaultSize="50%" minSize="25%">
-            <DocumentReader text={doc.text} />
+            <DocumentReader key={doc.docId} text={doc.text} pdfUrl={doc.pdfUrl} />
           </ResizablePanel>
           <ResizableHandle withHandle />
           <ResizablePanel defaultSize="50%" minSize="25%">
