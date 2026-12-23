@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { preparePdfUpload, registerPdfDocument } from "@/actions/document-pdfs";
+import { attachPdf, preparePdfUpload, registerPdfDocument } from "@/actions/document-pdfs";
 import { revalidateProjectDocuments } from "@/actions/documents";
 import { hashPdf, sendPdf } from "@/lib/browser/pdf-file";
 import { UserFacingError } from "@/lib/server-error";
 import { usePdfImport } from "../usePdfImport";
 
 const reader = vi.hoisted(() => ({ read: vi.fn(), close: vi.fn() }));
-vi.mock("@/actions/document-pdfs", () => ({ preparePdfUpload: vi.fn(), registerPdfDocument: vi.fn() }));
+vi.mock("@/actions/document-pdfs", () => ({ attachPdf: vi.fn(), preparePdfUpload: vi.fn(), registerPdfDocument: vi.fn() }));
 vi.mock("@/actions/documents", () => ({ revalidateProjectDocuments: vi.fn() }));
 vi.mock("@/lib/browser/pdf-file", () => ({ openPdfTextReader: () => reader, hashPdf: vi.fn(), sendPdf: vi.fn() }));
 
@@ -19,7 +19,7 @@ beforeEach(() => {
   vi.mocked(hashPdf).mockImplementation(async ({ name }) => `h-${name}`);
   reader.read.mockImplementation(async ({ name }: File) => `texto ${name}`);
   vi.mocked(preparePdfUpload).mockImplementation(async ({ pdfHash }) => ({
-    status: "upload", documentId: `id-${pdfHash}`, uploadUrl: `https://storage/${pdfHash}`,
+    status: "upload", documentId: `id-${pdfHash}`, uploadUrl: `https://storage/${pdfHash}`, attach: false,
   }));
   vi.mocked(registerPdfDocument).mockResolvedValue({ status: "imported" });
 });
@@ -46,7 +46,7 @@ it("a falha de um arquivo não impede os outros, e cada um sai com o seu resulta
   vi.mocked(preparePdfUpload).mockImplementation(async ({ pdfHash }) =>
     pdfHash === "h-repetido.pdf"
       ? { status: "duplicate" }
-      : { status: "upload", documentId: "d", uploadUrl: "u" });
+      : { status: "upload", documentId: "d", uploadUrl: "u", attach: false });
 
   expect(await run(["quebrado.pdf", "sem-rede.pdf", "repetido.pdf", "escaneado.pdf", "bom.pdf"])).toEqual({
     kind: "finished",
@@ -86,6 +86,26 @@ it("erro do navegador sai em português, e texto grande demais nem chega a ser e
     ],
   });
   expect(vi.mocked(sendPdf)).toHaveBeenCalledTimes(1);
+});
+
+it("PDF de documento que já existe só é juntado, sem criar documento, e o que não abre é recusado", async () => {
+  vi.mocked(preparePdfUpload).mockResolvedValue({ status: "upload", documentId: "d1", uploadUrl: "u", attach: true });
+  vi.mocked(attachPdf).mockResolvedValue({ status: "attached" });
+  expect(await run(["EXT-1.pdf"])).toMatchObject({ results: [{ outcome: "attached" }] });
+  expect(vi.mocked(preparePdfUpload)).toHaveBeenCalledWith({ projectId: "p1", pdfHash: "h-EXT-1.pdf", externalId: "EXT-1" });
+  expect(vi.mocked(attachPdf)).toHaveBeenCalledWith({ projectId: "p1", documentId: "d1", pdfHash: "h-EXT-1.pdf" });
+  expect(vi.mocked(sendPdf)).toHaveBeenCalledWith("u", expect.any(File));
+  expect(vi.mocked(registerPdfDocument)).not.toHaveBeenCalled();
+  expect(vi.mocked(revalidateProjectDocuments)).toHaveBeenCalledTimes(1);
+
+  // Arquivo que já chegou num envio interrompido: só falta registrar.
+  vi.mocked(preparePdfUpload).mockResolvedValue({ status: "upload", documentId: "d1", uploadUrl: null, attach: true });
+  expect(await run(["EXT-1.pdf"])).toMatchObject({ results: [{ outcome: "attached" }] });
+  expect(vi.mocked(sendPdf)).toHaveBeenCalledTimes(1);
+
+  reader.read.mockRejectedValue(new UserFacingError("corrompido"));
+  expect(await run(["EXT-1.pdf"])).toMatchObject({ results: [{ outcome: "failed", reason: "corrompido" }] });
+  expect(vi.mocked(attachPdf)).toHaveBeenCalledTimes(2);
 });
 
 it("lote sem nada importado não revalida a lista", async () => {

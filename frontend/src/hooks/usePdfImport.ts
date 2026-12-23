@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { preparePdfUpload, registerPdfDocument } from "@/actions/document-pdfs";
+import { attachPdf, preparePdfUpload, registerPdfDocument } from "@/actions/document-pdfs";
 import { revalidateProjectDocuments } from "@/actions/documents";
 import { hashPdf, openPdfTextReader, sendPdf, type PdfTextReader } from "@/lib/browser/pdf-file";
 import { titleFromFileName } from "@/lib/document-pdf";
@@ -11,10 +11,13 @@ import { utf8Bytes } from "@/lib/upload-chunking";
 
 export interface PdfImportResult {
   fileName: string;
-  outcome: "imported" | "without-text" | "duplicate" | "failed";
+  outcome: "imported" | "attached" | "without-text" | "duplicate" | "failed";
   /** Só em `failed`. */
   reason?: string;
 }
+
+export const wasImported = (outcome: PdfImportResult["outcome"]): boolean =>
+  outcome !== "duplicate" && outcome !== "failed";
 
 type PdfImportState =
   | { kind: "idle" }
@@ -35,28 +38,25 @@ async function importPdf(
   reader: PdfTextReader,
 ): Promise<PdfImportResult["outcome"]> {
   const pdfHash = await hashPdf(file);
-  const upload = await preparePdfUpload({ projectId, pdfHash });
+  const title = titleFromFileName(file.name);
+  const upload = await preparePdfUpload({ projectId, pdfHash, externalId: title });
   if (upload.status === "error") throw new UserFacingError(upload.error);
   // Antes de extrair: reenviar uma pasta não relê os PDFs que já entraram.
   if (upload.status === "duplicate") return "duplicate";
 
+  // Também ao juntar, para recusar o PDF que não abre.
   const text = await reader.read(file);
   // Antes do envio, para não deixar no Storage um arquivo que não será gravado.
-  if (utf8Bytes(JSON.stringify(text)) > MAX_TEXT_BYTES) {
+  if (!upload.attach && utf8Bytes(JSON.stringify(text)) > MAX_TEXT_BYTES) {
     throw new UserFacingError("O texto extraído do PDF é grande demais para importar.");
   }
+  if (upload.uploadUrl) await sendPdf(upload.uploadUrl, file);
 
-  await sendPdf(upload.uploadUrl, file);
-  const saved = await registerPdfDocument({
-    projectId,
-    documentId: upload.documentId,
-    pdfHash,
-    title: titleFromFileName(file.name),
-    text,
-  });
+  const pdf = { projectId, documentId: upload.documentId, pdfHash };
+  // Ao juntar, o texto do documento fica: as respostas e o LLM se apoiam nele.
+  const saved = upload.attach ? await attachPdf(pdf) : await registerPdfDocument({ ...pdf, title, text });
   if (saved.status === "error") throw new UserFacingError(saved.error);
-  if (saved.status === "duplicate") return "duplicate";
-  return text ? "imported" : "without-text";
+  return saved.status === "imported" && !text ? "without-text" : saved.status;
 }
 
 /**
@@ -91,7 +91,7 @@ export function usePdfImport(projectId: string) {
       reader.close();
     }
     setState({ kind: "finished", results });
-    if (results.some(({ outcome }) => outcome === "imported" || outcome === "without-text")) {
+    if (results.some(({ outcome }) => wasImported(outcome))) {
       try {
         await revalidateProjectDocuments(projectId);
       } catch (error) {
