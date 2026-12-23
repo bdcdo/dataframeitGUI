@@ -160,34 +160,6 @@ def test_condition_none_is_always_visible():
     assert evaluate_condition(None, {}) is True
 
 
-def test_extract_field_conditions_from_compiled_model():
-    """extract_field_conditions deve ler de json_schema_extra, nao do JSON."""
-    from typing import Literal, Optional
-
-    from pydantic import BaseModel, Field
-
-    from services.condition_evaluator import extract_field_conditions
-
-    class Analysis(BaseModel):
-        trigger: Literal["sim", "nao"] = Field(description="trigger")
-        follow: Optional[Literal["a", "b"]] = Field(
-            default=None,
-            description="follow",
-            json_schema_extra={"visible_if": {"field": "trigger", "equals": "sim"}},
-        )
-        legado: Optional[Literal["a", "b"]] = Field(
-            default=None,
-            description="legado",
-            json_schema_extra={"condition": {"field": "trigger", "equals": "nao"}},
-        )
-
-    conds = extract_field_conditions(Analysis)
-    assert conds == {
-        "follow": {"field": "trigger", "equals": "sim"},
-        "legado": {"field": "trigger", "equals": "nao"},
-    }
-
-
 # O frontend resolve a visibilidade até um ponto fixo (`dropHiddenConditionals`
 # em `frontend/src/lib/conditional.ts`, #904). Os casos abaixo põem o
 # dependente antes do gatilho na ordem do schema, que é onde a passada única

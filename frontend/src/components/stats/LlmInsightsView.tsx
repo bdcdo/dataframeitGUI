@@ -15,17 +15,15 @@ import {
   reopenError,
   prepareErrorResolution,
 } from "@/actions/stats";
-import { regenerateAutoReviewBacklog } from "@/actions/field-reviews";
 import { markLlmEquivalent } from "@/actions/equivalences";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
 import type { PydanticField, SchemaBaselineIdentity } from "@/lib/types";
 import type {
   LapsedDecision,
   LlmError,
   ReviewedEntry,
 } from "@/lib/llm-error-metrics";
-import { actionErrorMessage, withErrorCode } from "@/lib/server-error";
+import { withErrorCode } from "@/lib/server-error";
 
 interface LlmInsightsViewProps {
   projectId: string;
@@ -157,7 +155,6 @@ export function LlmInsightsView({
   return (
     <>
     <div className="space-y-4">
-      {isCoordinator ? <RegenerateBacklogPanel projectId={projectId} onRegenerated={refresh} /> : null}
 
       <ErrorStatsCards
         totalLlmDocs={summary.totalLlmDocs}
@@ -215,73 +212,5 @@ export function LlmInsightsView({
       />
     )}
     </>
-  );
-}
-
-// Regenerar o backlog de auto-revisão (só coordenador). Separado da tela do
-// LLM Insights: o estado "regenerando" e o tratamento do resultado não têm
-// relação com a fila de decisões.
-function RegenerateBacklogPanel({ projectId, onRegenerated }: { projectId: string; onRegenerated: () => void }) {
-  const [regenerating, setRegenerating] = useState(false);
-  const regenerateLabel = regenerating ? "Regenerando…" : "Regenerar backlog";
-
-  async function handleRegenerateBacklog() {
-    setRegenerating(true);
-    // try/finally: uma rejeição da action (queda de rede, erro não capturado
-    // no servidor) não pode deixar o botão preso em "Regenerando…".
-    try {
-      const result = await regenerateAutoReviewBacklog(projectId);
-      if (!result.success) {
-        toast.error(result.error ?? "Falha ao regenerar backlog");
-        return;
-      }
-      // "Aguardando a resposta LLM" saiu na #670: documento sem geração LLM
-      // deixou de entrar no backlog, então não há mais pedido em espera para
-      // contar — o que sobrava ali era a fila insatisfazível se anunciando como
-      // se fosse trabalho em andamento. O que fica no lugar é a ressalva dos
-      // documentos deixados de fora por falta de geração LLM (#690): sem ela,
-      // um round reiniciado lia "0 documento(s) reenfileirado(s)" como sucesso.
-      const parts = [
-        `${result.queued ?? 0} documento(s) reenfileirado(s)`,
-        `${result.processed ?? 0} pedido(s) processado(s)`,
-      ];
-      const summary = `Backlog regenerado. ${parts.join(", ")}.`;
-      if (result.withoutLlm === null) {
-        toast.warning(
-          `${summary} Não foi possível contar os documentos que ficaram fora por não ter geração LLM.`,
-        );
-      } else if ((result.withoutLlm ?? 0) > 0) {
-        toast.warning(
-          `${summary} ${result.withoutLlm} documento(s) com codificação humana ficaram fora por não ter geração LLM corrente; rode o LLM neles para entrarem na auto-revisão.`,
-        );
-      } else {
-        toast.success(summary);
-      }
-      onRegenerated();
-    } catch (err) {
-      toast.error(actionErrorMessage(err, "Falha ao regenerar backlog"));
-    } finally {
-      setRegenerating(false);
-    }
-  }
-
-  return (
-    <div className="flex items-center justify-between gap-3 rounded-md border bg-muted/30 p-3">
-      <div>
-        <p className="text-sm font-medium">Backlog de auto-revisão</p>
-        <p className="text-xs text-muted-foreground">
-          Varre todas as codificações humanas concluídas e cria entradas de
-          auto-revisão para divergências com o LLM. Idempotente.
-        </p>
-      </div>
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={() => void handleRegenerateBacklog()}
-        disabled={regenerating}
-      >
-        {regenerateLabel}
-      </Button>
-    </div>
   );
 }

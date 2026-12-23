@@ -40,13 +40,13 @@ Ao encerrar uma sessão que mudou código ou testes, o agente **deve propor ao m
 
 Tipos de prática que valem proposta (cardápio inicial, com o encaixe concreto neste projeto):
 
-1. **Testes de propriedade** (fast-check no Vitest / hypothesis no pytest) — o round-trip `generatePydanticCode → compile_pydantic → UI` já é um (`schema-roundtrip.property.test.ts` com `backend/tests/test_schema_roundtrip.py`, #525), e o ponto-fixo de `dropHiddenConditionals` e a monotonicidade de `isCodingComplete` são outro (`coding-conditional.property.test.ts`).
+1. **Testes de propriedade** (fast-check no Vitest / hypothesis no pytest) — a emissão de toda propriedade do campo por `generatePydanticCode` já é um (`pydantic-code.property.test.ts`, #525), e o ponto-fixo de `dropHiddenConditionals` e a monotonicidade de `isCodingComplete` são outro (`coding-conditional.property.test.ts`).
 2. **Testes de contrato entre fronteiras** — para cada regra duplicada TS↔Server Action↔RPC SQL (#486), um teste que roda a MESMA entrada nas duas cópias e compara os resultados, em vez de testar cada cópia isoladamente.
 3. **Testes de corrida** — reproduzir double-submits e corridas manual×automático (#490) com escritas concorrentes contra o banco local; a suíte dblink de `frontend/supabase/tests/` é o precedente.
 4. **Golden tests de export** — snapshot determinístico do CSV/XLSX gerado a partir de fixture fixa; mudança de formato vira diff visível em vez de surpresa para o usuário.
 5. **Replay-para-fixture** — quando um replay com dados de produção decidir um diagnóstico, destilar o caso em fixture anonimizada e promovê-lo a teste de regressão versionado (a via descartável alimentando a permanente).
 6. **Novas invariantes de banco, em pares** — todo bug de dado gera a invariante que o teria detectado + a inversa dela.
 7. **Testes de estado impossível na UI** — component tests provando que a UI não consegue exibir um estado que o servidor desmente (ex.: sucesso de submit indistinguível de conclusão, #519).
-8. **Fuzzing dirigido de entrada** — CSV de upload malformado (papaparse) e código Pydantic adversarial contra a allowlist AST de `build_model_from_code` (segurança).
+8. **Fuzzing dirigido de entrada** — CSV de upload malformado (papaparse).
 
 O cardápio não é fechado: sessões devem acrescentar tipos novos quando o incidente da vez pedir uma forma de verificação que nenhum item cobre.

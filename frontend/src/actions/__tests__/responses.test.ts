@@ -8,12 +8,6 @@ import type { VersionedResponse } from "@/lib/compare-version";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import type { SaveResponseOpts } from "@/actions/responses";
 
-const drainAutoReviewReconciliationRequests = vi.hoisted(() => vi.fn(async () => ({
-  processed: 1,
-  stale: 0,
-  failed: 0,
-  remaining: 0,
-})));
 
 // Mocks precisam ser declarados antes do import dinamico do modulo sob teste.
 vi.mock("next/cache", () => ({
@@ -25,9 +19,6 @@ vi.mock("@/lib/auth", () => ({
     ok: true,
     user: { id: "user-1", email: "u@test.com" },
   })),
-}));
-vi.mock("@/lib/auto-review-reconciler", () => ({
-  drainAutoReviewReconciliationRequests,
 }));
 
 interface State {
@@ -68,7 +59,6 @@ interface State {
   // Erros do PostgREST na leitura do documento e do perfil de quem grava.
   documentError: { message: string } | null;
   profileError: { message: string } | null;
-  automationMode: string | null;
   // Linha de `profiles` de quem grava; `null` = leitura sem linha.
   profile: { first_name: string | null; last_name: string | null; email?: string } | null;
 }
@@ -97,11 +87,9 @@ beforeEach(() => {
     documentExcludedAt: null,
     documentError: null,
     profileError: null,
-    automationMode: null,
     profile: { first_name: "Test", last_name: "User" },
   };
   vi.mocked(revalidatePath).mockClear();
-  drainAutoReviewReconciliationRequests.mockClear();
 });
 
 // Builder generico awaitable: usado quando o resultado final eh `{ error: null }`
@@ -142,7 +130,6 @@ vi.mock("@/lib/supabase/server", () => ({
                   schema_version_patch: state.schemaVersion.patch,
                   round_strategy: "schema_version",
                   current_round_id: "round-1",
-                  automation_mode: state.automationMode,
                 },
                 error: null,
               }),
@@ -266,20 +253,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "a" });
     expect(state.responseInsertPayload?.is_partial).toBe(false);
-  });
-
-  it("editar uma response já submetida invalida imediatamente a auto-revisão", async () => {
-    state.existingResponse = { id: "resp-1", is_partial: false };
-    state.currentAssignmentStatus = "concluido";
-    state.automationMode = "compare_humans";
-    const saveResponse = await loadSaveResponse();
-
-    const result = await saveResponse("proj-1", "doc-1", { q1: "b" });
-
-    expect(result.success).toBe(true);
-    expect(drainAutoReviewReconciliationRequests).toHaveBeenCalledWith({
-      projectId: "proj-1",
-    });
   });
 
   it("envio sobre response parcial sobrescreve is_partial: true -> false (UPDATE)", async () => {
@@ -1003,8 +976,7 @@ describe("saveResponse — falha ao sincronizar o assignment de codificação", 
     expect(revalidatePath).toHaveBeenCalledWith("/projects/proj-1/analyze/code");
   });
 
-  it("segundo envio conclui o assignment e inicia a auto-revisão após falha no primeiro UPDATE", async () => {
-    state.automationMode = "auto_review_llm";
+  it("segundo envio conclui o assignment após falha no primeiro UPDATE", async () => {
     state.assignmentUpdateError = { message: "falha temporária", code: "57014" };
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const saveResponse = await loadSaveResponse();
@@ -1012,7 +984,6 @@ describe("saveResponse — falha ao sincronizar o assignment de codificação", 
     const first = await saveResponse("proj-1", "doc-1", { q1: "a" });
     expect(first.success).toBe(false);
     expect(state.responseInsertPayload?.is_partial).toBe(false);
-    expect(drainAutoReviewReconciliationRequests).not.toHaveBeenCalled();
 
     state.existingResponse = {
       id: "resp-1", is_partial: false, answers: { q1: "a" }, answer_field_hashes: null,
@@ -1022,7 +993,6 @@ describe("saveResponse — falha ao sincronizar o assignment de codificação", 
 
     expect(second.success).toBe(true);
     expect(state.assignmentUpdatePayload?.status).toBe("concluido");
-    expect(drainAutoReviewReconciliationRequests).toHaveBeenCalledTimes(1);
     consoleError.mockRestore();
   });
 

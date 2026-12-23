@@ -10,22 +10,63 @@ import { toast } from "sonner";
 import type { CodingSortMode } from "./CodingPage";
 import type { AssignedDoc, PydanticField } from "@/lib/types";
 
+/** O que o servidor entregou para a fila, por documento. */
+interface ServerCoding {
+  existingAnswers: Record<string, Record<string, unknown>>;
+  existingJustifications: Record<string, Record<string, unknown>>;
+}
+
+const NO_ANSWERS: Record<string, unknown> = {};
+
+export function serverSnapshot(
+  { existingAnswers, existingJustifications }: ServerCoding,
+  docId: string,
+): CodingSnapshot {
+  const notes = existingJustifications[docId]?._notes;
+  return {
+    answers: existingAnswers[docId] ?? NO_ANSWERS,
+    notes: typeof notes === "string" ? notes : "",
+  };
+}
+
 interface AssignedState {
   docIndex: number;
-  allAnswers: Record<string, Record<string, unknown>>;
-  allNotes: Record<string, string>;
+  /** Só os documentos editados nesta página. Os demais são lidos das props, que
+   *  podem trazer o que foi salvo em outro aparelho. */
+  edits: Record<string, CodingSnapshot>;
   allDone: boolean;
 }
 
+/** O que o formulário do documento mostra: a edição desta página ou o servidor. */
+function shownSnapshot(
+  edits: AssignedState["edits"],
+  server: ServerCoding,
+  docId: string,
+): CodingSnapshot {
+  return edits[docId] ?? serverSnapshot(server, docId);
+}
+
+function withEdit(state: AssignedState, docId: string, edit: CodingSnapshot): AssignedState {
+  return { ...state, edits: { ...state.edits, [docId]: edit } };
+}
+
 type AssignedAction =
-  | { type: "answer"; docId: string; field: string; value: unknown; fields: PydanticField[] }
-  | { type: "notes"; docId: string; notes: string }
+  | {
+      type: "answer";
+      docId: string;
+      server: ServerCoding;
+      field: string;
+      value: unknown;
+      fields: PydanticField[];
+    }
+  | { type: "notes"; docId: string; server: ServerCoding; notes: string }
+  // Chegaram respostas novas do servidor: o que já foi enviado volta a sair das props.
+  | { type: "serverChanged"; isDirty: (docId: string) => boolean }
   | { type: "index"; index: number }
   | { type: "allDone"; value: boolean }
-  // Aplicação EXPLÍCITA de um rascunho local (#608). Nunca entra pelo seed do
-  // reducer: semear a partir do rascunho seria aplicá-lo em silêncio, e o
-  // requisito é o oposto — a faixa oferece, a pesquisadora decide.
-  | { type: "restoreDraft"; docId: string; answers: Record<string, unknown>; notes: string };
+  // Aplicação EXPLÍCITA de um rascunho local (#608), nunca em silêncio: a faixa
+  // oferece, a pesquisadora decide.
+  | { type: "restoreDraft"; docId: string; draft: CodingSnapshot };
 
 function reducer(state: AssignedState, action: AssignedAction): AssignedState {
   switch (action.type) {
@@ -35,23 +76,21 @@ function reducer(state: AssignedState, action: AssignedAction): AssignedState {
       // filho (ver #252). `fields` viaja na action para o reducer continuar
       // puro; `clearHiddenConditionalAnswers` preserva a identidade quando
       // nada muda.
-      const updated = {
-        ...state.allAnswers[action.docId],
-        [action.field]: action.value,
-      };
-      return {
-        ...state,
-        allAnswers: {
-          ...state.allAnswers,
-          [action.docId]: clearHiddenConditionalAnswers(action.fields, updated),
-        },
-      };
+      const { answers, notes } = shownSnapshot(state.edits, action.server, action.docId);
+      const updated = { ...answers, [action.field]: action.value };
+      return withEdit(state, action.docId, {
+        answers: clearHiddenConditionalAnswers(action.fields, updated),
+        notes,
+      });
     }
-    case "notes":
-      return {
-        ...state,
-        allNotes: { ...state.allNotes, [action.docId]: action.notes },
-      };
+    case "notes": {
+      const { answers } = shownSnapshot(state.edits, action.server, action.docId);
+      return withEdit(state, action.docId, { answers, notes: action.notes });
+    }
+    case "serverChanged": {
+      const pending = Object.entries(state.edits).filter(([docId]) => action.isDirty(docId));
+      return { ...state, edits: Object.fromEntries(pending) };
+    }
     case "index":
       // Zerar `allDone` ao mudar de índice é intencional: navegar (◀ ▶) ou
       // trocar a ordenação a partir da tela "Parabéns!" sai dela e reabre o
@@ -61,27 +100,11 @@ function reducer(state: AssignedState, action: AssignedAction): AssignedState {
     case "allDone":
       return { ...state, allDone: action.value };
     case "restoreDraft":
-      return {
-        ...state,
-        allAnswers: { ...state.allAnswers, [action.docId]: action.answers },
-        allNotes: { ...state.allNotes, [action.docId]: action.notes },
-      };
+      return withEdit(state, action.docId, action.draft);
   }
 }
 
-function notesFromJustifications(
-  existingJustifications: Record<string, Record<string, unknown>>,
-): Record<string, string> {
-  const notes: Record<string, string> = {};
-  for (const [docId, justifications] of Object.entries(existingJustifications)) {
-    if (typeof justifications?._notes === "string") {
-      notes[docId] = justifications._notes;
-    }
-  }
-  return notes;
-}
-
-interface UseAssignedCodingParams {
+interface UseAssignedCodingParams extends ServerCoding {
   projectId: string;
   currentRoundId?: string;
   documents: AssignedDoc[];
@@ -89,8 +112,6 @@ interface UseAssignedCodingParams {
   fields: PydanticField[];
   sortedDocuments: AssignedDoc[];
   codedAtByDoc: Record<string, string>;
-  existingAnswers: Record<string, Record<string, unknown>>;
-  existingJustifications: Record<string, Record<string, unknown>>;
   initialDocIndex: number;
   setSubmitting: (value: boolean) => void;
   markDirty: (docId: string) => void;
@@ -116,11 +137,6 @@ interface UseAssignedCodingParams {
 /**
  * Estado e handlers do modo Atribuídos. Vive no container (chamado por
  * `CodingPage`), então sobrevive à troca de modo Atribuídos↔Explorar.
- *
- * Consolida `docIndex`/`allAnswers`/`allNotes`/`allDone` num `useReducer` com
- * init lazy semeado das props — zera `prefer-useReducer` e `no-derived-useState`
- * (que disparavam com os `useState` separados, em especial
- * `useState(existingAnswers)`).
  *
  * Nenhum handler daqui grava sozinho. Até o #608, navegar ou trocar a ordenação
  * autosalvava o doc sujo (#28); a gravação saiu e o que protege a edição agora é
@@ -149,18 +165,17 @@ export function useAssignedCoding({
 }: UseAssignedCodingParams) {
   const [state, dispatch] = useReducer(reducer, undefined, () => ({
     docIndex: initialDocIndex,
-    allAnswers: existingAnswers,
-    allNotes: notesFromJustifications(existingJustifications),
+    edits: {},
     allDone: false,
   }));
 
-  const { docIndex, allAnswers, allNotes, allDone } = state;
+  const { docIndex, edits, allDone } = state;
   const currentDoc = sortedDocuments[docIndex];
-  const docAnswers = useMemo(
-    () => allAnswers[currentDoc?.id] || {},
-    [allAnswers, currentDoc?.id],
+  const server = useMemo(
+    () => ({ existingAnswers, existingJustifications }),
+    [existingAnswers, existingJustifications],
   );
-  const docNotes = allNotes[currentDoc?.id] ?? "";
+  const { answers: docAnswers, notes: docNotes } = shownSnapshot(edits, server, currentDoc?.id);
 
   // Guarda de reentrância dos saves: liga antes do await e desliga no `finally`.
   // Espelha o `browseSavingRef` do modo Explorar, mas serve a dois
@@ -171,6 +186,13 @@ export function useAssignedCoding({
   // próximo doc; sem o guard, teclas digitadas durante o save editariam o doc já
   // salvo com o snapshot antigo e seriam descartadas na navegação.
   const savingRef = useRef(false);
+
+  // Até aqui a tela segurou o que foi enviado, para não piscar as respostas antigas.
+  // Com o envio ainda em voo o documento está sujo, e um refresh pedido antes dele
+  // não o descarta.
+  useEffect(() => {
+    dispatch({ type: "serverChanged", isDirty });
+  }, [server, isDirty]);
 
   // O rascunho local é registrado a partir do estado já reduzido, não de dentro
   // dos handlers: `handleAnswer` despacha e não vê o resultado, e recompor o
@@ -191,10 +213,10 @@ export function useAssignedCoding({
       if (savingRef.current) return;
       const docId = currentDoc?.id;
       if (!docId) return;
-      dispatch({ type: "answer", docId, field: fieldName, value, fields });
+      dispatch({ type: "answer", docId, server, field: fieldName, value, fields });
       markDirty(docId);
     },
-    [currentDoc?.id, markDirty, fields],
+    [currentDoc?.id, server, markDirty, fields],
   );
 
   const handleNotesChange = useCallback(
@@ -202,10 +224,10 @@ export function useAssignedCoding({
       if (savingRef.current) return;
       const docId = currentDoc?.id;
       if (!docId) return;
-      dispatch({ type: "notes", docId, notes });
+      dispatch({ type: "notes", docId, server, notes });
       markDirty(docId);
     },
-    [currentDoc?.id, markDirty],
+    [currentDoc?.id, server, markDirty],
   );
 
   // Aplica o rascunho oferecido pela faixa. Marca sujo porque o conteúdo passa a
@@ -216,12 +238,7 @@ export function useAssignedCoding({
     if (!id) return;
     const restored = restoreDraft(id);
     if (!restored) return;
-    dispatch({
-      type: "restoreDraft",
-      docId: id,
-      answers: restored.answers,
-      notes: restored.notes,
-    });
+    dispatch({ type: "restoreDraft", docId: id, draft: restored });
     markDirty(id);
   }, [currentDoc?.id, restoreDraft, markDirty]);
 

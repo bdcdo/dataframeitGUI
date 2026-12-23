@@ -15,7 +15,7 @@ export type RoundStrategy = "schema_version" | "manual";
 
 // Modo de automação de revisão do projeto (projects.automation_mode). Define o
 // "mínimo necessário para liberar a revisão" + quem revê, e governa quais abas
-// de revisão aparecem. Mutuamente exclusivo. Ver lib/auto-review-reconciler.ts
+// de revisão aparecem. Mutuamente exclusivo. Ver lib/auto-review-queue.ts
 // (auto_review_llm). Os modos compare_* não criam comparação: definem os limiares
 // da fila e do sorteio, feito pelo coordenador em Atribuições.
 export type AutomationMode =

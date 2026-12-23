@@ -181,6 +181,6 @@ Rotacione quando a chave puder ter vazado, e não por rotina. Hoje ela só serve
 
 ```
 frontend/     # Next.js 16 + shadcn/ui + Tailwind v4
-backend/      # CLI local de LLM (dataframeit) + compilador Pydantic
+backend/      # CLI local de LLM (dataframeit)
 docs/         # Especificacoes tecnicas
 ```

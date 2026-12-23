@@ -199,7 +199,7 @@ describe("validateGUIFields — unicidade de nome no save", () => {
   });
 });
 
-describe("validateGUIFields — nomes que o código gerado não compila", () => {
+describe("validateGUIFields — nomes reservados", () => {
   const PRIVATE = 'não pode começar com "_" (o Pydantic não aceita)';
 
   it("rejeita nome de campo que começa e termina com __", () => {
@@ -278,10 +278,10 @@ describe("validateGUIFields — nomes que o código gerado não compila", () => 
     );
   });
 
-  // Compilam: palavra-chave leve do Python e atributo do BaseModel que o
+  // Servem: palavra-chave leve do Python e atributo do BaseModel que o
   // Pydantic só avisa que sombreia.
   it.each(["match", "case", "type", "json", "model_fields", "str"])(
-    "aceita %s, que o compilador aceita",
+    "aceita %s",
     (name) => {
       const fields = [baseField({ name, type: "text", description: "x" })];
       expect(validateGUIFields(fields)).toEqual([]);
@@ -289,8 +289,8 @@ describe("validateGUIFields — nomes que o código gerado não compila", () => 
   );
 });
 
-// `Literal["x", "x"]` vira `Literal["x"]` no Python: a opção repetida sumia na
-// recuperação (#525). Repetida depois de aparada também conta, porque na tela
+// `Literal["x", "x"]` vira `Literal["x"]` no Python: a opção repetida não chega
+// ao LLM (#525). Repetida depois de aparada também conta, porque na tela
 // "x" e "x " são a mesma opção.
 describe("validateGUIFields — opções repetidas", () => {
   it.each(["single", "multi", "date"] as const)(
@@ -320,8 +320,8 @@ describe("validateGUIFields — opções repetidas", () => {
   });
 });
 
-// O gerador e `compile_pydantic` aparam `help_text` e `justification_prompt`:
-// gravado com branco na borda, o texto voltava diferente da recuperação (#525).
+// O gerador e o backend aparam `help_text` e `justification_prompt`, e é
+// aparados que eles ficam gravados (#525).
 describe("validateGUIFields — instruções e prompt de justificativa", () => {
   it.each([
     ["help_text", "das instruções"],

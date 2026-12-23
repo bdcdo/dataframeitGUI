@@ -97,7 +97,7 @@ async function fetchSaveContext(
     supabase
       .from("projects")
       .select(
-        "pydantic_hash, pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, current_round_id, automation_mode",
+        "pydantic_hash, pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, current_round_id",
       )
       .eq("id", projectId)
       .single(),
@@ -486,8 +486,7 @@ interface SaveAttemptParams {
 // isso que ela caiu no INSERT); reaplicá-lo sobrescreveria os `answers` e
 // `answer_field_hashes` que a linha vencedora acabou de gravar — exatamente a
 // proveniência bruta que buildPersistedResponseSnapshot existe para preservar
-// (#484). `is_partial` e `hadCompletedResponse` também dependem do que foi
-// lido, e mudam junto.
+// (#484). `is_partial` também depende do que foi lido, e muda junto.
 async function runSaveAttempt({
   supabase,
   projectId,
@@ -566,8 +565,6 @@ async function runSaveAttempt({
     documentId,
     userId,
     fields,
-    project,
-    existing,
     snapshot,
     roundId: expectedRoundId,
   });
@@ -586,8 +583,6 @@ async function syncAssignmentAfterSave({
   documentId,
   userId,
   fields,
-  project,
-  existing,
   snapshot,
   roundId,
 }: {
@@ -596,8 +591,6 @@ async function syncAssignmentAfterSave({
   documentId: string;
   userId: string;
   fields: PydanticField[];
-  project: { automation_mode?: string | null } | null | undefined;
-  existing: { is_partial: boolean | null } | null | undefined;
   snapshot: { submittedAnswers: Record<string, unknown> };
   roundId: string;
 }): Promise<string | undefined> {
@@ -608,11 +601,6 @@ async function syncAssignmentAfterSave({
     userId,
     fields,
     sanitizedAnswers: snapshot.submittedAnswers,
-    automationMode: project?.automation_mode,
-    // Lido ANTES da escrita: distingue "já estava concluída" de "concluiu
-    // agora", que é o que impede o rebaixamento descrito em
-    // buildResponsePayload.
-    hadCompletedResponse: existing?.is_partial === false,
     roundId,
   });
   return error;

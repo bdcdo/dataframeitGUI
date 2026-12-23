@@ -13,7 +13,7 @@ type LatestResponseKey = Omit<LatestResponseRow, "project_id">;
 
 // Respostas vigentes (`is_latest`) de um projeto, lidas inteiras, com os filtros de
 // projeto e de `is_latest` aplicados aqui. `extraColumns` são as colunas de `T`
-// além das da chave.
+// além das da chave; `documentId` restringe a leitura a um documento.
 //
 // Cada página do cursor é um statement, e publicar uma resposta LLM troca a
 // vigente do documento por uma linha nova (id novo) entre dois deles. Se a
@@ -32,12 +32,13 @@ export async function fetchLatestResponses<T>(
   client: Pick<SupabaseServerClient, "from">,
   projectId: string,
   extraColumns: string,
+  documentId?: string,
 ): PagedRead<T & LatestResponseKey> {
   type Row = T & LatestResponseKey;
   // `as never`: o parser de select do supabase-js não infere colunas de string
   // montada; o tipo das linhas vem de `T`.
   const latestQuery = (): CursorQueryBuilder<Row> =>
-    client.from("responses").select(`${KEY_COLUMNS}, ${extraColumns}`).eq("project_id", projectId).eq("is_latest", true) as never;
+    client.from("responses").select(`${KEY_COLUMNS}, ${extraColumns}`).match({ project_id: projectId, document_id: documentId }).eq("is_latest", true) as never;
   const readStart = new Date(Date.now() - CLOCK_SKEW_MARGIN_MS).toISOString();
   const paged = await fetchAllAfterId<Row>(latestQuery);
   // Menos de uma página é um statement só, coerente por si.

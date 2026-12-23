@@ -26,7 +26,7 @@ class _LegitimateSuffixField(BaseModel):
     decision_justification: str | None = None
 
 
-_SampleWithJustifications = _extend_model_with_justifications(_Sample)
+_SampleWithJustifications = _extend_model_with_justifications(_Sample, {})
 
 
 def test_extract_basic_string_field():

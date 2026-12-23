@@ -30,18 +30,27 @@ vi.mock("../AutoReviewFieldPanel", () => ({
     submitting,
     canSubmit,
     onSubmit,
+    field,
+    onFieldNavigate,
   }: {
     submitting: boolean;
     canSubmit: boolean;
     onSubmit: () => void;
+    field: { fieldName: string };
+    onFieldNavigate: (index: number) => void;
   }) => (
-    <button type="button" disabled={!canSubmit} onClick={onSubmit}>
-      {submitting ? "Enviando" : "Enviar"}
-    </button>
+    <>
+      <p>campo {field.fieldName}</p>
+      <button type="button" onClick={() => onFieldNavigate(1)}>Ir ao segundo</button>
+      <button type="button" disabled={!canSubmit} onClick={onSubmit}>
+        {submitting ? "Enviando" : "Enviar"}
+      </button>
+    </>
   ),
 }));
 
 import { AutoReviewPageContent } from "../AutoReviewPageContent";
+import { choiceKey } from "@/lib/auto-review-decided";
 import type { AutoReviewDoc } from "../AutoReviewPage";
 import { maskedServerError } from "@/test-utils/masked-server-error";
 import { ACTION_TIMEOUT_MESSAGE, ACTION_TIMEOUT_MS } from "@/lib/action-timeout";
@@ -68,8 +77,8 @@ const doc: AutoReviewDoc = {
   text: "texto",
   fields: [
     {
-      fieldReviewId: "fr-1",
       fieldName: "q1",
+      fieldHash: "h1",
       fieldDescription: null,
       fieldHelpText: null,
       humanAnswer: "A",
@@ -88,7 +97,7 @@ function renderContent() {
       doc={doc}
       projectId="project-1"
       readOnly={false}
-      choices={{ "fr-1": "admite_erro" }}
+      choices={{ [choiceKey(doc.docId, doc.fields[0])]: "admite_erro" }}
       justifications={{}}
       setChoices={setChoices}
       setJustifications={vi.fn()}
@@ -98,22 +107,50 @@ function renderContent() {
 }
 
 describe("AutoReviewPageContent — envio", () => {
-  it("envia os campos prontos, confirma e recarrega", async () => {
+  it("envia os campos prontos, confirma e limpa as escolhas enviadas", async () => {
     mocks.submitAutoReview.mockResolvedValue({ success: true });
-    renderContent();
+    const { setChoices } = renderContent();
 
     await userEvent.setup().click(screen.getByRole("button", { name: "Enviar" }));
 
-    await waitFor(() => expect(mocks.refresh).toHaveBeenCalled());
+    await waitFor(() => expect(setChoices).toHaveBeenCalled());
     expect(mocks.submitAutoReview).toHaveBeenCalledWith("project-1", "doc-1", [
       {
-        fieldReviewId: "fr-1",
         fieldName: "q1",
+        fieldHash: "h1",
+        humanAnswer: "A",
+        llmAnswer: "B",
         verdict: "admite_erro",
         justification: undefined,
       },
     ]);
     expect(mocks.toastSuccess).toHaveBeenCalled();
+  });
+
+  // A resposta ou a pergunta pode ter mudado: a tela precisa mostrar as de agora.
+  it("recusa do servidor aparece e atualiza a fila, sem apagar as escolhas", async () => {
+    mocks.submitAutoReview.mockResolvedValue({ success: false, error: "Mudou." });
+    const { setChoices } = renderContent();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Enviar" }));
+
+    await waitFor(() => expect(mocks.refresh).toHaveBeenCalled());
+    expect(mocks.toastError).toHaveBeenCalledWith("Mudou.");
+    expect(setChoices).not.toHaveBeenCalled();
+  });
+
+  it("documento que encolhe no refresh mostra o último campo que restou", async () => {
+    const props = {
+      projectId: "project-1", readOnly: false, choices: {}, justifications: {}, setChoices: vi.fn(), setJustifications: vi.fn(),
+    };
+    const two = { ...doc, fields: [doc.fields[0], { ...doc.fields[0], fieldName: "q2" }] };
+    const { rerender } = render(<AutoReviewPageContent {...props} doc={two} />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Ir ao segundo" }));
+    expect(screen.getByText("campo q2")).toBeDefined();
+
+    rerender(<AutoReviewPageContent {...props} doc={doc} />);
+
+    expect(screen.getByText("campo q1")).toBeDefined();
   });
 
   it("libera o botão e informa erro quando a action rejeita", async () => {
