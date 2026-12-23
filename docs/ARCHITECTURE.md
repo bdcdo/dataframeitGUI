@@ -31,7 +31,7 @@ Regras efetivas:
 
 Enforced por `backend/tests/test_architecture_layers.py` (roda no `backend-pytest`, pre-push e CI):
 
-- **L0**: `config`, `services`, `services.pydantic_compiler` (sem dependência interna)
+- **L0**: `config`, `services`, `services.pydantic_compiler`, `services.schema_model` (sem dependência interna)
 - **L1**: `services.supabase_client`, `services.auto_review_reconciliation`, `services.condition_evaluator` (só dependem de L0)
 - **L2**: `services.llm_runner` (só depende de L0–L1)
 - **L3**: `cli` (só depende de L0–L2)

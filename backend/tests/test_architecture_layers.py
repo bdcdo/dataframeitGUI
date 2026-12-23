@@ -22,6 +22,7 @@ MODULE_LAYERS: dict[str, int] = {
     "config": 0,
     "services": 0,
     "services.pydantic_compiler": 0,
+    "services.schema_model": 0,
     "services.supabase_client": 1,
     "services.auto_review_reconciliation": 1,
     "services.condition_evaluator": 1,

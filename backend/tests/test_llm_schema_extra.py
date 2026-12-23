@@ -17,23 +17,42 @@ from services.llm_runner import (
     _strip_internal_schema_extra,
 )
 
-# Como `generatePydanticCode` emite: todas as chaves internas que o gerador
-# conhece, um composto condicional (achatado para o LLM) e um prompt de
-# justificativa do coordenador.
-GENERATED_CODE = """from pydantic import BaseModel, Field
-from typing import Literal, Optional
-
-
-class _doc_fields(BaseModel):
-    part_a: str = Field(description="Parte A", json_schema_extra={"subfield_required": True})
-    part_b: Optional[str] = Field(default=None, description="Parte B")
-
-
-class Analysis(BaseModel):
-    has_doc: Literal["Sim", "Não"] = Field(description="Tem documento?. Instrucoes: Olhe a capa", json_schema_extra={"id": "11111111-1111-4111-8111-111111111111", "options": ["Sim", "Não"], "allowOther": True, "help_text": "Olhe a capa", "justification_prompt": "Cite o trecho de {name}."})
-    quando: Optional[str] = Field(default=None, description="Quando?", json_schema_extra={"id": "22222222-2222-4222-8222-222222222222", "field_type": "date", "target": "llm_only", "required": False, "visible_if": {"field": "has_doc", "equals": "Sim"}})
-    doc: Optional[_doc_fields] = Field(default=None, description="Doc", json_schema_extra={"id": "33333333-3333-4333-8333-333333333333", "visible_if": {"field": "has_doc", "equals": "Sim"}})
-"""
+# Todas as propriedades de campo que a GUI grava, um composto condicional
+# (achatado para o LLM) e um prompt de justificativa do coordenador.
+FIELDS = [
+    {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "has_doc",
+        "type": "single",
+        "options": ["Sim", "Não"],
+        "description": "Tem documento?",
+        "allow_other": True,
+        "help_text": "Olhe a capa",
+        "justification_prompt": "Cite o trecho de {name}.",
+    },
+    {
+        "id": "22222222-2222-4222-8222-222222222222",
+        "name": "quando",
+        "type": "date",
+        "options": None,
+        "description": "Quando?",
+        "target": "llm_only",
+        "required": False,
+        "condition": {"field": "has_doc", "equals": "Sim"},
+    },
+    {
+        "id": "33333333-3333-4333-8333-333333333333",
+        "name": "doc",
+        "type": "text",
+        "options": None,
+        "description": "Doc",
+        "condition": {"field": "has_doc", "equals": "Sim"},
+        "subfields": [
+            {"key": "part_a", "label": "Parte A", "required": True},
+            {"key": "part_b", "label": "Parte B", "required": False},
+        ],
+    },
+]
 
 STANDARD_PROPERTY_KEYS = {
     "anyOf",
@@ -54,7 +73,7 @@ def _assert_only_standard_keys(properties: dict) -> None:
 def test_schema_enviado_ao_provider_so_tem_chaves_de_json_schema(
     include_justifications,
 ):
-    prepared = _prepare_llm_model(GENERATED_CODE, include_justifications)
+    prepared = _prepare_llm_model(FIELDS, include_justifications)
 
     schema = prepared.model_class.model_json_schema()
 
@@ -73,7 +92,7 @@ def test_schema_enviado_ao_provider_so_tem_chaves_de_json_schema(
 
 
 def test_o_que_o_runner_le_do_extra_e_lido_antes_do_filtro():
-    prepared = _prepare_llm_model(GENERATED_CODE, True)
+    prepared = _prepare_llm_model(FIELDS, True)
     model = prepared.model_class
 
     # `justification_prompt` virou a descrição do campo gerado...
@@ -117,60 +136,6 @@ def test_chaves_da_biblioteca_ficam_no_modelo():
     }
 
 
-def test_submodelo_dentro_de_lista_tambem_e_limpo():
-    """O achatamento não alcança `list[BaseModel]`, que iria inteiro em `$defs`."""
-    code = """from pydantic import BaseModel, Field
-from typing import Optional
-
-
-class Item(BaseModel):
-    nome: str = Field(description="Nome", json_schema_extra={"id": "a", "help_text": "h"})
-
-
-class Analysis(BaseModel):
-    itens: Optional[list[Item]] = Field(default=None, description="Itens")
-"""
-    model = _prepare_llm_model(code, False).model_class
-
-    schema = model.model_json_schema()
-
-    _assert_only_standard_keys(schema["$defs"]["Item"]["properties"])
-    parsed = model.model_validate({"itens": [{"nome": "x"}]})
-    assert parsed.model_dump() == {"itens": [{"nome": "x"}]}
-
-
-def test_submodelo_usado_por_dois_campos_sai_uma_vez_em_defs():
-    """Cada referência refaz o submodelo, mas o schema enviado tem uma definição só.
-
-    O Pydantic funde as definições de mesmo nome e mesmo conteúdo ao gerar o
-    JSON Schema. Este teste acusa a duplicata se isso deixar de valer.
-    """
-    code = """from pydantic import BaseModel, Field
-from typing import Optional
-
-
-class Sub(BaseModel):
-    s: str = Field(description="S", json_schema_extra={"id": "b"})
-
-
-class Item(BaseModel):
-    nome: str = Field(description="Nome", json_schema_extra={"id": "a", "help_text": "h"})
-    subs: list[Sub] = Field(description="Subs")
-
-
-class Analysis(BaseModel):
-    itens: Optional[list[Item]] = Field(default=None, description="Itens")
-    outros: list[Item] = Field(description="Outros")
-    soltos: list[Sub] = Field(description="Soltos")
-"""
-    model = _prepare_llm_model(code, True).model_class
-
-    schema = model.model_json_schema()
-
-    assert set(schema["$defs"]) == {"Item", "Sub"}
-    assert "help_text" not in json.dumps(schema)
-
-
 def test_modelo_sem_chave_interna_volta_o_mesmo_objeto():
     class Plain(BaseModel):
         a: str = Field(description="A")
@@ -211,7 +176,7 @@ def test_dataframeit_real_entrega_ao_cliente_o_schema_sem_chaves_internas(monkey
             return FakeStructuredChat()
 
     monkeypatch.setattr(chat_models, "init_chat_model", lambda *_a, **_k: FakeChat())
-    prepared = _prepare_llm_model(GENERATED_CODE, True)
+    prepared = _prepare_llm_model(FIELDS, True)
 
     result = dataframeit(
         pd.DataFrame([{"id": "1", "texto": "documento"}]),

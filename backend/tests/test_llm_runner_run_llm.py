@@ -47,46 +47,44 @@ from services.llm_runner import (
 JOB_ID = "job-1"
 PROJECT_ID = "proj-1"
 
-PYDANTIC_CODE = """from pydantic import BaseModel, Field
 
-class Analysis(BaseModel):
-    campo_a: str = Field(description="Campo A")
-    campo_b: str = Field(description="Campo B")
-    campo_c: str = Field(description="Campo C")
-"""
-
-NESTED_PYDANTIC_CODE = """from pydantic import BaseModel, Field
-
-class Doenca(BaseModel):
-    doenca: str = Field(description="Doença")
-
-class Analysis(BaseModel):
-    q5: Doenca = Field(description="Q5")
-"""
-
-# Campo composto com condição, como generatePydanticCode o emite: a classe dos
-# subcampos e o pai `Optional[...] = None` com `visible_if` (#525).
-CONDITIONAL_NESTED_PYDANTIC_CODE = """from pydantic import BaseModel, Field
-from typing import Literal, Optional
+def _field(name: str, description: str, **over) -> dict:
+    """Um campo de `projects.pydantic_fields`, com o hash que o save grava."""
+    return {
+        "id": f"id-{name}",
+        "name": name,
+        "type": "text",
+        "options": None,
+        "description": description,
+        "hash": f"h-{name}",
+        **over,
+    }
 
 
-class _doc_fields(BaseModel):
-    part_a: str = Field(description="Parte A")
-    part_b: Optional[str] = Field(default=None, description="Parte B")
+FIELDS = [_field(f"campo_{c}", f"Campo {c.upper()}") for c in "abc"]
 
-class Analysis(BaseModel):
-    has_doc: Literal["Sim", "Não"] = Field(description="Tem documento?")
-    doc: Optional[_doc_fields] = Field(default=None, description="Doc", json_schema_extra={"visible_if": {"field": "has_doc", "equals": "Sim"}})
-"""
+SPLIT_FIELDS = [_field(f"campo_{c}", f"Campo {c.upper()}") for c in "abcd"]
 
-SPLIT_PYDANTIC_CODE = """from pydantic import BaseModel, Field
+NESTED_FIELDS = [
+    _field(
+        "q5",
+        "Q5",
+        subfields=[{"key": "doenca", "label": "Doença", "required": True}],
+    )
+]
 
-class Analysis(BaseModel):
-    campo_a: str = Field(description="Campo A")
-    campo_b: str = Field(description="Campo B")
-    campo_c: str = Field(description="Campo C")
-    campo_d: str = Field(description="Campo D")
-"""
+CONDITIONAL_NESTED_FIELDS = [
+    _field("has_doc", "Tem documento?", type="single", options=["Sim", "Não"]),
+    _field(
+        "doc",
+        "Doc",
+        subfields=[
+            {"key": "part_a", "label": "Parte A", "required": True},
+            {"key": "part_b", "label": "Parte B", "required": False},
+        ],
+        condition={"field": "has_doc", "equals": "Sim"},
+    ),
+]
 
 # Texto do 400 que o Gemini devolve quando o schema é grande demais. Medido
 # contra a API real em 2026-08-13 com o schema de 62 campos do projeto
@@ -348,13 +346,14 @@ class _FakeSupabase:
 
 def _project_row(**overrides) -> dict:
     row: dict = {
-        "pydantic_code": PYDANTIC_CODE,
+        "pydantic_code": "class Analysis(BaseModel): ...",
+        "pydantic_hash": "hash-do-projeto",
         "prompt_template": None,
         "llm_provider": "google",
         "llm_model": "gemini-2.5-flash",
         "llm_kwargs": {},
         "description": None,
-        "pydantic_fields": [],
+        "pydantic_fields": FIELDS,
         "schema_version_major": 1,
         "schema_version_minor": 0,
         "schema_version_patch": 0,
@@ -703,18 +702,20 @@ def teardown_function(_fn):
     _jobs.clear()
 
 
-def test_run_llm_sem_pydantic_fields_grava_proveniencia_nula(monkeypatch):
-    # Projeto anterior ao #197, com código escrito à mão: não há hash por campo
-    # a registrar. `{}` diria "legado" com um segundo valor (#654).
-    docs = _docs(1)
-    row_specs = {
-        d["id"]: {"campo_a": "a", "campo_b": "b", "campo_c": "c"} for d in docs
-    }
-    for pydantic_fields in (None, []):
-        sb = _build_supabase(_project_row(pydantic_fields=pydantic_fields), docs)
-        _run_llm_sync(monkeypatch, sb, row_specs)
-        (row,) = _published_responses(sb)
-        assert row["answer_field_hashes"] is None
+@pytest.mark.parametrize("pydantic_fields", [None, []])
+def test_run_llm_sem_perguntas_termina_em_erro_sem_chamar_o_llm(
+    monkeypatch, pydantic_fields
+):
+    dataframeit_calls: list[dict] = []
+    sb = _build_supabase(_project_row(pydantic_fields=pydantic_fields), _docs(1))
+
+    _run_llm_sync(monkeypatch, sb, {}, dataframeit_calls=dataframeit_calls)
+
+    assert dataframeit_calls == []
+    assert _published_responses(sb) == []
+    error_update = _last_update_where(sb.table("llm_runs"), status="error")
+    assert error_update is not None
+    assert "não tem perguntas" in error_update["error_message"]
 
 
 def test_run_llm_happy_path(monkeypatch):
@@ -725,8 +726,9 @@ def test_run_llm_happy_path(monkeypatch):
     sb = _build_supabase(
         _project_row(
             pydantic_fields=[
-                {"name": "campo_a", "hash": "ha"},
-                {"name": "campo_b"},
+                _field("campo_a", "Campo A", hash="ha"),
+                _field("campo_b", "Campo B", hash=None),
+                _field("campo_c", "Campo C"),
             ]
         ),
         docs,
@@ -743,7 +745,8 @@ def test_run_llm_happy_path(monkeypatch):
     assert all(row["llm_error"] is None for row in inserts)
     assert all(row["round_id"] == "round-1" for row in inserts)
     assert all(
-        row["answer_field_hashes"] == {"campo_a": "ha", "campo_b": None}
+        row["answer_field_hashes"]
+        == {"campo_a": "ha", "campo_b": None, "campo_c": "h-campo_c"}
         for row in inserts
     )
 
@@ -751,8 +754,10 @@ def test_run_llm_happy_path(monkeypatch):
     assert completion is not None
     assert "error_message" not in completion  # sem warnings no happy path
 
-    project_updates = sb.table("projects").update_calls
-    assert any("pydantic_hash" in payload for payload in project_updates)
+    # O hash é o do projeto, e a run não o regrava: um schema salvo durante a
+    # run voltaria ao hash antigo.
+    assert all(row["pydantic_hash"] == "hash-do-projeto" for row in inserts)
+    assert sb.table("projects").update_calls == []
 
     snapshot = next(
         payload
@@ -1126,7 +1131,7 @@ def test_run_llm_linha_do_callback_publica_o_mesmo_que_o_laco_do_frame():
     }
     row_specs["doc-1"] = {"campo_a": "a"}
     frame = pd.DataFrame([{"id": d["id"], "texto": d["text"]} for d in docs])
-    prepared = _prepare_llm_model(PYDANTIC_CODE, True)
+    prepared = _prepare_llm_model(FIELDS, True)
     resultados: list[RowResult] = []
     fake = _make_fake_dataframeit(
         row_specs,
@@ -1314,7 +1319,7 @@ def test_run_llm_via_de_lotes_de_campos_publica_no_fim_com_fase_saving(
 
     sb = _build_supabase(
         _project_row(
-            pydantic_code=SPLIT_PYDANTIC_CODE,
+            pydantic_fields=SPLIT_FIELDS,
             llm_kwargs={"include_justifications": True},
         ),
         docs,
@@ -1361,7 +1366,7 @@ def test_run_llm_via_de_lotes_de_campos_renova_o_heartbeat_entre_as_chamadas(
     calls: list[dict] = []
     sb = _build_supabase(
         _project_row(
-            pydantic_code=SPLIT_PYDANTIC_CODE,
+            pydantic_fields=SPLIT_FIELDS,
             llm_kwargs={"include_justifications": True, "parallel_requests": 2},
         ),
         docs,
@@ -1477,7 +1482,7 @@ def test_run_llm_flattens_nested_model_before_adding_justifications(monkeypatch)
     dataframeit_calls: list[dict] = []
     sb = _build_supabase(
         _project_row(
-            pydantic_code=NESTED_PYDANTIC_CODE,
+            pydantic_fields=NESTED_FIELDS,
             llm_kwargs={"include_justifications": True},
         ),
         docs,
@@ -1511,7 +1516,7 @@ def test_run_llm_flattens_conditional_nested_model_and_prunes_hidden_parent(
     }
     dataframeit_calls: list[dict] = []
     sb = _build_supabase(
-        _project_row(pydantic_code=CONDITIONAL_NESTED_PYDANTIC_CODE),
+        _project_row(pydantic_fields=CONDITIONAL_NESTED_FIELDS),
         docs,
     )
 
@@ -2104,7 +2109,7 @@ def test_run_llm_divide_o_schema_quando_o_provider_recusa_o_modelo_inteiro(
     calls: list[dict] = []
     sb = _build_supabase(
         _project_row(
-            pydantic_code=SPLIT_PYDANTIC_CODE,
+            pydantic_fields=SPLIT_FIELDS,
             llm_kwargs={"include_justifications": True},
         ),
         docs,
@@ -2148,7 +2153,7 @@ def test_run_llm_mantem_cada_justificativa_no_lote_do_campo_que_ela_justifica(
     calls: list[dict] = []
     sb = _build_supabase(
         _project_row(
-            pydantic_code=SPLIT_PYDANTIC_CODE,
+            pydantic_fields=SPLIT_FIELDS,
             llm_kwargs={"include_justifications": True},
         ),
         docs,
@@ -2262,7 +2267,7 @@ def test_run_llm_refaz_o_canario_de_verdade_depois_de_dividir(monkeypatch):
     row_specs = {doc["id"]: {c: f"v-{c}" for c in todos} for doc in docs}
     sb = _build_supabase(
         _project_row(
-            pydantic_code=SPLIT_PYDANTIC_CODE,
+            pydantic_fields=SPLIT_FIELDS,
             llm_kwargs={"include_justifications": True},
         ),
         docs,
@@ -2431,7 +2436,7 @@ def test_run_llm_pergunta_pelo_schema_inteiro_uma_vez_so(monkeypatch):
     calls: list[dict] = []
     sb = _build_supabase(
         _project_row(
-            pydantic_code=SPLIT_PYDANTIC_CODE,
+            pydantic_fields=SPLIT_FIELDS,
             llm_kwargs={"include_justifications": True},
         ),
         docs,
@@ -2565,33 +2570,20 @@ def test_run_llm_recusa_provider_ou_modelo_vazio_antes_de_chamar(
     assert column in error_update["error_message"]
 
 
-# Código e JSON defasados entre si (#747): no código, `so_humano` é
-# `human_only` e `oculto` é `none`; o `projects.pydantic_fields` diz o
-# contrário em todos os campos.
-TARGETED_PYDANTIC_CODE = """from pydantic import BaseModel, Field
-
-class Analysis(BaseModel):
-    campo_a: str = Field(description="Campo A")
-    so_humano: str = Field(description="Só humano", json_schema_extra={"target": "human_only"})
-    oculto: str = Field(description="Oculto", json_schema_extra={"target": "none"})
-    so_llm: str = Field(description="Só LLM", json_schema_extra={"target": "llm_only"})
-"""
-
-STALE_PYDANTIC_FIELDS = [
-    {"name": "campo_a", "target": "human_only"},
-    {"name": "so_humano", "target": "all"},
-    {"name": "oculto", "target": "all"},
-    {"name": "so_llm", "target": "none"},
+TARGETED_FIELDS = [
+    _field("campo_a", "Campo A", target="all"),
+    _field("so_humano", "Só humano", target="human_only"),
+    _field("oculto", "Oculto", target="none"),
+    _field("so_llm", "Só LLM", target="llm_only"),
 ]
 
 
-def test_run_llm_reads_target_from_code_not_from_pydantic_fields(monkeypatch):
+def test_run_llm_nao_envia_campo_so_humano_nem_oculto(monkeypatch):
     docs = _docs(1)
     row_specs = {docs[0]["id"]: {"campo_a": "a", "so_llm": "l"}}
     sb = _build_supabase(
         _project_row(
-            pydantic_code=TARGETED_PYDANTIC_CODE,
-            pydantic_fields=STALE_PYDANTIC_FIELDS,
+            pydantic_fields=TARGETED_FIELDS,
         ),
         docs,
     )
@@ -2686,7 +2678,7 @@ def test_gravacao_da_fase_saving_acerta_o_relogio_do_throttle(monkeypatch):
     todos = campos + [f"{c}_justification" for c in campos]
     sb = _build_supabase(
         _project_row(
-            pydantic_code=SPLIT_PYDANTIC_CODE,
+            pydantic_fields=SPLIT_FIELDS,
             llm_kwargs={"include_justifications": True},
         ),
         docs,
