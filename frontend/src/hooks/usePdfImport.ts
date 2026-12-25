@@ -39,18 +39,18 @@ async function importPdf(
 ): Promise<PdfImportResult["outcome"]> {
   const pdfHash = await hashPdf(file);
   const title = titleFromFileName(file.name);
-  const upload = await preparePdfUpload({ projectId, pdfHash, externalId: title });
+  const upload = await preparePdfUpload({ projectId, pdfHash, externalId: title, size: file.size });
   if (upload.status === "error") throw new UserFacingError(upload.error);
   // Antes de extrair: reenviar uma pasta não relê os PDFs que já entraram.
   if (upload.status === "duplicate") return "duplicate";
 
   // Também ao juntar, para recusar o PDF que não abre.
   const text = await reader.read(file);
-  // Antes do envio, para não deixar no Storage um arquivo que não será gravado.
+  // Antes do envio, para não deixar no bucket um arquivo que não será gravado.
   if (!upload.attach && utf8Bytes(JSON.stringify(text)) > MAX_TEXT_BYTES) {
     throw new UserFacingError("O texto extraído do PDF é grande demais para importar.");
   }
-  if (upload.uploadUrl) await sendPdf(upload.uploadUrl, file);
+  if (upload.file) await sendPdf(upload.file, file);
 
   const pdf = { projectId, documentId: upload.documentId, pdfHash };
   // Ao juntar, o texto do documento fica: as respostas e o LLM se apoiam nele.

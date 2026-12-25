@@ -693,7 +693,7 @@ export async function restoreDocuments(
 }
 
 // Hard delete: remove DB permanente (CASCADE em responses/reviews/assignments)
-// e o PDF no Storage.
+// e o PDF no R2.
 // So usar quando coordenador confirma que o doc nao deve voltar nem manter
 // historico — tipicamente apos soft delete + revisao.
 export async function hardDeleteDocuments(

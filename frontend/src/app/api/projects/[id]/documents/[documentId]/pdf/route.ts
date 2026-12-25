@@ -16,9 +16,9 @@ const plain = (message: string, status: number) =>
 
 /**
  * O endereço fixo do PDF: confere o acesso a cada abertura e redireciona para
- * um endereço assinado de vida curta. Quem autoriza é a RLS, com o token da
- * pessoa: a policy de `documents` na leitura do hash e a do bucket ao assinar.
- * Sem acesso, a resposta é a de documento que não existe.
+ * um endereço assinado de vida curta. Quem autoriza é a RLS de `documents`, na
+ * leitura do hash com o token da pessoa: sem acesso, a linha não vem, e a
+ * resposta é a de documento que não existe.
  */
 export async function GET(
   _request: Request,
@@ -42,13 +42,13 @@ export async function GET(
   if (!document.data?.pdf_hash) return plain("PDF não encontrado.", 404);
 
   const { data, error } = await signPdfRead(
-    supabase,
     { projectId, documentId, pdfHash: document.data.pdf_hash },
     SIGNED_URL_SECONDS,
   );
   if (error) {
     console.error("[document-pdf] assinatura da leitura falhou", { projectId, documentId, error });
-    return plain("Não foi possível abrir o PDF.", 404);
+    return plain("Não foi possível abrir o PDF.", 500);
   }
-  return NextResponse.redirect(data.signedUrl, { headers: { "cache-control": "no-store" } });
+  if (!data) return plain("PDF não encontrado.", 404);
+  return NextResponse.redirect(data, { headers: { "cache-control": "no-store" } });
 }

@@ -100,13 +100,15 @@ Se um deploy falhar, o workflow abre um incidente atribuído ao owner com a apli
 
 ### 2. Frontend (Fly.io — `gui-analise-sistematica-frontend`)
 
-Config em `frontend/fly.toml`. As `NEXT_PUBLIC_*` ficam em `[build.args]` (embutidas no bundle em build time, todas públicas por design); os secrets de runtime (`CLERK_SECRET_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `CLERK_WEBHOOK_SECRET`) via `fly secrets set`:
+Config em `frontend/fly.toml`. As `NEXT_PUBLIC_*` ficam em `[build.args]` (embutidas no bundle em build time, todas públicas por design); os secrets de runtime (`CLERK_SECRET_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `CLERK_WEBHOOK_SECRET`, `R2_*`) via `fly secrets set`:
 
 ```bash
 cd frontend
 fly secrets set CLERK_SECRET_KEY=sk_... \
   SUPABASE_SERVICE_ROLE_KEY=your-key \
   CLERK_WEBHOOK_SECRET=whsec_... \
+  R2_BUCKET_URL=https://<conta>.r2.cloudflarestorage.com/<bucket> \
+  R2_ACCESS_KEY_ID=... R2_SECRET_ACCESS_KEY=... \
   -a gui-analise-sistematica-frontend
 # Fallback; o normal é via CI. Sem o SHA e a chave, o build falha (ver
 # "Chave das Server Actions" abaixo, inclusive sobre qual chave usar aqui).
@@ -172,6 +174,7 @@ Rotacione quando a chave puder ter vazado, e não por rotina. Hoje ela só serve
 | `CLERK_SECRET_KEY` | Frontend (Fly secret) | Secret key do Clerk |
 | `SUPABASE_SERVICE_ROLE_KEY` | Frontend (Fly secret) | Service role (server actions) |
 | `CLERK_WEBHOOK_SECRET` | Frontend (Fly secret) | Signing secret do webhook do Clerk |
+| `R2_BUCKET_URL`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Frontend (Fly secret) | Bucket dos PDFs no Cloudflare R2 e chave S3 com leitura e escrita só nele. Sem elas, o app funciona, menos importar, abrir e apagar PDF |
 
 ## Estrutura do Projeto
 

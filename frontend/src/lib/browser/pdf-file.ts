@@ -1,4 +1,4 @@
-import { pdfFileProblem } from "@/lib/document-pdf";
+import { pdfFileProblem, type SignedPdfUpload } from "@/lib/document-pdf";
 import { UserFacingError } from "@/lib/server-error";
 import type { PdfTextReply } from "./pdf-text.worker";
 
@@ -55,12 +55,8 @@ export function openPdfTextReader(): PdfTextReader {
   };
 }
 
-export async function sendPdf(uploadUrl: string, file: File): Promise<void> {
-  const response = await fetch(uploadUrl, {
-    method: "PUT",
-    headers: { "content-type": "application/pdf" },
-    body: file,
-  });
+export async function sendPdf({ url, headers }: SignedPdfUpload, file: File): Promise<void> {
+  const response = await fetch(url, { method: "PUT", headers, body: file });
   if (!response.ok) {
     console.error("[pdf-file] envio recusado", { file: file.name, status: response.status, body: await response.text() });
     throw new UserFacingError("O envio do arquivo falhou. Tente novamente.");
