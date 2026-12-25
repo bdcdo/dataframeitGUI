@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   isCodingComplete,
@@ -89,16 +89,16 @@ const RUNS = { numRuns: 200 };
 
 // O primeiro teste pagaria o JIT do gerador; o aquecimento fica no
 // `beforeAll`, fora do orçamento de CPU por teste.
-beforeAll(() => {
-  fc.sample(schemaWithAnswers, { numRuns: 100 });
+beforeAll(async () => {
+  await fc.sample(schemaWithAnswers, { numRuns: 100 });
 });
 
 const missingNames = (fields: PydanticField[], answers: Answers) =>
   missingRequiredHumanFields(fields, answers).map((f) => f.name);
 
 describe("dropHiddenConditionals — propriedades", () => {
-  it("é idempotente e devolve o mesmo objeto na segunda passada", () => {
-    fc.assert(
+  it("é idempotente e devolve o mesmo objeto na segunda passada", async () => {
+    await fc.assert(
       fc.property(schemaWithAnswers, ({ fields, answers }) => {
         const once = dropHiddenConditionals(fields, answers);
         expect(dropHiddenConditionals(fields, once)).toBe(once);
@@ -107,8 +107,8 @@ describe("dropHiddenConditionals — propriedades", () => {
     );
   });
 
-  it("só remove chaves de campo condicional, sem alterar valor nem a entrada", () => {
-    fc.assert(
+  it("só remove chaves de campo condicional, sem alterar valor nem a entrada", async () => {
+    await fc.assert(
       fc.property(schemaWithAnswers, ({ fields, answers }) => {
         const before = structuredClone(answers);
         const out = dropHiddenConditionals(fields, answers);
@@ -124,8 +124,8 @@ describe("dropHiddenConditionals — propriedades", () => {
     );
   });
 
-  it("nunca remove a resposta de um campo visível", () => {
-    fc.assert(
+  it("nunca remove a resposta de um campo visível", async () => {
+    await fc.assert(
       fc.property(schemaWithAnswers, ({ fields, answers }) => {
         const out = dropHiddenConditionals(fields, answers);
         for (const f of fields) {
@@ -138,8 +138,8 @@ describe("dropHiddenConditionals — propriedades", () => {
     );
   });
 
-  it("nunca mantém a resposta de um campo oculto", () => {
-    fc.assert(
+  it("nunca mantém a resposta de um campo oculto", async () => {
+    await fc.assert(
       fc.property(schemaWithAnswers, ({ fields, answers }) => {
         const out = dropHiddenConditionals(fields, answers);
         for (const f of fields) {
@@ -153,8 +153,8 @@ describe("dropHiddenConditionals — propriedades", () => {
   // O estado vivo da tela (`clearHiddenConditionalAnswers`) e a fronteira de
   // escrita veem os mesmos campos: senão a tela mostra uma pergunta cuja
   // resposta o save descarta.
-  it("concorda com o estado vivo da tela sobre o que está visível", () => {
-    fc.assert(
+  it("concorda com o estado vivo da tela sobre o que está visível", async () => {
+    await fc.assert(
       fc.property(schemaWithAnswers, ({ fields, answers }) => {
         const live = clearHiddenConditionalAnswers(fields, answers);
         const saved = dropHiddenConditionals(fields, answers);
@@ -168,8 +168,8 @@ describe("dropHiddenConditionals — propriedades", () => {
 });
 
 describe("isCodingComplete — propriedades", () => {
-  it("é verdadeiro sse todo campo humano, obrigatório e visível tem resposta", () => {
-    fc.assert(
+  it("é verdadeiro sse todo campo humano, obrigatório e visível tem resposta", async () => {
+    await fc.assert(
       fc.property(schemaWithAnswers, ({ fields, answers }) => {
         const expected = fields.every((f) => {
           const target = resolveTarget(f.target);
@@ -189,8 +189,8 @@ describe("isCodingComplete — propriedades", () => {
   // Restrita a campo que não é gatilho de nenhuma condição: responder um
   // gatilho pode tornar visível um obrigatório ainda em branco, e aí a
   // codificação fica incompleta com razão.
-  it("responder um campo que não é gatilho só o tira da lista do que falta", () => {
-    fc.assert(
+  it("responder um campo que não é gatilho só o tira da lista do que falta", async () => {
+    await fc.assert(
       fc.property(schemaWithAnswers, fc.nat(), ({ fields, answers }, pick) => {
         const triggers = new Set(fields.map((f) => f.condition?.field));
         const candidates = fields.filter((f) => !triggers.has(f.name));
@@ -212,8 +212,8 @@ describe("isCodingComplete — propriedades", () => {
   // régua cobra sobre as respostas já limpas é um que a fronteira guarda
   // quando respondido. Senão a UI pediria uma resposta que o save descartaria,
   // e a codificação nunca ficaria completa.
-  it("todo campo cobrado sobre respostas limpas sobrevive à limpeza quando respondido", () => {
-    fc.assert(
+  it("todo campo cobrado sobre respostas limpas sobrevive à limpeza quando respondido", async () => {
+    await fc.assert(
       fc.property(schemaWithAnswers, ({ fields, answers }) => {
         const clean = dropHiddenConditionals(fields, answers);
         for (const field of missingRequiredHumanFields(fields, clean)) {
