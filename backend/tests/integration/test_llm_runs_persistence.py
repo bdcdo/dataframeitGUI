@@ -17,7 +17,7 @@ Fora do `pytest -q` padrão (marcador `integration`, ver `addopts` em
 `database-tests.yml`) por `frontend/scripts/run-backend-integration.sh`, que
 fornece as variáveis abaixo a partir do `supabase status`. À mão:
 
-    cd frontend && npx supabase start && npm run test:db:llm-runs-contract
+    cd frontend && npm run db:start && npm run test:db:llm-runs-contract
 """
 
 import logging

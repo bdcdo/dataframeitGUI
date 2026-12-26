@@ -66,7 +66,7 @@ beforeAll(async () => {
   const env = parseEnv(execFileSync("supabase", ["status", "-o", "env"], { encoding: "utf8" }));
   if (!env.API_URL || !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(env.API_URL) ||
       !env.ANON_KEY || !env.SERVICE_ROLE_KEY || !env.JWT_SECRET) {
-    throw new Error("É preciso subir o Supabase local com npx supabase start.");
+    throw new Error("É preciso subir o Supabase local com npm run db:start.");
   }
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", env.API_URL);
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", env.ANON_KEY);

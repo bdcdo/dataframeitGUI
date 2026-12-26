@@ -18,6 +18,7 @@
     "fallow:audit": "fallow audit",
     "test": "vitest run",
     "test:stress": "bash scripts/vitest-stress.sh",
+    "db:start": "bash scripts/pin-supabase-versions.sh && supabase start",
     "test:db": "bash scripts/run-db-tests.sh",
     "test:db:psql": "bash scripts/run-sql-test.sh",
     "test:db:llm-runs-contract": "bash scripts/run-backend-integration.sh",
