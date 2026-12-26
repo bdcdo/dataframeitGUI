@@ -1,6 +1,6 @@
 import { latestResponseIndexKey, type LatestResponseRow } from "@/lib/latest-response-uniqueness";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
-import { fetchAllAfterId, PAGE_SIZE, readInChunks, type CursorQueryBuilder, type PagedRead } from "@/lib/supabase/fetch-all-paged";
+import { byId, fetchAllAfterId, PAGE_SIZE, readInChunks, type CursorQueryBuilder, type PagedRead } from "@/lib/supabase/fetch-all-paged";
 
 // Folga para o relógio do servidor do app estar adiantado em relação ao do
 // banco: o que a releitura trouxer a mais sai na deduplicação.
@@ -46,12 +46,12 @@ export function fetchLatestResponses<T>(
   return readInChunks(documentIds, (ids) => {
     const chunkQuery = () => latestQuery().in("document_id", ids) as never;
     return readLatest<Row>(projectId, chunkQuery);
-  }).then(({ data, error }) => ({ data: data.toSorted((a, b) => (a.id < b.id ? -1 : 1)), error }));
+  }).then(({ data, error }) => ({ data: data.toSorted(byId), error }));
 }
 
 async function readLatest<Row extends LatestResponseKey>(
   projectId: string,
-  latestQuery: () => CursorQueryBuilder<Row> & { gt: (column: "created_at", value: string) => CursorQueryBuilder<Row> },
+  latestQuery: () => CursorQueryBuilder<Row>,
 ): PagedRead<Row> {
   const readStart = new Date(Date.now() - CLOCK_SKEW_MARGIN_MS).toISOString();
   const paged = await fetchAllAfterId<Row>(latestQuery);

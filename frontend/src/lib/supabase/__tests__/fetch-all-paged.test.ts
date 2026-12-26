@@ -113,6 +113,17 @@ describe("faixas paralelas de uuid", () => {
     expect(error).toEqual({ message: "conexão perdida" });
     expect(readCalls.length).toBeLessThanOrEqual(5);
   });
+
+  it("o lote de `fetchAllIn` pagina em série, para não multiplicar as leituras em voo", async () => {
+    const rows = Array.from({ length: 5_000 }, (_, i) => ({ id: uuid(i), document_id: "d0" }));
+    const readCalls: ReadCall[] = [];
+    const mock = makeFilterAwareSupabaseMock({ tableData: { rows }, writeCalls: [], readCalls });
+    const { data } = await fetchAllIn<{ id: string }>(["d0"], (chunk) =>
+      (selectMock(mock, "rows", "id, document_id") as { in: (c: string, v: string[]) => never }).in("document_id", chunk),
+    );
+    expect(data).toHaveLength(5_000);
+    expect(readCalls.flatMap((call) => call.filters).filter(([kind]) => kind === "lte")).toEqual([]);
+  });
 });
 
 describe("rowsOrThrow", () => {

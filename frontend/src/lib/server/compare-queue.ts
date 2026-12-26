@@ -37,7 +37,7 @@ import type { resolveProjectQueueIdentity } from "@/lib/auth";
 import type { ReviewsByDoc, StaleReviewsByDoc } from "@/lib/compare-reviews";
 import { reviewValidity } from "@/lib/review-validity";
 import { serverErrorScope } from "@/lib/server-error";
-import { fetchAllAfterId, fetchAllIn, type PagedRead } from "@/lib/supabase/fetch-all-paged";
+import { byId, fetchAllAfterId, fetchAllIn, type PagedResult } from "@/lib/supabase/fetch-all-paged";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import type { PydanticField } from "@/lib/types";
 import { fetchProjectValueEquivalences } from "@/lib/server/value-equivalence-query";
@@ -515,53 +515,54 @@ const RESPONSE_LABEL_SELECT =
   "id, respondent_type, respondent_id, respondent_name, schema_version_major, schema_version_minor, schema_version_patch, documents!inner(id)";
 const ASSIGNMENT_SELECT = "id, document_id, user_id, type, status";
 
-const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-
-// As respostas atuais ou as substituídas dos documentos ativos do projeto.
+// As respostas dos documentos ativos do projeto, de todas as rodadas.
 // `documents!inner` + filtro excluded_at: documentos arquivados não entram na
 // fila de comparação (consistente com a contagem de B4).
 function activeDocumentResponsesQuery(
   supabase: Pick<SupabaseServerClient, "from">,
   projectId: string,
   columns: string,
-  isLatest: boolean,
 ) {
   return supabase
     .from("responses")
     .select(columns)
     .eq("project_id", projectId)
-    .eq("is_latest", isLatest)
     .is("documents.excluded_at", null)
     .is("documents.exclusion_pending_at", null);
 }
 
 interface QueueSources {
   responses: PagedResult<RawResponseRow>;
-  /** Rótulos das respostas atuais que `responses` não traz. */
-  otherLabels: PagedResult<ResponseLabelRow>;
+  /** Nome e versão das respostas que `responses` não traz; pode repetir as que traz. */
+  labels: PagedResult<ResponseLabelRow>;
   assignments: PagedResult<AssignmentRow>;
 }
-type PagedResult<T> = Awaited<PagedRead<T>>;
 
 // As respostas inteiras e as atribuições que a fila usa. "Todos" lê o projeto.
 // "Meus" lê só os documentos atribuídos: cada veredito recarrega esta fila, e o
 // projeto inteiro vinha do banco para mostrar as dezenas de documentos de uma
-// pessoa. Das demais respostas atuais bastam nome e versão, que os filtros
-// listam do projeto todo.
+// pessoa.
+//
+// `respondentNames` e `availableVersions` cobrem o projeto todo e o histórico:
+// das respostas que a fila não mostra vêm só essas colunas, sem `answers` nem
+// `justifications`, que cada nova rodada do LLM empilha.
 async function loadQueueSources(
   supabase: Pick<SupabaseServerClient, "from">,
   projectId: string,
   assignedTo: string | null,
 ): Promise<QueueSources> {
-  const responsesQuery = (columns: string) => activeDocumentResponsesQuery(supabase, projectId, columns, true);
+  const currentQuery = () =>
+    activeDocumentResponsesQuery(supabase, projectId, CURRENT_RESPONSE_SELECT).eq("is_latest", true);
+  const labelsQuery = () => activeDocumentResponsesQuery(supabase, projectId, RESPONSE_LABEL_SELECT);
   const assignmentsQuery = () => supabase.from("assignments").select(ASSIGNMENT_SELECT).eq("project_id", projectId);
 
   if (assignedTo === null) {
-    const [responses, assignments] = await Promise.all([
-      fetchAllAfterId<RawResponseRow>(() => responsesQuery(CURRENT_RESPONSE_SELECT) as never),
+    const [responses, labels, assignments] = await Promise.all([
+      fetchAllAfterId<RawResponseRow>(() => currentQuery() as never),
+      fetchAllAfterId<ResponseLabelRow>(() => labelsQuery().eq("is_latest", false) as never),
       fetchAllAfterId<AssignmentRow>(assignmentsQuery),
     ]);
-    return { responses, otherLabels: { data: [], error: null }, assignments };
+    return { responses, labels, assignments };
   }
 
   const loadAssigned = async () => {
@@ -571,9 +572,7 @@ async function loadQueueSources(
     if (own.error) return { responses: { data: [], error: null }, assignments: own };
     const documentIds = own.data.map((assignment) => assignment.document_id);
     const [responses, assignments] = await Promise.all([
-      fetchAllIn<RawResponseRow>(documentIds, (ids) =>
-        responsesQuery(CURRENT_RESPONSE_SELECT).in("document_id", ids) as never,
-      ),
+      fetchAllIn<RawResponseRow>(documentIds, (ids) => currentQuery().in("document_id", ids) as never),
       fetchAllIn<AssignmentRow>(documentIds, (ids) => assignmentsQuery().in("document_id", ids)),
     ]);
     // A ordem dos documentos empatados na fila é a da PK das respostas, como na
@@ -582,13 +581,9 @@ async function loadQueueSources(
   };
   const [assigned, labels] = await Promise.all([
     loadAssigned(),
-    fetchAllAfterId<ResponseLabelRow>(() => responsesQuery(RESPONSE_LABEL_SELECT) as never),
+    fetchAllAfterId<ResponseLabelRow>(() => labelsQuery() as never),
   ]);
-  const loaded = new Set(assigned.responses.data.map((response) => response.id));
-  return {
-    ...assigned,
-    otherLabels: { data: labels.data.filter((label) => !loaded.has(label.id)), error: labels.error },
-  };
+  return { ...assigned, labels };
 }
 
 async function loadInitialDocument(
@@ -637,7 +632,6 @@ export async function loadCompareQueue(
   // (ver fetch-all-paged.ts).
   const [
     projectRead,
-    supersededRead,
     versionLogRead,
     equivalencesRead,
     profileNamesRead,
@@ -654,13 +648,6 @@ export async function loadCompareQueue(
       )
       .eq("id", projectId)
       .single(),
-    // As respostas substituídas (`is_latest = false`) nunca qualificam
-    // (`responseQualifiesForVersion`), mas `respondentNames` e
-    // `availableVersions` cobrem o histórico todo: delas vêm só essas colunas,
-    // sem `answers` nem `justifications`, que cada nova rodada do LLM empilha.
-    fetchAllAfterId<ResponseLabelRow>(
-      () => activeDocumentResponsesQuery(supabase, projectId, RESPONSE_LABEL_SELECT, false) as never,
-    ),
     // As versões são ordenadas depois; a PK é a ordem total do cursor.
     fetchAllAfterId<VersionLogRow>(
       () =>
@@ -700,8 +687,7 @@ export async function loadCompareQueue(
   const readError = firstReadError({
     projects: projectRead,
     responses: sources.responses,
-    "nomes e versões das respostas": sources.otherLabels,
-    "responses substituídas": supersededRead,
+    "nomes e versões das respostas": sources.labels,
     schema_change_log: versionLogRead,
     assignments: sources.assignments,
     value_equivalences: equivalencesRead,
@@ -714,12 +700,11 @@ export async function loadCompareQueue(
   // respondente lista e compara, e com o nome gravado a mesma pessoa aparecia
   // duas vezes (e-mail e nome) conforme a data de cada resposta (#622).
   const currentResponses = withProfileNames(sources.responses.data, profileNames);
-  // Atuais e substituídas juntas, na ordem da PK de uma leitura só: é a ordem
-  // dos nomes no filtro de respondente. O uuid vem em hexa minúsculo, e como
-  // texto ordena igual ao `ORDER BY id` do Postgres.
+  // Na ordem da PK de uma leitura só, que é a dos nomes no filtro de respondente.
+  // A resposta repetida não muda nada: nomes e versões saem sem repetição.
   const responseLabels = [
     ...currentResponses,
-    ...withProfileNames([...sources.otherLabels.data, ...supersededRead.data], profileNames),
+    ...withProfileNames(sources.labels.data, profileNames),
   ].toSorted(byId);
   const versionLog = versionLogRead.data;
   const allAssignments = sources.assignments.data;

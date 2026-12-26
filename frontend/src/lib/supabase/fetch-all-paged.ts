@@ -137,7 +137,16 @@ export async function readAllOrThrow<T>(label: string, read: PagedRead<T>): Prom
 // PostgREST, e cem ficam bem abaixo do limite.
 const IN_CHUNK = 100;
 
-export type PagedRead<T> = Promise<{ data: T[]; error: ServerError | null }>;
+export interface PagedResult<T> {
+  data: T[];
+  error: ServerError | null;
+}
+export type PagedRead<T> = Promise<PagedResult<T>>;
+
+// A ordem da PK, para quem lê em lotes e precisa da ordem de uma leitura só. O
+// uuid vem em hexa minúsculo, e como texto ordena igual ao `ORDER BY id` do
+// Postgres.
+export const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 function inChunks(values: readonly string[]): string[][] {
   const unique = [...new Set(values)];
@@ -157,7 +166,9 @@ export async function fetchAllIn<T extends { id: string }>(
   values: readonly string[],
   build: (chunk: string[]) => CursorQueryBuilder<T>,
 ): PagedRead<T> {
-  return readInChunks(values, (chunk) => fetchAllAfterId(() => build(chunk)));
+  // Em série dentro do lote: os lotes já são paralelos, e faixas dentro deles
+  // multiplicariam `READ_CONCURRENCY`.
+  return readInChunks(values, (chunk) => fetchAllAfterId(() => build(chunk), { inSeries: true }));
 }
 
 // O mesmo recorte em lotes, com a leitura de cada lote por conta de quem chama.

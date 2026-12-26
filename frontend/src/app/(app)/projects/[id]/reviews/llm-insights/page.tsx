@@ -31,6 +31,15 @@ type InsightsResponse = MetricsResponse & AutoReviewResponse;
 // ver `fetch-all-paged.ts` para a ordem e o cursor.
 function fetchMetricsSources(supabase: SupabaseServer, id: string) {
   return Promise.all([
+    // Documentos com resposta vigente do LLM, medidos ou não.
+    fetchAllAfterId<{ id: string; document_id: string }>(() =>
+      supabase
+        .from("responses")
+        .select("id, document_id")
+        .eq("project_id", id)
+        .eq("respondent_type", "llm")
+        .eq("is_latest", true),
+    ),
     // Todas as reviews, de qualquer rodada: quais valem e qual vale por
     // célula a métrica decide pela regra de `review-validity.ts`, que precisa
     // de `field_hash`. Sem o filtro de `chosen_response_id`, que a escolha por
@@ -63,12 +72,6 @@ function fetchMetricsSources(supabase: SupabaseServer, id: string) {
   ] as const);
 }
 
-interface InsightsResponses {
-  responses: Awaited<PagedRead<InsightsResponse>>;
-  /** Documentos com resposta vigente do LLM, medidos ou não. */
-  llmDocIds: Awaited<PagedRead<{ id: string; document_id: string }>>;
-}
-
 // As responses que a métrica lê, de todas as rodadas e dos dois tipos de
 // respondente: o union-find de equivalência precisa dos dois endpoints de cada
 // par, e `chosen_response_id` pode apontar para uma resposta que não é mais
@@ -78,12 +81,12 @@ interface InsightsResponses {
 // gravada, e o conteúdo vem só desses: as respostas do projeto inteiro passavam
 // de 50 MB com 5 mil documentos. Na auto-revisão, consenso também conta, e toda
 // resposta é lida.
-async function fetchInsightsResponses(
+function fetchInsightsResponses(
   supabase: SupabaseServer,
   id: string,
   automationMode: string | null,
   measuredDocIds: readonly string[],
-): Promise<InsightsResponses> {
+): PagedRead<InsightsResponse> {
   const responsesQuery = () =>
     supabase
       .from("responses")
@@ -91,23 +94,9 @@ async function fetchInsightsResponses(
         "id, document_id, respondent_type, respondent_id, respondent_name, is_latest, is_partial, answers, justifications, answer_field_hashes, created_at, schema_version_major, schema_version_minor, schema_version_patch",
       )
       .eq("project_id", id);
-  if (usesAutoReview(automationMode)) {
-    const responses = await fetchAllAfterId<InsightsResponse>(responsesQuery);
-    const llm = responses.data.filter((response) => response.respondent_type === "llm" && response.is_latest);
-    return { responses, llmDocIds: { data: llm, error: null } };
-  }
-  const [responses, llmDocIds] = await Promise.all([
-    fetchAllIn<InsightsResponse>(measuredDocIds, (ids) => responsesQuery().in("document_id", ids)),
-    fetchAllAfterId<{ id: string; document_id: string }>(() =>
-      supabase
-        .from("responses")
-        .select("id, document_id")
-        .eq("project_id", id)
-        .eq("respondent_type", "llm")
-        .eq("is_latest", true),
-    ),
-  ]);
-  return { responses, llmDocIds };
+  return usesAutoReview(automationMode)
+    ? fetchAllAfterId<InsightsResponse>(responsesQuery)
+    : fetchAllIn<InsightsResponse>(measuredDocIds, (ids) => responsesQuery().in("document_id", ids));
 }
 
 // Falha numa fonte não pode virar número: a leitura paginada devolve o
@@ -131,6 +120,7 @@ async function loadInsightsData(
     accessResult,
     profileNames,
     [
+      llmDocIdsResult,
       reviewsResult,
       documentsResult,
       errorResolutionsResult,
@@ -148,7 +138,7 @@ async function loadInsightsData(
     fetchMetricsSources(supabase, id),
   ]);
   const project = rowOrThrow("[llm-insights] projeto", projectRead);
-  const { responses: responsesResult, llmDocIds: llmDocIdsResult } = await fetchInsightsResponses(
+  const responsesResult = await fetchInsightsResponses(
     supabase,
     id,
     project?.automation_mode ?? null,
