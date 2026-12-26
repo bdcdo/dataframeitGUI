@@ -6,7 +6,7 @@ import {
   ResizablePanel,
   ResizableHandle,
 } from "@/components/ui/resizable";
-import { DocumentReader } from "@/components/shared/DocumentReader";
+import { StableDocumentReader } from "@/components/shared/StableDocumentReader";
 import { QuestionsPanel, type OutOfScopeConfig } from "./QuestionsPanel";
 import type { CodingSubmitVerdict } from "./useQuestionValidation";
 import { FullscreenNav } from "@/components/shared/FullscreenNav";
@@ -136,7 +136,7 @@ export function BrowseDocCoder({
       )}
       <ResizablePanelGroup className="flex-1">
         <ResizablePanel defaultSize="55%" minSize="25%">
-          <DocumentReader text={doc.document.text} pdfUrl={doc.document.pdfUrl} />
+          <StableDocumentReader text={doc.document.text} pdfUrl={doc.document.pdfUrl} />
         </ResizablePanel>
         <ResizableHandle withHandle />
         <ResizablePanel defaultSize="45%" minSize="25%">

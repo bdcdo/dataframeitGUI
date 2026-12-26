@@ -1,6 +1,6 @@
 "use client";
 
-import { DocumentReader } from "@/components/shared/DocumentReader";
+import { StableDocumentReader } from "@/components/shared/StableDocumentReader";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { ReviewQueueDocList } from "@/components/shared/ReviewQueueDocList";
 import { useArbitrationDoc } from "@/hooks/useArbitrationDoc";
@@ -64,7 +64,7 @@ export function ArbitrationPage({ projectId, docs }: ArbitrationPageProps) {
         />
         <ResizablePanelGroup className="flex-1">
           <ResizablePanel defaultSize="50%" minSize="25%">
-            <DocumentReader key={doc.docId} text={doc.text} pdfUrl={doc.pdfUrl} />
+            <StableDocumentReader key={doc.docId} text={doc.text} pdfUrl={doc.pdfUrl} />
           </ResizablePanel>
           <ResizableHandle withHandle />
           <ResizablePanel defaultSize="50%" minSize="25%">

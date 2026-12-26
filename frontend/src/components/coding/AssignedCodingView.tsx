@@ -6,7 +6,7 @@ import {
   ResizableHandle,
 } from "@/components/ui/resizable";
 import { Button } from "@/components/ui/button";
-import { DocumentReader } from "@/components/shared/DocumentReader";
+import { StableDocumentReader } from "@/components/shared/StableDocumentReader";
 import { QuestionsPanel, type QuestionsPanelProps } from "./QuestionsPanel";
 import { FullscreenNav } from "@/components/shared/FullscreenNav";
 import { CodingEmptyStates } from "./CodingEmptyStates";
@@ -133,7 +133,7 @@ export function AssignedCodingView({
               </Button>
             </div>
           ) : (
-            <DocumentReader key={doc.id} text={text ?? ""} pdfUrl={pdfUrl} />
+            <StableDocumentReader key={doc.id} text={text ?? ""} pdfUrl={pdfUrl} />
           )}
         </ResizablePanel>
         <ResizableHandle withHandle />

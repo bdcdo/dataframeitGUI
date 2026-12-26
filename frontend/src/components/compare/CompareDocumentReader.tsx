@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getCompareDocumentTexts } from "@/actions/compare-document-text";
-import { DocumentReader } from "@/components/shared/DocumentReader";
+import { StableDocumentReader } from "@/components/shared/StableDocumentReader";
 import { Button } from "@/components/ui/button";
 import { ACTION_TIMEOUT_MESSAGE, ActionTimeoutError, withActionTimeout } from "@/lib/action-timeout";
 import type { CompareDocument, CompareDocumentText } from "./compare-types";
@@ -80,7 +80,7 @@ export function CompareDocumentReader({
     ? { status: "ready" as const, text: initialText.text, pdfUrl: initialText.pdfUrl }
     : cache.get(documentId);
   if (current?.status === "ready") {
-    return <DocumentReader key={documentId} text={current.text} pdfUrl={current.pdfUrl} />;
+    return <StableDocumentReader key={documentId} text={current.text} pdfUrl={current.pdfUrl} />;
   }
   if (timedOut) return <p role="alert" className="p-6 text-sm">{ACTION_TIMEOUT_MESSAGE}</p>;
   if (!current) {
