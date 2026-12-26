@@ -1,8 +1,8 @@
-import { z } from "zod";
 import { isFieldVisible } from "@/lib/conditional";
-import { isBlankAnswer } from "@/lib/error-resolution";
+import { isBlankAnswer } from "@/lib/blank-answer";
 import { sanitizeStoredAnswers } from "@/lib/response-snapshot";
 import { stableStringify } from "@/lib/schema-utils";
+import { isSubfieldRecord as isRecord } from "@/lib/subfield-value";
 import type { PydanticField } from "@/lib/types";
 
 // Rascunho local das RESPOSTAS de codificação. Espelha deliberadamente o
@@ -51,45 +51,71 @@ export function codingDraftUserPrefix(userId: string): string {
 // sobrescrito sem manter um caminho paralelo só para as notas.
 export const CODING_DRAFT_NOTES_KEY = "_notes";
 
-const codingSnapshotSchema = z.strictObject({
+export interface CodingSnapshot {
   // Sem tipagem por campo, de propósito. O schema Pydantic do projeto pode ter
-  // mudado entre a escrita e a leitura deste envelope; um Zod que conhecesse os
-  // tipos rejeitaria o rascunho INTEIRO por causa de um campo que virou grupo
+  // mudado entre a escrita e a leitura deste envelope; uma leitura que conhecesse
+  // os tipos rejeitaria o rascunho INTEIRO por causa de um campo que virou grupo
   // (o caso real medido no #606). A validação contra o schema acontece na hora
   // de APLICAR, via `sanitizeCodingSnapshot`. Aqui só se exige a forma estrutural.
-  answers: z.record(z.string(), z.unknown()),
-  notes: z.string(),
-});
+  answers: Record<string, unknown>;
+  notes: string;
+}
 
-export type CodingSnapshot = z.infer<typeof codingSnapshotSchema>;
-
-const codingDraftEnvelopeSchema = z.strictObject({
-  formatVersion: z.literal(CODING_DRAFT_FORMAT_VERSION),
-  writeToken: z.string().min(1),
+export interface CodingDraftEnvelope {
+  formatVersion: typeof CODING_DRAFT_FORMAT_VERSION;
+  writeToken: string;
   // Redundantes com a chave, e não por decoração: o separador é `:` e três
   // UUIDs se parecem. Sem esta cópia, um bug de composição/parse de chave
   // aplicaria as respostas do documento A no documento B — fabricar dado de
   // pesquisa em silêncio é o pior desfecho que esta feature consegue produzir.
   // Com ela, o mesmo bug degrada para "rascunho descartado".
-  userId: z.string().min(1),
-  projectId: z.string().min(1),
-  documentId: z.string().min(1),
+  userId: string;
+  projectId: string;
+  documentId: string;
   // Alimenta três consumidores: o TTL do GC, a evicção por idade e o "há N
   // horas" da faixa de recuperação. `schema-draft` não tem nenhum dos três
   // porque lá existe um slot por projeto; aqui existe um por documento.
-  updatedAt: z.number().int().nonnegative(),
+  updatedAt: number;
   // O que estava na tela quando este rascunho nasceu. É o que permite
   // distinguir "o servidor não andou desde então" de "andou, e retomar
   // sobrescreve" — sem construir um merge de três vias.
-  base: codingSnapshotSchema,
-  draft: codingSnapshotSchema,
-});
+  base: CodingSnapshot;
+  draft: CodingSnapshot;
+}
 
-export type CodingDraftEnvelope = z.infer<typeof codingDraftEnvelopeSchema>;
+// A forma é conferida à mão, e não com Zod como em `schema-draft`: só este
+// envelope já bastaria para pôr a biblioteca no carregamento inicial da tela de
+// codificação. O `Record<keyof ...>` obriga toda propriedade nova a ter checagem.
+type Shape<T> = Record<keyof T, (value: unknown) => boolean>;
 
-// Só o marcador de formato, sem `strictObject`: reconhece um envelope que
-// existe mas que este build não sabe ler.
-const formatMarkerSchema = z.object({ formatVersion: z.number().int() });
+const isNonEmptyString = (value: unknown) => typeof value === "string" && value !== "";
+
+const SNAPSHOT_SHAPE: Shape<CodingSnapshot> = {
+  answers: isRecord,
+  notes: (value) => typeof value === "string",
+};
+const isSnapshot = (value: unknown) => matchesShape(value, SNAPSHOT_SHAPE);
+
+const ENVELOPE_SHAPE: Shape<CodingDraftEnvelope> = {
+  formatVersion: (value) => value === CODING_DRAFT_FORMAT_VERSION,
+  writeToken: isNonEmptyString,
+  userId: isNonEmptyString,
+  projectId: isNonEmptyString,
+  documentId: isNonEmptyString,
+  updatedAt: (value) => Number.isSafeInteger(value) && (value as number) >= 0,
+  base: isSnapshot,
+  draft: isSnapshot,
+};
+
+// Fechada: propriedade desconhecida reprova, tanto quanto a que falta.
+function matchesShape<T>(value: unknown, shape: Shape<T>): value is T {
+  if (!isRecord(value)) return false;
+  const keys = Object.keys(shape) as (keyof T & string)[];
+  return (
+    Object.keys(value).every((key) => Object.hasOwn(shape, key)) &&
+    keys.every((key) => shape[key](value[key]))
+  );
+}
 
 // Mesma taxonomia de `schema-draft.ts`, pelo mesmo motivo: colapsar "não tem
 // nada" e "tem algo que não sei ler" num único `null` faz o compare-and-swap
@@ -110,15 +136,15 @@ export function readCodingDraft(raw: string | null): CodingDraftRead {
     return { kind: "empty" };
   }
 
-  const envelope = codingDraftEnvelopeSchema.safeParse(parsed);
-  if (envelope.success) return { kind: "draft", draft: envelope.data };
+  if (matchesShape(parsed, ENVELOPE_SHAPE)) return { kind: "draft", draft: parsed };
 
-  const marker = formatMarkerSchema.safeParse(parsed);
-  if (marker.success) {
-    if (marker.data.formatVersion > CODING_DRAFT_FORMAT_VERSION) {
-      return { kind: "newer-format", formatVersion: marker.data.formatVersion };
-    }
-    return { kind: "stale-format", formatVersion: marker.data.formatVersion };
+  // Só o marcador de formato: um envelope que existe mas que este build não sabe ler.
+  const formatVersion = isRecord(parsed) ? parsed.formatVersion : undefined;
+  if (typeof formatVersion === "number" && Number.isSafeInteger(formatVersion)) {
+    return {
+      kind: formatVersion > CODING_DRAFT_FORMAT_VERSION ? "newer-format" : "stale-format",
+      formatVersion,
+    };
   }
 
   return { kind: "empty" };

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FIELD_ID_PATTERN, generateFieldId, pydanticFieldSchema } from "@/lib/pydantic-field";
+import { generateFieldId } from "@/lib/pydantic-field";
+import { FIELD_ID_PATTERN, pydanticFieldSchema } from "@/lib/pydantic-field-schema";
 
 // A identidade de campo da #473 é validada em duas fronteiras que NÃO conversam
 // entre si: `FIELD_ID_PATTERN` no contrato do frontend e a regex da CHECK

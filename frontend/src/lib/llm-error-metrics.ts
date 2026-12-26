@@ -32,8 +32,9 @@ import { formatAnswer } from "@/lib/reviews/gabarito";
 import { formatCardAnswer } from "@/lib/verdict-display";
 import { resolveValidCells, reviewValidity, type CellDecision, verdictSelection, type ReviewerRole, type ReviewInvalidReason } from "@/lib/review-validity";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
+import { isBlankAnswer } from "@/lib/blank-answer";
 import {
-  blankAnswerFor, decisionUnderVerdict, effectiveErrorResolution, hasResolutionValue, isBlankAnswer, isConditionalField,
+  blankAnswerFor, decisionUnderVerdict, effectiveErrorResolution, hasResolutionValue, isConditionalField,
   type EffectiveErrorResolution, type ErrorResolutionRow,
 } from "@/lib/error-resolution";
 import { responseVersionLabel } from "@/lib/compare-version";

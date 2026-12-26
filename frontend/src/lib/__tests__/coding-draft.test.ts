@@ -84,7 +84,7 @@ describe("readCodingDraft — leitura fail-closed", () => {
     expect(readCodingDraft("{nao-e-json").kind).toBe("empty");
   });
 
-  // Mutação vermelha: trocar `z.strictObject` por `z.object`. Uma propriedade
+  // Mutação vermelha: aceitar chave fora da forma em `matchesShape`. Uma propriedade
   // desconhecida significa que o envelope foi escrito por um contrato que não é
   // este; aceitá-la parcialmente aplicaria dado de origem desconhecida.
   it("propriedade desconhecida no envelope não vira `draft`", () => {
@@ -116,6 +116,27 @@ describe("readCodingDraft — leitura fail-closed", () => {
     expect(read.kind).toBe("stale-format");
   });
 
+  // A forma é conferida à mão: cada propriedade tem de reprovar tanto ausente
+  // quanto com valor inválido.
+  it.each<[keyof CodingDraftEnvelope, unknown[]]>([
+    ["formatVersion", ["1", 1.5]],
+    ["writeToken", ["", 1, null]],
+    ["userId", ["", 1, null]],
+    ["projectId", ["", 1, null]],
+    ["documentId", ["", 1, null]],
+    ["updatedAt", [-1, 1.5, "1", null, 2 ** 53]],
+    ["base", [null, [], "x", {}, { answers: {}, notes: 1 }, { answers: null, notes: "" }, { answers: {}, notes: "", extra: 1 }]],
+    ["draft", [null, [], "x", {}, { answers: {}, notes: 1 }, { answers: null, notes: "" }, { answers: {}, notes: "", extra: 1 }]],
+  ])("`%s` ausente ou inválido não vira `draft`", (key, invalid) => {
+    for (const value of [undefined, ...invalid]) {
+      expect(readCodingDraft(raw({ ...envelope(), [key]: value })).kind, JSON.stringify(value)).not.toBe("draft");
+    }
+  });
+
+  it.each(["null", "[]", "1", '"x"', "{}"])("JSON que não é envelope (%s) é `empty`", (json) => {
+    expect(readCodingDraft(json)).toEqual({ kind: "empty" });
+  });
+
   it("rejeita `notes` ausente e `answers` em forma errada", () => {
     expect(readCodingDraft(raw({ ...envelope(), draft: { answers: {} } })).kind).toBe(
       "stale-format",
@@ -125,7 +146,7 @@ describe("readCodingDraft — leitura fail-closed", () => {
     ).toBe("stale-format");
   });
 
-  // A contrapartida do `z.record(z.string(), z.unknown())`: um valor que não
+  // A contrapartida do `answers: Record<string, unknown>`: um valor que não
   // casa com o tipo do campo no schema ATUAL ainda é um envelope legível. O
   // schema pode ter mudado desde a escrita; quem filtra é `sanitizeStoredAnswers`
   // na hora de aplicar. Mutação vermelha: tipar `answers` por campo.

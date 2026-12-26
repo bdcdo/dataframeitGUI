@@ -19,11 +19,8 @@ import { updateOrThrow } from "@/lib/supabase/rls-guard";
 import { resyncProjectCompareAssignments } from "@/lib/server/compare-assignment-sync";
 import { errorMessage } from "@/lib/utils";
 import { caughtErrorCopy, serverErrorCopy, type ServerError, type ServerErrorCopy } from "@/lib/server-error";
-import {
-  generateFieldId,
-  parsePydanticFields,
-  parseSaveablePydanticFields,
-} from "@/lib/pydantic-field";
+import { generateFieldId } from "@/lib/pydantic-field";
+import { parsePydanticFields, parseSaveablePydanticFields } from "@/lib/pydantic-field-schema";
 import {
   projectSchemaVersion,
   formatVersion,

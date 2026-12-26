@@ -1,6 +1,6 @@
 import * as fc from "fast-check";
 import { beforeAll, describe, expect, it } from "vitest";
-import { PYDANTIC_FIELD_PROPERTY_KEYS, parseSaveablePydanticFields } from "@/lib/pydantic-field";
+import { PYDANTIC_FIELD_PROPERTY_KEYS, parseSaveablePydanticFields } from "@/lib/pydantic-field-schema";
 import { snapshotOf, stableStringify } from "@/lib/schema-utils";
 import type { PydanticField } from "@/lib/types";
 import { schemaArbitrary } from "./pydantic-field-arbitrary";

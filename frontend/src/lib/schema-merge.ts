@@ -1,4 +1,4 @@
-import { PYDANTIC_FIELD_PROPERTY_KEYS } from "@/lib/pydantic-field";
+import { PYDANTIC_FIELD_PROPERTY_KEYS } from "@/lib/pydantic-field-schema";
 import { snapshotOf, stableStringify } from "@/lib/schema-utils";
 import type { PydanticField } from "@/lib/types";
 
