@@ -982,4 +982,32 @@ BEGIN
   RAISE NOTICE 'OK: codificacao parcial fica fora de human_coding_count';
 END $$;
 
+-- O sorteio le a view em paginas (ORDER BY id LIMIT 1000). Um WITH no nivel de
+-- cima impede o Postgres de fundi-la na consulta: a pagina passa a agregar o
+-- projeto inteiro e ordenar no fim. Com a ordenacao desligada, so o plano que
+-- nao consegue seguir o indice de `documents` ainda ordena por id. Como
+-- `authenticated`, para o plano incluir a RLS.
+SET LOCAL ROLE authenticated;
+SET LOCAL enable_sort = off;
+DO $$
+DECLARE
+  linha text;
+  plano text := '';
+BEGIN
+  FOR linha IN
+    EXPLAIN SELECT id, human_coding_count, batch_ids FROM public.lottery_doc_stats
+    WHERE project_id = '71000000-0000-0000-0000-000000000003'
+      AND id > '72000000-0000-0000-0000-000000000001'
+    ORDER BY id LIMIT 1000
+  LOOP
+    plano := plano || linha || E'\n';
+  END LOOP;
+  IF plano ~ 'Subquery Scan on lottery_doc_stats' OR plano ~ 'Sort Key: (\w+\.)?id\M' THEN
+    RAISE EXCEPTION E'FALHOU: a pagina de lottery_doc_stats processa o projeto inteiro:\n%', plano;
+  END IF;
+  RAISE NOTICE 'OK: a pagina de lottery_doc_stats para no LIMIT';
+END $$;
+RESET enable_sort;
+RESET ROLE;
+
 ROLLBACK;
