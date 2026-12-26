@@ -74,7 +74,7 @@ describe("resolveInitialCodingStatus", () => {
     // não "faltam campos": o auto-save gravava true com o formulário inteiro
     // preenchido, e essas linhas continuam no banco. Nascer
     // `concluido` aqui seria a #521 ao contrário, e definitivo —
-    // `keepCodingAssignmentInProgress` nunca regride de `concluido`. O par com
+    // `save_coding_response` nunca regride de `concluido`. O par com
     // o caso acima prova que o veredito vem do is_partial, e não do conteúdo:
     // as mesmas respostas completas, só a flag muda.
     const naoEnviada = response({ is_partial: true });

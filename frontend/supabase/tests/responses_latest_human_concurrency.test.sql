@@ -13,8 +13,8 @@
 --
 -- O que aqui se prova NÃO é a unicidade — disso cuida
 -- responses_one_latest_human.test.sql, em uma sessão só. Aqui se prova o
--- contrato do qual persistResponseRow depende quando duas gravações do mesmo
--- par disputam: que a segunda ESPERA a primeira e recebe um 23505 nomeado, e
+-- comportamento do índice de que save_coding_response depende (pelo ON CONFLICT)
+-- quando duas gravações do mesmo par disputam: que a segunda ESPERA a primeira e recebe um 23505 nomeado, e
 -- não deadlock, serialization failure ou espera indefinida — é isso que
 -- autoriza o app a tratar o conflito como "releia e repita" em vez de erro do
 -- usuário. E que o retry então CONVERGE: o UPDATE pela chave lógica encontra a
@@ -152,13 +152,11 @@ BEGIN
       COALESCE(v_outcome, '<nulo>');
   END IF;
 
-  -- O app distingue "perdi a corrida, releia" de qualquer outra violação de
-  -- unicidade pelo NOME do índice na mensagem. Se ele sumir daqui, o
-  -- `insErr.message.includes(...)` de persistResponseRow para de reconhecer o
-  -- conflito e o conflito vira erro na cara do pesquisador.
+  -- A recusa tem de vir deste índice, e não de outra unicidade: é ele que o ON
+  -- CONFLICT de save_coding_response infere para devolver "releia e repita".
   IF v_outcome NOT LIKE '%responses_one_latest_human_per_document%' THEN
     RAISE EXCEPTION
-      'FALHOU: a recusa não nomeia o índice que o app procura (mensagem: %)',
+      'FALHOU: a recusa não vem do índice esperado (mensagem: %)',
       v_outcome;
   END IF;
 

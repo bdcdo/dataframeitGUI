@@ -16,7 +16,7 @@ let rpcCalls: RpcCall[];
 let writeCalls: WriteCall[];
 let tableData: Record<string, unknown[]>;
 let queryErrors: Record<string, QueryError | null>;
-let rpcResults: Record<string, RpcResult>;
+let rpcResults: Record<string, RpcResult | RpcResult[]>;
 
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/lib/auth", () => projectIdentityAuthModuleMock(async () => "reviewer-1"));
@@ -27,7 +27,7 @@ vi.mock("@/lib/supabase/server", () => ({
 
 const Q1 = { id: "00000000-0000-4000-8000-000000000001", name: "q1", type: "text", options: null, description: "", hash: "aaaaaaaaaaaa" };
 const projectRow = (pydanticFields: unknown[], id = "p1") => ({
-  id, pydantic_fields: pydanticFields, current_round_id: "round-1",
+  id, pydantic_fields: pydanticFields, current_round_id: "round-1", schema_revision: 7,
   schema_version_major: 1, schema_version_minor: 0, schema_version_patch: 0,
 });
 const CELL = { projectId: "p1", documentId: "doc1", fieldName: "q1" };
@@ -69,15 +69,15 @@ describe("submitVerdict: gravação", () => {
         p_ambiguity_body: "Campo marcado como ambíguo na revisão (aba Comparar): depende do contexto",
         p_equivalences: null,
         // Sem tarefa de comparação deste revisor, não há status a mudar.
-        p_fields_to_resolve: null,
+        p_comparison: null,
       },
     }]);
     expect(writeCalls).toEqual([]);
   });
 
-  it("com tarefa na rodada, manda os campos que faltam resolver", async () => {
+  it("com tarefa na rodada, manda os campos que faltam resolver e a leitura de que saíram", async () => {
     const response = (id: string, q1: string) => ({
-      id, project_id: "p1", document_id: "doc1", respondent_type: "humano", respondent_id: id,
+      id, project_id: "p1", document_id: "doc1", respondent_type: "humano", respondent_id: id, updated_at: `em-${id}`,
       is_latest: true, is_partial: false, answers: { q1 }, answer_field_hashes: null,
       schema_version_major: 1, schema_version_minor: 0, schema_version_patch: 0,
     });
@@ -89,7 +89,31 @@ describe("submitVerdict: gravação", () => {
 
     await submitVerdict({ ...CELL, verdict: "sim", chosenResponseId: "r1" });
 
-    expect(rpcCalls[0].args).toMatchObject({ p_fields_to_resolve: ["q1"], p_chosen_response_id: "r1" });
+    expect(rpcCalls[0].args).toMatchObject({
+      p_comparison: { fields_to_resolve: ["q1"], schema_revision: 7, responses: { r1: "em-r1", r2: "em-r2" } },
+      p_chosen_response_id: "r1",
+    });
+  });
+
+  // P0R02: o documento ou o schema mudou entre a leitura e a gravação.
+  const STALE = { error: { message: "o documento mudou depois da leitura", code: "P0R02" } };
+
+  it("documento que mudou depois da leitura: relê e grava", async () => {
+    rpcResults.submit_compare_verdict = [STALE, { data: { equivalences: [], blocked: null } }];
+    const submitVerdict = await loadSubmit();
+
+    expect(await submitVerdict({ ...CELL, verdict: "concordo" })).toEqual({});
+    expect(rpcCalls).toHaveLength(2);
+  });
+
+  it("segunda recusa seguida vira a copy do fluxo", async () => {
+    rpcResults.submit_compare_verdict = [STALE, STALE];
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const submitVerdict = await loadSubmit();
+
+    expect(await submitVerdict({ ...CELL, verdict: "concordo" })).toEqual({ error: copyWithRef(VERDICT_FAILED) });
+    expect(rpcCalls).toHaveLength(2);
+    errorSpy.mockRestore();
   });
 
   it("falha da RPC vira copy pt-BR, com o texto do banco só no log", async () => {

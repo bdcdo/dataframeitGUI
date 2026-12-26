@@ -13,10 +13,15 @@
 --   * codificação: `p_is_partial` e `p_completes_assignment`. O banco confere que
 --     a resposta e o schema lidos para o cálculo ainda são os que estão gravados,
 --     e recusa com P0R02 quando não são; o app relê e recalcula;
---   * comparação: a lista de campos a resolver. O status sai daqui, dos vereditos
+--   * comparação: os campos a resolver, com a revisão do schema e as respostas de
+--     que saíram, conferidas do mesmo jeito. O status sai daqui, dos vereditos
 --     gravados, para que dois votos simultâneos não se ignorem.
 -- Quem chamar uma delas por fora do app só alcança as linhas que a RLS já lhe
 -- deixava gravar direto nas tabelas.
+--
+-- Ordem: aplicar ANTES do deploy do app que chama estas funções. Só acrescenta
+-- funções e GRANTs, e o app anterior segue funcionando; o app novo sem elas não
+-- grava resposta nem veredito.
 
 BEGIN;
 
@@ -52,6 +57,9 @@ DECLARE
   v_response_id uuid;
   v_updated_at timestamptz;
   v_project record;
+  -- Um instante só para as duas linhas: `updated_at > completed_at` significa
+  -- reenvio depois da conclusão (lib/concluded-coding-draft.ts).
+  v_saved_at timestamptz;
 BEGIN
   IF v_user_id IS NULL THEN
     RAISE EXCEPTION 'sessao sem usuario' USING ERRCODE = '42501';
@@ -72,6 +80,7 @@ BEGIN
     RAISE EXCEPTION 'a resposta mudou depois da leitura' USING ERRCODE = 'P0R02';
   END IF;
 
+  v_saved_at := pg_catalog.clock_timestamp();
   SELECT project.schema_version_major AS major,
          project.schema_version_minor AS minor,
          project.schema_version_patch AS patch
@@ -90,7 +99,7 @@ BEGIN
       COALESCE(p_respondent_name, p_fallback_name),
       true, p_answers, p_justifications, p_answer_field_hashes, p_is_partial,
       v_project.major, v_project.minor, v_project.patch,
-      'live_save', p_round_id, pg_catalog.clock_timestamp()
+      'live_save', p_round_id, v_saved_at
     )
     -- Outra sessão criou a vigente depois da leitura acima.
     ON CONFLICT (project_id, round_id, document_id, respondent_id)
@@ -115,15 +124,16 @@ BEGIN
           THEN v_project.patch ELSE response.schema_version_patch END,
         version_inferred_from = CASE WHEN p_stamps_schema_version
           THEN 'live_save' ELSE response.version_inferred_from END,
-        updated_at = pg_catalog.clock_timestamp()
+        updated_at = v_saved_at
     WHERE response.id = v_response_id;
     IF NOT FOUND THEN
       RAISE EXCEPTION 'sem permissao para gravar a resposta' USING ERRCODE = '42501';
     END IF;
   END IF;
 
-  -- Depois da escrita, e não antes: o gatilho de rodada de `responses` segura a
-  -- linha do projeto até o COMMIT, então schema e rodada já não mudam aqui.
+  -- Depois da escrita, e não antes: quando a resposta muda, o gatilho de rodada de
+  -- `responses` segura a linha do projeto até o COMMIT, e schema e rodada já não
+  -- mudam. Reenvio sem mudança nenhuma não a segura.
   SELECT project.current_round_id, project.schema_revision INTO v_project
   FROM public.projects AS project
   WHERE project.id = p_project_id;
@@ -138,7 +148,7 @@ BEGIN
   -- atribuição (codificação pelo Explorar), não há linha a atualizar.
   UPDATE public.assignments AS assignment
   SET status = CASE WHEN p_completes_assignment THEN 'concluido' ELSE 'em_andamento' END,
-      completed_at = CASE WHEN p_completes_assignment THEN pg_catalog.now() END
+      completed_at = CASE WHEN p_completes_assignment THEN v_saved_at END
   WHERE p_completes_assignment IS NOT NULL
     AND assignment.project_id = p_project_id
     AND assignment.document_id = p_document_id
@@ -155,8 +165,12 @@ $$;
 GRANT EXECUTE ON FUNCTION public.review_verdict_in_domain(text, jsonb) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.review_verdict_valid(text, text, boolean, jsonb) TO authenticated;
 
--- Status da comparação de quem chama, no documento e na rodada corrente. NULL em
--- `p_fields_to_resolve`: não há o que decidir, e o status fica. Mesma decisão de
+-- Status da comparação de quem chama, no documento e na rodada corrente.
+-- `p_comparison` é o que o app leu e calculou (`readComparison`, em
+-- lib/server/compare-sync.ts):
+--   {"fields_to_resolve": [nome], "schema_revision": n, "responses": {id: updated_at}}
+-- NULL: não há o que decidir, e o status fica. P0R02: o schema ou as respostas do
+-- documento mudaram depois da leitura. Mesma decisão de
 -- `resolveCompareStatus` (lib/compare-assignment-status.ts), que a
 -- ressincronização do projeto usa.
 --
@@ -166,7 +180,7 @@ GRANT EXECUTE ON FUNCTION public.review_verdict_valid(text, text, boolean, jsonb
 CREATE FUNCTION public.sync_own_compare_assignment(
   p_project_id uuid,
   p_document_id uuid,
-  p_fields_to_resolve text[]
+  p_comparison jsonb
 ) RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY INVOKER
@@ -180,7 +194,7 @@ DECLARE
   v_constraint text;
   v_code text;
 BEGIN
-  IF p_fields_to_resolve IS NULL THEN
+  IF p_comparison IS NULL THEN
     RETURN NULL;
   END IF;
 
@@ -200,6 +214,17 @@ BEGIN
     RETURN NULL;
   END IF;
 
+  IF (p_comparison ->> 'schema_revision')::bigint IS DISTINCT FROM (
+       SELECT project.schema_revision FROM public.projects AS project
+       WHERE project.id = p_project_id)
+     OR p_comparison -> 'responses' IS DISTINCT FROM (
+       SELECT COALESCE(pg_catalog.jsonb_object_agg(response.id, response.updated_at), '{}')
+       FROM public.responses AS response
+       WHERE response.project_id = p_project_id
+         AND response.document_id = p_document_id) THEN
+    RAISE EXCEPTION 'o documento mudou depois da leitura' USING ERRCODE = 'P0R02';
+  END IF;
+
   SELECT COALESCE(pg_catalog.array_agg(review.field_name), '{}') INTO v_reviewed
   FROM public.reviews AS review
   JOIN public.projects AS project ON project.id = review.project_id
@@ -211,7 +236,7 @@ BEGIN
       public.pydantic_field_by_name(project.pydantic_fields, review.field_name));
 
   v_next := CASE
-    WHEN p_fields_to_resolve <@ v_reviewed THEN 'concluido'
+    WHEN ARRAY(SELECT pg_catalog.jsonb_array_elements_text(p_comparison -> 'fields_to_resolve')) <@ v_reviewed THEN 'concluido'
     WHEN pg_catalog.cardinality(v_reviewed) = 0 THEN 'pendente'
     ELSE 'em_andamento'
   END;
@@ -254,7 +279,7 @@ CREATE FUNCTION public.submit_compare_verdict(
   p_response_snapshot jsonb,
   p_ambiguity_body text,
   p_equivalences jsonb,
-  p_fields_to_resolve text[]
+  p_comparison jsonb
 ) RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY INVOKER
@@ -322,7 +347,7 @@ BEGIN
 
   RETURN pg_catalog.jsonb_build_object(
     'equivalences', v_recorded,
-    'blocked', public.sync_own_compare_assignment(p_project_id, p_document_id, p_fields_to_resolve));
+    'blocked', public.sync_own_compare_assignment(p_project_id, p_document_id, p_comparison));
 END;
 $$;
 
@@ -332,7 +357,7 @@ CREATE FUNCTION public.unmark_value_equivalence(
   p_project_id uuid,
   p_equivalence_id uuid,
   p_document_id uuid,
-  p_fields_to_resolve text[]
+  p_comparison jsonb
 ) RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY INVOKER
@@ -346,7 +371,7 @@ BEGIN
   RETURN pg_catalog.jsonb_build_object(
     'removed', v_removed,
     'blocked', CASE WHEN v_removed IS NOT NULL THEN
-      public.sync_own_compare_assignment(p_project_id, p_document_id, p_fields_to_resolve) END);
+      public.sync_own_compare_assignment(p_project_id, p_document_id, p_comparison) END);
 END;
 $$;
 
@@ -396,9 +421,9 @@ DECLARE
 BEGIN
   FOREACH v_function IN ARRAY ARRAY[
     'public.save_coding_response(uuid,uuid,uuid,uuid,timestamptz,bigint,jsonb,jsonb,jsonb,boolean,boolean,boolean,text,text)',
-    'public.sync_own_compare_assignment(uuid,uuid,text[])',
-    'public.submit_compare_verdict(uuid,uuid,text,text,uuid,text,jsonb,text,jsonb,text[])',
-    'public.unmark_value_equivalence(uuid,uuid,uuid,text[])',
+    'public.sync_own_compare_assignment(uuid,uuid,jsonb)',
+    'public.submit_compare_verdict(uuid,uuid,text,text,uuid,text,jsonb,text,jsonb,jsonb)',
+    'public.unmark_value_equivalence(uuid,uuid,uuid,jsonb)',
     'public.set_review_comment_resolution(uuid,boolean,text)'
   ]::regprocedure[] LOOP
     EXECUTE pg_catalog.format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, service_role', v_function);

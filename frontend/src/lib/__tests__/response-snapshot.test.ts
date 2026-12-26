@@ -350,7 +350,7 @@ describe("buildPersistedResponseSnapshot", () => {
   it("submit explícito que recodifica a response legacy por completo estampa o schema atual (#548)", () => {
     // Único momento em que dá para afirmar que todos os campos de hoje existiam:
     // o submit está completo contra o schema atual. Estampar o mapa inteiro
-    // desliga o sentinela e habilita a promoção de versão em buildResponsePayload.
+    // desliga o sentinela e habilita a promoção de versão em save_coding_response.
     const fields = [
       field({ name: "q1", type: "single", options: ["a", "b"], hash: "h1" }),
       field({ name: "q2", hash: "h2" }),

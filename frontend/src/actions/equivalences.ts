@@ -7,7 +7,8 @@ import { resolveActor } from "@/lib/auth";
 import {
   fieldNamed,
   loadCompareProject,
-  loadFieldsToResolve,
+  readComparison,
+  retryStaleComparison,
   logBlockedCompareStatus,
   type BlockedCompareStatus,
   type CompareCell,
@@ -172,26 +173,29 @@ export async function confirmEquivalentVerdict({
 
   const cell = { projectId, documentId, reviewerId };
 
-  let recorded: ChangedEquivalence[];
+  let recorded: ChangedEquivalence[] | null;
   try {
-    const project = await loadCompareProject(supabase, projectId);
-    const field = fieldNamed(project, fieldName);
-    // O veredito copia a resposta do gabarito: fora das opções atuais, nasceria
-    // sem validade, como no voto em card de `submitVerdict`.
-    if (!copiedVerdictInDomain(verdictDisplay, field)) return { error: OUT_OF_DOMAIN_VOTE_MESSAGE };
+    recorded = await retryStaleComparison(async () => {
+      const project = await loadCompareProject(supabase, projectId);
+      const field = fieldNamed(project, fieldName);
+      // O veredito copia a resposta do gabarito: fora das opções atuais, nasceria
+      // sem validade, como no voto em card de `submitVerdict`.
+      if (!copiedVerdictInDomain(verdictDisplay, field)) return null;
 
-    // Equivalência, veredito e status da tarefa: tudo ou nada.
-    recorded = await writeCompareVerdict(supabase, cell, {
-      fieldName,
-      verdict: verdictDisplay,
-      chosenResponseId: gabaritoId,
-      comment,
-      responseSnapshot,
-      equivalences: rows,
-      fieldsToResolve: await loadFieldsToResolve(
-        supabase, project, cell, withMergedResponses(field, gabaritoId, responseIds),
-      ),
+      // Equivalência, veredito e status da tarefa: tudo ou nada.
+      return writeCompareVerdict(supabase, cell, {
+        fieldName,
+        verdict: verdictDisplay,
+        chosenResponseId: gabaritoId,
+        comment,
+        responseSnapshot,
+        equivalences: rows,
+        comparison: await readComparison(
+          supabase, project, cell, withMergedResponses(field, gabaritoId, responseIds),
+        ),
+      });
     });
+    if (!recorded) return { error: OUT_OF_DOMAIN_VOTE_MESSAGE };
   } catch (e) {
     return { error: markFailedCopy("[equivalences] confirmação de equivalentes falhou", e) };
   }
@@ -242,28 +246,41 @@ export async function markLlmEquivalent(
 }
 
 // A equivalência sai e a tarefa de quem clicou, no documento em que está, reflete
-// a divergência que volta, na mesma transação. Devolve a forma de
+// a divergência que volta, na mesma transação. Devolve as linhas de
 // `remove_value_equivalence`.
 async function unmarkFromDocument(
   supabase: SupabaseServerClient,
   cell: CompareCell,
   equivalenceId: string,
-) {
+): Promise<Array<Required<ChangedEquivalence>>> {
   const project = await loadCompareProject(supabase, cell.projectId);
   const { data, error } = await supabase.rpc("unmark_value_equivalence", {
     p_project_id: cell.projectId,
     p_equivalence_id: equivalenceId,
     p_document_id: cell.documentId,
-    p_fields_to_resolve: await loadFieldsToResolve(supabase, project, cell, (current) =>
+    p_comparison: await readComparison(supabase, project, cell, (current) =>
       current.filter((equivalence) => equivalence.id !== equivalenceId)),
   });
-  if (error) return { data: null, error };
+  if (error) throw new PostgrestWriteError(error);
   const { removed, blocked } = data as {
     removed: Required<ChangedEquivalence> | null;
     blocked: BlockedCompareStatus | null;
   };
   logBlockedCompareStatus(cell, blocked);
-  return { data: removed ? [removed] : [], error: null };
+  return removed ? [removed] : [];
+}
+
+async function unmarkInProject(
+  supabase: SupabaseServerClient,
+  projectId: string,
+  equivalenceId: string,
+): Promise<Array<Required<ChangedEquivalence>>> {
+  const { data, error } = await supabase.rpc("remove_value_equivalence", {
+    p_project_id: projectId,
+    p_equivalence_id: equivalenceId,
+  });
+  if (error) throw new PostgrestWriteError(error);
+  return data ?? [];
 }
 
 // Desfaz uma equivalência de valor no projeto inteiro. Não apaga veredito
@@ -287,19 +304,16 @@ export async function unmarkEquivalencePair(
   let removed: Required<ChangedEquivalence>;
 
   try {
-    const result = documentId
-      ? await unmarkFromDocument(supabase, { projectId, documentId, reviewerId: actor.user.id }, equivalenceId)
-      : await supabase.rpc("remove_value_equivalence", {
-          p_project_id: projectId,
-          p_equivalence_id: equivalenceId,
-        });
-    if (result.error) throw new PostgrestWriteError(result.error);
+    const rows = documentId
+      ? await retryStaleComparison(() =>
+          unmarkFromDocument(supabase, { projectId, documentId, reviewerId: actor.user.id }, equivalenceId))
+      : await unmarkInProject(supabase, projectId, equivalenceId);
 
     // Conjunto vazio significa linha inexistente OU autoridade que não bate: a
     // RPC não distingue, e nenhum dos dois é sucesso. Sem este guard a action
     // retornaria `{}` sobre nada removido e a revisora veria "desfeito" — o
     // sucesso falso do #178.
-    const row = (result.data as Array<Required<ChangedEquivalence>> | null)?.[0];
+    const row = rows[0];
     if (!row?.field_name) {
       throw new ZeroRowsError(
         "value_equivalences",

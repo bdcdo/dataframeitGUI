@@ -7,7 +7,7 @@ import {
   logBlockedCompareStatus,
   type BlockedCompareStatus,
   type CompareCell,
-  type FieldsToResolve,
+  type ComparisonRead,
 } from "@/lib/server/compare-sync";
 
 // O que as RPCs de equivalência devolvem: o campo e os valores gravados ou
@@ -27,7 +27,7 @@ export interface CompareVerdictWrite {
   responseSnapshot?: unknown[];
   /** Linhas de `record_value_equivalences`, quando o voto funde respostas. */
   equivalences?: object[];
-  fieldsToResolve: FieldsToResolve;
+  comparison: ComparisonRead;
 }
 
 /**
@@ -50,7 +50,7 @@ export async function writeCompareVerdict(
     p_response_snapshot: write.responseSnapshot ?? null,
     p_ambiguity_body: ambiguityCommentBody(write.comment),
     p_equivalences: write.equivalences ?? null,
-    p_fields_to_resolve: write.fieldsToResolve,
+    p_comparison: write.comparison,
   });
   if (error) throw new PostgrestWriteError(error);
   const result = data as { equivalences: ChangedEquivalence[]; blocked: BlockedCompareStatus | null };

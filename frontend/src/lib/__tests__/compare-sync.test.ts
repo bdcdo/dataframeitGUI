@@ -92,14 +92,14 @@ beforeAll(async () => {
 const CELL = { projectId: "p1", documentId: "doc1", reviewerId: "rev1" };
 
 async function fieldsToResolve(after?: EquivalencesAfterWrite) {
-  const { loadCompareProject, loadFieldsToResolve } = await import("@/lib/server/compare-sync");
+  const { loadCompareProject, readComparison } = await import("@/lib/server/compare-sync");
   const client = makeClient() as never;
-  return loadFieldsToResolve(client, await loadCompareProject(client, "p1"), CELL, after);
+  return (await readComparison(client, await loadCompareProject(client, "p1"), CELL, after))?.fields_to_resolve ?? null;
 }
 
 const withHash = () => [projectRow({ pydantic_fields: [{ ...FIELDS[0], hash: "decisao-hash" }] })];
 
-describe("loadFieldsToResolve: o que falta resolver no documento", () => {
+describe("readComparison: o que falta resolver no documento", () => {
   // Acoplamento visão==fecho (#247/#286): reverter para o piso 'all' faria a
   // codificação da major antiga voltar a contar, e o documento nunca fecharia.
   it("aplica o piso latest_major: codificação de major anterior não diverge", async () => {
@@ -142,7 +142,7 @@ describe("loadFieldsToResolve: o que falta resolver no documento", () => {
 
 // `null` deixa o status como está: não é "nada a resolver", que concluiria um
 // documento que ninguém comparou na versão corrente (#286).
-describe("loadFieldsToResolve: sem o que decidir", () => {
+describe("readComparison: sem o que decidir", () => {
   it("menos de 2 respostas que contam", async () => {
     tableData.responses = [resp("a", "proc"), resp("b", "proc", { schema_version_major: null })];
     expect(await fieldsToResolve()).toBeNull();
@@ -163,7 +163,7 @@ describe("loadFieldsToResolve: sem o que decidir", () => {
 
 // Sem uma das leituras, o status sairia calculado sobre nada: a ação falha antes
 // de gravar.
-describe("loadFieldsToResolve: leitura que falha", () => {
+describe("readComparison: leitura que falha", () => {
   it.each(["projects", "assignments", "responses", "value_equivalences"])("%s lança", async (table) => {
     tableData.responses = [resp("a", "proc"), resp("b", "improc")];
     queryErrors[`${table}:select`] = { message: `falhou ${table}` };

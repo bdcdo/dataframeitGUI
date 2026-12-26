@@ -270,7 +270,7 @@ describe("confirmEquivalentVerdict", () => {
       responseIds: ["r1", "r2"], gabaritoId: "r1", verdictDisplay: "NI",
     });
 
-    expect(rpcCalls[0].args).toMatchObject({ p_fields_to_resolve: [] });
+    expect(rpcCalls[0].args).toMatchObject({ p_comparison: { fields_to_resolve: [] } });
   });
 });
 
@@ -416,7 +416,10 @@ describe("unmarkEquivalencePair", () => {
     expect(await unmarkEquivalencePair("p1", "eq1", "doc1")).toEqual({});
     expect(rpcCalls).toEqual([{
       fn: "unmark_value_equivalence",
-      args: { p_project_id: "p1", p_equivalence_id: "eq1", p_document_id: "doc1", p_fields_to_resolve: ["q1"] },
+      args: {
+        p_project_id: "p1", p_equivalence_id: "eq1", p_document_id: "doc1",
+        p_comparison: expect.objectContaining({ fields_to_resolve: ["q1"] }),
+      },
     }]);
     expect(afterCallbacks).toHaveLength(1);
   });

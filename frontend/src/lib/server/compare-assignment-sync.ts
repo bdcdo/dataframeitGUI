@@ -66,7 +66,7 @@ interface UpdateCompareAssignmentStatusParams {
  * índice parcial (já há outra ativa para o documento) é preservada de
  * propósito e só registrada (#497); qualquer outro erro propaga.
  */
-export async function updateCompareAssignmentStatus({
+async function updateCompareAssignmentStatus({
   supabase,
   projectId,
   documentId,
@@ -176,7 +176,7 @@ export function compareFieldsToResolve(input: {
  * O voto e o desfazer decidem o mesmo no banco, com os vereditos lidos na
  * transação (`sync_own_compare_assignment`); a integração confere as duas.
  */
-export function compareAssignmentStatusFor(
+function compareAssignmentStatusFor(
   input: Parameters<typeof compareFieldsToResolve>[0] & {
     /** Reviews do revisor no documento. */
     reviews: readonly ValidatableReview[];

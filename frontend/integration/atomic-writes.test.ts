@@ -133,16 +133,21 @@ const rows = async (table: string, documentId: string, columns = "id", column = 
   (await db.from(table).select(columns as "*").eq(column, documentId).limit(100).throwOnError()).data as Array<Record<string, unknown>>;
 const save = (documentId: string, answers: Record<string, unknown>) =>
   saveResponse(projectId, documentId, answers, { expectedRoundId: roundId });
+// O que `readComparison` manda, com os campos que o teste escolher.
+const comparisonRead = async (documentId: string, fields: string[]) => ({
+  fields_to_resolve: fields, schema_revision: 0,
+  responses: Object.fromEntries((await rows("responses", documentId, "id, updated_at")).map((r) => [r.id, r.updated_at])),
+});
 const vote = (documentId: string, fieldName: string, verdict: string) =>
   submitVerdict({ projectId, documentId, fieldName, verdict });
 
 // O voto direto na função, com a sessão presa a quem está logado agora.
-async function rpcVote(documentId: string, verdict: string) {
+async function rpcVote(documentId: string, verdict: string, comparisonArg: object | null = null) {
   const token = await session.getToken();
   const client = createClient(apiUrl, anonKey, { accessToken: async () => token });
   return async () => client.rpc("submit_compare_verdict", {
     p_project_id: projectId, p_document_id: documentId, p_field_name: "resumo", p_verdict: verdict, p_chosen_response_id: null,
-    p_comment: null, p_response_snapshot: null, p_ambiguity_body: "Ambíguo", p_equivalences: null, p_fields_to_resolve: null,
+    p_comment: null, p_response_snapshot: null, p_ambiguity_body: "Ambíguo", p_equivalences: null, p_comparison: comparisonArg,
   });
 }
 
@@ -211,6 +216,10 @@ describe("a segunda gravação falha", () => {
 
     expect(await save(documentId, COMPLETE)).toEqual({ success: true, missingRequiredFields: [] });
     expect(await status(documentId, researcher)).toBe("concluido");
+    // Um instante só: `updated_at` maior que `completed_at` quer dizer reenvio
+    // depois da conclusão (lib/concluded-coding-draft.ts).
+    const [{ updated_at }] = await rows("responses", documentId, "updated_at");
+    expect(await rows("assignments", documentId, "completed_at")).toEqual([{ completed_at: updated_at }]);
   });
 
   it("codificação refeita: a resposta anterior continua inteira", async () => {
@@ -441,6 +450,22 @@ describe("comparação: comentário de ambiguidade e status", () => {
     warn.mockRestore();
   });
 
+  it("cálculo feito sobre schema ou respostas que já mudaram é recusado, e o voto não entra", async () => {
+    signIn(coordinator);
+    const { documentId } = await comparison();
+    const read = await comparisonRead(documentId, ["resumo"]);
+    const send = async (over: object) =>
+      (await (await rpcVote(documentId, "A", { ...read, ...over }))()).error?.code;
+
+    expect(await send({ schema_revision: 99 })).toBe("P0R02");
+    expect(await send({ responses: {} })).toBe("P0R02");
+    expect(await send({ responses: { ...read.responses, [Object.keys(read.responses)[0]]: "2020-01-01T00:00:00+00:00" } }))
+      .toBe("P0R02");
+    expect(await rows("reviews", documentId)).toEqual([]);
+    expect(await send({})).toBeUndefined();
+    expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
+  });
+
   // O status tem uma cópia SQL e uma TS (a da ressincronização do projeto).
   it("o banco e o TypeScript decidem o mesmo status", async () => {
     signIn(coordinator);
@@ -465,7 +490,7 @@ describe("comparação: comentário de ambiguidade e status", () => {
         }))).throwOnError();
       }
       await client.rpc("sync_own_compare_assignment", {
-        p_project_id: projectId, p_document_id: documentId, p_fields_to_resolve: fields,
+        p_project_id: projectId, p_document_id: documentId, p_comparison: await comparisonRead(documentId, fields),
       }).throwOnError();
 
       const stored = await rows("reviews", documentId, "field_name, verdict, field_hash, chosen_response_id") as never as
@@ -498,7 +523,7 @@ describe("quem pode o quê", () => {
     expect(await vote(documentId, "resumo", "A")).toEqual({});
     const client = await createSupabaseServer();
     await client.rpc("sync_own_compare_assignment", {
-      p_project_id: projectId, p_document_id: documentId, p_fields_to_resolve: [],
+      p_project_id: projectId, p_document_id: documentId, p_comparison: await comparisonRead(documentId, []),
     }).throwOnError();
     expect(await status(documentId, coordinator, "comparacao")).toBe("pendente");
   });
@@ -520,12 +545,12 @@ describe("quem pode o quê", () => {
         p_expected_schema_revision: null, p_answers: null, p_justifications: null, p_answer_field_hashes: null,
         p_stamps_schema_version: null, p_is_partial: null, p_completes_assignment: null, p_respondent_name: null, p_fallback_name: null,
       },
-      sync_own_compare_assignment: { p_project_id: null, p_document_id: null, p_fields_to_resolve: null },
+      sync_own_compare_assignment: { p_project_id: null, p_document_id: null, p_comparison: null },
       submit_compare_verdict: {
         p_project_id: null, p_document_id: null, p_field_name: null, p_verdict: null, p_chosen_response_id: null, p_comment: null,
-        p_response_snapshot: null, p_ambiguity_body: null, p_equivalences: null, p_fields_to_resolve: null,
+        p_response_snapshot: null, p_ambiguity_body: null, p_equivalences: null, p_comparison: null,
       },
-      unmark_value_equivalence: { p_project_id: null, p_equivalence_id: null, p_document_id: null, p_fields_to_resolve: null },
+      unmark_value_equivalence: { p_project_id: null, p_equivalence_id: null, p_document_id: null, p_comparison: null },
       set_review_comment_resolution: { p_review_id: null, p_resolved: null, p_ambiguity_body: null },
     };
     for (const [name, body] of Object.entries(bodies)) {
