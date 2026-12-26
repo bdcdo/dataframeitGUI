@@ -10,8 +10,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 # --- Build ---
-# Parte do estagio `deps`: copiar o node_modules de um estagio para o outro
-# custava 21 s de deploy a cada mudanca do lock.
+# Parte do `deps` em vez de copiar dele o node_modules (21 s no deploy).
 FROM deps AS builder
 COPY . .
 
@@ -36,10 +35,8 @@ ARG NEXT_DEPLOYMENT_ID
 # Server Actions voltam a girar e o deploy passa verde. Falhar aqui e a unica
 # forma de esse caso nao passar em silencio.
 #
-# O cache mount guarda, entre builds do mesmo builder, o cache do Turbopack e o
-# .tsbuildinfo: o build continua a compilar e a checar os tipos do projeto
-# inteiro, mas so refaz o que mudou. Nao entra na imagem, e sem ele (builder
-# novo, como no CI) o build e o completo.
+# O cache mount guarda o cache do Turbopack e o .tsbuildinfo entre builds do
+# mesmo builder. Nao entra na imagem, e sem ele o build e o completo.
 RUN --mount=type=secret,id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,required=true \
     --mount=type=cache,target=/app/.next/cache \
     test -n "$NEXT_DEPLOYMENT_ID" \
