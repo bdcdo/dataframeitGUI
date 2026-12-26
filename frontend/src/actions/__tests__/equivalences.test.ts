@@ -39,22 +39,9 @@ vi.mock("@/lib/supabase/server", () => ({
       projectColumns: true,
     }),
 }));
-// syncCompareAssignment é best-effort e tem seu próprio teste dedicado
-// (compare-sync.ts); aqui só interessa não deixá-lo derrubar a action. O mock
-// é um vi.fn justamente para poder REJEITAR: enquanto era um `async () => {}`
-// fixo, o teste que dizia cobrir esse contrato era vácuo — nunca exercitou a
-// falha que o #499 tornou possível ao fazer o sync lançar.
-const {
-  mockSyncCompareAssignment,
-  mockPropagate,
-  afterCallbacks,
-} = vi.hoisted(() => ({
-  mockSyncCompareAssignment: vi.fn(async () => {}),
+const { mockPropagate, afterCallbacks } = vi.hoisted(() => ({
   mockPropagate: vi.fn(async () => {}),
   afterCallbacks: [] as Array<() => unknown>,
-}));
-vi.mock("@/lib/server/compare-sync", () => ({
-  syncCompareAssignment: mockSyncCompareAssignment,
 }));
 // A equivalência vale no projeto inteiro: reconciliar e ressincronizar os
 // outros documentos é trabalho de `after()`, depois da resposta ao clique. O
@@ -72,20 +59,15 @@ beforeEach(() => {
   writeCalls = [];
   rpcCalls = [];
   readCalls = [];
-  rpcResults = {};
+  rpcResults = { submit_compare_verdict: { data: { equivalences: [], blocked: null } } };
   tableData = { projects: [{ id: "p1", pydantic_fields: [Q1_FIELD] }] };
   queryErrors = {};
-  mockSyncCompareAssignment.mockClear();
   mockPropagate.mockClear();
   afterCallbacks.length = 0;
 });
 
 async function loadActions() {
   return await import("@/actions/equivalences");
-}
-
-function upsertsOn(table: string) {
-  return writeCalls.filter((c) => c.op === "upsert" && c.table === table);
 }
 
 type Actions = Awaited<ReturnType<typeof loadActions>>;
@@ -96,6 +78,25 @@ const TARGET_EQUIVALENCE_ROW = {
 const Q1_FIELD = {
   id: "00000000-0000-4000-8000-000000000001", name: "q1", type: "text", options: null, description: "", hash: "aaaaaaaaaaaa",
 };
+
+// Duas codificações que divergem em q1, e a tarefa de comparação de quem age.
+function comparisonInProgress() {
+  const response = (id: string, q1: string) => ({
+    id, project_id: "p1", document_id: "doc1", respondent_type: "humano", respondent_id: id,
+    is_latest: true, is_partial: false, answers: { q1 }, answer_field_hashes: { q1: "aaaaaaaaaaaa" },
+    schema_version_major: 1, schema_version_minor: 0, schema_version_patch: 0,
+  });
+  tableData = {
+    projects: [{
+      id: "p1", pydantic_fields: [Q1_FIELD], current_round_id: "round-1",
+      schema_version_major: 1, schema_version_minor: 0, schema_version_patch: 0,
+    }],
+    assignments: [{
+      id: "a1", project_id: "p1", document_id: "doc1", user_id: "reviewer-1", type: "comparacao", round_id: "round-1",
+    }],
+    responses: [response("r1", "NI"), response("r2", "N/A")],
+  };
+}
 
 const MARK_FAILED = "Não foi possível marcar as respostas como equivalentes. Tente novamente.";
 
@@ -117,7 +118,6 @@ describe.each([
     expectedError: MARK_FAILED,
     extraChecks: () => {
       expect(rpcCalls).toHaveLength(1);
-      expect(upsertsOn("reviews")).toHaveLength(0);
     },
     rpcError: "pair upsert boom",
   },
@@ -139,9 +139,11 @@ describe.each([
 ])("$action — falha no upsert/delete", ({ action, call, expectedError, extraChecks, rpcError }) => {
   it("retorna { error }, não lança", async () => {
     if (rpcError) {
-      const rpcName = action === "unmarkEquivalencePair"
-        ? "remove_value_equivalence"
-        : "record_value_equivalences";
+      const rpcName = {
+        confirmEquivalentVerdict: "submit_compare_verdict",
+        markLlmEquivalent: "record_value_equivalences",
+        unmarkEquivalencePair: "remove_value_equivalence",
+      }[action]!;
       rpcResults[rpcName] = { error: { message: rpcError } };
     }
     const fns = await loadActions();
@@ -177,7 +179,8 @@ describe("record_value_equivalences — guarda de versão da pergunta", () => {
   ])("%s devolve a copy da RPC", async (_name, call) => {
     const guard =
       "Uma das respostas foi dada a outra versão da pergunta e não pode ser marcada como equivalente.";
-    rpcResults.record_value_equivalences = { error: { message: guard, code: "23514" } };
+    const error = { message: guard, code: "23514" };
+    rpcResults = { record_value_equivalences: { error }, submit_compare_verdict: { error } };
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const result = await call(await loadActions());
@@ -215,31 +218,9 @@ beforeAll(async () => {
 }, 30_000);
 
 describe("confirmEquivalentVerdict", () => {
-  it("upsert em reviews falha após a equivalência já gravada → retorna { error }, não lança", async () => {
-    queryErrors["reviews:upsert"] = { message: "review upsert boom" };
-    const { confirmEquivalentVerdict } = await loadActions();
-
-    const result = await confirmEquivalentVerdict({
-      projectId: "p1",
-      documentId: "doc1",
-      fieldName: "q1",
-      responseIds: ["r1", "r2"],
-      gabaritoId: "r1",
-      verdictDisplay: "resposta fundida",
-    });
-
-    // Documenta o comportamento atual: o par de equivalência já foi
-    // persistido quando o upsert de reviews falha (não há rollback), mesmo
-    // com a action reportando erro ao client.
-    expect(result).toEqual({ error: copyWithRef(MARK_FAILED) });
-    expect(rpcCalls).toHaveLength(1);
-    expect(upsertsOn("reviews")).toHaveLength(1);
-  });
-
   it("caminho feliz → retorna {}, grava a equivalência a partir das respostas e o chosen_response_id do gabarito", async () => {
-    rpcResults.record_value_equivalences = {
-      data: [{ field_name: "q1", value_a: "N/A", value_b: "NI" }],
-      error: null,
+    rpcResults.submit_compare_verdict = {
+      data: { equivalences: [{ field_name: "q1", value_a: "N/A", value_b: "NI" }], blocked: null },
     };
     const { confirmEquivalentVerdict } = await loadActions();
 
@@ -256,9 +237,9 @@ describe("confirmEquivalentVerdict", () => {
     // Uma linha por resposta além do gabarito, ligada a ele: os VALORES saem
     // das respostas no banco, e o hash, do schema atual — o cliente não os
     // escolhe.
-    expect(rpcCalls[0]).toEqual({
-      fn: "record_value_equivalences",
-      args: { p_rows: [{
+    expect(rpcCalls).toEqual([{
+      fn: "submit_compare_verdict",
+      args: expect.objectContaining({ p_equivalences: [{
         project_id: "p1",
         document_id: "doc1",
         field_name: "q1",
@@ -266,11 +247,9 @@ describe("confirmEquivalentVerdict", () => {
         response_b_id: "r1",
         reviewer_id: "reviewer-1",
         source: "comparacao",
-      }] },
-    });
-    // O documento atual sincroniza já; os demais com os mesmos valores, em
-    // `after()`.
-    expect(mockSyncCompareAssignment).toHaveBeenCalledOnce();
+      }], p_verdict: "resposta fundida", p_chosen_response_id: "r2" }),
+    }]);
+    // Os demais documentos com os mesmos valores, em `after()`.
     expect(afterCallbacks).toHaveLength(1);
     await afterCallbacks[0]();
     // A propagação usa o que a RPC devolveu, sem reler as respostas.
@@ -278,42 +257,20 @@ describe("confirmEquivalentVerdict", () => {
       projectId: "p1",
       changes: [{ fieldName: "q1", values: ["N/A", "NI"] }],
     });
-    expect(upsertsOn("reviews")[0]?.payload).toMatchObject({
-      project_id: "p1",
-      document_id: "doc1",
-      field_name: "q1",
-      reviewer_id: "reviewer-1",
-      verdict: "resposta fundida",
-      chosen_response_id: "r2",
-    });
   });
-});
 
-describe("confirmEquivalentVerdict: falha do sync pós-commit", () => {
-  // O sync roda depois de gravar par e review, fora do try que devolve
-  // `{ error }`. Se a falha dele subisse, o client refaria uma escrita já
-  // persistida e a revalidação nem rodaria.
-  it("grava par e veredito, retorna {} e só loga", async () => {
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    mockSyncCompareAssignment.mockRejectedValueOnce(new Error("sync boom"));
+  // A divergência que resta é a de DEPOIS da fusão: sem somar o par que está
+  // para ser gravado, o documento só fecharia no próximo voto.
+  it("calcula os campos a resolver já com a equivalência do voto", async () => {
+    comparisonInProgress();
     const { confirmEquivalentVerdict } = await loadActions();
 
-    const result = await confirmEquivalentVerdict({
-      projectId: "p1",
-      documentId: "doc1",
-      fieldName: "q1",
-      responseIds: ["r1", "r2"],
-      gabaritoId: "r1",
-      verdictDisplay: "resposta fundida",
+    await confirmEquivalentVerdict({
+      projectId: "p1", documentId: "doc1", fieldName: "q1",
+      responseIds: ["r1", "r2"], gabaritoId: "r1", verdictDisplay: "NI",
     });
 
-    expect(result).toEqual({});
-    expect(rpcCalls).toHaveLength(1);
-    expect(upsertsOn("reviews")).toHaveLength(1);
-    expect(mockSyncCompareAssignment).toHaveBeenCalledOnce();
-    expect(errorSpy).toHaveBeenCalledOnce();
-    expect(errorSpy.mock.calls[0][0]).toContain("sync boom");
-    errorSpy.mockRestore();
+    expect(rpcCalls[0].args).toMatchObject({ p_comparison: { fields_to_resolve: [] } });
   });
 });
 
@@ -334,7 +291,6 @@ describe("confirmEquivalentVerdict: gabarito fora das opções atuais", () => {
 
     expect(result.error).toMatch(/não está mais no formulário/);
     expect(rpcCalls).toHaveLength(0);
-    expect(upsertsOn("reviews")).toHaveLength(0);
   });
 
   it("schema que não se conseguiu ler devolve erro, sem gravar", async () => {
@@ -367,7 +323,7 @@ describe("confirmEquivalentVerdict: gabarito fora das opções atuais", () => {
     });
 
     expect(result).toEqual({});
-    expect(upsertsOn("reviews")).toHaveLength(1);
+    expect(rpcCalls).toHaveLength(1);
   });
 });
 
@@ -433,7 +389,6 @@ describe("unmarkEquivalencePair", () => {
     // Desfazer não apaga veredito (decisão de produto da equivalência por
     // valor): nem a action nem a RPC tocam em `reviews`.
     expect(writeCalls.some((c) => c.table === "reviews")).toBe(false);
-    expect(mockSyncCompareAssignment).not.toHaveBeenCalled();
     // A equivalência desfeita vai junto, para a propagação calcular a classe
     // antiga, onde a divergência pode reaparecer.
     expect(afterCallbacks).toHaveLength(1);
@@ -448,21 +403,35 @@ describe("unmarkEquivalencePair", () => {
     });
   });
 
-  // Na Comparação, quem desfaz está num documento: o assignment dele ali
-  // reflete a mudança já, sem esperar a propagação.
-  it("com documento, sincroniza já o assignment de quem desfez nele", async () => {
-    rpcResults.remove_value_equivalence = {
-      data: [{ field_name: "q1", field_hash: "aaaaaaaaaaaa", value_a: "NI", value_b: "N/A" }],
-      error: null,
+  // Na Comparação, quem desfaz está num documento: o assignment dele ali muda na
+  // mesma transação, com a divergência que volta.
+  it("com documento, manda os campos que voltam a divergir", async () => {
+    comparisonInProgress();
+    tableData.value_equivalences = [TARGET_EQUIVALENCE_ROW];
+    rpcResults.unmark_value_equivalence = {
+      data: { removed: { field_name: "q1", field_hash: "aaaaaaaaaaaa", value_a: "NI", value_b: "N/A" }, blocked: null },
     };
     const { unmarkEquivalencePair } = await loadActions();
 
-    const result = await unmarkEquivalencePair("p1", "eq1", "doc1");
+    expect(await unmarkEquivalencePair("p1", "eq1", "doc1")).toEqual({});
+    expect(rpcCalls).toEqual([{
+      fn: "unmark_value_equivalence",
+      args: {
+        p_project_id: "p1", p_equivalence_id: "eq1", p_document_id: "doc1",
+        p_comparison: expect.objectContaining({ fields_to_resolve: ["q1"] }),
+      },
+    }]);
+    expect(afterCallbacks).toHaveLength(1);
+  });
 
-    expect(result).toEqual({});
-    expect(mockSyncCompareAssignment).toHaveBeenCalledExactlyOnceWith(
-      expect.anything(), "p1", "doc1", "reviewer-1",
-    );
+  it("com documento e sem autoridade → retorna { error }", async () => {
+    rpcResults.unmark_value_equivalence = { data: { removed: null, blocked: null } };
+    const { unmarkEquivalencePair } = await loadActions();
+
+    expect(await unmarkEquivalencePair("p1", "eq-alheia", "doc1")).toEqual({
+      error: "Equivalência não encontrada ou sem permissão para removê-la.",
+    });
+    expect(afterCallbacks).toHaveLength(0);
   });
 
   // Conjunto vazio é o que a RPC devolve tanto para linha inexistente quanto

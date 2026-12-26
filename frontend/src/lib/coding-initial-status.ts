@@ -24,8 +24,8 @@ export interface InitialCodingStatus {
  *
  * O default `pendente` da coluna é uma suposição sobre trabalho que o banco já
  * sabe existir: quem codifica pelo Explorar (antes de haver atribuição) fica
- * eternamente "pendente" na fila, porque `syncCodingAssignmentStatus` só roda
- * no save e o save já aconteceu. Derivar aqui torna esse estado impossível de
+ * eternamente "pendente" na fila, porque só o save (`saveResponse`) o
+ * atualiza, e o save já aconteceu. Derivar aqui torna esse estado impossível de
  * construir nos dois caminhos de criação (sorteio e atribuição manual).
  *
  * Composição de dois juízes que já existem, em vez de uma terceira cópia da
@@ -42,9 +42,7 @@ export interface InitialCodingStatus {
  *   obrigatório adicionado depois da codificação a faria parecer incompleta.
  *
  * Não dispara automação (auto-revisão/auto-comparação): ela já rodou no submit
- * da response. `syncCodingAssignmentStatus` chama `runCodingAutomation` mesmo
- * quando o UPDATE do assignment não afeta linha nenhuma — que é exatamente o
- * caso em que o assignment ainda não existia.
+ * da response, com ou sem atribuição.
  *
  * O terceiro juiz é o guard de `is_partial`, que precisa viver aqui porque
  * `classifyDocStatus` não o expõe: ele colapsa `is_partial` em
@@ -68,14 +66,14 @@ export function resolveInitialCodingStatus(
   // hoje coincidem mas têm origens distintas:
   //
   //   • nas linhas gravadas a partir do #608, significa "o conjunto gravado
-  //     está incompleto" (actions/responses.ts, `isPartialToWrite`);
+  //     está incompleto" (actions/responses.ts, `p_is_partial`);
   //   • nas linhas ANTERIORES ao #608, significa "nunca submetida" — o
   //     auto-save gravava `true` enquanto o pesquisador não clicasse em Enviar,
   //     mesmo com todos os campos preenchidos. Essas linhas continuam no banco
   //     e esta função as lê.
   //
   // Promover qualquer uma delas seria a #521 ao contrário — e um estado do qual
-  // não se sai: `keepCodingAssignmentInProgress` nunca regride de `concluido`,
+  // não se sai: `save_coding_response` nunca regride de `concluido`,
   // então nem um submit posterior corrigiria a linha.
   if (response.is_partial === true) {
     return { status: "em_andamento", completed_at: null };

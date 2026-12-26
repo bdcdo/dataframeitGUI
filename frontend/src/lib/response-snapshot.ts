@@ -64,7 +64,7 @@ export interface PersistedResponseSnapshot {
   provenance: AnswerProvenance;
   // True quando ESTE save gravou proveniência do schema de HOJE no mapa
   // per-campo — o sinal único que autoriza promover as colunas de versão da
-  // response (`schema_version_*`, ver `buildResponsePayload`).
+  // response (`schema_version_*`, ver `buildSaveWrite`).
   // É simétrico ao mapa por construção: vem do MESMO ponto que decide quais
   // hashes ficam com a época de hoje (`reconcileProvenance`), cobrindo os
   // três ramos em que isso acontece:
@@ -222,7 +222,7 @@ function revisedPersistedFieldNames(
 // consumir o sinal separado do mapa poderia divergir dele (foi o que quase
 // aconteceu ao fundir #529 com #548 — o sinal derivado de `changedFieldNames`
 // não enxergava a via de saída legacy). `stampsCurrentSchema` é o que autoriza
-// promover as colunas de versão em `buildResponsePayload`.
+// promover as colunas de versão em `save_coding_response`.
 interface ReconciledProvenance {
   provenance: AnswerProvenance;
   stampsCurrentSchema: boolean;
@@ -254,7 +254,7 @@ function reconcileProvenance(
   // único momento em que dá para afirmar que todos os campos de hoje existiam.
   // Aí estampamos o schema inteiro como uma codificação nova, saindo do
   // legado e marcando `stampsCurrentSchema` — o que libera
-  // `buildResponsePayload` a promover `schema_version_*`, e a
+  // `save_coding_response` a promover `schema_version_*`, e a
   // response volta à fila `latest_major`. Uma gravação parcial conserva o
   // legado, mantendo o fallback de staleness conservador.
   //

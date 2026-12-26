@@ -395,7 +395,7 @@ function buildReviewsAndReviewedCounts(
   const staleReviews: StaleReviewsByDoc = {};
 
   // A revisão da Comparação é POR REVISOR (UNIQUE inclui reviewer_id, e
-  // syncCompareAssignment fecha o assignment contando só os reviews do
+  // sync_own_compare_assignment fecha o assignment contando só os reviews do
   // usuário). Por isso `existingReviews` — que semeia `localReviews` e decide
   // "campo/doc já revisado" na UI — considera SÓ a identidade efetiva, igual
   // ao reviewedCount. Semear com vereditos de terceiros (comportamento antigo)
@@ -404,7 +404,7 @@ function buildReviewsAndReviewedCounts(
   // nunca fechava — o parecer travava na fila (bug relatado em 2026-07-10).
   //
   // Veredito que perdeu a validade vai para `staleReviews` e não conta: o
-  // mesmo critério do Gabarito e do fecho (`syncCompareAssignment`), senão o
+  // mesmo critério do Gabarito e do fecho (`sync_own_compare_assignment`), senão o
   // campo apareceria "já revisado" aqui enquanto some do Gabarito.
   //
   // E só os documentos da fila: o cliente não usa veredito de documento que

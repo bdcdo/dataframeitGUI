@@ -22,12 +22,13 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 interface State {
-  responseInsertPayload: Record<string, unknown> | null;
-  responseUpdatePayload: Record<string, unknown> | null;
-  assignmentUpdatePayload: Record<string, unknown> | null;
+  // Argumentos da última chamada de `save_coding_response`; null = não chamou.
+  saved: Record<string, unknown> | null;
+  // Erros devolvidos pela RPC, na ordem das tentativas.
+  saveErrorQueue: Array<{ message: string; code?: string }>;
   existingResponse: {
     id: string;
-    is_partial: boolean;
+    updated_at?: string;
     answers?: Record<string, unknown>;
     answer_field_hashes?: Record<string, string | null> | null;
   } | null;
@@ -36,16 +37,6 @@ interface State {
   // Vazia = todas as leituras devolvem `existingResponse`.
   existingResponseQueue: Array<State["existingResponse"]>;
   existingReadCount: number;
-  responseUpdateFilters: Array<{ column: string; value: unknown }>;
-  // Quantas linhas o UPDATE por chave lógica afeta. Default: 1 quando há
-  // resposta corrente, 0 quando não há — o que o banco faria.
-  responseUpdateMatchedRows: () => boolean;
-  // Erros devolvidos pelo INSERT, na ordem das tentativas.
-  responseInsertErrorQueue: Array<{ message: string; code?: string }>;
-  currentAssignmentStatus: string | null;
-  // Erros do PostgREST na leitura e no UPDATE do assignment de codificação.
-  assignmentReadError: { message: string; code?: string } | null;
-  assignmentUpdateError: { message: string; code?: string } | null;
   pydanticFields: Array<{
     name: string;
     type: string;
@@ -54,7 +45,6 @@ interface State {
     target?: string;
     hash?: string;
   }>;
-  schemaVersion: { major: number; minor: number; patch: number };
   documentExcludedAt: string | null;
   // Erros do PostgREST na leitura do documento e do perfil de quem grava.
   documentError: { message: string } | null;
@@ -65,25 +55,20 @@ interface State {
 
 let state: State;
 
+// A resposta ou o schema mudou entre a leitura e a escrita.
+const STALE = { code: "P0R02", message: "a resposta mudou depois da leitura" };
+
 beforeEach(() => {
   state = {
-    responseInsertPayload: null,
-    responseUpdatePayload: null,
-    assignmentUpdatePayload: null,
+    saved: null,
+    saveErrorQueue: [],
     existingResponse: null,
     existingResponseError: null,
     existingResponseQueue: [],
     existingReadCount: 0,
-    responseUpdateFilters: [],
-    responseUpdateMatchedRows: () => state.existingResponse !== null,
-    responseInsertErrorQueue: [],
-    currentAssignmentStatus: "pendente",
-    assignmentReadError: null,
-    assignmentUpdateError: null,
     pydanticFields: [
       { name: "q1", type: "single", required: true, options: ["a", "b"] },
     ],
-    schemaVersion: { major: 1, minor: 0, patch: 0 },
     documentExcludedAt: null,
     documentError: null,
     profileError: null,
@@ -92,18 +77,13 @@ beforeEach(() => {
   vi.mocked(revalidatePath).mockClear();
 });
 
-// Builder generico awaitable: usado quando o resultado final eh `{ error: null }`
-// e o encadeamento termina em await (sem `.single()`).
-function thenableOk(error: { message: string; code?: string } | null = null) {
-  const chain: Record<string, unknown> = {};
-  chain.eq = () => chain;
-  chain.then = (resolve: (v: { error: typeof error }) => unknown) =>
-    resolve({ error });
-  return chain;
-}
-
 vi.mock("@/lib/supabase/server", () => ({
   createSupabaseServer: async () => ({
+    rpc: async (fn: string, args: Record<string, unknown>) => {
+      expect(fn).toBe("save_coding_response");
+      state.saved = args;
+      return { data: null, error: state.saveErrorQueue.shift() ?? null };
+    },
     from: (table: string) => {
       if (table === "profiles") {
         return {
@@ -124,10 +104,7 @@ vi.mock("@/lib/supabase/server", () => ({
               single: async () => ({
                 data: {
                   pydantic_fields: state.pydanticFields,
-                  schema_version_major: state.schemaVersion.major,
-                  schema_version_minor: state.schemaVersion.minor,
-                  schema_version_patch: state.schemaVersion.patch,
-                  round_strategy: "schema_version",
+                  schema_revision: 7,
                   current_round_id: "round-1",
                 },
                 error: null,
@@ -154,32 +131,6 @@ vi.mock("@/lib/supabase/server", () => ({
             c.maybeSingle = read;
             return c;
           },
-          insert: async (payload: Record<string, unknown>) => {
-            state.responseInsertPayload = payload;
-            const err = state.responseInsertErrorQueue?.shift() ?? null;
-            return { error: err };
-          },
-          // O canal de escrita passou a ser UPDATE-por-chave-lógica +
-          // .select("id"): o rowcount devolvido aqui é o que decide se o save
-          // cai no INSERT. Registrar os filtros é o que permite provar que a
-          // chave lógica — e não `id` — é quem endereça a linha (#609).
-          update: (payload: Record<string, unknown>) => {
-            state.responseUpdatePayload = payload;
-            state.responseUpdateFilters = [];
-            const c: Record<string, unknown> = {};
-            c.eq = (column: string, value: unknown) => {
-              state.responseUpdateFilters.push({ column, value });
-              return c;
-            };
-            c.select = () => ({
-              then: (resolve: (v: { data: unknown; error: null }) => unknown) =>
-                resolve({
-                  data: state.responseUpdateMatchedRows() ? [{ id: "resp-1" }] : [],
-                  error: null,
-                }),
-            });
-            return c;
-          },
         };
       }
       if (table === "documents") {
@@ -192,26 +143,6 @@ vi.mock("@/lib/supabase/server", () => ({
               error: state.documentError,
             });
             return c;
-          },
-        };
-      }
-      if (table === "assignments") {
-        return {
-          select: () => {
-            const c: Record<string, unknown> = {};
-            c.eq = () => c;
-            c.maybeSingle = async () => ({
-              data:
-                !state.assignmentReadError && state.currentAssignmentStatus
-                  ? { status: state.currentAssignmentStatus }
-                  : null,
-              error: state.assignmentReadError,
-            });
-            return c;
-          },
-          update: (payload: Record<string, unknown>) => {
-            state.assignmentUpdatePayload = payload;
-            return thenableOk(state.assignmentUpdateError);
           },
         };
       }
@@ -244,25 +175,24 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     const saveResponse = await loadSaveResponse();
     const r = await saveResponse("proj-1", "doc-1", { q1: "a" });
     expect(r.success).toBe(true);
-    expect(state.assignmentUpdatePayload?.status).toBe("concluido");
-    expect(typeof state.assignmentUpdatePayload?.completed_at).toBe("string");
+    expect(state.saved?.p_completes_assignment).toBe(true);
   });
 
   it("grava response com is_partial=false", async () => {
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "a" });
-    expect(state.responseInsertPayload?.is_partial).toBe(false);
+    expect(state.saved?.p_is_partial).toBe(false);
   });
 
   it("envio sobre response parcial sobrescreve is_partial: true -> false (UPDATE)", async () => {
     // A linha parcial pode vir de um envio incompleto anterior ou, nas anteriores
     // ao #608, do auto-save que marcava "nunca submetida". Completar o conjunto
     // e enviar deve fazer UPDATE com is_partial=false nos dois casos.
-    state.existingResponse = { id: "resp-1", is_partial: true };
+    state.existingResponse = { id: "resp-1" };
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "a" });
-    expect(state.responseUpdatePayload?.is_partial).toBe(false);
-    expect(state.assignmentUpdatePayload?.status).toBe("concluido");
+    expect(state.saved?.p_is_partial).toBe(false);
+    expect(state.saved?.p_completes_assignment).toBe(true);
   });
 
   it("submit explicito com obrigatoria em branco grava is_partial=true e devolve a contagem", async () => {
@@ -275,7 +205,7 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     ];
     const saveResponse = await loadSaveResponse();
     const r = await saveResponse("proj-1", "doc-1", { q1: "a" });
-    expect(state.responseInsertPayload?.is_partial).toBe(true);
+    expect(state.saved?.p_is_partial).toBe(true);
     // E o cliente recebe os NOMES, não uma contagem: é deles que sai o enunciado
     // no toast e o campo até o qual a tela rola (#608). Uma contagem ao lado da
     // lista permitiria representar as duas em desacordo.
@@ -292,14 +222,13 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     ];
     state.existingResponse = {
       id: "resp-1",
-      is_partial: false,
       answers: { q1: "a", q2: "b" },
       answer_field_hashes: { q1: "h-q1", q2: "h-q2" },
     };
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "a" });
-    expect(state.responseUpdatePayload?.answers).toEqual({ q1: "a" });
-    expect(state.responseUpdatePayload?.is_partial).toBe(true);
+    expect(state.saved?.p_answers).toEqual({ q1: "a" });
+    expect(state.saved?.p_is_partial).toBe(true);
   });
 
   it("campo obrigatorio criado depois NAO rebaixa codificacao antiga", async () => {
@@ -311,14 +240,13 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     ];
     state.existingResponse = {
       id: "resp-1",
-      is_partial: false,
       answers: { q1: "a" },
       answer_field_hashes: { q1: "h-q1" },
     };
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "a" });
-    expect(state.responseUpdatePayload?.is_partial).toBe(false);
-    expect(state.responseUpdatePayload?.answer_field_hashes).toEqual({ q1: "h-q1" });
+    expect(state.saved?.p_is_partial).toBe(false);
+    expect(state.saved?.p_answer_field_hashes).toEqual({ q1: "h-q1" });
   });
 
   it("preserva resposta stale e seu hash sem usá-la para concluir a codificação", async () => {
@@ -334,7 +262,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     ];
     state.existingResponse = {
       id: "resp-1",
-      is_partial: false,
       answers: { q_stale: "A", q_txt: "antigo" },
       answer_field_hashes: { q_stale: "h-stale-old", q_txt: "h-text" },
     };
@@ -343,15 +270,15 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     const result = await saveResponse("proj-1", "doc-1", { q_txt: "novo" });
 
     expect(result.success).toBe(true);
-    expect(state.responseUpdatePayload?.answers).toEqual({
+    expect(state.saved?.p_answers).toEqual({
       q_stale: "A",
       q_txt: "novo",
     });
-    expect(state.responseUpdatePayload?.answer_field_hashes).toEqual({
+    expect(state.saved?.p_answer_field_hashes).toEqual({
       q_stale: "h-stale-old",
       q_txt: "h-text",
     });
-    expect(state.assignmentUpdatePayload?.status).toBe("em_andamento");
+    expect(state.saved?.p_completes_assignment).toBe(false);
   });
 
   it("doc codificado antes do bump NAO passa a dever o campo novo (#520)", async () => {
@@ -365,7 +292,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     ];
     state.existingResponse = {
       id: "resp-1",
-      is_partial: false,
       answers: { q1: "a" },
       answer_field_hashes: { q1: "h1" },
     };
@@ -374,13 +300,13 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     const result = await saveResponse("proj-1", "doc-1", { q1: "b" });
 
     expect(result.success).toBe(true);
-    const gravado = state.responseUpdatePayload?.answer_field_hashes as AnswerFieldHashes;
+    const gravado = state.saved?.p_answer_field_hashes as AnswerFieldHashes;
     expect(gravado).toEqual({ q1: "h1" });
     // A leitura retroativa continua enxergando a codificação como completa.
     expect(
       isCodingComplete(
         state.pydanticFields as PydanticField[],
-        state.responseUpdatePayload?.answers as Record<string, unknown>,
+        state.saved?.p_answers as Record<string, unknown>,
         parseAnswerProvenance(gravado),
       ),
     ).toBe(true);
@@ -393,7 +319,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     ];
     state.existingResponse = {
       id: "resp-1",
-      is_partial: false,
       answers: { q1: "a" },
       answer_field_hashes: { q1: "h1" },
     };
@@ -401,11 +326,11 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "a", q_novo: "x" });
 
-    expect(state.responseUpdatePayload?.answer_field_hashes).toEqual({
+    expect(state.saved?.p_answer_field_hashes).toEqual({
       q1: "h1",
       q_novo: "h-novo",
     });
-    expect(state.assignmentUpdatePayload?.status).toBe("concluido");
+    expect(state.saved?.p_completes_assignment).toBe(true);
   });
 
   it("response legacy INCOMPLETA conserva o sentinela em vez de ganhar chaves (#520)", async () => {
@@ -419,7 +344,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     ];
     state.existingResponse = {
       id: "resp-1",
-      is_partial: false,
       answers: { q1: "a" },
       answer_field_hashes: null,
     };
@@ -427,8 +351,7 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "b" });
 
-    expect(state.responseUpdatePayload).toBeDefined();
-    expect(state.responseUpdatePayload).not.toHaveProperty("answer_field_hashes");
+    expect(state.saved?.p_answer_field_hashes).toBeNull();
   });
 
   it("codificacao nova estampa o schema atual inteiro (INSERT)", async () => {
@@ -440,7 +363,7 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "a" });
 
-    expect(state.responseInsertPayload?.answer_field_hashes).toEqual({
+    expect(state.saved?.p_answer_field_hashes).toEqual({
       q1: "h1",
       q2: "h2",
     });
@@ -462,7 +385,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     ];
     state.existingResponse = {
       id: "resp-1",
-      is_partial: false,
       answers: { q1: "a" },
       answer_field_hashes: null,
     };
@@ -470,16 +392,12 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "b" });
 
-    const payload = state.responseUpdatePayload ?? {};
-    expect(payload).not.toHaveProperty("schema_version_major");
-    expect(payload).not.toHaveProperty("schema_version_minor");
-    expect(payload).not.toHaveProperty("schema_version_patch");
-    expect(payload).not.toHaveProperty("version_inferred_from");
+    expect(state.saved?.p_stamps_schema_version).toBe(false);
     // O resto do save segue normal. E o ramo legacy de reconcileProvenance
     // NAO recarimba hash (a coluna sai do UPDATE), mesmo com revisao real de
     // valor — liga o mapa per-campo as colunas preservadas no mesmo caso.
-    expect(payload.answers).toEqual({ q1: "b" });
-    expect(payload).not.toHaveProperty("answer_field_hashes");
+    expect(state.saved?.p_answers).toEqual({ q1: "b" });
+    expect(state.saved?.p_answer_field_hashes).toBeNull();
   });
 
   it("response com proveniencia per-campo promove as colunas ao REVISAR um valor", async () => {
@@ -492,7 +410,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     ];
     state.existingResponse = {
       id: "resp-1",
-      is_partial: false,
       answers: { q1: "a" },
       answer_field_hashes: { q1: "h1" },
     };
@@ -500,8 +417,7 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "b" });
 
-    expect(state.responseUpdatePayload?.schema_version_major).toBe(1);
-    expect(state.responseUpdatePayload?.version_inferred_from).toBe("live_save");
+    expect(state.saved?.p_stamps_schema_version).toBe(true);
   });
 
   it("toque sem revisao preserva as colunas de versao da epoca (#529)", async () => {
@@ -510,7 +426,7 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     // original era o auto-save por navegacao; hoje e um clique em Enviar sobre
     // um formulario intocado). Nenhum campo e revisado, entao o mapa per-campo (#528) ja
     // conserva a epoca — as colunas de versao devem acompanhar e NAO promover
-    // para o schema de hoje. Antes deste fix, `buildResponsePayload` promovia em
+    // para o schema de hoje. Antes do #529, o save as promovia em
     // todo save, deixando a linha assimetrica (hashes de epoca x versao de hoje)
     // e fazendo-a contar como da versao corrente no gate `latest_major`.
     state.pydanticFields = [
@@ -518,7 +434,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     ];
     state.existingResponse = {
       id: "resp-1",
-      is_partial: false,
       answers: { q1: "a" },
       answer_field_hashes: { q1: "h1" },
     };
@@ -526,26 +441,19 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "a" });
 
-    const payload = state.responseUpdatePayload ?? {};
-    expect(payload).not.toHaveProperty("schema_version_major");
-    expect(payload).not.toHaveProperty("schema_version_minor");
-    expect(payload).not.toHaveProperty("schema_version_patch");
-    expect(payload).not.toHaveProperty("version_inferred_from");
+    expect(state.saved?.p_stamps_schema_version).toBe(false);
   });
 
-  it("codificacao nova sem campos no projeto ainda promove as colunas de versao (INSERT)", async () => {
-    // O guard e so para response existente. Num projeto sem campos a
-    // coluna sai NULL porque nao ha campo a declarar: nao ha proveniencia anterior a
-    // preservar, e omitir as colunas gravaria a linha nova sem vinculo algum
-    // com o schema. Este e o unico cenario que distingue o `!!existing`.
+  it("codificacao nova sem campos no projeto grava sem proveniencia por campo", async () => {
+    // Nao ha campo a declarar. A versao do schema entra pelo INSERT da funcao,
+    // que a grava em toda resposta nova (integration/atomic-writes.test.ts).
     state.pydanticFields = [];
 
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", {});
 
-    expect(state.responseInsertPayload).not.toHaveProperty("answer_field_hashes");
-    expect(state.responseInsertPayload?.schema_version_major).toBe(1);
-    expect(state.responseInsertPayload?.version_inferred_from).toBe("live_save");
+    expect(state.saved?.p_answer_field_hashes).toBeNull();
+    expect(state.saved?.p_expected_response_id).toBeNull();
   });
 
   it("submit que recodifica a response legacy por completo a devolve à fila latest_major (#548)", async () => {
@@ -560,7 +468,6 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     ];
     state.existingResponse = {
       id: "resp-1",
-      is_partial: false,
       answers: { q1: "a" },
       answer_field_hashes: null,
     };
@@ -570,13 +477,12 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     await saveResponse("proj-1", "doc-1", { q1: "b" });
 
     // (a) proveniência corrente estampada — deixa de ser o sentinela.
-    expect(state.responseUpdatePayload?.answer_field_hashes).toEqual({ q1: "h1" });
+    expect(state.saved?.p_answer_field_hashes).toEqual({ q1: "h1" });
     // (b) colunas de versão promovidas.
-    expect(state.responseUpdatePayload?.schema_version_major).toBe(1);
-    expect(state.responseUpdatePayload?.version_inferred_from).toBe("live_save");
+    expect(state.saved?.p_stamps_schema_version).toBe(true);
 
     // (c) o payload gravado qualifica para o piso da major corrente.
-    const payload = state.responseUpdatePayload as Record<string, unknown>;
+    const saved = state.saved as Record<string, unknown>;
     const versioned: VersionedResponse = {
       respondent_type: "humano",
       is_latest: true,
@@ -584,10 +490,10 @@ describe("saveResponse — gravação pelo envio explícito", () => {
       // submit grava `is_partial: false` e portanto passa pela regra 2 do
       // predicado (#678). Fixar `false` aqui tornaria a asserção vácua quanto
       // a isso.
-      is_partial: payload.is_partial as boolean,
-      schema_version_major: payload.schema_version_major as number,
-      schema_version_minor: payload.schema_version_minor as number,
-      schema_version_patch: payload.schema_version_patch as number,
+      is_partial: saved.p_is_partial as boolean,
+      schema_version_major: 1,
+      schema_version_minor: 0,
+      schema_version_patch: 0,
     };
     expect(
       responseQualifiesForVersion(
@@ -600,31 +506,28 @@ describe("saveResponse — gravação pelo envio explícito", () => {
   it("envio com campo obrigatorio vazio mantem pendente em em_andamento", async () => {
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "" });
-    expect(state.assignmentUpdatePayload?.status).toBe("em_andamento");
+    expect(state.saved?.p_completes_assignment).toBe(false);
   });
 
-  it("envio incompleto rebaixa is_partial mas NAO regride o assignment concluido", async () => {
+  it("envio incompleto rebaixa is_partial e nao pede a conclusao", async () => {
     // Os dois sinais divergem de propósito, e é este o caso que os separa: o
     // conjunto gravado deixou de estar completo (`is_partial` volta a true),
     // mas a conclusão foi um ato do pesquisador e só ele a desfaz. Quem sustenta
-    // a segunda metade é o guard de `keepCodingAssignmentInProgress` — sem ele,
-    // reabrir e apagar uma resposta tiraria o documento de "concluído".
+    // a segunda metade é `save_coding_response`, que preserva a concluída
+    // (integration/atomic-writes.test.ts).
     //
     // Até o #608 o mesmo cenário era alcançado pelo auto-save de navegação; hoje
     // exige um clique em Enviar, mas a invariante é a mesma.
-    state.currentAssignmentStatus = "concluido";
     state.existingResponse = {
       id: "resp-1",
-      is_partial: false,
       answers: { q1: "a" },
       answer_field_hashes: { q1: "h1" },
     };
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "" });
 
-    expect(state.responseUpdatePayload?.is_partial).toBe(true);
-    // Nenhum update em assignments — o status nao muda.
-    expect(state.assignmentUpdatePayload).toBeNull();
+    expect(state.saved?.p_is_partial).toBe(true);
+    expect(state.saved?.p_completes_assignment).toBe(false);
   });
 
   it("o envio dispara revalidatePath das rotas relevantes", async () => {
@@ -638,7 +541,7 @@ describe("saveResponse — gravação pelo envio explícito", () => {
   it("opts.notes serializa em justifications._notes", async () => {
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "a" }, { notes: "comentario" });
-    expect(state.responseInsertPayload?.justifications).toEqual({
+    expect(state.saved?.p_justifications).toEqual({
       _notes: "comentario",
     });
   });
@@ -653,8 +556,7 @@ describe("saveResponse — documento excluído (fora do escopo aprovado)", () =>
       success: false,
       error: "Documento removido do escopo do projeto",
     });
-    expect(state.responseInsertPayload).toBeNull();
-    expect(state.responseUpdatePayload).toBeNull();
+    expect(state.saved).toBeNull();
   });
 
   it("pedido apenas PENDENTE não bloqueia o save (reversível)", async () => {
@@ -669,10 +571,7 @@ describe("saveResponse — documento excluído (fora do escopo aprovado)", () =>
 describe("saveResponse — autoria acompanha o perfil (#622)", () => {
   // `respondent_name` da linha corrente, que é o que as telas exibem.
   function displayedAuthorship(): unknown {
-    return {
-      ...state.responseInsertPayload,
-      ...state.responseUpdatePayload,
-    }.respondent_name;
+    return state.saved?.p_respondent_name ?? state.saved?.p_fallback_name;
   }
 
   it("quem grava antes de preencher o perfil troca o e-mail pelo nome ao gravar de novo", async () => {
@@ -682,7 +581,7 @@ describe("saveResponse — autoria acompanha o perfil (#622)", () => {
     expect(displayedAuthorship()).toBe("u@test.com");
 
     state.profile = { first_name: "Ana", last_name: "Lima" };
-    state.existingResponse = { id: "resp-1", is_partial: false, answers: { q1: "a" } };
+    state.existingResponse = { id: "resp-1", answers: { q1: "a" } };
     const r = await saveResponse("proj-1", "doc-1", { q1: "b" });
 
     expect(r.success).toBe(true);
@@ -705,58 +604,31 @@ describe("saveResponse — autoria acompanha o perfil (#622)", () => {
     ["só com espaços", { first_name: " ", last_name: null }],
   ])("perfil %s não sobrescreve a autoria já gravada", async (_caso, profile) => {
     state.profile = profile;
-    state.existingResponse = { id: "resp-1", is_partial: false, answers: { q1: "a" } };
+    state.existingResponse = { id: "resp-1", answers: { q1: "a" } };
     const saveResponse = await loadSaveResponse();
     const r = await saveResponse("proj-1", "doc-1", { q1: "b" });
 
     expect(r.success).toBe(true);
-    expect(state.responseUpdatePayload).not.toBeNull();
-    expect(state.responseUpdatePayload).not.toHaveProperty("respondent_name");
+    expect(state.saved?.p_respondent_name).toBeNull();
   });
 });
 
 describe("saveResponse — unicidade da resposta corrente (#609)", () => {
-  it("UPDATE endereça a linha pela CHAVE LÓGICA, nunca por id", async () => {
-    // Este é o guard que impede a volta ao read-then-write: se o UPDATE
-    // voltasse a filtrar por `existing.id`, quem decidiria INSERT vs UPDATE
-    // seria de novo a leitura, feita em outra transação.
-    state.existingResponse = { id: "resp-1", is_partial: true };
+  it("manda ao banco a leitura sobre a qual o save foi calculado", async () => {
+    state.existingResponse = { id: "resp-1", updated_at: "2026-12-26T10:00:00.123456+00:00" };
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "a" });
 
-    const columns = state.responseUpdateFilters.map((f) => f.column);
-    expect(columns).toEqual([
-      "project_id",
-      "document_id",
-      "respondent_id",
-      "respondent_type",
-      "round_id",
-      "is_latest",
-    ]);
-    expect(state.responseUpdateFilters).toContainEqual({
-      column: "respondent_id",
-      value: "user-1",
+    expect(state.saved).toMatchObject({
+      p_expected_response_id: "resp-1",
+      p_expected_updated_at: "2026-12-26T10:00:00.123456+00:00",
+      p_expected_schema_revision: 7,
+      p_round_id: "round-1",
     });
-    expect(columns).not.toContain("id");
-    expect(state.responseInsertPayload).toBeNull();
   });
 
-  it("UPDATE que não afeta linha nenhuma cai para INSERT, mesmo com existing lido", async () => {
-    // A linha foi demovida entre a leitura e a escrita (dedup de documentos,
-    // por exemplo). O rowcount é a autoridade, não o `existing`.
-    state.existingResponse = { id: "resp-1", is_partial: true };
-    state.responseUpdateMatchedRows = () => false;
-    const saveResponse = await loadSaveResponse();
-    const r = await saveResponse("proj-1", "doc-1", { q1: "a" });
-
-    expect(r.success).toBe(true);
-    expect(state.responseInsertPayload).not.toBeNull();
-    expect(state.responseInsertPayload?.is_latest).toBe(true);
-    expect(state.responseInsertPayload?.respondent_type).toBe("humano");
-  });
-
-  it("23505 do índice humano relê o estado e o segundo payload preserva o que a vencedora gravou", async () => {
-    // Primeira leitura não vê linha -> INSERT -> perde a corrida. A releitura
+  it("P0R02 relê o estado e o segundo payload preserva o que a vencedora gravou", async () => {
+    // Primeira leitura não vê linha, e outra gravação entra antes da escrita. A releitura
     // enxerga a linha da vencedora, e é dela que sai o snapshot preservado
     // (#484): reaplicar o payload da primeira tentativa apagaria esse valor.
     //
@@ -769,24 +641,11 @@ describe("saveResponse — unicidade da resposta corrente (#609)", () => {
       null,
       {
         id: "resp-vencedora",
-        is_partial: false,
         answers: { q1: "a", q2: "valor-da-vencedora" },
         answer_field_hashes: null,
       },
     ];
-    state.responseInsertErrorQueue = [
-      {
-        code: "23505",
-        message:
-          'duplicate key value violates unique constraint "responses_one_latest_human_per_document"',
-      },
-    ];
-    // Na segunda volta existe linha corrente, então o UPDATE afeta 1.
-    let attempt = 0;
-    state.responseUpdateMatchedRows = () => {
-      attempt += 1;
-      return attempt > 1;
-    };
+    state.saveErrorQueue = [STALE];
     state.pydanticFields = [
       { name: "q1", type: "single", required: true, options: ["a", "b"] },
       { name: "q2", type: "single", options: ["x", "y"] },
@@ -797,13 +656,14 @@ describe("saveResponse — unicidade da resposta corrente (#609)", () => {
 
     expect(r.success).toBe(true);
     expect(state.existingReadCount).toBe(2);
-    const answers = state.responseUpdatePayload?.answers as Record<string, unknown>;
+    expect(state.saved?.p_expected_response_id).toBe("resp-vencedora");
+    const answers = state.saved?.p_answers as Record<string, unknown>;
     expect(answers.q2).toBe("valor-da-vencedora");
   });
 
-  it("23505 de OUTRA constraint não vira retry — propaga o erro", async () => {
+  it("23505 não vira nova tentativa — propaga o erro", async () => {
     state.existingResponse = null;
-    state.responseInsertErrorQueue = [
+    state.saveErrorQueue = [
       { code: "23505", message: 'duplicate key value violates unique constraint "outra_coisa"' },
     ];
     const saveResponse = await loadSaveResponse();
@@ -815,7 +675,7 @@ describe("saveResponse — unicidade da resposta corrente (#609)", () => {
 
   it("recusa do gatilho de comparação (23514) chega ao toast como veio, sem retry", async () => {
     state.existingResponse = null;
-    state.responseInsertErrorQueue = [
+    state.saveErrorQueue = [
       { code: "23514", message: "o revisor da comparação não pode codificar o mesmo documento" },
     ];
     const saveResponse = await loadSaveResponse();
@@ -831,7 +691,7 @@ describe("saveResponse — unicidade da resposta corrente (#609)", () => {
   // Outro 23514 é falha real: o texto vai ao log e o toast recebe a copy (#502).
   it("outro 23514 na escrita vira copy pt-BR com código e log", async () => {
     state.existingResponse = null;
-    state.responseInsertErrorQueue = [
+    state.saveErrorQueue = [
       { code: "23514", message: "new row violates check constraint \"responses_x\"" },
     ];
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -855,7 +715,7 @@ describe("saveResponse — unicidade da resposta corrente (#609)", () => {
   // Se este teste voltar a aceitar 40001, o loop volta junto.
   it("rodada alterada atomicamente no banco devolve mensagem de recarga", async () => {
     state.existingResponse = null;
-    state.responseInsertErrorQueue = [
+    state.saveErrorQueue = [
       { code: "P0R01", message: "a rodada atual mudou; recarregue o formulario" },
     ];
     const saveResponse = await loadSaveResponse();
@@ -865,12 +725,11 @@ describe("saveResponse — unicidade da resposta corrente (#609)", () => {
       success: false,
       error: "A rodada mudou enquanto este formulário estava aberto. Recarregue a página.",
     });
-    expect(state.assignmentUpdatePayload).toBeNull();
   });
 
   it("40001 deixa de significar rodada alterada e propaga como erro cru", async () => {
     state.existingResponse = null;
-    state.responseInsertErrorQueue = [
+    state.saveErrorQueue = [
       { code: "40001", message: "could not serialize access" },
     ];
     const saveResponse = await loadSaveResponse();
@@ -884,16 +743,14 @@ describe("saveResponse — unicidade da resposta corrente (#609)", () => {
 
   it("conflito nas DUAS tentativas devolve erro explícito, sem girar", async () => {
     state.existingResponse = null;
-    const conflict = {
-      code: "23505",
-      message:
-        'duplicate key value violates unique constraint "responses_one_latest_human_per_document"',
-    };
-    state.responseInsertErrorQueue = [conflict, conflict];
+    state.saveErrorQueue = [STALE, STALE];
     const saveResponse = await loadSaveResponse();
     const r = await saveResponse("proj-1", "doc-1", { q1: "a" });
 
-    expect(r.success).toBe(false);
+    expect(r).toEqual({
+      success: false,
+      error: "Outra gravação desta mesma codificação chegou primeiro; tente novamente",
+    });
     expect(state.existingReadCount).toBe(2);
   });
 
@@ -905,8 +762,7 @@ describe("saveResponse — unicidade da resposta corrente (#609)", () => {
     const r = await saveResponse("proj-1", "doc-1", {});
 
     expect(r.success).toBe(true);
-    expect(state.responseInsertPayload).not.toBeNull();
-    expect(state.assignmentUpdatePayload).toBeNull();
+    expect(state.saved?.p_completes_assignment).toBeNull();
   });
 
   it("falha ao LER a resposta corrente aborta o save — não cria linha nova", async () => {
@@ -926,8 +782,7 @@ describe("saveResponse — unicidade da resposta corrente (#609)", () => {
       loggedLine("[responses] leitura da resposta corrente falhou", { message: "timeout ao ler responses" }),
     );
     consoleError.mockRestore();
-    expect(state.responseInsertPayload).toBeNull();
-    expect(state.responseUpdatePayload).toBeNull();
+    expect(state.saved).toBeNull();
   });
 
   // O documento que não se leu pode estar excluído, e sem o perfil a autoria
@@ -942,84 +797,31 @@ describe("saveResponse — unicidade da resposta corrente (#609)", () => {
       error: copyWithRef("Não foi possível carregar a codificação para salvar. Tente novamente."),
     });
     consoleError.mockRestore();
-    expect(state.responseInsertPayload).toBeNull();
+    expect(state.saved).toBeNull();
   });
 });
 
-describe("saveResponse — falha ao sincronizar o assignment de codificação", () => {
-  // Copy pt-BR no toast e texto do PostgREST só no log (#502).
-  const SYNC_FAILED =
-    "Resposta salva, mas o status da codificação não pôde ser atualizado. Tente salvar novamente.";
-
-  it("UPDATE que conclui o assignment falha: copy pt-BR, texto do banco só no log", async () => {
+describe("saveResponse — falha na gravação", () => {
+  // Resposta e atribuição são uma transação só: a falha de qualquer das duas é a
+  // da RPC, e nada foi gravado que as telas precisem reler.
+  it("vira copy pt-BR, com o texto do banco só no log, e não revalida", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    state.assignmentUpdateError = { message: "canceling statement due to statement timeout", code: "57014" };
+    state.saveErrorQueue = [{ message: "canceling statement due to statement timeout", code: "57014" }];
     const saveResponse = await loadSaveResponse();
     const r = await saveResponse("proj-1", "doc-1", { q1: "a" });
 
-    expect(r).toEqual({ success: false, error: copyWithRef(SYNC_FAILED) });
+    expect(r).toEqual({
+      success: false,
+      error: copyWithRef("Não foi possível salvar a codificação. Tente novamente."),
+    });
     expect(consoleError).toHaveBeenCalledWith(
-      loggedLine("[coding-sync] conclusão do assignment falhou", {
+      loggedLine("[responses] gravação da codificação falhou", {
         code: "57014",
         message: "canceling statement due to statement timeout",
       }),
     );
     consoleError.mockRestore();
-    expect(state.assignmentUpdatePayload?.status).toBe("concluido");
-    // A resposta foi gravada: as telas que a mostram são revalidadas.
-    expect(revalidatePath).toHaveBeenCalledWith("/projects/proj-1/analyze/code");
-  });
-
-  it("segundo envio conclui o assignment após falha no primeiro UPDATE", async () => {
-    state.assignmentUpdateError = { message: "falha temporária", code: "57014" };
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    const saveResponse = await loadSaveResponse();
-
-    const first = await saveResponse("proj-1", "doc-1", { q1: "a" });
-    expect(first.success).toBe(false);
-    expect(state.responseInsertPayload?.is_partial).toBe(false);
-
-    state.existingResponse = {
-      id: "resp-1", is_partial: false, answers: { q1: "a" }, answer_field_hashes: null,
-    };
-    state.assignmentUpdateError = null;
-    const second = await saveResponse("proj-1", "doc-1", { q1: "a" });
-
-    expect(second.success).toBe(true);
-    expect(state.assignmentUpdatePayload?.status).toBe("concluido");
-    consoleError.mockRestore();
-  });
-
-  it("UPDATE que mantém o assignment em andamento falha: copy pt-BR, texto do banco só no log", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    state.assignmentUpdateError = { message: "permission denied for table assignments", code: "42501" };
-    const saveResponse = await loadSaveResponse();
-    const r = await saveResponse("proj-1", "doc-1", {});
-
-    expect(r).toEqual({ success: false, error: copyWithRef(SYNC_FAILED) });
-    expect(consoleError).toHaveBeenCalledWith(
-      loggedLine("[coding-sync] assignment em andamento falhou", {
-        code: "42501",
-        message: "permission denied for table assignments",
-      }),
-    );
-    consoleError.mockRestore();
-    expect(state.assignmentUpdatePayload?.status).toBe("em_andamento");
-  });
-
-  it("falha ao LER o assignment antes de mantê-lo em andamento avisa em vez de seguir calada", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    state.assignmentReadError = { message: "timeout ao ler assignments" };
-    const saveResponse = await loadSaveResponse();
-    const r = await saveResponse("proj-1", "doc-1", {});
-
-    expect(r).toEqual({ success: false, error: copyWithRef(SYNC_FAILED) });
-    expect(consoleError).toHaveBeenCalledWith(
-      loggedLine("[coding-sync] leitura do assignment falhou", {
-        message: "timeout ao ler assignments",
-      }),
-    );
-    consoleError.mockRestore();
-    expect(state.assignmentUpdatePayload).toBeNull();
+    expect(state.existingReadCount).toBe(1);
+    expect(revalidatePath).not.toHaveBeenCalled();
   });
 });

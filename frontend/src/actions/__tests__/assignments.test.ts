@@ -685,8 +685,8 @@ describe("sorteio de comparação: um revisor por documento (#490)", () => {
 
 // Regressão da issue #521: o assignment de codificação criado DEPOIS da response
 // (documento codificado pelo Explorar, antes de existir atribuição) nascia
-// 'pendente' e ficava eternamente pendente na fila — syncCodingAssignmentStatus
-// só roda no save, que já tinha acontecido.
+// 'pendente' e ficava eternamente pendente na fila: só o save atualiza o
+// status, e ele já tinha acontecido.
 // O PostgREST corta em 1000 linhas sem erro, e o mock também: o sorteio tem de
 // enxergar a linha que passa do corte.
 describe("sorteio em projeto com mais de 1000 linhas", () => {

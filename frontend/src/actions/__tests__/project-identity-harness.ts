@@ -4,6 +4,7 @@ import {
   makeSupabaseServerModuleMock,
   type QueryError,
   type ReadCall,
+  type RpcCall,
   type WriteCall,
 } from "@/test-utils/supabase-mock";
 
@@ -14,6 +15,7 @@ export function createFilterAwareProjectIdentityActionHarness(
     tableData: {} as Record<string, unknown[]>,
     writeCalls: [] as WriteCall[],
     readCalls: [] as ReadCall[],
+    rpcCalls: [] as RpcCall[],
     queryErrors: {} as Record<string, QueryError | null>,
     projectColumns: true,
   };
@@ -25,6 +27,7 @@ export function createFilterAwareProjectIdentityActionHarness(
       supabase.tableData = tableData;
       supabase.writeCalls.length = 0;
       supabase.readCalls.length = 0;
+      supabase.rpcCalls.length = 0;
       supabase.queryErrors = {};
     },
   };

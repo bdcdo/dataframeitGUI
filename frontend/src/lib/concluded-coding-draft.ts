@@ -43,9 +43,9 @@ export interface ConcludedCodingDraftInput {
  * veredito da régua de completude sobre o conjunto enviado, e não mais só o
  * rascunho do auto-save. Um envio incompleto sobre codificação já concluída
  * (schema mudou entre abrir e enviar, #519) mantém o assignment concluído
- * (`keepCodingAssignmentInProgress`, #626) — estado legítimo. O que o separa
- * do rascunho promovido é a ordem: o saveResponse grava `updated_at` depois do
- * `completed_at` da conclusão. Estrito porque a promoção na criação (#538)
+ * (`save_coding_response`, #626) — estado legítimo. O que o separa
+ * do rascunho promovido é a ordem: o reenvio grava `updated_at` depois do
+ * `completed_at` da conclusão, e a gravação que conclui usa um instante só. Estrito porque a promoção na criação (#538)
  * copia `completed_at = updated_at` da response que a sustenta: hoje só de
  * response enviada completa (guard de `is_partial` em coding-initial-status),
  * mas um canal que promovesse rascunho copiando o carimbo dele tem que

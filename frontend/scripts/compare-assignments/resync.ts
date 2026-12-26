@@ -1,7 +1,7 @@
 /**
  * compare-assignments/resync.ts: recalcula o status dos assignments de
  * comparação da rodada corrente de cada projeto pela regra de
- * `syncCompareAssignment` e grava os que mudaram. Rodadas antigas ficam como
+ * `compareAssignmentStatusFor` e grava os que mudaram. Rodadas antigas ficam como
  * estão.
  *
  * Roda uma vez depois do deploy da validade do veredito por pergunta:

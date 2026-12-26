@@ -3,14 +3,10 @@
 import { createSupabaseServer, type SupabaseServerClient } from "@/lib/supabase/server";
 import { resolveActor } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
-import {
-  parseAnswerProvenance,
-  type AnswerProvenance,
-} from "@/lib/answer-staleness";
+import { parseAnswerProvenance } from "@/lib/answer-staleness";
 import { buildPersistedResponseSnapshot } from "@/lib/response-snapshot";
-import { missingRequiredHumanFields } from "@/lib/coding-completeness";
-import { syncCodingAssignmentStatus } from "@/lib/server/coding-sync";
-import { projectSchemaVersion } from "@/lib/compare-version";
+import { isCodingComplete, missingRequiredHumanFields } from "@/lib/coding-completeness";
+import { STALE_STATE_SQLSTATE } from "@/lib/pg-errors";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import { caughtErrorCopy, serverErrorCopy, type ServerError } from "@/lib/server-error";
 import { profileFullName } from "@/lib/respondent-names";
@@ -48,7 +44,8 @@ export type SaveResponseResult =
 // descartou (#484) — ver `answersToPersist` em saveResponse.
 interface ExistingResponseRow {
   id: string;
-  is_partial: boolean | null;
+  /** Com o `id`, diz ao banco sobre qual leitura o save foi calculado. */
+  updated_at: string;
   answers: Record<string, unknown> | null;
   answer_field_hashes: AnswerFieldHashes;
 }
@@ -73,7 +70,7 @@ async function fetchSaveContext(
 ) {
   const existingQuery = supabase
     .from("responses")
-    .select("id, is_partial, answers, answer_field_hashes")
+    .select("id, updated_at, answers, answer_field_hashes")
     .eq("project_id", projectId)
     .eq("document_id", documentId)
     .eq("respondent_id", userId)
@@ -97,7 +94,7 @@ async function fetchSaveContext(
     supabase
       .from("projects")
       .select(
-        "pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, current_round_id",
+        "pydantic_fields, schema_revision, current_round_id",
       )
       .eq("id", projectId)
       .single(),
@@ -124,152 +121,6 @@ async function fetchSaveContext(
   };
 }
 
-interface SaveResponseProjectFields {
-  schema_version_major: number | null;
-  schema_version_minor: number | null;
-  schema_version_patch: number | null;
-  current_round_id: string | null;
-}
-
-interface BuildResponsePayloadParams {
-  /** Régua de completude já aplicada ao conjunto a gravar — ver `saveResponse`. */
-  codingIsComplete: boolean;
-  answersToPersist: Record<string, unknown>;
-  provenance: AnswerProvenance;
-  stampsCurrentSchema: boolean;
-  project: SaveResponseProjectFields | null | undefined;
-  existing: { is_partial: boolean | null } | null | undefined;
-  roundId: string;
-  notes?: string;
-}
-
-// Decide as colunas de versão (`schema_version_*`,
-// `version_inferred_from`) a gravar. Devolve `{}` — omitindo-as do UPDATE, o que
-// PRESERVA os valores já na linha — quando este save não gravou proveniência do
-// schema de hoje no mapa per-campo (`!stampsCurrentSchema`). Só vale para UPDATE:
-// numa codificação nova (`!existing`) não há proveniência anterior a preservar.
-//
-// `stampsCurrentSchema` (de `buildPersistedResponseSnapshot`) é o sinal ÚNICO da
-// decisão, o mesmo que governa o mapa per-campo — as colunas ficam simétricas ao
-// mapa por construção, e não por dois gatilhos mantidos em acordo. Ele é falso, e
-// as colunas são preservadas, em dois casos que antes tinham tratamento separado:
-//
-// 1. STALENESS (legacy, #520/#528/#548). Enquanto a proveniência da response é
-//    `legacy_unknown`, `isFieldStale` cai no fallback do
-//    schema INTEIRO e compara a versão. Promovê-la aqui tornaria o fallback
-//    permissivo — a codificação antiga seria lida como feita contra o schema de
-//    hoje e nada apareceria stale, reintroduzindo o falso "(vazio)" divergente de
-//    answer-staleness.ts. O legado só acaba (e `stampsCurrentSchema` fica
-//    true) quando um submit explícito RECODIFICA a legacy por completo contra o
-//    schema atual (#548) — aí o staleness ser permissivo é o correto, porque tudo
-//    foi de fato recodificado.
-//
-// 2. SEMÂNTICA DE VERSÃO (#529). Numa response não-legacy sem revisão real de
-//    valor (auto-save/toque por navegação, ou re-confirmar o mesmo valor), nenhum
-//    campo ganha o hash de hoje: os valores seguem da época anterior e o mapa
-//    per-campo (#528) já os conserva. Promover só as colunas deixaria a linha
-//    assimétrica — hashes de época × versão de hoje — e a faria contar como da
-//    versão corrente no gate `latest_major` da Comparação sem revisão alguma.
-//
-// Custo assumido (#548): preservar prende a linha fora do gate `latest_major` até
-// que ela seja de fato recodificada. É o comportamento desejado — uma codificação
-// não revisada sob o novo schema não deve contar como da versão nova.
-function resolveSchemaProvenance({
-  project,
-  stampsCurrentSchema,
-  existing,
-}: Pick<BuildResponsePayloadParams, "project" | "stampsCurrentSchema" | "existing">) {
-  if (!!existing && !stampsCurrentSchema) return {};
-  const version = projectSchemaVersion(project ?? {});
-  return {
-    schema_version_major: version.major,
-    schema_version_minor: version.minor,
-    schema_version_patch: version.patch,
-    version_inferred_from: "live_save",
-  };
-}
-
-function buildResponsePayload({
-  codingIsComplete,
-  answersToPersist,
-  provenance,
-  stampsCurrentSchema,
-  project,
-  existing,
-  roundId,
-  notes,
-}: BuildResponsePayloadParams) {
-  const justifications = notes ? { _notes: notes } : null;
-
-  // Para humanos is_partial descreve O QUE FOI GRAVADO: uma resposta só deixa
-  // de ser parcial quando o conjunto gravado satisfaz a régua de completude.
-  // Enquanto o sinal era função do canal de escrita
-  // (`isAutoSave && existing?.is_partial !== false`), um auto-save herdava o
-  // `false` de um submit anterior e podia carimbar "submetida" um conjunto que
-  // já não estava completo — o estado que fazia o documento voltar à fila com
-  // aparência de concluído (#519). Removido o auto-save (#608), o canal deixou
-  // de existir como variável: toda escrita é submit explícito, e o conjunto
-  // gravado é a condição inteira.
-  //
-  // `codingIsComplete` chega pronto de `buildSaveWrite`, da MESMA avaliação que
-  // produz o `missingRequiredFields` devolvido ao cliente: o sinal gravado no
-  // banco e o que o pesquisador lê no toast não podem discordar, e derivá-los de uma
-  // avaliação só torna isso verdade por construção, não por acordo entre dois
-  // call sites. A régua (staleness-aware contra o carimbo per-campo, para que um
-  // campo obrigatório criado depois não rebaixe codificação completa à época)
-  // vive em coding-completeness, onde está documentada.
-  //
-  // Um submit que encolhe o conjunto rebaixa `is_partial` de volta a `true`,
-  // mas NÃO rebaixa `assignment.status = "concluido"` — quem sustenta isso é o
-  // guard de `keepCodingAssignmentInProgress` (coding-sync). A imutabilidade
-  // descrita na migration 20260425000000 vale só para o fluxo LLM.
-  const isPartialToWrite = !codingIsComplete;
-
-  const payload = {
-    answers: answersToPersist,
-    justifications,
-    // Sem proveniência por campo, a coluna fica de fora: no INSERT ela nasce
-    // NULL, no UPDATE fica como está. Mandar `{}` seria erro para quem codifica:
-    // `responses_answer_field_hashes_not_empty_check` recusa.
-    ...(provenance.kind === "per_field" && { answer_field_hashes: provenance.hashes }),
-    ...resolveSchemaProvenance({ project, stampsCurrentSchema, existing }),
-    // O id vem da tela, não da releitura feita durante o save. O trigger do
-    // banco compara este valor sob lock com projects.current_round_id.
-    round_id: roundId,
-    is_partial: isPartialToWrite,
-    // Marca a codificacao do pesquisador no tempo — alimenta a ordenacao
-    // "codificados recentemente" da navegacao da aba Codificar (issue #108).
-    updated_at: new Date().toISOString(),
-  };
-
-  return payload;
-}
-
-interface PersistResponseRowParams {
-  supabase: SupabaseServerClient;
-  projectId: string;
-  documentId: string;
-  userId: string;
-  /** Nome do perfil; `null` enquanto o perfil não tem nome. */
-  profileName: string | null;
-  /** Autoria de quem ainda não tem nome no perfil. Só vale para o INSERT. */
-  fallbackName: string;
-  payload: Record<string, unknown>;
-  roundId: string;
-}
-
-// "conflict" = outra sessão criou a resposta corrente entre o UPDATE e o
-// INSERT desta. Não é erro do usuário: o save precisa reler e repetir.
-type PersistOutcome =
-  | { status: "ok" }
-  | { status: "conflict" }
-  | { status: "error"; error: ServerError };
-
-// O índice único parcial que sustenta o ramo de conflito abaixo. Conferir o
-// nome é o que separa "perdi a corrida, releia" de qualquer outra violação de
-// unicidade que a tabela venha a ter.
-const HUMAN_LATEST_UNIQUE_INDEX = "responses_one_latest_human_per_document";
-
 // SQLSTATE que `enforce_current_response_round_write` reserva para "a rodada
 // fechou enquanto este formulário estava aberto". Deliberadamente NÃO é 40001:
 // aquele código promete que repetir pode dar certo, e schedulers e drivers
@@ -277,69 +128,6 @@ const HUMAN_LATEST_UNIQUE_INDEX = "responses_one_latest_human_per_document";
 // do lugar quando alguém recarrega a página. Fonte: a migration
 // 20260820170000_round_write_allows_maintenance.sql.
 const ROUND_CHANGED_SQLSTATE = "P0R01";
-
-// Escrita idempotente sobre a CHAVE LÓGICA (#609). O UPDATE filtra pela chave
-// — não por `id` — e o rowcount que ele devolve é quem decide se havia linha
-// corrente; a leitura de `existing` deixou de ser o árbitro dessa decisão e
-// serve só como insumo do snapshot. A diferença importa porque a leitura
-// acontece em outra transação: entre ela e a escrita, a linha pode ter nascido
-// ou sido demovida.
-//
-// Não dá para usar `.upsert({ onConflict })`: o Postgres exige que a
-// inferência do arbiter reproduza o predicado do índice parcial
-// (`ON CONFLICT (...) WHERE ...`), e o `on_conflict` do PostgREST só transporta
-// a lista de colunas. `ON CONFLICT ON CONSTRAINT` também está fora — índice
-// parcial não é constraint. Verificado por EXPLAIN contra o índice parcial do
-// lado LLM: sem o predicado o Postgres responde "there is no unique or
-// exclusion constraint matching the ON CONFLICT specification".
-async function persistResponseRow({
-  supabase,
-  projectId,
-  documentId,
-  userId,
-  profileName,
-  fallbackName,
-  payload,
-  roundId,
-}: PersistResponseRowParams): Promise<PersistOutcome> {
-  // O UPDATE leva o nome para a autoria acompanhar o perfil preenchido depois
-  // da primeira gravação (#622); sem nome no perfil, não toca a autoria.
-  const updatePayload =
-    profileName === null ? payload : { ...payload, respondent_name: profileName };
-  // O payload não toca coluna-chave, então este UPDATE não dispara
-  // enforce_comparison_response_actor_trigger, que só observa project_id,
-  // document_id, respondent_id, respondent_type e is_latest.
-  const { data: updated, error: updErr } = await supabase
-    .from("responses")
-    .update(updatePayload)
-    .eq("project_id", projectId)
-    .eq("document_id", documentId)
-    .eq("respondent_id", userId)
-    .eq("respondent_type", "humano")
-    .eq("round_id", roundId)
-    .eq("is_latest", true)
-    .select("id");
-  if (updErr) return { status: "error", error: updErr };
-  if (updated && updated.length > 0) return { status: "ok" };
-
-  const { error: insErr } = await supabase.from("responses").insert({
-    project_id: projectId,
-    document_id: documentId,
-    respondent_id: userId,
-    respondent_type: "humano",
-    respondent_name: profileName ?? fallbackName,
-    is_latest: true,
-    ...payload,
-  });
-  if (!insErr) return { status: "ok" };
-  if (
-    insErr.code === "23505" &&
-    insErr.message.includes(HUMAN_LATEST_UNIQUE_INDEX)
-  ) {
-    return { status: "conflict" };
-  }
-  return { status: "error", error: insErr };
-}
 
 // Propaga o efeito do envio para as telas que leem a mesma resposta —
 // Comparação, Revisões e o progresso do projeto. Até o #608 o auto-save pulava
@@ -355,23 +143,18 @@ function revalidateAfterSave(projectId: string): void {
 
 interface BuildSaveWriteParams {
   fields: PydanticField[];
-  existing: ExistingResponseRow | null | undefined;
-  project: SaveResponseProjectFields | null | undefined;
+  existing: ExistingResponseRow | null;
   answers: Record<string, unknown>;
-  roundId: string;
   notes?: string;
 }
 
-// Tudo que é derivado do que está gravado AGORA: o snapshot reconciliado, a
-// contagem de obrigatórias faltando e o payload. Separado da tentativa porque
-// é puro — e porque o retry precisa refazer exatamente estes três a partir da
-// releitura, nunca reaproveitar os da tentativa anterior.
+// Tudo que é derivado do que está gravado AGORA. Separado da tentativa porque é
+// puro, e porque a repetição precisa refazer tudo a partir da releitura, nunca
+// reaproveitar o da tentativa anterior.
 function buildSaveWrite({
   fields,
   existing,
-  project,
   answers,
-  roundId,
   notes,
 }: BuildSaveWriteParams) {
   // O formulário devolve um snapshot sanitizado, não um patch. A reconciliação
@@ -401,18 +184,41 @@ function buildSaveWrite({
     snapshot.provenance,
   ).map((f) => f.name);
 
-  const payload = buildResponsePayload({
-    codingIsComplete: missingRequiredFields.length === 0,
-    answersToPersist: snapshot.persistedAnswers,
-    provenance: snapshot.provenance,
-    stampsCurrentSchema: snapshot.stampsCurrentSchema,
-    project,
-    existing,
-    roundId,
-    notes,
-  });
-
-  return { snapshot, missingRequiredFields, payload };
+  const { provenance } = snapshot;
+  return {
+    missingRequiredFields,
+    args: {
+      p_answers: snapshot.persistedAnswers,
+      p_justifications: notes ? { _notes: notes } : null,
+      // Sem proveniência por campo a coluna fica como está (NULL no INSERT).
+      // Mandar `{}` seria erro para quem codifica:
+      // `responses_answer_field_hashes_not_empty_check` recusa.
+      p_answer_field_hashes: provenance.kind === "per_field" ? provenance.hashes : null,
+      // Falso quando este save não gravou proveniência do schema de hoje no mapa
+      // per-campo. É o sinal ÚNICO da decisão, então as colunas de versão ficam
+      // simétricas ao mapa. Dois casos:
+      //
+      // 1. LEGADO (#520/#528/#548). Sem proveniência, `isFieldStale` compara a
+      //    versão do schema inteiro. Promovê-la aqui faria a codificação antiga
+      //    ser lida como feita contra o schema de hoje, e nada apareceria stale.
+      //    O legado só acaba quando um envio recodifica tudo.
+      // 2. SEM REVISÃO DE VALOR (#529). Reenviar os mesmos valores não os torna
+      //    da versão corrente, e promover só as colunas faria a linha contar no
+      //    piso `latest_major` da Comparação sem revisão alguma.
+      //
+      // Resposta nova sempre leva a versão atual: é o INSERT da função.
+      p_stamps_schema_version: snapshot.stampsCurrentSchema,
+      // `is_partial` descreve O QUE FOI GRAVADO, da MESMA avaliação que vai ao
+      // cliente (#519). Um envio que encolhe o conjunto o rebaixa a `true`, mas
+      // não desfaz a conclusão da atribuição: a função preserva a concluída.
+      p_is_partial: missingRequiredFields.length > 0,
+      // A atribuição conclui pela régua sem o carimbo por campo, sobre o que foi
+      // enviado: obrigatória nova em branco não conclui. Projeto sem perguntas
+      // não tem fila a atualizar.
+      p_completes_assignment:
+        fields.length === 0 ? null : isCodingComplete(fields, snapshot.submittedAnswers),
+    },
+  };
 }
 
 // Leitura que falha antes do save: o texto do Postgres vai para o log, e o
@@ -472,16 +278,12 @@ interface SaveAttemptParams {
   expectedRoundId: string;
 }
 
-// Uma tentativa completa de gravação: lê o contexto, monta o snapshot a partir
-// do que está gravado AGORA e persiste. Devolve "conflict" quando outra sessão
-// criou a resposta corrente no meio do caminho.
-//
-// A releitura do contexto faz parte da tentativa de propósito. No retry, o
-// payload da tentativa anterior foi montado com `existing` ausente (foi por
-// isso que ela caiu no INSERT); reaplicá-lo sobrescreveria os `answers` e
-// `answer_field_hashes` que a linha vencedora acabou de gravar — exatamente a
-// proveniência bruta que buildPersistedResponseSnapshot existe para preservar
-// (#484). `is_partial` também depende do que foi lido, e muda junto.
+// Uma tentativa completa: lê o contexto, monta o snapshot a partir do que está
+// gravado AGORA e grava resposta e atribuição na mesma transação
+// (`save_coding_response`). Devolve "conflict" quando a resposta ou o schema
+// mudou depois da leitura: o payload foi montado sobre o que já não vale, e
+// reaplicá-lo apagaria os valores e hashes que a linha vencedora preservou
+// (#484). Por isso a releitura faz parte da tentativa.
 async function runSaveAttempt({
   supabase,
   projectId,
@@ -514,36 +316,36 @@ async function runSaveAttempt({
     };
   }
 
-  const fields = (project?.pydantic_fields as PydanticField[]) || [];
-  const { snapshot, missingRequiredFields, payload } = buildSaveWrite({
-    fields,
+  const { missingRequiredFields, args } = buildSaveWrite({
+    fields: (project.pydantic_fields as PydanticField[]) || [],
     existing,
-    project,
     answers,
-    roundId: expectedRoundId,
     notes,
   });
 
-  const outcome = await persistResponseRow({
-    supabase,
-    projectId,
-    documentId,
-    userId,
-    profileName: profileFullName(profile),
-    fallbackName: profile?.email || userEmail,
-    payload,
-    roundId: expectedRoundId,
+  const { error } = await supabase.rpc("save_coding_response", {
+    p_project_id: projectId,
+    p_document_id: documentId,
+    p_round_id: expectedRoundId,
+    // A leitura de que o resto foi calculado.
+    p_expected_response_id: existing?.id ?? null,
+    p_expected_updated_at: existing?.updated_at ?? null,
+    p_expected_schema_revision: project.schema_revision,
+    // O nome acompanha o perfil preenchido depois da primeira gravação (#622);
+    // sem nome no perfil, a função não toca a autoria já gravada.
+    p_respondent_name: profileFullName(profile),
+    p_fallback_name: profile?.email || userEmail,
+    ...args,
   });
-  if (outcome.status === "error") {
+  if (error?.code === STALE_STATE_SQLSTATE) return { conflict: true };
+  if (error) {
     // A recusa do gatilho é a razão real e já vem em pt-BR: passa como veio.
-    if (isComparisonReviewerRefusal(outcome.error)) {
-      return { success: false, error: outcome.error.message };
-    }
+    if (isComparisonReviewerRefusal(error)) return { success: false, error: error.message };
     // O texto do Postgres vai para o log, e o toast recebe a copy (#502). A
     // rodada trocada é estado esperado, com copy própria e sem log.
     return {
       success: false,
-      error: serverErrorCopy("[responses] gravação da codificação falhou", outcome.error, {
+      error: serverErrorCopy("[responses] gravação da codificação falhou", error, {
         generic: SAVE_WRITE_FAILED,
         byCode: {
           [ROUND_CHANGED_SQLSTATE]:
@@ -552,60 +354,15 @@ async function runSaveAttempt({
       }),
     };
   }
-  if (outcome.status === "conflict") return { conflict: true };
 
-  const syncErr = await syncAssignmentAfterSave({
-    supabase,
-    projectId,
-    documentId,
-    userId,
-    fields,
-    snapshot,
-    roundId: expectedRoundId,
-  });
-  // A resposta já está gravada mesmo quando o sync do assignment falha: as
-  // telas que a mostram são revalidadas nos dois casos.
   revalidateAfterSave(projectId);
-  if (syncErr) return { success: false, error: syncErr };
   return { success: true, missingRequiredFields };
 }
 
-// Propaga a gravação para a fila de codificação. Projeto sem schema não tem
-// fila a sincronizar, e é o único caso em que o sync é pulado.
-async function syncAssignmentAfterSave({
-  supabase,
-  projectId,
-  documentId,
-  userId,
-  fields,
-  snapshot,
-  roundId,
-}: {
-  supabase: SupabaseServerClient;
-  projectId: string;
-  documentId: string;
-  userId: string;
-  fields: PydanticField[];
-  snapshot: { submittedAnswers: Record<string, unknown> };
-  roundId: string;
-}): Promise<string | undefined> {
-  if (fields.length === 0) return undefined;
-  const { error } = await syncCodingAssignmentStatus(supabase, {
-    projectId,
-    documentId,
-    userId,
-    fields,
-    sanitizedAnswers: snapshot.submittedAnswers,
-    roundId,
-  });
-  return error;
-}
-
-// Duas tentativas, não mais: o conflito só acontece quando outra sessão criou
-// a resposta corrente entre a leitura e a escrita desta, e a segunda tentativa
-// já enxerga essa linha e cai no ramo de UPDATE. Um terceiro conflito seguido
-// indicaria algo além de corrida — girar em cima disso esconderia o problema
-// em vez de reportá-lo.
+// Duas tentativas, não mais: o conflito só acontece quando outra gravação entrou
+// entre a leitura e a escrita desta, e a segunda tentativa já parte dela. Um
+// terceiro conflito seguido indicaria algo além de corrida — girar em cima disso
+// esconderia o problema em vez de reportá-lo.
 const SAVE_ATTEMPTS = 2;
 
 export async function saveResponse(
@@ -636,10 +393,8 @@ export async function saveResponse(
       });
       if (!("conflict" in result)) return result;
 
-      // Sinal de frequência: se isto aparecer com regularidade nos logs, a
-      // corrida deixou de ser rara e o caso passa a justificar uma RPC
-      // transacional no lugar do par UPDATE/INSERT. Fica síncrono: roda entre
-      // tentativas, não no fim da resposta, e `after()` o separaria do retry.
+      // Sinal de frequência da corrida. Fica síncrono: roda entre tentativas, não
+      // no fim da resposta, e `after()` o separaria da repetição.
       // react-doctor-disable-next-line react-doctor/server-after-nonblocking
       console.warn(
         `[saveResponse] conflito de resposta corrente (tentativa ${attempt}/${SAVE_ATTEMPTS})`,

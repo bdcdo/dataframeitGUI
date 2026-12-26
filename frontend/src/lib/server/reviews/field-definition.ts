@@ -2,11 +2,15 @@ import type { SupabaseServerClient } from "@/lib/supabase/server";
 import { rowOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type { PydanticField } from "@/lib/types";
 
-/**
- * A definição atual de um campo no schema do projeto, ou `undefined` quando o
- * campo não está nele. As actions que gravam veredito a leem para conferir o
- * domínio do voto antes da escrita (`copiedVerdictInDomain`).
- */
+/** O campo no schema já lido, ou `undefined` quando não está nele. */
+export function fieldNamed(
+  project: { pydantic_fields: PydanticField[] | null } | null,
+  name: string,
+): PydanticField | undefined {
+  return project?.pydantic_fields?.find((field) => field.name === name);
+}
+
+/** A definição atual de um campo, para quem não leu o projeto. */
 export async function fetchFieldDefinition(
   supabase: Pick<SupabaseServerClient, "from">,
   projectId: string,
@@ -14,6 +18,5 @@ export async function fetchFieldDefinition(
 ): Promise<PydanticField | undefined> {
   const read = await supabase
     .from("projects").select("pydantic_fields").eq("id", projectId).maybeSingle();
-  const project = rowOrThrow("projects", read);
-  return ((project?.pydantic_fields ?? []) as PydanticField[]).find((f) => f.name === fieldName);
+  return fieldNamed(rowOrThrow("projects", read), fieldName);
 }
