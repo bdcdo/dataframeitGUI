@@ -58,24 +58,7 @@ COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
-# Cache de compilação do Node, preenchido no build: sem ele, toda partida a frio
-# (as Machines param quando ociosas) recompila o servidor inteiro com a pessoa
-# esperando. O cache vale só para o mesmo Node, usuário e caminho de arquivo, e
-# por isso é gerado aqui, já como `nextjs`; se não valer, o Node o ignora.
-ENV NODE_COMPILE_CACHE=/app/.compile-cache
-RUN install -d -o nextjs -g nodejs "$NODE_COMPILE_CACHE"
-
 USER nextjs
-
-# As respostas não importam (sem as chaves do Clerk elas são erro), só os módulos
-# que cada pedido carrega. O Node grava o cache ao encerrar.
-RUN CLERK_SECRET_KEY=build node server.js & pid=$!; \
-    for i in $(seq 60); do nc -z 127.0.0.1 "$PORT" && break; sleep 0.5; done; \
-    for path in /api/health /auth/login; do \
-      wget -q -T 20 -O /dev/null "http://127.0.0.1:$PORT$path" || true; \
-    done; \
-    kill -TERM "$pid"; wait "$pid"; \
-    test -n "$(find "$NODE_COMPILE_CACHE" -type f | head -1)"
 
 EXPOSE 3000
 
