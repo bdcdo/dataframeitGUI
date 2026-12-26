@@ -83,9 +83,9 @@ export interface CodingDraftEnvelope {
   draft: CodingSnapshot;
 }
 
-// A forma é conferida à mão, e não com Zod como em `schema-draft`: a tela de
-// codificação era a única razão de a biblioteca entrar no carregamento inicial
-// dela. O `Record<keyof ...>` obriga toda propriedade nova a ganhar checagem.
+// A forma é conferida à mão, e não com Zod como em `schema-draft`: só este
+// envelope já bastaria para pôr a biblioteca no carregamento inicial da tela de
+// codificação. O `Record<keyof ...>` obriga toda propriedade nova a ter checagem.
 type Shape<T> = Record<keyof T, (value: unknown) => boolean>;
 
 const isNonEmptyString = (value: unknown) => typeof value === "string" && value !== "";
