@@ -12,6 +12,12 @@ import {
 } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 
+// Fora do hook porque o `useSensor` memoiza pela identidade das opções: literais
+// no corpo recriariam os sensores, e com eles o contexto do dnd-kit que todo card
+// consome, a cada render.
+const POINTER_OPTIONS = { activationConstraint: { distance: 5 } };
+const KEYBOARD_OPTIONS = { coordinateGetter: sortableKeyboardCoordinates };
+
 /** Sensores, disponibilidade e handler de drag-and-drop das perguntas. */
 export function useQuestionReorder(
   fields: PydanticField[],
@@ -24,8 +30,8 @@ export function useQuestionReorder(
   handleDragEnd: (event: DragEndEvent) => void;
 } {
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    useSensor(PointerSensor, POINTER_OPTIONS),
+    useSensor(KeyboardSensor, KEYBOARD_OPTIONS),
   );
 
   const dragEnabled = !!onReorder && !readOnly;
