@@ -79,24 +79,19 @@ function remainingRanges(firstPage: readonly { id: string }[]): IdRange[] {
 
 // Lê tudo, em ordem de id. A primeira página diz se há mais, e o resto vem em
 // faixas paralelas: em série, dez mil linhas eram onze idas ao banco, uma
-// esperando a outra.
+// esperando a outra. `inSeries` mantém uma página depois da outra, para quem
+// depende de a linha lida depois ser a mais recente (`fetch-latest-responses.ts`).
 export async function fetchAllAfterId<T extends { id: string }>(
   build: () => CursorQueryBuilder<T>,
+  { inSeries = false }: { inSeries?: boolean } = {},
 ): PagedRead<T> {
+  if (inSeries) return fetchIdRange(build, {});
   const first = await build().order("id").limit(PAGE_SIZE);
   if (first.error) return { data: [], error: first.error };
   const firstPage = first.data ?? [];
   if (firstPage.length < PAGE_SIZE) return { data: firstPage, error: null };
   const rest = await readUntilError(remainingRanges(firstPage), (range) => fetchIdRange(build, range));
   return { data: firstPage.concat(rest.data), error: rest.error };
-}
-
-// A mesma leitura com uma página depois da outra, para quem depende de a linha
-// lida depois ser a mais recente (`fetch-latest-responses.ts`).
-export function fetchAllInSeries<T extends { id: string }>(
-  build: () => CursorQueryBuilder<T>,
-): PagedRead<T> {
-  return fetchIdRange(build, {});
 }
 
 // As leituras de `parts` com concorrência limitada, na ordem de `parts`. A

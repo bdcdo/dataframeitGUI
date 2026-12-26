@@ -578,7 +578,7 @@ async function loadQueueSources(
     ]);
     // A ordem dos documentos empatados na fila é a da PK das respostas, como na
     // leitura de uma vez só, e não a dos lotes.
-    return { responses: { ...responses, data: responses.data.toSorted(byId) }, assignments };
+    return { responses: { data: responses.data.toSorted(byId), error: responses.error }, assignments };
   };
   const [assigned, labels] = await Promise.all([
     loadAssigned(),
@@ -587,7 +587,7 @@ async function loadQueueSources(
   const loaded = new Set(assigned.responses.data.map((response) => response.id));
   return {
     ...assigned,
-    otherLabels: { ...labels, data: labels.data.filter((label) => !loaded.has(label.id)) },
+    otherLabels: { data: labels.data.filter((label) => !loaded.has(label.id)), error: labels.error },
   };
 }
 

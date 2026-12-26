@@ -1,6 +1,6 @@
 import { latestResponseIndexKey, type LatestResponseRow } from "@/lib/latest-response-uniqueness";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
-import { fetchAllAfterId, fetchAllInSeries, PAGE_SIZE, readInChunks, type CursorQueryBuilder, type PagedRead } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, PAGE_SIZE, readInChunks, type CursorQueryBuilder, type PagedRead } from "@/lib/supabase/fetch-all-paged";
 
 // Folga para o relógio do servidor do app estar adiantado em relação ao do
 // banco: o que a releitura trouxer a mais sai na deduplicação.
@@ -41,11 +41,12 @@ export function fetchLatestResponses<T>(
   // montada; o tipo das linhas vem de `T`.
   const latestQuery = () =>
     client.from("responses").select(`${KEY_COLUMNS}, ${extraColumns}`).eq("project_id", projectId).eq("is_latest", true);
-  if (!documentIds) return readLatest<Row>(projectId, () => latestQuery() as never);
+  if (!documentIds) return readLatest<Row>(projectId, latestQuery as never);
   // Na ordem da PK, a mesma da leitura do projeto inteiro, e não na dos lotes.
-  return readInChunks(documentIds, (ids) =>
-    readLatest<Row>(projectId, () => latestQuery().in("document_id", ids) as never),
-  ).then(({ data, error }) => ({ data: data.toSorted((a, b) => (a.id < b.id ? -1 : 1)), error }));
+  return readInChunks(documentIds, (ids) => {
+    const chunkQuery = () => latestQuery().in("document_id", ids) as never;
+    return readLatest<Row>(projectId, chunkQuery);
+  }).then(({ data, error }) => ({ data: data.toSorted((a, b) => (a.id < b.id ? -1 : 1)), error }));
 }
 
 async function readLatest<Row extends LatestResponseKey>(
@@ -56,7 +57,7 @@ async function readLatest<Row extends LatestResponseKey>(
   const paged = await fetchAllAfterId<Row>(latestQuery);
   // Menos de uma página é um statement só, coerente por si.
   if (paged.error || paged.data.length < PAGE_SIZE) return paged;
-  const created = await fetchAllInSeries<Row>(() => latestQuery().gt("created_at", readStart));
+  const created = await fetchAllAfterId<Row>(() => latestQuery().gt("created_at", readStart), { inSeries: true });
   if (created.error) return { data: paged.data, error: created.error };
   const latest = new Map<string, Row>();
   for (const row of [...paged.data, ...created.data]) {
