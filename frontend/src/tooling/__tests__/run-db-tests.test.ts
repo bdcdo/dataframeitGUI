@@ -37,6 +37,7 @@ case "$1" in
       *Networks*) echo 172.17.0.2 ;;
     esac ;;
   exec)
+    if [[ "$*" == *server_version_num* ]]; then echo "\${FAKE_PG_MAJOR:-17}"; exit 0; fi
     # Leitura dos privilégios (guarda 5): FAKE_LOST_GRANT some na segunda.
     if [[ "$*" == *has_table_privilege* ]]; then
       echo "documents authenticated SELECT"
@@ -144,6 +145,21 @@ beforeAll(() => {
 }, RUNNER_TIMEOUT_MS);
 
 describe("run-db-tests.sh", () => {
+  it("recusa banco local de outra versão maior que a da produção", () => {
+    const result = run([], { FAKE_PG_MAJOR: "15" }, ["rls_audit"]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("o banco local é Postgres '15' e a produção é 17");
+    expect(fakeCalls("psql.log")).toEqual([]);
+  });
+
+  it("fixa a mesma versão maior do Postgres no config.toml e no pin", () => {
+    const config = fs.readFileSync(path.join(frontend, "supabase/config.toml"), "utf8");
+    const pin = fs.readFileSync(path.join(frontend, "scripts/pin-supabase-versions.sh"), "utf8");
+    const major = /^major_version = (\d+)$/m.exec(config)?.[1];
+    expect(major).toBeDefined();
+    expect(/^POSTGRES_VERSION="(\d+)\./m.exec(pin)?.[1]).toBe(major);
+  });
+
   it("sem falha, aprova a varredura inteira", () => {
     expect(sweep.status, sweep.stderr || sweep.stdout).toBe(0);
     expect(sweep.stdout).toContain("OK: todas as suítes de gate passaram.");

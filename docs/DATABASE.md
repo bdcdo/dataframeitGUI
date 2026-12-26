@@ -6,7 +6,7 @@ A fonte viva é o banco com as migrations aplicadas:
 
 - **Migrations**: `frontend/supabase/migrations/`, em ordem. O comentário no topo de cada uma explica o porquê da mudança.
 - **Contratos**: as suítes de `frontend/supabase/tests/`, que rodam no `npm run test:db` e no CI. As de RLS são `rls_audit` (catálogo inteiro), `canonical_project_identity_rls` (o que cada papel alcança por projeto), `rls_fk_cost_guards` (custo) e `member_permission_rpcs` (flags).
-- **Schema de uma tabela, policies e helpers**: com o Supabase local de pé (`npx supabase start`), `docker exec -it supabase_db_frontend psql -U postgres` e então `\d public.<tabela>`, `SELECT * FROM pg_policies WHERE tablename = '<tabela>'` ou `\sf public.<função>`.
+- **Schema de uma tabela, policies e helpers**: com o Supabase local de pé (`npm run db:start`, nas versões da produção), `docker exec -it supabase_db_frontend psql -U postgres` e então `\d public.<tabela>`, `SELECT * FROM pg_policies WHERE tablename = '<tabela>'` ou `\sf public.<função>`.
 
 ## Identidade: do Clerk a `clerk_uid()`
 

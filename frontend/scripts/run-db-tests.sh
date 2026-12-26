@@ -43,7 +43,16 @@ cd "$(dirname "$0")/.." || exit 2
 # suprimida — 13 FAIL opacos em vez de uma mensagem legível.
 CONTAINER="${SUPABASE_DB_CONTAINER:-supabase_db_frontend}"
 if [[ "$(docker inspect -f '{{.State.Running}}' "${CONTAINER}" 2>/dev/null)" != true ]]; then
-  echo "container ${CONTAINER} não está rodando — rode 'npx supabase start' antes." >&2
+  echo "container ${CONTAINER} não está rodando — rode 'npm run db:start' antes." >&2
+  exit 2
+fi
+
+# Postgres de outra versão maior que a do config.toml é volume antigo: as suítes
+# passariam sem provar nada sobre a produção.
+want_major="$(sed -n 's/^major_version = //p' supabase/config.toml)"
+got_major="$(docker exec "${CONTAINER}" psql -U postgres -X -qAt -c "SELECT current_setting('server_version_num')::int / 10000" 2>/dev/null)"
+if [[ "${got_major}" != "${want_major}" ]]; then
+  echo "o banco local é Postgres '${got_major}' e a produção é ${want_major} — rode 'npx supabase stop --no-backup' (apaga os dados locais) e 'npm run db:start'." >&2
   exit 2
 fi
 

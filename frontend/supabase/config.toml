@@ -7,7 +7,7 @@ max_rows = 1000
 
 [db]
 port = 54322
-major_version = 15
+major_version = 17
 
 [studio]
 enabled = true
@@ -18,7 +18,9 @@ enabled = true
 site_url = "http://localhost:3000"
 additional_redirect_urls = ["https://localhost:3000"]
 jwt_expiry = 3600
-enable_signup = true
+# Desligado também em produção: as contas nascem no Clerk, e o app cria a linha
+# de auth.users pela API de admin, que não depende disto.
+enable_signup = false
 
 [auth.email]
 enabled = true
