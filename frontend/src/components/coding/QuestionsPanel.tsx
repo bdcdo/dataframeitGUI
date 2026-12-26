@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useRef } from "react";
+import { useCallback, useId, useMemo, useRef } from "react";
 import { Textarea } from "@/components/ui/textarea";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { SortableQuestion } from "./SortableQuestion";
@@ -90,6 +90,15 @@ export function QuestionsPanel({ fields, answers, onAnswer, onSubmit, submitting
     readOnly,
   );
 
+  const setQuestionRef = useCallback((index: number, el: HTMLDivElement | null) => {
+    questionRefs.current[index] = el;
+  }, []);
+  // `visibleFields` é refeito a cada resposta, quase sempre com os mesmos nomes. Um
+  // array novo trocaria o contexto do `SortableContext` e redesenharia todos os
+  // cards, memoizados ou não: daí a identidade sair do conteúdo.
+  const sortableIdsKey = JSON.stringify(visibleFields.map((f) => f.name));
+  const sortableIds = useMemo(() => JSON.parse(sortableIdsKey) as string[], [sortableIdsKey]);
+
   const questionItems = (
     <>
       {visibleFields.map((field, i) => (
@@ -100,10 +109,8 @@ export function QuestionsPanel({ fields, answers, onAnswer, onSubmit, submitting
           isHighlighted={highlightedFields.has(field.name)}
           isAnswered={isAnswered(field)}
           answerValue={answers[field.name]}
-          onAnswerChange={(val) => handleAnswerWithClear(field.name, val)}
-          setRef={(el) => {
-            questionRefs.current[i] = el;
-          }}
+          onAnswer={handleAnswerWithClear}
+          setRef={setQuestionRef}
           draggable={dragEnabled}
         />
       ))}
@@ -158,7 +165,7 @@ export function QuestionsPanel({ fields, answers, onAnswer, onSubmit, submitting
               onDragEnd={handleDragEnd}
             >
               <SortableContext
-                items={visibleFields.map((f) => f.name)}
+                items={sortableIds}
                 strategy={verticalListSortingStrategy}
               >
                 {questionItems}

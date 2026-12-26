@@ -1,5 +1,5 @@
-import fc from "fast-check";
-import { describe, expect, it } from "vitest";
+import * as fc from "fast-check";
+import { beforeAll, describe, expect, it } from "vitest";
 import { PYDANTIC_FIELD_PROPERTY_KEYS, parseSaveablePydanticFields } from "@/lib/pydantic-field";
 import { snapshotOf, stableStringify } from "@/lib/schema-utils";
 import type { PydanticField } from "@/lib/types";
@@ -11,7 +11,10 @@ import { schemaArbitrary } from "./pydantic-field-arbitrary";
 const canonical = (field: PydanticField) => ({ id: field.id, ...snapshotOf(field) });
 
 describe("gerador de casos", () => {
-  const schemas = fc.sample(schemaArbitrary(), { seed: 525, numRuns: 60 });
+  let schemas: PydanticField[][];
+  beforeAll(async () => {
+    schemas = await fc.sample(schemaArbitrary(), { seed: 525, numRuns: 60 });
+  });
 
   it("sorteia schemas salváveis", () => {
     for (const fields of schemas) {

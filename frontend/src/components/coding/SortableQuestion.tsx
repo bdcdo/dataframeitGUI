@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import { FieldRenderer } from "@/components/shared/FieldRenderer";
 import { Check, GripVertical } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -9,24 +10,33 @@ import { resolveRequired } from "@/lib/pydantic-field";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 
+// Fora do arraste, o card muda de cor na hora ao ser respondido ou destacado. Sem
+// este valor inline valeria o `transition-colors` da classe, com 150 ms de atraso.
+const NO_TRANSITION = "transform 0ms linear";
+
 interface SortableQuestionProps {
   field: PydanticField;
   index: number;
   isHighlighted: boolean;
   isAnswered: boolean;
   answerValue: unknown;
-  onAnswerChange: (val: unknown) => void;
-  setRef: (el: HTMLDivElement | null) => void;
+  onAnswer: (fieldName: string, value: unknown) => void;
+  setRef: (index: number, el: HTMLDivElement | null) => void;
   draggable: boolean;
 }
 
-export function SortableQuestion({
+/**
+ * Memoizado: responder uma pergunta redesenha só o card dela. Depende de `onAnswer`,
+ * `setRef` e dos contextos do dnd-kit manterem a identidade entre renders (ver
+ * `sortableIds` em `QuestionsPanel` e as opções dos sensores em `useQuestionReorder`).
+ */
+export const SortableQuestion = memo(function SortableQuestion({
   field,
   index,
   isHighlighted,
   isAnswered,
   answerValue,
-  onAnswerChange,
+  onAnswer,
   setRef,
   draggable,
 }: SortableQuestionProps) {
@@ -34,7 +44,7 @@ export function SortableQuestion({
   const style = draggable
     ? {
         transform: CSS.Transform.toString(sortable.transform),
-        transition: sortable.transition,
+        transition: sortable.transition ?? NO_TRANSITION,
         opacity: sortable.isDragging ? 0.5 : 1,
       }
     : undefined;
@@ -42,7 +52,7 @@ export function SortableQuestion({
   return (
     <div
       ref={(el) => {
-        setRef(el);
+        setRef(index, el);
         if (draggable) sortable.setNodeRef(el);
       }}
       style={style}
@@ -89,10 +99,10 @@ export function SortableQuestion({
           <FieldRenderer
             field={field}
             value={answerValue ?? null}
-            onChange={onAnswerChange}
+            onChange={(value) => onAnswer(field.name, value)}
           />
         </div>
       </div>
     </div>
   );
-}
+});
