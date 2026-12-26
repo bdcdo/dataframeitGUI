@@ -288,7 +288,7 @@ expected_directives=(
 )
 
 check_fly_config() {
-  python3 "$repo_root/.github/scripts/fly-toml-contract.py" "$1" "${expected_directives[@]}"
+  uv run --quiet "$repo_root/.github/scripts/fly-toml-contract.py" "$1" "${expected_directives[@]}"
 }
 
 # Caso vermelho do contrato: reprova, e pela mensagem do contrato

@@ -1,6 +1,9 @@
+# /// script
+# requires-python = ">=3.11"
+# ///
 """Contrato estático de um fly.toml, conferido sobre o TOML parseado.
 
-Uso: python3 fly-toml-contract.py <fly.toml> '<bloco> <chave> = <valor>'...
+Uso: uv run fly-toml-contract.py <fly.toml> '<bloco> <chave> = <valor>'...
 
 Cada diretiva nomeia o bloco em que a chave tem de estar: `[http_service]
 min_machines_running = 1` exige a chave nessa tabela, com esse valor e esse
@@ -17,6 +20,8 @@ como o flyctl os junta: `[[compute]]` e `[[computes]]` entram no `[[vm]]`
 o relógio parado (motivo no comentário do auto_stop_machines em
 frontend/fly.toml). Lista do que se aceita, e não do que se proíbe: o flyctl
 também lê true (o stop legado), recusado para que o modo fique explícito.
+
+O `uv run` lê a versão do cabeçalho: o python3 do macOS é o 3.9, sem tomllib.
 
 Parser de verdade (tomllib, stdlib desde o Python 3.11), e não grep por linha:
 o grep casava texto dentro de string e o `sed 's/#.*//'` cortava `#` dentro de
