@@ -189,17 +189,16 @@ BEGIN
   -- O app não lê o banco como `anon`, e a chave publicável é pública: nenhuma
   -- tabela, view ou função de `public` fica ao alcance dele (20261226210000).
   --
-  -- Limitação conhecida: o Supabase local não reproduz os default privileges do
-  -- remoto, então esta asserção pode passar aqui com o remoto violando. Ela é uma
-  -- rede contra regressão introduzida por migration, não substituto de auditar o
-  -- catálogo de produção.
+  -- Limitação conhecida: a pilha local só mostra o que as migrations fazem.
+  -- Privilégio dado direto em produção não aparece aqui: a asserção pega
+  -- regressão de migration e não substitui auditar o catálogo de lá.
   SELECT relation.oid::regclass::text INTO achado
   FROM pg_class AS relation
   WHERE relation.relnamespace = 'public'::regnamespace
     AND relation.relkind IN ('r', 'v', 'm', 'p')
     AND has_table_privilege(
       'anon', relation.oid,
-      'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'
+      'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'
     )
   ORDER BY 1
   LIMIT 1;
@@ -217,16 +216,17 @@ BEGIN
     RAISE EXCEPTION 'FALHOU contrato: função de public executável por anon: %', achado;
   END IF;
 
-  -- TRUNCATE ignora a RLS.
+  -- Nenhum dos dois passa pela RLS: TRUNCATE esvazia a tabela, e MAINTAIN (do
+  -- Postgres 17 em diante) deixa travá-la com LOCK TABLE.
   SELECT relation.oid::regclass::text INTO achado
   FROM pg_class AS relation
   WHERE relation.relnamespace = 'public'::regnamespace
     AND relation.relkind IN ('r', 'v', 'm', 'p')
-    AND has_table_privilege('authenticated', relation.oid, 'TRUNCATE')
+    AND has_table_privilege('authenticated', relation.oid, 'TRUNCATE,MAINTAIN')
   ORDER BY 1
   LIMIT 1;
   IF achado IS NOT NULL THEN
-    RAISE EXCEPTION 'FALHOU contrato: authenticated pode truncar: %', achado;
+    RAISE EXCEPTION 'FALHOU contrato: authenticated tem TRUNCATE ou MAINTAIN: %', achado;
   END IF;
 
   -- O Postgres não registra o que o corpo de uma função usa: remover tabela ou
