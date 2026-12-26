@@ -105,7 +105,7 @@ const pickOne = (found: unknown[], allowNone: boolean, error: QueryError | null 
   return Promise.resolve({ data: final ? null : (found[0] ?? null), error: final });
 };
 
-// Mock filter-aware: aplica eq/neq/is/not.is/in/gt/match/limit/range (e o corte de
+// Mock filter-aware: aplica eq/neq/is/not.is/in/gt/lte/match/limit/range (e o corte de
 // 1000 linhas do `max_rows`) às linhas de state.tableData[table]
 // e registra writes em state.writeCalls. Linha sem a coluna filtrada não passa
 // em .eq/.neq/.is/.in (`.is(c, null)` exige `c: null` explícito), então cada
@@ -235,7 +235,7 @@ export function makeFilterAwareSupabaseMock(state: {
         rangeN = [from, to];
         return builder;
       };
-      for (const kind of ["eq", "neq", "is", "in", "gt"]) {
+      for (const kind of ["eq", "neq", "is", "in", "gt", "lte"]) {
         builder[kind] = (c: string, v: unknown) => {
           filterList.push([kind, c, v]);
           return builder;
@@ -288,6 +288,7 @@ export function makeFilterAwareSupabaseMock(state: {
         if (kind === "eq") return r[c] === v;
         if (kind === "neq") return r[c] !== v;
         if (kind === "gt") return typeof r[c] === "string" && r[c] > (v as string);
+        if (kind === "lte") return typeof r[c] === "string" && r[c] <= (v as string);
         return (v as unknown[]).includes(r[c]);
       };
       const filteredRows = () => {

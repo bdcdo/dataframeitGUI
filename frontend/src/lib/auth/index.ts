@@ -68,6 +68,14 @@ async function readSupabaseUid(
   return { status: "resolved", uid: metadataUid, mappingUid };
 }
 
+function readMasterRow(supabaseUid: string) {
+  return createSupabaseAdmin()
+    .from("master_users")
+    .select("user_id")
+    .eq("user_id", supabaseUid)
+    .maybeSingle();
+}
+
 /**
  * Resolução de identidade autenticada, request-scoped e read-only.
  *
@@ -91,7 +99,13 @@ async function resolveAuthUncached(): Promise<AuthResolution> {
     return technicalSyncFailure();
   }
 
-  const identity = await readSupabaseUid(user.id, metadataUid);
+  // Em paralelo: `master_users` se lê pelo uid da metadata, que só passa daqui
+  // quando o mapping o confirma. Sem metadata não há o que ler, e a resolução
+  // para em "pending".
+  const [identity, masterRead] = await Promise.all([
+    readSupabaseUid(user.id, metadataUid),
+    metadataUid ? readMasterRow(metadataUid) : { data: null, error: null },
+  ]);
 
   if (identity.status === "unavailable") {
     return technicalSyncFailure(email);
@@ -120,12 +134,7 @@ async function resolveAuthUncached(): Promise<AuthResolution> {
     };
   }
 
-  const admin = createSupabaseAdmin();
-  const { data: masterRow, error: masterError } = await admin
-    .from("master_users")
-    .select("user_id")
-    .eq("user_id", uid)
-    .maybeSingle();
+  const { data: masterRow, error: masterError } = masterRead;
   // Sem confirmar `master_users`, não existe um `AuthUser` completo: rebaixar
   // silenciosamente um master para não-master esconderia uma falha de autorização.
   if (masterError) {
