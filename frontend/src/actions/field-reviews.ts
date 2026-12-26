@@ -160,7 +160,7 @@ export async function submitAutoReview(
       return { success: false, error: "Projeto não encontrado ou inacessível." };
     }
 
-    const queue = await loadAutoReviewQueue(await createSupabaseServer(), projectId, documentId);
+    const queue = await loadAutoReviewQueue(await createSupabaseServer(), projectId, { documentId });
     const userId = actor.user.id;
     const cells = verdicts.map((verdict) => submittableCell(queue, userId, verdict.fieldName));
     const human = [...queue.responseById.values()].find((response) => response.respondent_id === userId);
