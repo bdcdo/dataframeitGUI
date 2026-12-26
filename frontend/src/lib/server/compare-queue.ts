@@ -301,9 +301,9 @@ interface QualifiedDocument {
 // respostas e justificativas dos demais campos não vão ao navegador.
 // `answer_field_hashes` vai inteiro porque vazio significa versão desconhecida
 // (`parseAnswerProvenance`), e não "sem hash deste campo".
-function onlyFields(response: CompareQueueResponse, names: ReadonlySet<string>): CompareQueueResponse {
+function onlyFields(response: CompareQueueResponse, names: string[]): CompareQueueResponse {
   const pick = <T>(byField: Record<string, T>) =>
-    Object.fromEntries(Object.entries(byField).filter(([name]) => names.has(name)));
+    Object.fromEntries(Object.entries(byField).filter(([name]) => names.includes(name)));
   return {
     ...response,
     answers: pick(response.answers),
@@ -330,9 +330,8 @@ function qualifyDocument(
   const divergent = set.toResolve;
   if (divergent.length === 0) return null;
 
-  const divergentNames = new Set(divergent);
   return {
-    qualifiedResponses: set.counted.map((response) => onlyFields(response, divergentNames)),
+    qualifiedResponses: set.counted.map((response) => onlyFields(response, divergent)),
     divergent,
     coverage: {
       docId,
