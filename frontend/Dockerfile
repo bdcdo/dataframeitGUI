@@ -10,9 +10,8 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 # --- Build ---
-FROM base AS builder
-WORKDIR /app
-COPY --from=deps /app/node_modules ./node_modules
+# Parte do `deps` em vez de copiar dele o node_modules (21 s no deploy).
+FROM deps AS builder
 COPY . .
 
 ARG NEXT_PUBLIC_SUPABASE_URL
@@ -35,7 +34,11 @@ ARG NEXT_DEPLOYMENT_ID
 # vazia como ausente — volta a gerar uma chave aleatoria por build, os IDs das
 # Server Actions voltam a girar e o deploy passa verde. Falhar aqui e a unica
 # forma de esse caso nao passar em silencio.
+#
+# O cache mount guarda o cache do Turbopack e o .tsbuildinfo entre builds do
+# mesmo builder. Nao entra na imagem, e sem ele o build e o completo.
 RUN --mount=type=secret,id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,required=true \
+    --mount=type=cache,target=/app/.next/cache \
     test -n "$NEXT_DEPLOYMENT_ID" \
     && test -s /run/secrets/NEXT_SERVER_ACTIONS_ENCRYPTION_KEY \
     && NEXT_SERVER_ACTIONS_ENCRYPTION_KEY="$(cat /run/secrets/NEXT_SERVER_ACTIONS_ENCRYPTION_KEY)" npm run build
