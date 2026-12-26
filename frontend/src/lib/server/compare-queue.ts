@@ -37,7 +37,7 @@ import type { resolveProjectQueueIdentity } from "@/lib/auth";
 import type { ReviewsByDoc, StaleReviewsByDoc } from "@/lib/compare-reviews";
 import { reviewValidity } from "@/lib/review-validity";
 import { serverErrorScope } from "@/lib/server-error";
-import { fetchAllAfterId, fetchAllIn } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, fetchAllIn, type PagedRead } from "@/lib/supabase/fetch-all-paged";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import type { PydanticField } from "@/lib/types";
 import { fetchProjectValueEquivalences } from "@/lib/server/value-equivalence-query";
@@ -509,6 +509,88 @@ function firstReadError(
   return null;
 }
 
+const CURRENT_RESPONSE_SELECT =
+  "id, document_id, respondent_type, respondent_name, respondent_id, answers, justifications, is_latest, is_partial, answer_field_hashes, schema_version_major, schema_version_minor, schema_version_patch, created_at, documents!inner(id, title, external_id)";
+const RESPONSE_LABEL_SELECT =
+  "id, respondent_type, respondent_id, respondent_name, schema_version_major, schema_version_minor, schema_version_patch, documents!inner(id)";
+const ASSIGNMENT_SELECT = "id, document_id, user_id, type, status";
+
+const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+// As respostas atuais ou as substituídas dos documentos ativos do projeto.
+// `documents!inner` + filtro excluded_at: documentos arquivados não entram na
+// fila de comparação (consistente com a contagem de B4).
+function activeDocumentResponsesQuery(
+  supabase: Pick<SupabaseServerClient, "from">,
+  projectId: string,
+  columns: string,
+  isLatest: boolean,
+) {
+  return supabase
+    .from("responses")
+    .select(columns)
+    .eq("project_id", projectId)
+    .eq("is_latest", isLatest)
+    .is("documents.excluded_at", null)
+    .is("documents.exclusion_pending_at", null);
+}
+
+interface QueueSources {
+  responses: PagedResult<RawResponseRow>;
+  /** Rótulos das respostas atuais que `responses` não traz. */
+  otherLabels: PagedResult<ResponseLabelRow>;
+  assignments: PagedResult<AssignmentRow>;
+}
+type PagedResult<T> = Awaited<PagedRead<T>>;
+
+// As respostas inteiras e as atribuições que a fila usa. "Todos" lê o projeto.
+// "Meus" lê só os documentos atribuídos: cada veredito recarrega esta fila, e o
+// projeto inteiro vinha do banco para mostrar as dezenas de documentos de uma
+// pessoa. Das demais respostas atuais bastam nome e versão, que os filtros
+// listam do projeto todo.
+async function loadQueueSources(
+  supabase: Pick<SupabaseServerClient, "from">,
+  projectId: string,
+  assignedTo: string | null,
+): Promise<QueueSources> {
+  const responsesQuery = (columns: string) => activeDocumentResponsesQuery(supabase, projectId, columns, true);
+  const assignmentsQuery = () => supabase.from("assignments").select(ASSIGNMENT_SELECT).eq("project_id", projectId);
+
+  if (assignedTo === null) {
+    const [responses, assignments] = await Promise.all([
+      fetchAllAfterId<RawResponseRow>(() => responsesQuery(CURRENT_RESPONSE_SELECT) as never),
+      fetchAllAfterId<AssignmentRow>(assignmentsQuery),
+    ]);
+    return { responses, otherLabels: { data: [], error: null }, assignments };
+  }
+
+  const loadAssigned = async () => {
+    const own = await fetchAllAfterId<AssignmentRow>(() =>
+      assignmentsQuery().eq("user_id", assignedTo).eq("type", "comparacao"),
+    );
+    if (own.error) return { responses: { data: [], error: null }, assignments: own };
+    const documentIds = own.data.map((assignment) => assignment.document_id);
+    const [responses, assignments] = await Promise.all([
+      fetchAllIn<RawResponseRow>(documentIds, (ids) =>
+        responsesQuery(CURRENT_RESPONSE_SELECT).in("document_id", ids) as never,
+      ),
+      fetchAllIn<AssignmentRow>(documentIds, (ids) => assignmentsQuery().in("document_id", ids)),
+    ]);
+    // A ordem dos documentos empatados na fila é a da PK das respostas, como na
+    // leitura de uma vez só, e não a dos lotes.
+    return { responses: { ...responses, data: responses.data.toSorted(byId) }, assignments };
+  };
+  const [assigned, labels] = await Promise.all([
+    loadAssigned(),
+    fetchAllAfterId<ResponseLabelRow>(() => responsesQuery(RESPONSE_LABEL_SELECT) as never),
+  ]);
+  const loaded = new Set(assigned.responses.data.map((response) => response.id));
+  return {
+    ...assigned,
+    otherLabels: { ...labels, data: labels.data.filter((label) => !loaded.has(label.id)) },
+  };
+}
+
 async function loadInitialDocument(
   supabase: Pick<SupabaseServerClient, "from">,
   projectId: string,
@@ -555,13 +637,15 @@ export async function loadCompareQueue(
   // (ver fetch-all-paged.ts).
   const [
     projectRead,
-    responsesRead,
     supersededRead,
     versionLogRead,
-    assignmentsRead,
     equivalencesRead,
     profileNamesRead,
-    { ownMemberUserId, queueUserId, isImpersonating, isCoordinator },
+    {
+      identity: { ownMemberUserId, queueUserId, isImpersonating, isCoordinator },
+      showAllQueue,
+      sources,
+    },
   ] = await Promise.all([
     supabase
       .from("projects")
@@ -570,36 +654,12 @@ export async function loadCompareQueue(
       )
       .eq("id", projectId)
       .single(),
-    fetchAllAfterId<RawResponseRow>(
-      () =>
-        supabase
-          .from("responses")
-          // `documents!inner` + filtro excluded_at: documentos arquivados não
-          // entram na fila de comparação (consistente com a contagem de B4).
-          .select(
-            "id, document_id, respondent_type, respondent_name, respondent_id, answers, justifications, is_latest, is_partial, answer_field_hashes, schema_version_major, schema_version_minor, schema_version_patch, created_at, documents!inner(id, title, external_id)",
-          )
-          .eq("project_id", projectId)
-          .eq("is_latest", true)
-          .is("documents.excluded_at", null)
-          .is("documents.exclusion_pending_at", null),
-    ),
     // As respostas substituídas (`is_latest = false`) nunca qualificam
     // (`responseQualifiesForVersion`), mas `respondentNames` e
     // `availableVersions` cobrem o histórico todo: delas vêm só essas colunas,
     // sem `answers` nem `justifications`, que cada nova rodada do LLM empilha.
-    // Mesmo recorte de documentos da leitura acima.
     fetchAllAfterId<ResponseLabelRow>(
-      () =>
-        supabase
-          .from("responses")
-          .select(
-            "id, respondent_type, respondent_id, respondent_name, schema_version_major, schema_version_minor, schema_version_patch, documents!inner(id)",
-          )
-          .eq("project_id", projectId)
-          .eq("is_latest", false)
-          .is("documents.excluded_at", null)
-          .is("documents.exclusion_pending_at", null),
+      () => activeDocumentResponsesQuery(supabase, projectId, RESPONSE_LABEL_SELECT, false) as never,
     ),
     // As versões são ordenadas depois; a PK é a ordem total do cursor.
     fetchAllAfterId<VersionLogRow>(
@@ -610,26 +670,40 @@ export async function loadCompareQueue(
           .eq("project_id", projectId)
           .not("version_major", "is", null),
     ),
-    fetchAllAfterId<AssignmentRow>(
-      () =>
-        supabase
-          .from("assignments")
-          .select("id, document_id, user_id, type, status")
-          .eq("project_id", projectId),
-    ),
     // Equivalências de valor: escopo do projeto, uma linha por par de valores
     // (centenas por projeto), então não há o que recortar por documento.
     fetchProjectValueEquivalences(supabase, projectId),
     readProfileNames(supabase, projectId),
-    identity,
+    identity.then(async (resolved) => {
+      // Fail-CLOSED (ao contrario de comments/llm-insights): showAllQueue decide
+      // quais documentos aparecem na fila — quem não pediu "todos" ve so os
+      // atribuidos a si (compareAssignedDocIds). A policy RLS deixa qualquer
+      // membro ler todas as responses, entao esse recorte e so aplicacional;
+      // fail-open exporia documentos/respostas de terceiros em erro transitorio.
+      //
+      // Coordenador também compara documentos (não só supervisiona) — por isso o
+      // padrão é a fila pessoal dele, igual pesquisador. "Todos" é uma escolha
+      // explícita via aba/param `queue=all`, só alcançável por coordenador (um
+      // não-coordenador nunca chega a showAllQueue=true, mesmo editando a URL).
+      // resolveShowAllQueue é testada isoladamente (ver compare-filters.test.ts) —
+      // é a mesma classe de expressão que já causou o bug original da página.
+      const showAllQueue = resolveShowAllQueue(resolved.isCoordinator, searchParams.queue);
+      const assignedTo = showAllQueue ? null : resolved.queueUserId;
+      return {
+        identity: resolved,
+        showAllQueue,
+        sources: await loadQueueSources(supabase, projectId, assignedTo),
+      };
+    }),
   ]);
 
   const readError = firstReadError({
     projects: projectRead,
-    responses: responsesRead,
+    responses: sources.responses,
+    "nomes e versões das respostas": sources.otherLabels,
     "responses substituídas": supersededRead,
     schema_change_log: versionLogRead,
-    assignments: assignmentsRead,
+    assignments: sources.assignments,
     value_equivalences: equivalencesRead,
     project_members: profileNamesRead,
   });
@@ -639,37 +713,21 @@ export async function loadCompareQueue(
   // O nome vem do perfil antes de qualquer uso: é ele que o filtro por
   // respondente lista e compara, e com o nome gravado a mesma pessoa aparecia
   // duas vezes (e-mail e nome) conforme a data de cada resposta (#622).
-  const currentResponses = withProfileNames(responsesRead.data, profileNames);
+  const currentResponses = withProfileNames(sources.responses.data, profileNames);
   // Atuais e substituídas juntas, na ordem da PK de uma leitura só: é a ordem
   // dos nomes no filtro de respondente. O uuid vem em hexa minúsculo, e como
   // texto ordena igual ao `ORDER BY id` do Postgres.
   const responseLabels = [
     ...currentResponses,
-    ...withProfileNames(supersededRead.data, profileNames),
-  ].toSorted((a, b) =>
-    a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
-  );
+    ...withProfileNames([...sources.otherLabels.data, ...supersededRead.data], profileNames),
+  ].toSorted(byId);
   const versionLog = versionLogRead.data;
-  const allAssignments = assignmentsRead.data;
+  const allAssignments = sources.assignments.data;
   const allEquivalences = equivalencesRead.data;
 
   // fieldName -> equivalências de valor do projeto. Serve à divergência no
   // servidor e à fusão dos cards no cliente.
   const equivalencesByField = groupValueEquivalencesByField(allEquivalences);
-
-  // Fail-CLOSED (ao contrario de comments/llm-insights): showAllQueue decide
-  // quais documentos aparecem na fila — quem não pediu "todos" ve so os
-  // atribuidos a si (compareAssignedDocIds). A policy RLS deixa qualquer
-  // membro ler todas as responses, entao esse recorte e so aplicacional;
-  // fail-open exporia documentos/respostas de terceiros em erro transitorio.
-  //
-  // Coordenador também compara documentos (não só supervisiona) — por isso o
-  // padrão é a fila pessoal dele, igual pesquisador. "Todos" é uma escolha
-  // explícita via aba/param `queue=all`, só alcançável por coordenador (um
-  // não-coordenador nunca chega a showAllQueue=true, mesmo editando a URL).
-  // resolveShowAllQueue é testada isoladamente (ver compare-filters.test.ts) —
-  // é a mesma classe de expressão que já causou o bug original da página.
-  const showAllQueue = resolveShowAllQueue(isCoordinator, searchParams.queue);
 
   const fields = (project?.pydantic_fields || []) as PydanticField[];
 

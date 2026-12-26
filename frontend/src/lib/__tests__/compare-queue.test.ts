@@ -819,7 +819,8 @@ describe("loadCompareQueue: leituras completas, acima do teto do PostgREST", () 
 
   it.each([
     ["a segunda página das respostas", "responses", secondPage],
-    ["a segunda página das atribuições", "assignments", secondPage],
+    ["um lote do meio das atribuições", "assignments", batchWith("doc0250")],
+    ["um lote do meio das respostas", "responses", batchWith("doc0250")],
     ["a segunda página dos vereditos", "reviews", secondPage],
     ["a segunda página dos comentários", "project_comments", secondPage],
     ["um lote do meio dos ids ativos", "documents", batchWith("doc0250")],
@@ -827,6 +828,32 @@ describe("loadCompareQueue: leituras completas, acima do teto do PostgREST", () 
     vi.spyOn(console, "error").mockImplementation(() => {});
     const result = await load(big, { searchParams: MINE, wrap: failingRead(table, when) });
     expect(result.ok).toBe(false);
+  });
+
+  it("falha na segunda página das atribuições em \"Todos\": erro, e não uma fila parcial", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const result = await load(big, { searchParams: ALL_QUEUE, wrap: failingRead("assignments", secondPage) });
+    expect(result.ok).toBe(false);
+  });
+
+  // Cada veredito recarrega a fila: "Meus" não pode voltar a trazer as respostas
+  // do projeto inteiro.
+  it("\"Meus\" só lê o conteúdo das respostas dos documentos atribuídos, com os filtros do projeto todo", async () => {
+    const readCalls: ReadCall[] = [];
+    const seed: Seed = {
+      responses: [...divergentPair("doc1"), response({ id: "z1", document_id: "doc2", respondent_name: "Zeca", schema_version_major: 9, schema_version_minor: 0, schema_version_patch: 0 })],
+      assignments: [
+        { document_id: "doc1", user_id: "me", type: "comparacao", status: "pendente" },
+        { document_id: "doc2", user_id: "outro", type: "comparacao", status: "pendente" },
+      ],
+    };
+    const props = await loadProps(seed, { searchParams: MINE, readCalls });
+    expect(ids(props)).toEqual(["doc1"]);
+    expect(props.respondentNames).toEqual(["Ana", "Bia", "Zeca"]);
+    expect(props.availableVersions).toContain("9.0.0");
+    const contentReads = readCalls.filter((c) => c.table === "responses" && /\banswers\b/.test(c.columns));
+    expect(contentReads).toHaveLength(1);
+    expect(contentReads[0].filters).toContainEqual(["in", "document_id", ["doc1"]]);
   });
 
   it("nada qualificado: não busca texto, não leva veredito, e a fila sai vazia", async () => {
