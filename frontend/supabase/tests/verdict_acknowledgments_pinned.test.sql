@@ -7,7 +7,7 @@
 -- `acknowledged_verdict` guarda o texto do veredito reconhecido, e o gatilho
 -- so aceita gravar o reconhecimento com o veredito atual da review, que o
 -- cliente manda (o que a tela mostrou); a review mudou no meio do caminho,
--- recusa com 40001.
+-- recusa com P0R02.
 --
 -- Roda numa transacao e nao deixa fixture no banco local.
 
@@ -60,7 +60,7 @@ BEGIN
     INSERT INTO public.verdict_acknowledgments (review_id, respondent_id, status, acknowledged_verdict)
     VALUES ('b1c40000-0000-0000-0000-000000000001', 'b1c00000-0000-0000-0000-000000000002', 'accepted', 'Não');
     RAISE EXCEPTION 'FALHOU: reconhecimento de veredito que não é o atual foi aceito';
-  EXCEPTION WHEN serialization_failure THEN NULL;
+  EXCEPTION WHEN SQLSTATE 'P0R02' THEN NULL;
   END;
   INSERT INTO public.verdict_acknowledgments (review_id, respondent_id, status, comment, acknowledged_verdict)
   VALUES ('b1c40000-0000-0000-0000-000000000001', 'b1c00000-0000-0000-0000-000000000002', 'questioned', 'Por quê?', 'Sim');
@@ -112,13 +112,13 @@ BEGIN
     ON CONFLICT (review_id, respondent_id) DO UPDATE
       SET status = EXCLUDED.status, comment = EXCLUDED.comment, acknowledged_verdict = EXCLUDED.acknowledged_verdict;
     RAISE EXCEPTION 'FALHOU: reconhecer de novo com o veredito antigo foi aceito';
-  EXCEPTION WHEN serialization_failure THEN NULL;
+  EXCEPTION WHEN SQLSTATE 'P0R02' THEN NULL;
   END;
   BEGIN
     UPDATE public.verdict_acknowledgments SET acknowledged_verdict = 'Talvez'
     WHERE review_id = 'b1c40000-0000-0000-0000-000000000001';
     RAISE EXCEPTION 'FALHOU: PATCH trocou o veredito reconhecido por um que a review não tem';
-  EXCEPTION WHEN serialization_failure THEN NULL;
+  EXCEPTION WHEN SQLSTATE 'P0R02' THEN NULL;
   END;
   -- UPDATE so de `comment`, sem a coluna, sobre a review rearbitrada: o
   -- reconhecimento guardado e do veredito antigo, e o gatilho recusa em vez de
@@ -128,7 +128,7 @@ BEGIN
     UPDATE public.verdict_acknowledgments SET comment = 'Ainda não entendi'
     WHERE review_id = 'b1c40000-0000-0000-0000-000000000001';
     RAISE EXCEPTION 'FALHOU: UPDATE de comment sem a coluna sobre veredito que mudou foi aceito';
-  EXCEPTION WHEN serialization_failure THEN NULL;
+  EXCEPTION WHEN SQLSTATE 'P0R02' THEN NULL;
   END;
   -- O mesmo para `status`: fora do `UPDATE OF`, a duvida viraria aceite de
   -- um veredito que ja nao e o atual e sairia da pagina de comentarios do
@@ -137,7 +137,7 @@ BEGIN
     UPDATE public.verdict_acknowledgments SET status = 'accepted'
     WHERE review_id = 'b1c40000-0000-0000-0000-000000000001';
     RAISE EXCEPTION 'FALHOU: UPDATE de status sem a coluna sobre veredito que mudou foi aceito';
-  EXCEPTION WHEN serialization_failure THEN NULL;
+  EXCEPTION WHEN SQLSTATE 'P0R02' THEN NULL;
   END;
   INSERT INTO public.verdict_acknowledgments (review_id, respondent_id, status, comment, acknowledged_verdict)
   VALUES ('b1c40000-0000-0000-0000-000000000001', 'b1c00000-0000-0000-0000-000000000002', 'accepted', NULL, 'Não')
@@ -172,7 +172,7 @@ BEGIN
       SET review_id = EXCLUDED.review_id, respondent_id = EXCLUDED.respondent_id,
           status = EXCLUDED.status, comment = EXCLUDED.comment;
     RAISE EXCEPTION 'FALHOU: upsert sem a coluna gravou reconhecimento novo';
-  EXCEPTION WHEN serialization_failure THEN NULL;
+  EXCEPTION WHEN SQLSTATE 'P0R02' THEN NULL;
   END;
   RAISE NOTICE 'OK: upsert sem a coluna não carimba o veredito atual';
 END $$;

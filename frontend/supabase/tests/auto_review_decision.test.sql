@@ -1,6 +1,6 @@
 -- O envio da auto-revisão grava a decisão sem linha pendente (migration
 -- 20261223110000). As regras:
---   1. o que mudou desde a tela recusa o lote inteiro com 40001: valor da
+--   1. o que mudou desde a tela recusa o lote inteiro com P0R02: valor da
 --      pessoa, valor ou geração do LLM, pergunta, dono da resposta, modo;
 --   2. cada veredito grava a decisão e o seu efeito;
 --   3. reenviar o mesmo lote não muda nada, e outro veredito é recusado;
@@ -60,7 +60,7 @@ DECLARE
 BEGIN
   BEGIN
     PERFORM pg_temp.submit(p_rows, p_reviewer, p_llm);
-  EXCEPTION WHEN serialization_failure THEN
+  EXCEPTION WHEN SQLSTATE 'P0R02' THEN
     IF v_before IS DISTINCT FROM
        (SELECT pg_catalog.string_agg(review::TEXT, '|' ORDER BY review.id) FROM public.field_reviews AS review) THEN
       RAISE EXCEPTION 'FALHOU: % recusado, mas gravou', p_label;

@@ -463,6 +463,16 @@ describe("addMember (pré-registro de membro sem conta)", () => {
     });
   });
 
+  it("posse do e-mail que mudou entre a leitura e a gravação pede nova tentativa", async () => {
+    adminRpcResults.add_project_member_with_identity_proof = {
+      data: null,
+      error: { code: "P0R02", message: "placeholder deixou de ser reclamável" },
+    };
+    const add = await loadAdd();
+    const r = await add("p1", "pessoa@exemplo.com", "pesquisador");
+    expect(r.error).toBe("A posse verificada do e-mail mudou. Tente novamente.");
+  });
+
   it("profile ativo histórico não bloqueia o dono Clerk atual distinto", async () => {
     hoisted.reconcileClerkEmailOwner.mockResolvedValue({
       status: "resolved",

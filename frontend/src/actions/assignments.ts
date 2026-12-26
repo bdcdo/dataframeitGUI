@@ -21,6 +21,7 @@ import {
   type LotteryParticipant,
   type LotteryEmptyReason,
 } from "@/lib/lottery-utils";
+import { STALE_STATE_SQLSTATE } from "@/lib/pg-errors";
 import { errorMessage } from "@/lib/utils";
 import { fetchAllAfterId, fetchAllIn } from "@/lib/supabase/fetch-all-paged";
 import {
@@ -1320,9 +1321,9 @@ const LOTTERY_STALE_MESSAGE =
 // O erro a lançar quando `apply_lottery_assignments` recusa o lote. Duas
 // recusas têm copy que a usuária precisa ler; o resto vai para o log.
 function lotteryRpcError(rpcError: ServerError): Error {
-  // 40001: a rodada, o escopo ou o trabalho aberto mudou desde a prévia, e a
-  // saída é recarregar o sorteio.
-  if (rpcError.code === "40001") return new UserFacingError(LOTTERY_STALE_MESSAGE);
+  // A rodada, o escopo ou o trabalho aberto mudou desde a prévia, e a saída é
+  // recarregar o sorteio.
+  if (rpcError.code === STALE_STATE_SQLSTATE) return new UserFacingError(LOTTERY_STALE_MESSAGE);
   // P0001: a nova rodada encerraria trabalho em aberto sem a confirmação.
   if (rpcError.code === "P0001" && rpcError.message.includes("trabalhos abertos")) {
     return new UserFacingError(
@@ -1409,7 +1410,7 @@ export async function smartRandomize(
     if (rpcError) throw lotteryRpcError(rpcError);
 
     // A RPC exige correspondência exata entre proposta e inserção. Qualquer
-    // conflito concorrente reverte o lote inteiro com 40001.
+    // conflito concorrente reverte o lote inteiro com P0R02.
     const rpcResult = result as { inserted?: number } | null;
     count = rpcResult?.inserted ?? newAssignments.length;
     preserved = preservedCount;

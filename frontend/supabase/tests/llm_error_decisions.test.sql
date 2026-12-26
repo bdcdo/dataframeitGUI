@@ -50,13 +50,13 @@ BEGIN
     BEGIN
       PERFORM public.set_error_resolution('a9b00000-0000-0000-0000-000000000001', 'a9c00000-0000-0000-0000-000000000001', 'q', choice, c, NULL, NULL);
       RAISE EXCEPTION 'FALHOU: segunda confirmação com expectativa antiga foi aceita';
-    EXCEPTION WHEN serialization_failure THEN NULL;
+    EXCEPTION WHEN SQLSTATE 'P0R02' THEN NULL;
     END;
     BEGIN
       PERFORM public.set_error_resolution('a9b00000-0000-0000-0000-000000000001', 'a9c00000-0000-0000-0000-000000000001', 'q', choice,
         jsonb_set(c, '{llm_value,value}', '"adulterado"'), item.id, item.resolved_at);
       RAISE EXCEPTION 'FALHOU: valor forjado foi aceito';
-    EXCEPTION WHEN serialization_failure THEN NULL;
+    EXCEPTION WHEN SQLSTATE 'P0R02' THEN NULL;
     END;
     PERFORM public.set_error_resolution('a9b00000-0000-0000-0000-000000000001', 'a9c00000-0000-0000-0000-000000000001', 'q', NULL, NULL, item.id, item.resolved_at);
     IF EXISTS (SELECT 1 FROM public.error_resolutions WHERE field_name = 'q') THEN RAISE EXCEPTION 'FALHOU: reabertura não removeu resolução'; END IF;
@@ -338,7 +338,7 @@ BEGIN
   BEGIN
     PERFORM public.set_error_resolution(P, D, 's', 'both_correct', c, item.id, item.resolved_at, 'Sinonimos', '"B "'::JSONB);
     RAISE EXCEPTION 'FALHOU: both_correct aceitou valor que não é o comum';
-  EXCEPTION WHEN serialization_failure THEN NULL;
+  EXCEPTION WHEN SQLSTATE 'P0R02' THEN NULL;
   END;
   PERFORM public.set_error_resolution(P, D, 's', 'both_correct', c, item.id, item.resolved_at, 'Sinonimos', '"A"'::JSONB);
   SELECT * INTO item FROM public.read_error_resolutions(P) WHERE field_name = 's';

@@ -566,11 +566,11 @@ describe("sorteio de comparação: um revisor por documento (#490)", () => {
     expect((rpc?.args as { p_batch: unknown }).p_batch).toMatchObject({ researchers_per_doc: 1 });
   });
 
-  // 40001: a RPC recusa o lote porque o sorteio mudou desde a prévia. A
+  // P0R02: a RPC recusa o lote porque o sorteio mudou desde a prévia. A
   // saída é recarregar, e a copy diz isso; outra falha da RPC vai ao log.
   it.each([
     [
-      { code: "40001", message: "a rodada atual mudou; recarregue o sorteio" },
+      { code: "P0R02", message: "a rodada atual mudou; recarregue o sorteio" },
       "O sorteio mudou desde que foi aberto (rodada, escopo ou trabalho em aberto). Recarregue o sorteio e tente novamente.",
       false,
     ],

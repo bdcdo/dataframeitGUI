@@ -231,6 +231,19 @@ BEGIN
     RAISE EXCEPTION 'FALHOU contrato: função usa nome que não existe: %', achado;
   END IF;
 
+  -- O PostgREST 14 repete sem limite a transação que falha com 40001. Recusa que
+  -- só muda quando alguém recarrega a página usa P0R02 (20261226200000); recriar
+  -- a função a partir de uma migration antiga traria o laço de volta.
+  SELECT procedure.oid::regprocedure::text INTO achado
+  FROM pg_proc AS procedure
+  WHERE procedure.pronamespace = 'public'::regnamespace
+    AND regexp_replace(procedure.prosrc, '--[^\n]*', '', 'g') ~* '40001|serialization_failure'
+  ORDER BY 1
+  LIMIT 1;
+  IF achado IS NOT NULL THEN
+    RAISE EXCEPTION 'FALHOU contrato: função usa 40001: %', achado;
+  END IF;
+
   -- RPC alcançável sem call site é superfície sem contrapartida.
   IF to_regprocedure('public.remove_answer_key(uuid,text)') IS NOT NULL THEN
     RAISE EXCEPTION 'FALHOU contrato: RPC órfã remove_answer_key ainda existe';

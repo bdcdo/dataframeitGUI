@@ -12,6 +12,7 @@ import { verdictRequiresJustification } from "@/lib/auto-review-decided";
 import type { AutoReviewCell } from "@/lib/auto-review-computed";
 import { loadAutoReviewQueue, type AutoReviewQueue } from "@/lib/server/auto-review-queue";
 import { formatAnswerTechnical } from "@/lib/format-answer";
+import { STALE_STATE_SQLSTATE } from "@/lib/pg-errors";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { propagateValueEquivalenceChange } from "@/lib/server/value-equivalence-effects";
@@ -175,7 +176,7 @@ export async function submitAutoReview(
       p_rows: verdicts.map((verdict, index) => autoReviewRpcRow(verdict, cells[index])),
     });
     if (error) {
-      const copy = error.code === "40001" ? AUTO_REVIEW_STALE : AUTO_REVIEW_FAILED;
+      const copy = error.code === STALE_STATE_SQLSTATE ? AUTO_REVIEW_STALE : AUTO_REVIEW_FAILED;
       return { success: false, error: reviewServerError("envio da auto-revisão", error, copy) };
     }
     const result = (data ?? {}) as { arbitrated?: number; no_pool?: boolean };

@@ -10,6 +10,7 @@ import {
 } from "@/lib/auth/clerk-sync";
 import { retryPendingArbitrations } from "@/actions/field-reviews";
 import { revalidatePath } from "next/cache";
+import { STALE_STATE_SQLSTATE } from "@/lib/pg-errors";
 import { serverErrorScope } from "@/lib/server-error";
 
 // Erro do Postgres, PostgREST ou Auth: o texto é diagnóstico em inglês e vai
@@ -284,7 +285,7 @@ export async function addMember(
     if (error.code === "23505") {
       return { error: "Usuário já é membro deste projeto." };
     }
-    if (error.code === "40001") {
+    if (error.code === STALE_STATE_SQLSTATE) {
       return { error: "A posse verificada do e-mail mudou. Tente novamente." };
     }
     return { error: memberServerError("inserção do membro", error, ADD_COPY) };
