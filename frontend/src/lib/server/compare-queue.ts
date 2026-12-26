@@ -297,6 +297,20 @@ interface QualifiedDocument {
   coverage: QualifiedCoverage;
 }
 
+// A tela só abre campos divergentes, e cada veredito recarrega a fila inteira:
+// respostas e justificativas dos demais campos não vão ao navegador.
+// `answer_field_hashes` vai inteiro porque vazio significa versão desconhecida
+// (`parseAnswerProvenance`), e não "sem hash deste campo".
+function onlyFields(response: CompareQueueResponse, names: ReadonlySet<string>): CompareQueueResponse {
+  const pick = <T>(byField: Record<string, T>) =>
+    Object.fromEntries(Object.entries(byField).filter(([name]) => names.has(name)));
+  return {
+    ...response,
+    answers: pick(response.answers),
+    justifications: response.justifications && pick(response.justifications),
+  };
+}
+
 function qualifyDocument(
   docId: string,
   docResponses: CompareQueueResponse[],
@@ -316,8 +330,9 @@ function qualifyDocument(
   const divergent = set.toResolve;
   if (divergent.length === 0) return null;
 
+  const divergentNames = new Set(divergent);
   return {
-    qualifiedResponses: set.counted,
+    qualifiedResponses: set.counted.map((response) => onlyFields(response, divergentNames)),
     divergent,
     coverage: {
       docId,

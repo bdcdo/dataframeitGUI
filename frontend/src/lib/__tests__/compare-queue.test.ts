@@ -272,6 +272,26 @@ describe("loadCompareQueue: a fila final", () => {
     expect(props.projectVersion).toEqual({ major: 0, minor: 1, patch: 2 });
   });
 
+  it("só respostas e justificativas dos campos divergentes vão ao navegador; os hashes vão inteiros", async () => {
+    const hashes = { a: "h-a", b: "h-b" };
+    const [first, second] = divergentPair("doc1", { a: "1", b: "igual" }, { a: "2", b: "igual" });
+    const props = await loadProps({
+      fields: [field({ name: "a" }), field({ name: "b" })],
+      responses: [
+        { ...first, answer_field_hashes: hashes },
+        { ...second, answer_field_hashes: hashes, justifications: { a: "trecho a", b: "trecho b" } },
+      ],
+    });
+
+    expect(props.divergentFields.doc1).toEqual(["a"]);
+    expect(props.responses.doc1).toMatchObject([
+      { answer_field_hashes: hashes, justifications: null },
+      { answer_field_hashes: hashes },
+    ]);
+    expect(props.responses.doc1.map((r) => r.answers)).toEqual([{ a: "1" }, { a: "2" }]);
+    expect(props.responses.doc1[1].justifications).toEqual({ a: "trecho a" });
+  });
+
   it("sem respostas, a fila sai vazia", async () => {
     const props = await loadProps({});
     expect(props.initialText).toBeNull();
