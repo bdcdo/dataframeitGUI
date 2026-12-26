@@ -222,7 +222,7 @@ BEGIN
     PERFORM public.set_error_resolution('dec10000-0000-0000-0000-000000000001', 'dec20000-0000-0000-0000-000000000001', 'q2', 'llm_correct',
       (SELECT context FROM hash_requested WHERE label = 'antes da descrição'), NULL, NULL);
     RAISE EXCEPTION 'FALHOU: a decisão pedida antes de uma mudança de hash foi gravada';
-  EXCEPTION WHEN serialization_failure THEN NULL;
+  EXCEPTION WHEN SQLSTATE 'P0R02' THEN NULL;
   END;
   RAISE NOTICE 'OK: set_error_resolution segue a mesma regra';
 END $$;
@@ -339,7 +339,7 @@ BEGIN
       PERFORM pg_temp.try_decide(kase.field, kase.decision,
         (SELECT context FROM hash_requested WHERE label = kase.field || ' antes da troca'), kase.value);
       RAISE EXCEPTION 'FALHOU: % gravou o branco pedido antes da troca da condição', kase.label;
-    EXCEPTION WHEN serialization_failure THEN
+    EXCEPTION WHEN SQLSTATE 'P0R02' THEN
       IF SQLERRM IS DISTINCT FROM 'A condição da pergunta mudou. Recarregue antes de confirmar.' THEN
         RAISE EXCEPTION 'FALHOU: % recusou o branco com outra mensagem (%)', kase.label, SQLERRM;
       END IF;
@@ -366,7 +366,7 @@ RESET ROLE;
 -- Sem a chave e `condition: null`, nos dois sentidos, em q3, que o bloco (e)
 -- deixou sem condição. O branco é um tab, que a validação de texto aceita
 -- fora de pergunta condicional; com a condição de verdade diferente, ele
--- levaria 40001.
+-- levaria P0R02.
 SET LOCAL ROLE authenticated;
 INSERT INTO hash_requested VALUES ('q3 sem a chave', pg_temp.requested('q3', 'dec40000-0000-0000-0000-000000000003'));
 RESET ROLE;
@@ -382,7 +382,7 @@ BEGIN
   IF pg_temp.try_decide('q3', 'researchers_correct', (SELECT context FROM hash_requested WHERE label = 'q3 sem a chave'), to_jsonb(E'\t'::TEXT)) IS NOT NULL THEN
     RAISE EXCEPTION 'FALHOU: o branco pedido sem a chave foi recusado';
   END IF;
-EXCEPTION WHEN serialization_failure THEN
+EXCEPTION WHEN SQLSTATE 'P0R02' THEN
   RAISE EXCEPTION 'FALHOU: o branco pedido sem a chave foi recusado diante de condition null (%)', SQLERRM;
 END $$;
 RESET ROLE;
@@ -399,7 +399,7 @@ BEGIN
     RAISE EXCEPTION 'FALHOU: o branco pedido com condition null foi recusado';
   END IF;
   RAISE NOTICE 'OK: sem a chave e condition null são a mesma pergunta sem condição';
-EXCEPTION WHEN serialization_failure THEN
+EXCEPTION WHEN SQLSTATE 'P0R02' THEN
   RAISE EXCEPTION 'FALHOU: o branco pedido com condition null foi recusado sem a chave (%)', SQLERRM;
 END $$;
 RESET ROLE;

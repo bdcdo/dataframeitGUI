@@ -229,11 +229,11 @@ describe("submitAutoReview", () => {
     });
   });
 
-  // 40001: a resposta, a pergunta ou a geração do LLM mudou desde que a tela
+  // P0R02: a resposta, a pergunta ou a geração do LLM mudou desde que a tela
   // abriu. A pessoa precisa conferir de novo, e não só tentar outra vez. O texto
   // do Postgres vai ao log (#502).
   it.each([
-    ["40001", "As respostas ou a pergunta mudaram depois que a página abriu. A fila foi atualizada: confira e envie de novo."],
+    ["P0R02", "As respostas ou a pergunta mudaram depois que a página abriu. A fila foi atualizada: confira e envie de novo."],
     ["55P03", "Não foi possível enviar a auto-revisão. Tente novamente."],
   ])("RPC que falha com %s vira copy pt-BR e não propaga nada", async (code, copy) => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
