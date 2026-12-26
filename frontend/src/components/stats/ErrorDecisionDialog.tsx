@@ -8,11 +8,12 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { FieldRenderer } from "@/components/shared/FieldRenderer";
 import {
-  ERROR_DECISION_LABELS, blankAnswerFor, choosesValue, effectiveErrorResolution, hasResolutionValue, isBlankAnswer, isConditionalField, llmAnswersBlank, llmValueIsBlank,
+  ERROR_DECISION_LABELS, blankAnswerFor, choosesValue, effectiveErrorResolution, hasResolutionValue, isConditionalField, llmAnswersBlank, llmValueIsBlank,
   prefillFromValue, prefillFromVerdict, prefillLosesItems, startsBlank,
   type ErrorDecision, type ErrorResolutionContext, type ValueChoosingDecision,
 } from "@/lib/error-resolution";
-import { parsePydanticFields } from "@/lib/pydantic-field";
+import { isBlankAnswer } from "@/lib/blank-answer";
+import { parsePydanticFields } from "@/lib/pydantic-field-schema";
 import { formatAnswer } from "@/lib/reviews/gabarito";
 import { formatVerdictDisplay } from "@/lib/verdict-display";
 import type { LlmError } from "@/lib/llm-error-metrics";

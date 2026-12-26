@@ -34,7 +34,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { planSchemaPersistence } from "../../src/lib/schema-utils";
-import { parseSaveablePydanticFields } from "../../src/lib/pydantic-field";
+import { parseSaveablePydanticFields } from "../../src/lib/pydantic-field-schema";
 import type { PydanticField } from "../../src/lib/types";
 import { fetchAllAfterId, fetchAllIn, rowOrThrow, writeIn } from "../../src/lib/supabase/fetch-all-paged";
 import { loadEnv } from "./load-env";

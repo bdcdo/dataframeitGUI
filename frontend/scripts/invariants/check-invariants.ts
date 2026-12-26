@@ -27,10 +27,10 @@ import {
 import { computeFieldHash, stableStringify } from "@/lib/schema-utils";
 import { fieldHashesFromChangeLog, type FieldChangeLogRow } from "@/lib/field-hash-universe";
 import { fieldReviewIsCurrent, reviewIsValid, type ValidatableReview } from "@/lib/review-validity";
+import { isBlankAnswer } from "@/lib/blank-answer";
 import {
   blankAnswerFor,
   decisionDependsOnSource,
-  isBlankAnswer,
   isConditionalField,
   type ErrorDecision,
   type ErrorResolutionContext,

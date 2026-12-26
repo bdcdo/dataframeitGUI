@@ -2,6 +2,7 @@ import { z } from "zod";
 import { computeFieldHash, stableStringify } from "@/lib/schema-utils";
 import { OTHER_PREFIX, isOtherValue } from "@/lib/other-option";
 import { resolveAllowOther, stripLikePython } from "@/lib/pydantic-field";
+import { isBlankAnswer } from "@/lib/blank-answer";
 import { NOT_INFORMED } from "@/lib/sentinels";
 import { isSubfieldRecord } from "@/lib/subfield-value";
 import { arePartsValid, parseDatePartsForUI } from "@/lib/date-parts";
@@ -248,13 +249,6 @@ export function isConditionalField(field: Pick<PydanticField, "condition">): boo
 
 export function blankAnswerFor(field: Pick<PydanticField, "type">): "" | string[] {
   return field.type === "multi" ? [] : "";
-}
-
-/** Se a resposta está em branco em qualquer das formas que chegam do banco. */
-export function isBlankAnswer(value: unknown): boolean {
-  if (value === undefined || value === null) return true;
-  if (typeof value === "string") return value.trim() === "";
-  return Array.isArray(value) && value.length === 0;
 }
 
 function isCanonicalBlank(field: Pick<PydanticField, "type">, value: unknown): boolean {

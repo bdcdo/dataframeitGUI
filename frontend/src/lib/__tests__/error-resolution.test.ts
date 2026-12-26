@@ -2,10 +2,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  blankAnswerFor, choosesValue, decisionDependsOnSource, effectiveErrorResolution, errorDecisionSchema, errorQueueTab, errorResolutionComment, hasResolutionValue, isBlankAnswer,
+  blankAnswerFor, choosesValue, decisionDependsOnSource, effectiveErrorResolution, errorDecisionSchema, errorQueueTab, errorResolutionComment, hasResolutionValue,
   prefillLosesItems, prefillFromValue, prefillFromVerdict, startsBlank,
   type ErrorDecision, type ErrorResolutionRow, type ErrorResolutionContext,
 } from "@/lib/error-resolution";
+import { isBlankAnswer } from "@/lib/blank-answer";
 import { fieldHashOf } from "@/lib/schema-utils";
 import type { PydanticField } from "@/lib/types";
 

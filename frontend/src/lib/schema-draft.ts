@@ -1,12 +1,12 @@
 import { z } from "zod";
 import {
   editablePydanticFieldsSchema,
-  generateFieldId,
   pydanticFieldSchema,
   pydanticFieldsSchema,
   refineUniqueNames,
   type PydanticField,
-} from "@/lib/pydantic-field";
+} from "@/lib/pydantic-field-schema";
+import { generateFieldId } from "@/lib/pydantic-field";
 
 // v5: campos carregam `id` (#473). A base é estado persistido (ids e nomes
 // únicos); o rascunho é estado editável (ids únicos, nomes podem duplicar
