@@ -202,6 +202,6 @@ A divergência que põe um documento na fila da Comparação não é query: é c
 
 | View | Para que serve |
 |---|---|
-| `lottery_doc_stats` | situação de cada documento na rodada atual (codificações, resposta do LLM, atribuições abertas), para o sorteio |
+| `lottery_doc_stats` | situação de cada documento na rodada atual (codificações, resposta do LLM, atribuições abertas), para o sorteio; sem `WITH` no nível de cima, para a página de 1.000 não processar o projeto inteiro |
 | `lottery_round_work_counts` | atribuições abertas por rodada e tipo, para o sorteio |
 | `auto_review_cycle_history` | ciclos de auto-revisão, vigentes e superados |
