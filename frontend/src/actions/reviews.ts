@@ -3,14 +3,7 @@
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { resolveActor } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
-import {
-  fieldNamed,
-  loadCompareProject,
-  readComparison,
-  retryStaleComparison,
-} from "@/lib/server/compare-sync";
-import { writeCompareVerdict } from "@/lib/server/compare-verdict";
-import { copiedVerdictInDomain, OUT_OF_DOMAIN_VOTE_MESSAGE } from "@/lib/review-validity";
+import { recordCompareVerdict } from "@/lib/server/compare-verdict";
 import { caughtErrorCopy } from "@/lib/server-error";
 
 export interface ResponseSnapshotEntry {
@@ -47,29 +40,12 @@ export async function submitVerdict({
     createSupabaseServer(),
   ]);
   if (!actor.ok) return { error: actor.error };
-  const cell = { projectId, documentId, reviewerId: actor.user.id };
 
   try {
-    const recorded = await retryStaleComparison(async () => {
-      const project = await loadCompareProject(supabase, projectId);
-
-      // Voto copiado de uma resposta cujo valor saiu das opções: gravaria com
-      // sucesso um veredito que nasce sem validade (`review-validity.ts`). O
-      // digitado ("Nenhuma correta") passa: com o hash atual ele vale fora das
-      // opções.
-      if (chosenResponseId && !copiedVerdictInDomain(verdict, fieldNamed(project, fieldName))) return null;
-
-      // Veredito, comentário de ambiguidade e status da tarefa: tudo ou nada.
-      return writeCompareVerdict(supabase, cell, {
-        fieldName,
-        verdict,
-        chosenResponseId,
-        comment,
-        responseSnapshot,
-        comparison: await readComparison(supabase, project, cell),
-      });
+    // Veredito, comentário de ambiguidade e status da tarefa: tudo ou nada.
+    await recordCompareVerdict(supabase, { projectId, documentId, reviewerId: actor.user.id }, {
+      fieldName, verdict, chosenResponseId, comment, responseSnapshot,
     });
-    if (!recorded) return { error: OUT_OF_DOMAIN_VOTE_MESSAGE };
   } catch (e) {
     // O texto do Postgres vai para o log; o toast recebe a copy (#502).
     return { error: caughtErrorCopy("[reviews] veredito falhou", e, VERDICT_FAILED) };

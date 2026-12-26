@@ -5,6 +5,7 @@ import {
   type QueryError,
 } from "@/test-utils/supabase-mock";
 import { makeEquivalenceRow } from "@/test-utils/comparison-fixtures";
+import { logBlockedCompareStatus } from "@/lib/server/compare-assignment-sync";
 import type { EquivalencesAfterWrite } from "@/lib/server/compare-sync";
 
 // compare-sync.ts abre com `import "server-only"`, que LANÇA fora de um Server
@@ -92,9 +93,9 @@ beforeAll(async () => {
 const CELL = { projectId: "p1", documentId: "doc1", reviewerId: "rev1" };
 
 async function fieldsToResolve(after?: EquivalencesAfterWrite) {
-  const { loadCompareProject, readComparison } = await import("@/lib/server/compare-sync");
+  const { loadCompareState, readComparison } = await import("@/lib/server/compare-sync");
   const client = makeClient() as never;
-  return (await readComparison(client, await loadCompareProject(client, "p1"), CELL, after))?.fields_to_resolve ?? null;
+  return (await readComparison(client, await loadCompareState(client, CELL), CELL, after))?.fields_to_resolve ?? null;
 }
 
 const withHash = () => [projectRow({ pydantic_fields: [{ ...FIELDS[0], hash: "decisao-hash" }] })];
@@ -148,9 +149,9 @@ describe("readComparison: sem o que decidir", () => {
     expect(await fieldsToResolve()).toBeNull();
   });
 
-  it("projeto sem rodada corrente nem lê a atribuição", async () => {
+  it("projeto sem rodada corrente não lê as respostas", async () => {
     tableData.projects = [projectRow({ current_round_id: null })];
-    queryErrors["assignments:select"] = { message: "leitura inesperada", code: "XX000" };
+    queryErrors["responses:select"] = { message: "leitura inesperada", code: "XX000" };
     expect(await fieldsToResolve()).toBeNull();
   });
 
@@ -177,7 +178,6 @@ describe("logBlockedCompareStatus", () => {
     ["23514", "regression_blocked_by_own_coding"],
   ])("%s registra %s numa linha", async (errorCode, event) => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { logBlockedCompareStatus } = await import("@/lib/server/compare-sync");
     const blocked = { assignmentId: "a1", previousStatus: "concluido", intendedStatus: "pendente", errorCode };
 
     logBlockedCompareStatus(CELL, blocked);

@@ -2,7 +2,6 @@ import "server-only";
 
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import type { ComparisonCandidate } from "@/lib/comparison-set";
-import type { PydanticField } from "@/lib/types";
 import { groupValueEquivalencesByField, type ValueEquivalence } from "@/lib/equivalence";
 import { STALE_STATE_SQLSTATE } from "@/lib/pg-errors";
 import { rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
@@ -12,6 +11,7 @@ import {
   COMPARE_PROJECT_SELECT,
   COMPARE_RESPONSE_SELECT,
   compareFieldsToResolve,
+  type CompareCell,
   type CompareProjectRow,
 } from "@/lib/server/compare-assignment-sync";
 
@@ -35,27 +35,39 @@ export type EquivalencesAfterWrite = (
   responses: readonly ComparisonCandidate[],
 ) => ValueEquivalence[];
 
-export interface CompareCell {
-  projectId: string;
-  documentId: string;
-  reviewerId: string;
+/** O schema do projeto e se o revisor tem comparação do documento na rodada corrente. */
+export interface CompareState {
+  project: SyncProjectRow | null;
+  hasAssignment: boolean;
 }
 
-/** O schema do projeto, com o que o cálculo da divergência precisa dele. */
-export async function loadCompareProject(
+export async function loadCompareState(
   supabase: SupabaseServerClient,
-  projectId: string,
-): Promise<SyncProjectRow | null> {
-  const read = await supabase
-    .from("projects")
-    .select(`${COMPARE_PROJECT_SELECT}, current_round_id, schema_revision`)
-    .eq("id", projectId)
-    .maybeSingle();
-  return rowOrThrow("projects", read) as SyncProjectRow | null;
-}
-
-export function fieldNamed(project: CompareProjectRow | null, name: string): PydanticField | undefined {
-  return project?.pydantic_fields?.find((field) => field.name === name);
+  { projectId, documentId, reviewerId }: CompareCell,
+): Promise<CompareState> {
+  const [projectRead, assignmentsRead] = await Promise.all([
+    supabase
+      .from("projects")
+      .select(`${COMPARE_PROJECT_SELECT}, current_round_id, schema_revision`)
+      .eq("id", projectId)
+      .maybeSingle(),
+    // Uma linha por rodada em que o revisor comparou o documento.
+    supabase
+      .from("assignments")
+      .select("round_id")
+      .eq("project_id", projectId)
+      .eq("document_id", documentId)
+      .eq("user_id", reviewerId)
+      .eq("type", "comparacao")
+      .limit(1000),
+  ]);
+  const project = rowOrThrow("projects", projectRead) as SyncProjectRow | null;
+  const roundId = project?.current_round_id;
+  return {
+    project,
+    hasAssignment: rowsOrThrow("assignments", assignmentsRead)
+      .some((assignment) => !!roundId && assignment.round_id === roundId),
+  };
 }
 
 /**
@@ -70,24 +82,11 @@ export function fieldNamed(project: CompareProjectRow | null, name: string): Pyd
  */
 export async function readComparison(
   supabase: SupabaseServerClient,
-  project: SyncProjectRow | null,
-  { projectId, documentId, reviewerId }: CompareCell,
+  { project, hasAssignment }: CompareState,
+  { projectId, documentId }: CompareCell,
   equivalencesAfterWrite: EquivalencesAfterWrite = (current) => current,
 ): Promise<ComparisonRead> {
-  if (!project?.current_round_id) return null;
-
-  // Sem o filtro de rodada, o revisor com comparação do documento em duas
-  // rodadas devolve duas linhas, e o `maybeSingle` falha com PGRST116.
-  const assignment = rowOrThrow("assignments", await supabase
-    .from("assignments")
-    .select("id")
-    .eq("project_id", projectId)
-    .eq("document_id", documentId)
-    .eq("user_id", reviewerId)
-    .eq("type", "comparacao")
-    .eq("round_id", project.current_round_id)
-    .maybeSingle());
-  if (!assignment) return null;
+  if (!project || !hasAssignment) return null;
 
   const [responsesRead, equivalences] = await Promise.all([
     supabase
@@ -123,36 +122,9 @@ export async function retryStaleComparison<T>(attempt: () => Promise<T>): Promis
   try {
     return await attempt();
   } catch (e) {
-    if (e instanceof PostgrestWriteError && e.code === STALE_STATE_SQLSTATE) return attempt();
-    throw e;
+    if (!(e instanceof PostgrestWriteError && e.code === STALE_STATE_SQLSTATE)) throw e;
+    // Sinal de frequência da corrida, como em saveResponse.
+    console.warn("[compare-sync] o documento mudou entre a leitura e a gravação; repetindo");
+    return attempt();
   }
-}
-
-/** A recusa do banco a mudar o status, que `sync_own_compare_assignment` descreve. */
-export interface BlockedCompareStatus {
-  assignmentId: string;
-  previousStatus: string;
-  intendedStatus: string;
-  errorCode: string;
-}
-
-/**
- * O veredito foi gravado e a comparação ficou como estava, de propósito: já há
- * outra ativa no documento (#497), ou quem compara o codificou depois de
- * concluir. Só registra.
- */
-export function logBlockedCompareStatus(
-  { projectId, documentId, reviewerId }: CompareCell,
-  blocked: BlockedCompareStatus | null | undefined,
-): void {
-  if (!blocked) return;
-  console.warn(`[compare-sync] ${JSON.stringify({
-    event: blocked.errorCode === "23505"
-      ? "regression_blocked_by_active_assignment"
-      : "regression_blocked_by_own_coding",
-    projectId,
-    documentId,
-    userId: reviewerId,
-    ...blocked,
-  })}`);
 }

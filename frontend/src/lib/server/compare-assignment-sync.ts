@@ -49,6 +49,40 @@ export const COMPARE_RESPONSE_SELECT =
 
 export type CompareProjectRow = ProjectVersionRow & { pydantic_fields: PydanticField[] | null };
 
+export interface CompareCell {
+  projectId: string;
+  documentId: string;
+  reviewerId: string;
+}
+
+/** A recusa do banco a mudar o status, na forma de `sync_own_compare_assignment`. */
+export interface BlockedCompareStatus {
+  assignmentId: string;
+  previousStatus: string;
+  intendedStatus: string;
+  errorCode: string;
+}
+
+/**
+ * A comparação ficou como estava, de propósito: já há outra ativa no documento
+ * (#497), ou quem compara o codificou depois de concluir. Só registra.
+ */
+export function logBlockedCompareStatus(
+  { projectId, documentId, reviewerId }: CompareCell,
+  blocked: BlockedCompareStatus | null,
+): void {
+  if (!blocked) return;
+  console.warn(`[compare-sync] ${JSON.stringify({
+    event: blocked.errorCode === PG_UNIQUE_VIOLATION
+      ? "regression_blocked_by_active_assignment"
+      : "regression_blocked_by_own_coding",
+    projectId,
+    documentId,
+    userId: reviewerId,
+    ...blocked,
+  })}`);
+}
+
 interface UpdateCompareAssignmentStatusParams {
   supabase: SupabaseServerClient;
   projectId: string;
@@ -90,18 +124,12 @@ async function updateCompareAssignmentStatus({
     assignment.status === "concluido" &&
     next !== "concluido"
   ) {
-    console.warn(
-      `[compare-sync] ${JSON.stringify({
-        event: "regression_blocked_by_active_assignment",
-        projectId,
-        documentId,
-        assignmentId: assignment.id,
-        userId,
-        previousStatus: assignment.status,
-        intendedStatus: next,
-        errorCode: error.code,
-      })}`,
-    );
+    logBlockedCompareStatus({ projectId, documentId, reviewerId: userId }, {
+      assignmentId: assignment.id,
+      previousStatus: assignment.status,
+      intendedStatus: next,
+      errorCode: error.code,
+    });
     return;
   }
 

@@ -121,17 +121,6 @@ async function fetchSaveContext(
   };
 }
 
-interface SaveCodingArgs {
-  p_expected_response_id: string | null;
-  p_expected_updated_at: string | null;
-  p_answers: Record<string, unknown>;
-  p_justifications: { _notes: string } | null;
-  p_answer_field_hashes: AnswerFieldHashes;
-  p_stamps_schema_version: boolean;
-  p_is_partial: boolean;
-  p_completes_assignment: boolean | null;
-}
-
 // SQLSTATE que `enforce_current_response_round_write` reserva para "a rodada
 // fechou enquanto este formulário estava aberto". Deliberadamente NÃO é 40001:
 // aquele código promete que repetir pode dar certo, e schedulers e drivers
@@ -167,7 +156,7 @@ function buildSaveWrite({
   existing,
   answers,
   notes,
-}: BuildSaveWriteParams): { missingRequiredFields: string[]; args: SaveCodingArgs } {
+}: BuildSaveWriteParams) {
   // O formulário devolve um snapshot sanitizado, não um patch. A reconciliação
   // compara esse snapshot com a projeção que foi apresentada e preserva o
   // valor bruto + sua proveniência quando o campo não mudou (#484).
@@ -199,8 +188,6 @@ function buildSaveWrite({
   return {
     missingRequiredFields,
     args: {
-      p_expected_response_id: existing?.id ?? null,
-      p_expected_updated_at: existing?.updated_at ?? null,
       p_answers: snapshot.persistedAnswers,
       p_justifications: notes ? { _notes: notes } : null,
       // Sem proveniência por campo a coluna fica como está (NULL no INSERT).
@@ -340,6 +327,9 @@ async function runSaveAttempt({
     p_project_id: projectId,
     p_document_id: documentId,
     p_round_id: expectedRoundId,
+    // A leitura de que o resto foi calculado.
+    p_expected_response_id: existing?.id ?? null,
+    p_expected_updated_at: existing?.updated_at ?? null,
     p_expected_schema_revision: project.schema_revision,
     // O nome acompanha o perfil preenchido depois da primeira gravação (#622);
     // sem nome no perfil, a função não toca a autoria já gravada.

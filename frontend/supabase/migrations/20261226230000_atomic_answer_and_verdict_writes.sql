@@ -226,14 +226,15 @@ BEGIN
   END IF;
 
   SELECT COALESCE(pg_catalog.array_agg(review.field_name), '{}') INTO v_reviewed
-  FROM public.reviews AS review
-  JOIN public.projects AS project ON project.id = review.project_id
-  WHERE review.project_id = p_project_id
+  FROM public.projects AS project
+  CROSS JOIN LATERAL pg_catalog.jsonb_array_elements(project.pydantic_fields) AS field
+  JOIN public.reviews AS review ON review.field_name = field ->> 'name'
+  WHERE project.id = p_project_id
+    AND review.project_id = p_project_id
     AND review.document_id = p_document_id
     AND review.reviewer_id = v_user_id
     AND public.review_verdict_valid(
-      review.verdict, review.field_hash, review.chosen_response_id IS NOT NULL,
-      public.pydantic_field_by_name(project.pydantic_fields, review.field_name));
+      review.verdict, review.field_hash, review.chosen_response_id IS NOT NULL, field);
 
   v_next := CASE
     WHEN ARRAY(SELECT pg_catalog.jsonb_array_elements_text(p_comparison -> 'fields_to_resolve')) <@ v_reviewed THEN 'concluido'

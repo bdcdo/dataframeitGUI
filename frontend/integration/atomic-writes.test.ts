@@ -502,6 +502,7 @@ describe("comparação: comentário de ambiguidade e status", () => {
   });
 });
 
+// Sem login, nada executa função do schema public: rls_audit.test.sql confere.
 describe("quem pode o quê", () => {
   it("fora do projeto, nem codifica nem vota", async () => {
     signIn(outsider);
@@ -535,29 +536,6 @@ describe("quem pode o quê", () => {
       expect(await save(documentId, COMPLETE)).toMatchObject({ success: true });
       expect(await rows("responses", documentId, "respondent_id")).toEqual([{ respondent_id: user }]);
       expect(await rows("assignments", documentId)).toEqual([]);
-    }
-  });
-
-  it("sem login, nenhuma das funções é executável", async () => {
-    const bodies = {
-      save_coding_response: {
-        p_project_id: null, p_document_id: null, p_round_id: null, p_expected_response_id: null, p_expected_updated_at: null,
-        p_expected_schema_revision: null, p_answers: null, p_justifications: null, p_answer_field_hashes: null,
-        p_stamps_schema_version: null, p_is_partial: null, p_completes_assignment: null, p_respondent_name: null, p_fallback_name: null,
-      },
-      sync_own_compare_assignment: { p_project_id: null, p_document_id: null, p_comparison: null },
-      submit_compare_verdict: {
-        p_project_id: null, p_document_id: null, p_field_name: null, p_verdict: null, p_chosen_response_id: null, p_comment: null,
-        p_response_snapshot: null, p_ambiguity_body: null, p_equivalences: null, p_comparison: null,
-      },
-      unmark_value_equivalence: { p_project_id: null, p_equivalence_id: null, p_document_id: null, p_comparison: null },
-      set_review_comment_resolution: { p_review_id: null, p_resolved: null, p_ambiguity_body: null },
-    };
-    for (const [name, body] of Object.entries(bodies)) {
-      const response = await fetch(`${apiUrl}/rest/v1/rpc/${name}`, {
-        method: "POST", headers: { apikey: anonKey, "content-type": "application/json" }, body: JSON.stringify(body),
-      });
-      expect([name, (await response.json()).code]).toEqual([name, "42501"]);
     }
   });
 });
