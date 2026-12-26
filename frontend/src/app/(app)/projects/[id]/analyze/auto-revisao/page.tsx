@@ -130,7 +130,9 @@ export default async function AutoReviewRoute({
   const queueUserId = isCoordinator && viewAs ? viewAs : ownQueueUserId;
 
   const [queue, membersRead] = await Promise.all([
-    loadAutoReviewQueue(supabase, id),
+    // Só o coordenador precisa do projeto inteiro: é dele a contagem de
+    // documentos sem geração do LLM.
+    loadAutoReviewQueue(supabase, id, isCoordinator ? undefined : { coderId: queueUserId }),
     isCoordinator
       ? supabase
           .from("project_members")

@@ -130,7 +130,7 @@ describe("submitAutoReview", () => {
     loadAutoReviewQueue.mockResolvedValue(queueOf("reviewer-1", { lapsedDecisionId: "fr-antiga" }));
     expect((await submit(answered({ humanAnswer: undefined }))).success).toBe(true);
     // Só o documento enviado é recalculado, e não o projeto.
-    expect(loadAutoReviewQueue).toHaveBeenCalledExactlyOnceWith(expect.anything(), "p1", "doc1");
+    expect(loadAutoReviewQueue).toHaveBeenCalledExactlyOnceWith(expect.anything(), "p1", { documentId: "doc1" });
     expect(autoSubmitCall()?.args).toEqual({
       p_project_id: "p1",
       p_document_id: "doc1",
