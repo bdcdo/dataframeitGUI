@@ -52,7 +52,7 @@ export function useQuestionValidation(
   // Contagem e bloqueio derivam da MESMA régua canônica do servidor
   // (`requiredHumanFields`/`isFieldAnswered`, coding-completeness.ts). Sem
   // `provenance` = staleness-blind, igual ao gate inline de saveResponse
-  // (coding-sync.ts). Antes esta contagem usava `visibleFields.filter(resolveRequired)`,
+  // (actions/responses.ts). Antes esta contagem usava `visibleFields.filter(resolveRequired)`,
   // que incluía `llm_only` no denominador (o bloqueio já o excluía), fazendo o
   // header mostrar "N-1/N" para sempre com o submit liberado.
   // Memoizado para estabilizar a identidade de `requiredFields` (dep de

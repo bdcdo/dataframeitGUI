@@ -5,9 +5,10 @@ import { copyWithRef, loggedLine } from "@/test-utils/error-ref";
 // tabelas) — nenhuma tinha teste antes do #385. O objetivo aqui não é repetir
 // as 4 asserções por tabela: um par (resolveNote/reopenNote) é coberto em
 // detalhe (sucesso, erro do Supabase, not-found no reopen); o guard de
-// withResolutionAction é testado uma vez (é idêntico nas 10); as demais 8
+// withResolutionAction é testado uma vez (é idêntico nas 10); as demais
 // funções ganham 1 teste de fumaça de caminho feliz cada, o suficiente para
-// pegar regressão na migração pro wrapper.
+// pegar regressão na migração pro wrapper. O par do comentário da revisão está
+// em stats-ambiguity-resolution.test.ts.
 import { makeFilterAwareSupabaseMock, type QueryError, type WriteCall } from "@/test-utils/supabase-mock";
 import { resolutionFixture } from "@/lib/__tests__/error-resolution-fixture";
 import type { ErrorDecision } from "@/lib/error-resolution";
@@ -185,8 +186,6 @@ describe("resolveNote / reopenNote", () => {
       "Não foi possível resolver a anotação. Tente novamente."],
     ["reopenNote", "note_resolutions:delete", (m: Stats) => m.reopenNote("p1", "resp1"),
       "Não foi possível reabrir a resolução. Tente novamente."],
-    ["resolveReviewComment", "reviews:update", (m: Stats) => m.resolveReviewComment("rev1", "p1"),
-      "Não foi possível resolver o comentário. Tente novamente."],
     ["reopenDuvida", "verdict_acknowledgments:update", (m: Stats) => m.reopenDuvida("p1", "rev1", "user2"),
       "Não foi possível atualizar a dúvida. Tente novamente."],
     ["resolveDifficulty", "difficulty_resolutions:insert", (m: Stats) => m.resolveDifficulty("p1", "resp1", "doc1"),
@@ -235,32 +234,6 @@ describe("resolveNote / reopenNote", () => {
       success: false,
       error: "Nada reaberto: sem permissão ou anotação já reaberta",
     });
-  });
-});
-
-describe("resolveReviewComment / reopenReviewComment — smoke", () => {
-  const review = {
-    id: "rv1", project_id: "p1", document_id: "doc1", field_name: "q1",
-    verdict: "concordo", comment: "Comentário",
-  };
-  it("resolveReviewComment: sucesso", async () => {
-    tableData = { reviews: [review, { ...review, id: "other" }] };
-    const { resolveReviewComment } = await loadStats();
-
-    const r = await resolveReviewComment("rv1", "p1");
-
-    expect(r).toEqual({ success: true });
-    expect(writeCalls[0].filters).toEqual([["eq", "id", "rv1"]]);
-  });
-
-  it("reopenReviewComment: sucesso", async () => {
-    tableData = { reviews: [review, { ...review, id: "other" }] };
-    const { reopenReviewComment } = await loadStats();
-
-    const r = await reopenReviewComment("rv1", "p1");
-
-    expect(r).toEqual({ success: true });
-    expect(writeCalls[0].filters).toEqual([["eq", "id", "rv1"]]);
   });
 });
 

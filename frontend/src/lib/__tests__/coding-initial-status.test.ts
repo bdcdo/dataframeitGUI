@@ -9,8 +9,8 @@ import type { PydanticField, Round } from "@/lib/types";
 
 // Regressão da issue #521: o assignment de codificação criado DEPOIS da response
 // (sorteio ou atribuição manual sobre documento já codificado pelo Explorar)
-// nascia 'pendente' e nada o promovia — syncCodingAssignmentStatus só roda no
-// save. Aqui trava a régua que decide o status inicial.
+// nascia 'pendente' e nada o promovia: só o save atualiza o
+// status. Aqui trava a régua que decide o status inicial.
 
 function field(partial: Partial<PydanticField> & { name: string }): PydanticField {
   return {

@@ -24,8 +24,8 @@ export interface InitialCodingStatus {
  *
  * O default `pendente` da coluna é uma suposição sobre trabalho que o banco já
  * sabe existir: quem codifica pelo Explorar (antes de haver atribuição) fica
- * eternamente "pendente" na fila, porque `syncCodingAssignmentStatus` só roda
- * no save e o save já aconteceu. Derivar aqui torna esse estado impossível de
+ * eternamente "pendente" na fila, porque só o save (`saveResponse`) o
+ * atualiza, e o save já aconteceu. Derivar aqui torna esse estado impossível de
  * construir nos dois caminhos de criação (sorteio e atribuição manual).
  *
  * Composição de dois juízes que já existem, em vez de uma terceira cópia da
@@ -42,7 +42,7 @@ export interface InitialCodingStatus {
  *   obrigatório adicionado depois da codificação a faria parecer incompleta.
  *
  * Não dispara automação (auto-revisão/auto-comparação): ela já rodou no submit
- * da response. `syncCodingAssignmentStatus` chama `runCodingAutomation` mesmo
+ * da response. `saveResponse` chama `runCodingAutomation` mesmo
  * quando o UPDATE do assignment não afeta linha nenhuma — que é exatamente o
  * caso em que o assignment ainda não existia.
  *

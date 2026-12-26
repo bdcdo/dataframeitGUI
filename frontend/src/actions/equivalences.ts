@@ -2,9 +2,18 @@
 
 import { after } from "next/server";
 import { revalidatePath } from "next/cache";
-import { createSupabaseServer } from "@/lib/supabase/server";
+import { createSupabaseServer, type SupabaseServerClient } from "@/lib/supabase/server";
 import { resolveActor } from "@/lib/auth";
-import { syncCompareAssignment } from "@/lib/server/compare-sync";
+import {
+  fieldNamed,
+  loadCompareProject,
+  loadFieldsToResolve,
+  logBlockedCompareStatus,
+  type BlockedCompareStatus,
+  type CompareCell,
+  type EquivalencesAfterWrite,
+} from "@/lib/server/compare-sync";
+import { writeCompareVerdict, type ChangedEquivalence } from "@/lib/server/compare-verdict";
 import {
   propagateValueEquivalenceChange,
   type ValueEquivalenceChange,
@@ -17,10 +26,10 @@ import {
   equivalenceUsageByClass,
   type UsageDocument,
 } from "@/lib/value-equivalence-usage";
-import { errorMessage } from "@/lib/utils";
 import { PostgrestWriteError, ZeroRowsError } from "@/lib/supabase/rls-guard";
-import { caughtErrorCopy, UserFacingError, type ServerError } from "@/lib/server-error";
+import { caughtErrorCopy } from "@/lib/server-error";
 import type { ResponseSnapshotEntry } from "@/actions/reviews";
+import type { PydanticField } from "@/lib/types";
 import { copiedVerdictInDomain, OUT_OF_DOMAIN_VOTE_MESSAGE } from "@/lib/review-validity";
 import { fetchFieldDefinition } from "@/lib/server/reviews/field-definition";
 
@@ -60,12 +69,30 @@ function equivalenceRows(
   }));
 }
 
-// O que as RPCs devolvem: o campo e os valores gravados ou separados.
-interface ChangedEquivalence {
-  field_name: string;
-  field_hash?: string;
-  value_a: unknown;
-  value_b: unknown;
+// As equivalências que `record_value_equivalences` vai gravar, para calcular a
+// divergência que sobra depois do voto. Os valores saem das mesmas respostas; a
+// RPC recusa as dadas a outra versão da pergunta, e aí nada é gravado.
+function withMergedResponses(
+  field: PydanticField | undefined,
+  anchorId: string,
+  responseIds: readonly string[],
+): EquivalencesAfterWrite {
+  return (current, responses) => {
+    const hash = field?.hash;
+    if (!field || !hash) return current;
+    const valueOf = new Map(responses.map((r) => [r.id, r.answers?.[field.name]]));
+    return [
+      ...current,
+      ...responseIds.filter((id) => id !== anchorId).map((id) => ({
+        id: `${anchorId}:${id}`,
+        field_name: field.name,
+        field_hash: hash,
+        value_a: valueOf.get(anchorId),
+        value_b: valueOf.get(id),
+        reviewer_id: null,
+      })),
+    ];
+  };
 }
 
 function changesOf(rows: readonly ChangedEquivalence[] | null): ValueEquivalenceChange[] {
@@ -105,16 +132,15 @@ export interface ConfirmEquivalentVerdictInput {
 // Erro do Postgres ou PostgREST: o texto vai para o log, e o toast recebe a
 // copy pt-BR do fluxo (#502). A exceção é a guarda de `record_value_equivalences`
 // contra resposta a outra versão da pergunta, que levanta copy pt-BR própria
-// com 23514 (`recordedOrThrow`); outro 23514, de CHECK da tabela, é falha real.
+// com 23514 (`markFailedCopy`); outro 23514, de CHECK da tabela, é falha real.
 const MARK_FAILED = "Não foi possível marcar as respostas como equivalentes. Tente novamente.";
 const OTHER_VERSION_GUARD_MESSAGE = "foi dada a outra versão da pergunta";
 
-function recordedOrThrow(error: ServerError | null): void {
-  if (!error) return;
-  if (error.code === "23514" && error.message.includes(OTHER_VERSION_GUARD_MESSAGE)) {
-    throw new UserFacingError(error.message);
+function markFailedCopy(scope: string, e: unknown): string {
+  if (e instanceof PostgrestWriteError && e.code === "23514" && e.message.includes(OTHER_VERSION_GUARD_MESSAGE)) {
+    return e.message;
   }
-  throw new PostgrestWriteError(error);
+  return caughtErrorCopy(scope, e, MARK_FAILED);
 }
 
 export async function confirmEquivalentVerdict({
@@ -144,51 +170,33 @@ export async function confirmEquivalentVerdict({
     projectId, documentId, fieldName, reviewerId, source: "comparacao",
   });
 
-  let recorded: ChangedEquivalence[] | null;
+  const cell = { projectId, documentId, reviewerId };
+
+  let recorded: ChangedEquivalence[];
   try {
+    const project = await loadCompareProject(supabase, projectId);
+    const field = fieldNamed(project, fieldName);
     // O veredito copia a resposta do gabarito: fora das opções atuais, nasceria
-    // sem validade, como no voto em card de `submitVerdict`. A recusa vem antes
-    // de gravar a equivalência, para não deixá-la sem o veredito que a motivou.
-    if (!copiedVerdictInDomain(verdictDisplay, await fetchFieldDefinition(supabase, projectId, fieldName))) {
-      return { error: OUT_OF_DOMAIN_VOTE_MESSAGE };
-    }
+    // sem validade, como no voto em card de `submitVerdict`.
+    if (!copiedVerdictInDomain(verdictDisplay, field)) return { error: OUT_OF_DOMAIN_VOTE_MESSAGE };
 
-    const { data, error: equivErr } = await supabase.rpc("record_value_equivalences", { p_rows: rows });
-    recordedOrThrow(equivErr);
-    recorded = data as ChangedEquivalence[] | null;
-
-    const { error: reviewErr } = await supabase.from("reviews").upsert(
-      {
-        project_id: projectId,
-        document_id: documentId,
-        field_name: fieldName,
-        reviewer_id: reviewerId,
-        verdict: verdictDisplay,
-        chosen_response_id: gabaritoId,
-        comment: comment || null,
-        response_snapshot: responseSnapshot ?? null,
-      },
-      {
-        onConflict: "project_id,document_id,field_name,reviewer_id",
-      },
-    );
-    if (reviewErr) throw new PostgrestWriteError(reviewErr);
+    // Equivalência, veredito e status da tarefa: tudo ou nada.
+    recorded = await writeCompareVerdict(supabase, cell, {
+      fieldName,
+      verdict: verdictDisplay,
+      chosenResponseId: gabaritoId,
+      comment,
+      responseSnapshot,
+      equivalences: rows,
+      fieldsToResolve: await loadFieldsToResolve(
+        supabase, project, cell, withMergedResponses(field, gabaritoId, responseIds),
+      ),
+    });
   } catch (e) {
-    return { error: caughtErrorCopy("[equivalences] confirmação de equivalentes falhou", e, MARK_FAILED) };
+    return { error: markFailedCopy("[equivalences] confirmação de equivalentes falhou", e) };
   }
 
-  // Pós-commit best-effort: a equivalência e o review já foram gravados. Uma
-  // falha do sync não deve virar { error } (o client refaria uma escrita já
-  // persistida). O documento atual sincroniza já, para a fila de quem clicou
-  // refletir o voto; os demais documentos com os mesmos valores, depois da
-  // resposta.
-  try {
-    await syncCompareAssignment(supabase, projectId, documentId, reviewerId);
-  } catch (e) {
-    console.error(
-      `[confirmEquivalentVerdict] falha ao sincronizar o assignment: ${errorMessage(e)}`,
-    );
-  }
+  // Os demais documentos com os mesmos valores, depois da resposta ao clique.
   schedulePropagation(projectId, changesOf(recorded));
 
   revalidateEquivalenceViews(projectId);
@@ -222,15 +230,40 @@ export async function markLlmEquivalent(
   let recorded: ChangedEquivalence[] | null;
   try {
     const { data, error } = await supabase.rpc("record_value_equivalences", { p_rows: rows });
-    recordedOrThrow(error);
+    if (error) throw new PostgrestWriteError(error);
     recorded = data as ChangedEquivalence[] | null;
   } catch (e) {
-    return { error: caughtErrorCopy("[equivalences] equivalência do LLM falhou", e, MARK_FAILED) };
+    return { error: markFailedCopy("[equivalences] equivalência do LLM falhou", e) };
   }
 
   schedulePropagation(projectId, changesOf(recorded));
   revalidateEquivalenceViews(projectId);
   return {};
+}
+
+// A equivalência sai e a tarefa de quem clicou, no documento em que está, reflete
+// a divergência que volta, na mesma transação. Devolve a forma de
+// `remove_value_equivalence`.
+async function unmarkFromDocument(
+  supabase: SupabaseServerClient,
+  cell: CompareCell,
+  equivalenceId: string,
+) {
+  const project = await loadCompareProject(supabase, cell.projectId);
+  const { data, error } = await supabase.rpc("unmark_value_equivalence", {
+    p_project_id: cell.projectId,
+    p_equivalence_id: equivalenceId,
+    p_document_id: cell.documentId,
+    p_fields_to_resolve: await loadFieldsToResolve(supabase, project, cell, (current) =>
+      current.filter((equivalence) => equivalence.id !== equivalenceId)),
+  });
+  if (error) return { data: null, error };
+  const { removed, blocked } = data as {
+    removed: Required<ChangedEquivalence> | null;
+    blocked: BlockedCompareStatus | null;
+  };
+  logBlockedCompareStatus(cell, blocked);
+  return { data: removed ? [removed] : [], error: null };
 }
 
 // Desfaz uma equivalência de valor no projeto inteiro. Não apaga veredito
@@ -254,17 +287,19 @@ export async function unmarkEquivalencePair(
   let removed: Required<ChangedEquivalence>;
 
   try {
-    const { data, error } = await supabase.rpc("remove_value_equivalence", {
-      p_project_id: projectId,
-      p_equivalence_id: equivalenceId,
-    });
-    if (error) throw new PostgrestWriteError(error);
+    const result = documentId
+      ? await unmarkFromDocument(supabase, { projectId, documentId, reviewerId: actor.user.id }, equivalenceId)
+      : await supabase.rpc("remove_value_equivalence", {
+          p_project_id: projectId,
+          p_equivalence_id: equivalenceId,
+        });
+    if (result.error) throw new PostgrestWriteError(result.error);
 
     // Conjunto vazio significa linha inexistente OU autoridade que não bate: a
     // RPC não distingue, e nenhum dos dois é sucesso. Sem este guard a action
     // retornaria `{}` sobre nada removido e a revisora veria "desfeito" — o
     // sucesso falso do #178.
-    const row = (data as Array<Required<ChangedEquivalence>> | null)?.[0];
+    const row = (result.data as Array<Required<ChangedEquivalence>> | null)?.[0];
     if (!row?.field_name) {
       throw new ZeroRowsError(
         "value_equivalences",
@@ -283,15 +318,6 @@ export async function unmarkEquivalencePair(
     };
   }
 
-  if (documentId) {
-    try {
-      await syncCompareAssignment(supabase, projectId, documentId, actor.user.id);
-    } catch (e) {
-      console.error(
-        `[unmarkEquivalencePair] falha ao sincronizar o assignment: ${errorMessage(e)}`,
-      );
-    }
-  }
   // A equivalência desfeita entra no cálculo da classe: a classe ANTIGA é onde
   // a divergência pode reaparecer.
   schedulePropagation(projectId, [{

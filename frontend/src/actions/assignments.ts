@@ -204,7 +204,7 @@ async function resolveInitialCodingStatuses(
  * 'pendente' da coluna: se este pesquisador já codificou o documento
  * (tipicamente pelo Explorar, antes de existir atribuição), a linha nasce
  * refletindo esse trabalho — nada a promoveria depois, porque
- * `syncCodingAssignmentStatus` só roda no save (#521).
+ * `save_coding_response` só roda no save (#521).
  */
 async function insertCodingAssignment(
   supabase: SupabaseServerClient,

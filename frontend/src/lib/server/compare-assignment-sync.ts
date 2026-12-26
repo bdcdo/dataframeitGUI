@@ -1,6 +1,6 @@
-// O status do assignment de comparação a partir do estado do banco, por
-// documento (`syncCompareAssignment`, em compare-sync.ts) ou para a rodada
-// corrente do projeto inteiro (`resyncProjectCompareAssignments`).
+// O status do assignment de comparação a partir do estado do banco, para a
+// rodada corrente do projeto inteiro (`resyncProjectCompareAssignments`). O voto
+// do revisor atualiza o dele na própria transação (compare-sync.ts).
 //
 // O status só era recalculado quando o revisor gravava um veredito ou uma
 // equivalência. Uma mudança de schema que tira a validade de vereditos
@@ -135,50 +135,60 @@ function sortByReopenPriority<T extends ReopenCandidate>(rows: T[]): T[] {
 }
 
 /**
- * O status que o assignment de comparação de um revisor deve ter num
- * documento, ou `null` quando não há o que decidir (menos de 2 respostas que
- * contam) e o status atual fica como está.
- *
- * Só veredito que ainda vale resolve a divergência: o mesmo critério do
- * Gabarito e da fila da Comparação (`review-validity.ts`). Um veredito dado
- * sobre outra versão da pergunta fecharia o parecer com uma célula que o
- * Gabarito não tem, e ninguém seria chamado a rearbitrá-la.
+ * Os campos que fecham o parecer do documento, ou `null` quando não há o que
+ * decidir (menos de 2 respostas que contam) e o status atual fica como está.
  *
  * O fecho lê a divergência a resolver do conjunto de comparação
  * (comparison-set.ts), a mesma que a fila mostra no estado default: resolver
  * tudo o que a tela mostra fecha o parecer (#217/#218). O piso é o
  * `defaultMinVersion`, o mesmo do gatilho; lentes da URL não redefinem "concluído".
  */
-export function compareAssignmentStatusFor(input: {
+export function compareFieldsToResolve(input: {
   project: CompareProjectRow;
-  documentId: string;
   /** Respostas do documento. */
   responses: readonly ComparisonCandidate[];
-  /** Reviews do revisor no documento. */
-  reviews: readonly ValidatableReview[];
   /** Equivalências de valor do projeto, por campo. */
   equivalencesByField: ValueEquivalencesByField;
-}): CompareAssignmentStatus | null {
-  const fields = input.project.pydantic_fields ?? [];
-  const fieldByName = new Map(fields.map((f) => [f.name, f]));
-  const reviewedFields = new Set(
-    input.reviews.flatMap((r) => (reviewIsValid(r, fieldByName.get(r.field_name)) ? [r.field_name] : [])),
-  );
-
+}): string[] | null {
   const set = comparisonSet({
-    fields,
+    fields: input.project.pydantic_fields ?? [],
     responses: input.responses,
     minVersion: defaultMinVersion(input.project),
     equivalencesByField: input.equivalencesByField,
   });
-
   // Sem ao menos 2 respostas que contam não há par a comparar, e a divergência
   // vazia viraria "concluido" num documento que ninguém comparou na versão
   // corrente (ex.: só codificações pré-versionamento, ou rodadas abaixo do piso
   // depois de um bump estrutural). "concluido" fica para o caso de >= 2
   // respostas com toda divergência resolvida ou fundida.
-  if (set.counted.length < 2) return null;
-  return resolveCompareStatus(set.toResolve, reviewedFields);
+  return set.counted.length < 2 ? null : set.toResolve;
+}
+
+/**
+ * O status que o assignment de comparação de um revisor deve ter num documento,
+ * ou `null` quando `compareFieldsToResolve` não tem o que decidir.
+ *
+ * Só veredito que ainda vale resolve a divergência: o mesmo critério do
+ * Gabarito e da fila da Comparação (`review-validity.ts`). Um veredito dado
+ * sobre outra versão da pergunta fecharia o parecer com uma célula que o
+ * Gabarito não tem, e ninguém seria chamado a rearbitrá-la.
+ *
+ * O voto e o desfazer decidem o mesmo no banco, com os vereditos lidos na
+ * transação (`sync_own_compare_assignment`); a integração confere as duas.
+ */
+export function compareAssignmentStatusFor(
+  input: Parameters<typeof compareFieldsToResolve>[0] & {
+    /** Reviews do revisor no documento. */
+    reviews: readonly ValidatableReview[];
+  },
+): CompareAssignmentStatus | null {
+  const toResolve = compareFieldsToResolve(input);
+  if (toResolve === null) return null;
+  const fieldByName = new Map((input.project.pydantic_fields ?? []).map((f) => [f.name, f]));
+  const reviewedFields = new Set(
+    input.reviews.flatMap((r) => (reviewIsValid(r, fieldByName.get(r.field_name)) ? [r.field_name] : [])),
+  );
+  return resolveCompareStatus(toResolve, reviewedFields);
 }
 
 export interface CompareAssignmentChange {
@@ -285,7 +295,6 @@ function planCompareResync(state: ProjectCompareState): PlannedChange[][] {
     for (const row of sortByReopenPriority(docAssignments)) {
       const next = compareAssignmentStatusFor({
         project: state.project,
-        documentId,
         responses: responsesByDoc.get(documentId) ?? [],
         reviews: reviewsByDocUser.get(`${documentId}:${row.user_id}`) ?? [],
         equivalencesByField: state.equivalencesByField,
@@ -319,7 +328,7 @@ async function applyCompareResync(
 
 /**
  * Recalcula o status dos assignments de comparação da rodada corrente do
- * projeto, com a mesma regra de `syncCompareAssignment`, e grava os que
+ * projeto, com a mesma regra do voto (compare-sync.ts), e grava os que
  * mudaram. Os de rodadas antigas não são lidos nem gravados. Idempotente:
  * rodar duas vezes seguidas não muda nada na segunda. Com `dryRun`, só lê e
  * devolve o que mudaria. Com `documentIds`, só esses documentos (a
