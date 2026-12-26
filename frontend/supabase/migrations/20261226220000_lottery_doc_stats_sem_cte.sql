@@ -21,15 +21,13 @@ SELECT
   document.project_id,
   document.external_id,
   document.title,
-  COALESCE(response_stats.human_coding_count, 0)::integer AS human_coding_count,
+  response_stats.human_coding_count::integer AS human_coding_count,
   COALESCE(response_stats.has_llm_response, false) AS has_llm_response,
-  COALESCE(assignment_stats.active_codificacao, 0)::integer AS active_codificacao,
-  COALESCE(assignment_stats.active_comparacao, 0)::integer AS active_comparacao,
-  COALESCE(assignment_stats.has_assignment_in_current_round, false)
-    AS has_assignment_in_current_round,
+  assignment_stats.active_codificacao::integer AS active_codificacao,
+  assignment_stats.active_comparacao::integer AS active_comparacao,
+  assignment_stats.has_assignment_in_current_round,
   COALESCE(assignment_stats.batch_ids, ARRAY[]::uuid[]) AS batch_ids,
-  COALESCE(assignment_stats.has_assignment_in_current_round, false)
-    AS has_any_assignment_ever
+  assignment_stats.has_assignment_in_current_round AS has_any_assignment_ever
 FROM public.documents AS document
 JOIN public.projects AS project ON project.id = document.project_id
 LEFT JOIN LATERAL (
