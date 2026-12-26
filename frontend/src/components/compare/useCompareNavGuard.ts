@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import { toast } from "sonner";
 import type { CompareQueueScope } from "./CompareQueueTabs";
 
@@ -60,10 +60,18 @@ export function useCompareNavGuard({
   changeFilter,
   changeQueue,
 }: UseCompareNavGuardParams) {
+  // Lido no clique, por ref: nas deps, preparar ou descartar um rascunho trocaria a
+  // identidade de toda a navegação e redesenharia a fila inteira. O layout effect
+  // roda no mesmo commit, antes de qualquer evento seguinte.
+  const pendingRef = useRef(hasPendingVerdict);
+  useLayoutEffect(() => {
+    pendingRef.current = hasPendingVerdict;
+  }, [hasPendingVerdict]);
+
   const guardNavigation = useCallback(() => {
     // In-flight: bloqueio silencioso (o botão já exibe "Salvando...").
     if (isSaveInFlight()) return false;
-    if (hasPendingVerdict) {
+    if (pendingRef.current) {
       // `id` fixo: tentativas repetidas (tecla `n` segurada, onValueChange
       // duplo do Radix Tabs) atualizam o mesmo toast em vez de empilhar.
       toast.warning(
@@ -73,7 +81,7 @@ export function useCompareNavGuard({
       return false;
     }
     return true;
-  }, [hasPendingVerdict, isSaveInFlight]);
+  }, [isSaveInFlight]);
 
   return {
     guardNavigation,

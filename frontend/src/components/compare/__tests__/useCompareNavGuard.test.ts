@@ -73,4 +73,31 @@ describe("useCompareNavGuard", () => {
     expect(nav.guardNavigation()).toBe(false);
     expect(toastWarning).not.toHaveBeenCalled();
   });
+
+  it("preparar e descartar mudam o gate sem trocar a identidade da navegação", () => {
+    const navigation = {
+      isSaveInFlight: () => false,
+      handleDocNavigate: vi.fn(),
+      setFieldIndex: vi.fn(),
+      handleNextDoc: vi.fn(),
+      goNextField: vi.fn(),
+      goPrevField: vi.fn(),
+      changeFilter: vi.fn(),
+      changeQueue: vi.fn(),
+    };
+    const { result, rerender } = renderHook(
+      ({ pending }) => useCompareNavGuard({ hasPendingVerdict: pending, ...navigation }),
+      { initialProps: { pending: false } },
+    );
+    const { navigateDoc } = result.current;
+
+    rerender({ pending: true });
+    expect(result.current.navigateDoc).toBe(navigateDoc);
+    navigateDoc(1);
+    expect(navigation.handleDocNavigate).not.toHaveBeenCalled();
+
+    rerender({ pending: false });
+    navigateDoc(1);
+    expect(navigation.handleDocNavigate).toHaveBeenCalledWith(1);
+  });
 });

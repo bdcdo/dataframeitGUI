@@ -7,7 +7,7 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
-import { DocumentReader } from "@/components/shared/DocumentReader";
+import { StableDocumentReader } from "@/components/shared/StableDocumentReader";
 import {
   ReviewQueueDocList,
   type ReviewQueueDocListEntry,
@@ -163,7 +163,7 @@ function AutoReviewPageInner({
         />
         <ResizablePanelGroup className="flex-1">
           <ResizablePanel defaultSize="50%" minSize="25%">
-            <DocumentReader key={doc.docId} text={doc.text} pdfUrl={doc.pdfUrl} />
+            <StableDocumentReader key={doc.docId} text={doc.text} pdfUrl={doc.pdfUrl} />
           </ResizablePanel>
           <ResizableHandle withHandle />
           <ResizablePanel defaultSize="50%" minSize="25%">
