@@ -463,7 +463,9 @@ describe("fronteira do Supabase admin client", () => {
       fs.rmSync(root, { recursive: true, force: true });
       fs.rmSync(decoy, { recursive: true, force: true });
     }
-  });
+    // São vários processos `git` em sequência: numa máquina de CI lenta, a espera
+    // por eles passou dos 5 s padrão.
+  }, 30_000);
 
   it("não aceita nenhum nome público com marcador de secret", () => {
     const scannedFiles = securityTextFiles(REPO_ROOT);
