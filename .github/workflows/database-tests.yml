@@ -32,11 +32,9 @@ jobs:
       # Postgres, PostgREST e Auth nas versões da produção, e não nas da CLI.
       - run: ./scripts/pin-supabase-versions.sh
       - run: npm ci
-      # O `start` num runner novo cria o banco e aplica todas as migrations, então
-      # um `db reset` em seguida só as aplicaria de novo. Ficam de fora os
-      # serviços que nenhuma suíte chama, cujas imagens eram a maior parte da
-      # espera; as suítes usam Postgres, Auth, PostgREST, Storage e o Kong. Suíte
-      # que passe a usar outro serviço falha aqui até ele sair desta lista.
+      # Sem `db reset` depois: num runner novo o `start` já aplica todas as
+      # migrations. O `-x` tira os serviços que nenhuma suíte chama; suíte nova
+      # que precise de um deles falha até ele sair da lista.
       - run: npx supabase start -x studio,postgres-meta,logflare,vector,edge-runtime,realtime,imgproxy,mailpit
 
       # O mesmo runner do hook `db-tests` (pre-push): a lista de suítes vive só
