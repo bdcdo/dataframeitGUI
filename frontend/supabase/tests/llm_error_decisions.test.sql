@@ -100,6 +100,72 @@ BEGIN
 END $$;
 RESET ROLE;
 
+-- Quem recebe o contexto recalculado: membro, criador e master. Os demais, NULL
+-- na chamada direta e nenhuma linha na leitura.
+INSERT INTO auth.users (id, email) VALUES
+  ('a9a00000-0000-0000-0000-000000000005', 'decision-master@example.test'),
+  ('a9a00000-0000-0000-0000-000000000006', 'decision-revoked@example.test');
+INSERT INTO public.clerk_user_mapping (clerk_user_id, supabase_user_id, access_sync_version) VALUES
+  ('a9a00000-0000-0000-0000-000000000005', 'a9a00000-0000-0000-0000-000000000005', 1),
+  ('a9a00000-0000-0000-0000-000000000006', 'a9a00000-0000-0000-0000-000000000006', 0);
+INSERT INTO public.master_users (user_id) VALUES ('a9a00000-0000-0000-0000-000000000005');
+-- Membro do projeto, mas com o acesso ainda nao sincronizado.
+INSERT INTO public.project_members (project_id, user_id, role) VALUES
+  ('a9b00000-0000-0000-0000-000000000001', 'a9a00000-0000-0000-0000-000000000006', 'coordenador');
+-- O de fora coordena e cria outro projeto.
+INSERT INTO public.projects (id, name, created_by) VALUES
+  ('a9b00000-0000-0000-0000-000000000009', 'Outro projeto', 'a9a00000-0000-0000-0000-000000000004');
+INSERT INTO public.project_members (project_id, user_id, role) VALUES
+  ('a9b00000-0000-0000-0000-000000000009', 'a9a00000-0000-0000-0000-000000000004', 'coordenador');
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE
+  quem RECORD;
+  contexto JSONB;
+  linhas INTEGER;
+BEGIN
+  FOR quem IN SELECT * FROM (VALUES
+    ('a9a00000-0000-0000-0000-000000000001', true, 'criador sem membership'),
+    ('a9a00000-0000-0000-0000-000000000002', true, 'resolver'),
+    ('a9a00000-0000-0000-0000-000000000003', true, 'pesquisador'),
+    ('a9a00000-0000-0000-0000-000000000005', true, 'master'),
+    ('a9a00000-0000-0000-0000-000000000004', false, 'coordenador de outro projeto'),
+    ('a9a00000-0000-0000-0000-000000000006', false, 'membro sem acesso sincronizado'),
+    (NULL, false, 'sem identidade')
+  ) AS papel(id, acessa, nome) LOOP
+    PERFORM set_config('request.jwt.claims',
+      CASE WHEN quem.id IS NULL THEN '{}' ELSE jsonb_build_object('sub', quem.id, 'supabase_uid', quem.id)::TEXT END, true);
+    contexto := public.llm_error_context('a9b00000-0000-0000-0000-000000000001', 'a9c00000-0000-0000-0000-000000000001', 'q',
+      'a9d00000-0000-0000-0000-000000000001', 'a9d00000-0000-0000-0000-000000000002', 'comparacao', 'a9e00000-0000-0000-0000-000000000001');
+    IF (contexto IS NOT NULL) IS DISTINCT FROM quem.acessa THEN
+      RAISE EXCEPTION 'FALHOU: contexto para % deveria ser %', quem.nome, quem.acessa;
+    END IF;
+    SELECT count(*) INTO linhas FROM public.read_error_resolutions('a9b00000-0000-0000-0000-000000000001')
+      WHERE field_name = 'q' AND current_context = context;
+    IF linhas <> quem.acessa::INTEGER THEN
+      RAISE EXCEPTION 'FALHOU: % leu % decisões, esperado %', quem.nome, linhas, quem.acessa::INTEGER;
+    END IF;
+  END LOOP;
+END $$;
+
+-- A leitura paginada so calcula o contexto das linhas da pagina: a funcao tem de
+-- ser embutida na consulta. Um SET nela traria de volta o Function Scan, que
+-- avalia o projeto inteiro por pagina e estoura o statement_timeout.
+DO $$
+DECLARE
+  linha TEXT;
+  plano TEXT := '';
+BEGIN
+  FOR linha IN EXECUTE $q$
+    EXPLAIN SELECT * FROM public.read_error_resolutions('a9b00000-0000-0000-0000-000000000001') AS decision
+    WHERE decision.id > '00000000-0000-0000-0000-000000000000' ORDER BY decision.id LIMIT 1000 $q$
+  LOOP plano := plano || linha || E'\n'; END LOOP;
+  IF plano LIKE '%Function Scan on read_error_resolutions%' OR plano NOT LIKE '%on error_resolutions%' THEN
+    RAISE EXCEPTION E'FALHOU: read_error_resolutions não foi embutida:\n%', plano;
+  END IF;
+END $$;
+RESET ROLE;
+
 UPDATE public.responses SET answers = '{"q":"alterado","other":"igual"}' WHERE id = 'a9d00000-0000-0000-0000-000000000001';
 DO $$
 BEGIN
