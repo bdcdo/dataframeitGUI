@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import { cn, resolveDocTitle } from "@/lib/utils";
 import { CheckCircle2, Circle } from "lucide-react";
 import { DocListPanel } from "@/components/shared/DocListPanel";
@@ -36,7 +37,9 @@ function StatusDot({ status }: { status: DocListEntry["assignmentStatus"] }) {
   return <Circle className="size-3 text-muted-foreground/50" />;
 }
 
-export function CompareDocList({
+/** Memoizado: a fila inteira não precisa ser redesenhada a cada tecla do comentário
+ *  nem a cada card escolhido, só quando a contagem ou o documento atual mudam. */
+export const CompareDocList = memo(function CompareDocList({
   docs,
   currentIndex,
   onSelect,
@@ -85,4 +88,4 @@ export function CompareDocList({
         })}
     </DocListPanel>
   );
-}
+});

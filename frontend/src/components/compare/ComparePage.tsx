@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { FullscreenNav } from "@/components/shared/FullscreenNav";
 import { CompareNav } from "./CompareNav";
 import type { CompareQueueScope } from "./CompareQueueTabs";
@@ -265,11 +265,9 @@ export function ComparePage({
     hasPendingVerdict,
   });
 
-  const docListEntries = buildDocListEntries(
-    documents,
-    coverageByDoc,
-    divergentFields,
-    localReviews,
+  const docListEntries = useMemo(
+    () => buildDocListEntries(documents, coverageByDoc, divergentFields, localReviews),
+    [documents, coverageByDoc, divergentFields, localReviews],
   );
   const frame = {
     showQueueTabs: isCoordinator,
