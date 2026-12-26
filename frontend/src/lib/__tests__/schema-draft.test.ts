@@ -6,7 +6,7 @@ import {
   readSchemaDraft,
   type SchemaDraftEnvelopeV4,
 } from "@/lib/schema-draft";
-import { FIELD_ID_PATTERN, PYDANTIC_FIELD_PROPERTY_KEYS } from "@/lib/pydantic-field";
+import { FIELD_ID_PATTERN, PYDANTIC_FIELD_PROPERTY_KEYS } from "@/lib/pydantic-field-schema";
 import { snapshotOf } from "@/lib/schema-utils";
 import type { FieldCondition, PydanticField } from "@/lib/types";
 

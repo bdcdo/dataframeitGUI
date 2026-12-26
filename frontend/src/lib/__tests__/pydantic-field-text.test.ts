@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  parseSaveablePydanticFields,
-  stripLikePython,
-} from "@/lib/pydantic-field";
+import { stripLikePython } from "@/lib/pydantic-field";
+import { parseSaveablePydanticFields } from "@/lib/pydantic-field-schema";
 import type { PydanticField } from "@/lib/types";
 
 // Os textos do schema atravessam duas linguagens: o backend os apara com `str.strip()` antes de mandá-los ao

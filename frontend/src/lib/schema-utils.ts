@@ -12,9 +12,6 @@ import {
   resolveTarget,
 } from "@/lib/pydantic-field";
 
-// O schema Zod é a fonte única das regras estruturais e semânticas de campos.
-export { validatePydanticFields as validateGUIFields } from "./pydantic-field";
-
 // ---------- Detecção de conflito de condition ao remover opção ----------
 
 export type ConditionConflict = {

@@ -358,7 +358,7 @@ BEGIN
       '[{"document_id":"72000000-0000-0000-0000-000000000003","user_id":null}]'::jsonb,
       false
     );
-  EXCEPTION WHEN serialization_failure THEN
+  EXCEPTION WHEN SQLSTATE 'P0R02' THEN
     v_rejected := true;
   END;
   IF NOT v_rejected THEN
@@ -373,7 +373,7 @@ BEGIN
       '[{"document_id":"72000000-0000-0000-0000-000000000005","user_id":null}]'::jsonb,
       false
     );
-  EXCEPTION WHEN serialization_failure THEN
+  EXCEPTION WHEN SQLSTATE 'P0R02' THEN
     v_rejected := true;
   END;
   IF NOT v_rejected THEN
@@ -436,7 +436,7 @@ BEGIN
 END $$;
 
 -- ON CONFLICT nao pode transformar uma proposta de duas atribuicoes num lote
--- parcial de uma. O erro 40001 reverte inclusive a linha que chegou a inserir.
+-- parcial de uma. O erro P0R02 reverte inclusive a linha que chegou a inserir.
 INSERT INTO public.projects (id, name) VALUES
   ('71000000-0000-0000-0000-000000000004', 'partial insert rollback');
 INSERT INTO public.documents (id, project_id, text) VALUES
@@ -468,7 +468,7 @@ BEGIN
       '[{"document_id":"72000000-0000-0000-0000-000000000006","user_id":"70000000-0000-0000-0000-000000000001"},{"document_id":"72000000-0000-0000-0000-000000000006","user_id":"70000000-0000-0000-0000-000000000002"}]'::jsonb,
       false
     );
-  EXCEPTION WHEN serialization_failure THEN
+  EXCEPTION WHEN SQLSTATE 'P0R02' THEN
     v_rejected := true;
   END;
 
@@ -477,7 +477,7 @@ BEGIN
      OR (SELECT count(*) FROM public.assignment_batches WHERE project_id = '71000000-0000-0000-0000-000000000004') <> v_before_batches THEN
     RAISE EXCEPTION 'FALHOU: conflito parcial nao reverteu lote e assignments';
   END IF;
-  RAISE NOTICE 'OK: insercao parcial falha com 40001 e rollback completo';
+  RAISE NOTICE 'OK: insercao parcial falha com P0R02 e rollback completo';
 END $$;
 
 DO $$

@@ -115,6 +115,34 @@ describe("LLM Insights — cursor nas fontes reais", () => {
     });
   });
 
+  it("fora da auto-revisão, só lê o conteúdo dos documentos com veredito, e conta todos os do LLM", async () => {
+    const field = { id: "11111111-1111-4111-8111-111111111111", name: "q1", type: "text", options: null, description: "P", hash: "h" };
+    tableData.projects = [{ id: "p1", pydantic_fields: [field], schema_revision: 0, automation_mode: "compare_humans" }];
+    const answer = (id: string, documentId: string, type: string, value: string, isLatest = true) => ({
+      id, document_id: documentId, project_id: "p1", respondent_type: type, respondent_id: type === "humano" ? "ana" : null,
+      respondent_name: id, is_latest: isLatest, is_partial: false, answers: { q1: value }, justifications: {},
+      answer_field_hashes: { q1: "h" }, created_at: "2026-01-01",
+      schema_version_major: 1, schema_version_minor: 0, schema_version_patch: 0,
+    });
+    tableData.documents = ["d1", "d2"].map((id) => ({ id, title: id, external_id: null, project_id: "p1", excluded_at: null, exclusion_pending_at: null }));
+    // A escolhida pela arbitragem já foi substituída: ainda precisa ser lida.
+    tableData.responses = [
+      answer("h0", "d1", "humano", "Sim", false), answer("h1", "d1", "humano", "Talvez"), answer("l1", "d1", "llm", "Não"),
+      answer("l2", "d2", "llm", "Não"),
+    ];
+    tableData.reviews = [{
+      id: "rv1", project_id: "p1", document_id: "d1", field_name: "q1", verdict: "Sim", chosen_response_id: "h0",
+      comment: null, reviewer_role: null, decided_at: "2026-01-02", field_hash: "h",
+    }];
+
+    await renderPage();
+    expect(captured.view?.errors).toMatchObject([{ documentId: "d1", chosenVerdict: "Sim", chosenValue: "Sim", llmAnswer: "Não" }]);
+    expect(captured.view?.summary).toEqual({ totalLlmDocs: 2, unreviewedLlmDocs: 1 });
+    const contentReads = readCalls.filter((call) => call.table === "responses" && /\banswers\b/.test(call.columns));
+    expect(contentReads).toHaveLength(1);
+    expect(contentReads[0].filters).toContainEqual(["in", "document_id", ["d1"]]);
+  });
+
   it("erro intermediário na RPC impede taxa calculada sobre dados parciais", async () => {
     rpcResults = { read_error_resolutions: [
       { data: Array.from({ length: 1000 }, (_, i) => ({ id: `r${String(i).padStart(4, "0")}` })) },

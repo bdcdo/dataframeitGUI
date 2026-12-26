@@ -5,7 +5,7 @@ import { makeFilterAwareSupabaseMock } from "@/test-utils/supabase-mock";
 const createSupabaseAdmin = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdmin }));
 
-import { loadAutoReviewQueue } from "@/lib/server/auto-review-queue";
+import { loadAutoReviewQueue, type AutoReviewScope } from "@/lib/server/auto-review-queue";
 
 // As regras de cada célula estão em `auto-review-computed.test.ts`. Aqui, o que
 // a fila lê do banco e o que ela deixa de fora.
@@ -54,11 +54,11 @@ beforeEach(() => {
   };
 });
 
-function load(queryErrors: Record<string, { message: string }> = {}, documentId?: string) {
+function load(queryErrors: Record<string, { message: string }> = {}, scope?: AutoReviewScope) {
   const { field_reviews = [], ...visible } = tables;
   const client = (tableData: Record<string, Row[]>) => makeFilterAwareSupabaseMock({ tableData, writeCalls: [], queryErrors });
   createSupabaseAdmin.mockReturnValue(client({ field_reviews }));
-  return loadAutoReviewQueue(client(visible) as unknown as SupabaseServerClient, "p1", documentId);
+  return loadAutoReviewQueue(client(visible) as unknown as SupabaseServerClient, "p1", scope);
 }
 const pendingDocuments = async () => (await load()).pending.map((item) => item.documentId);
 
@@ -89,8 +89,31 @@ describe("loadAutoReviewQueue", () => {
     tables.documents.push(document("d2"));
     tables.responses.push(response("d2", "ana", "sim"), response("d2", null, "não"));
     tables.field_reviews = [decision({ document_id: "d2" })];
-    expect((await load({}, "d1")).cells.map((cell) => cell.documentId)).toEqual(["d1"]);
-    expect((await load({}, "d2")).pending).toEqual([]);
+    expect((await load({}, { documentId: "d1" })).cells.map((cell) => cell.documentId)).toEqual(["d1"]);
+    expect((await load({}, { documentId: "d2" })).pending).toEqual([]);
+  });
+
+  // A responsável por um campo depende dos outros codificadores do documento, e
+  // o recorte por pessoa não pode perdê-los.
+  it("com uma pessoa, a fila dela é a mesma da leitura do projeto inteiro", async () => {
+    const ids = Array.from({ length: 1200 }, (_, i) => `d${String(i).padStart(4, "0")}`);
+    const pick = (i: number, options: string[]) => options[i % options.length];
+    tables.project_members.push({ project_id: "p1", user_id: "bia" }, { project_id: "p1", user_id: "caio" });
+    tables.documents = ids.map((id) => document(id));
+    tables.responses = ids.flatMap((id, i) => [
+      response(id, pick(i, ["ana", "bia", "caio"]), pick(i, ["sim", "não"]), { id: `${pick(i, ["a", "z"])}-${id}` }),
+      response(id, pick(i, ["bia", "caio", "ana"]), "sim", { id: `m-${id}` }),
+      response(id, null, "não"),
+    ]);
+    const pendingOf = async (person: string, scope?: AutoReviewScope) => {
+      const { pending } = await load({}, scope);
+      return pending.filter((item) => item.human?.respondent_id === person)
+        .toSorted((a, b) => (a.documentId < b.documentId ? -1 : 1));
+    };
+    const ana = await pendingOf("ana", { coderId: "ana" });
+    expect(ana.length).toBeGreaterThan(100);
+    expect(ana).toEqual(await pendingOf("ana"));
+    expect((await load({}, { coderId: "ninguém" })).cells).toEqual([]);
   });
 
   it("documento excluído ou com exclusão pendente fica de fora", async () => {

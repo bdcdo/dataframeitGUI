@@ -7,7 +7,7 @@ import {
   saveSchemaFromGUI,
   publishMajorVersion,
 } from "@/actions/schema";
-import { validateGUIFields } from "@/lib/schema-utils";
+import { validatePydanticFields } from "@/lib/pydantic-field-schema";
 import {
   applyInstructionChoices,
   type InstructionChangeChoices,
@@ -97,7 +97,7 @@ export function useSchemaEditorActions({
     try {
       const submission = prepareSubmission();
       setValidationAttempted(true);
-      const errs = validateGUIFields(submission.fields);
+      const errs = validatePydanticFields(submission.fields);
       if (errs.length > 0) return null;
       setValidationAttempted(false);
       return await confirmInstructionChanges(

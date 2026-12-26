@@ -136,11 +136,11 @@ BEGIN
 
   -- Recusados, cada um pela guarda que o descreve (SQLSTATE esperado).
   FOR kase IN SELECT * FROM (VALUES
-      ('s', '"B"'::JSONB, '40001', 'valor que não é a resposta do LLM'),
-      ('s', '" a"'::JSONB, '40001', 'a resposta de um pesquisador com outro texto'),
-      ('t', '"ADA"'::JSONB, '40001', 'o texto do pesquisador ligado ao LLM por par "="'),
-      ('c', '"A"'::JSONB, '40001', 'valor preenchido com o LLM em branco'),
-      ('cm', '""'::JSONB, '40001', 'branco que não é o canônico do tipo'),
+      ('s', '"B"'::JSONB, 'P0R02', 'valor que não é a resposta do LLM'),
+      ('s', '" a"'::JSONB, 'P0R02', 'a resposta de um pesquisador com outro texto'),
+      ('t', '"ADA"'::JSONB, 'P0R02', 'o texto do pesquisador ligado ao LLM por par "="'),
+      ('c', '"A"'::JSONB, 'P0R02', 'valor preenchido com o LLM em branco'),
+      ('cm', '""'::JSONB, 'P0R02', 'branco que não é o canônico do tipo'),
       ('s4', '""'::JSONB, '22023', 'branco fora de pergunta condicional'),
       ('s5', '"Z"'::JSONB, '22023', 'resposta do LLM fora do domínio da pergunta'),
       ('s6', '"A"'::JSONB, '22023', 'arbitragem que escolheu a própria resposta do LLM')

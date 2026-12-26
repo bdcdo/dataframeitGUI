@@ -6,12 +6,12 @@ import type {
   ReviewedField,
   RespondentAnswer,
 } from "./types";
+import { isBlankAnswer } from "@/lib/blank-answer";
 import {
   decisionUnderVerdict,
   effectiveErrorResolution,
   errorResolutionComment,
   ERROR_DECISION_LABELS,
-  isBlankAnswer,
   type ErrorResolutionRow,
   type EffectiveErrorResolution,
 } from "@/lib/error-resolution";

@@ -36,9 +36,33 @@ type ComparisonReview = ValidatableReview & { id: string; document_id: string };
 
 const QUEUE = "Não foi possível carregar a fila de auto-revisão";
 
+/** O recorte da fila: um documento, ou os documentos que a pessoa codificou. */
+export type AutoReviewScope = { documentId: string } | { coderId: string };
+
+async function scopeDocumentIds(
+  client: SupabaseServerClient,
+  projectId: string,
+  scope: AutoReviewScope | undefined,
+): Promise<string[] | undefined> {
+  if (!scope) return undefined;
+  if ("documentId" in scope) return [scope.documentId];
+  const coded = await readAllOrThrow(QUEUE, fetchAllAfterId<{ id: string; document_id: string }>(() =>
+    client
+      .from("responses")
+      .select("id, document_id")
+      .eq("project_id", projectId)
+      .eq("respondent_id", scope.coderId)
+      .eq("respondent_type", "humano")
+      .eq("is_latest", true),
+  ));
+  return coded.map((response) => response.document_id);
+}
+
 /**
- * A fila de auto-revisão do projeto, ou só de um documento, calculada das
- * respostas correntes.
+ * A fila de auto-revisão do projeto, ou só do recorte, calculada das respostas
+ * correntes. Com `coderId`, a fila da pessoa sai completa, porque pendência dela
+ * só existe em documento que ela codificou, sem ler as respostas dos outros
+ * documentos; `documentsWithoutLlm` conta só o recorte.
  * Lança quando uma leitura falha: a fila sem uma parte dos dados mostraria
  * pendência já decidida, ou nenhuma.
  *
@@ -50,8 +74,9 @@ const QUEUE = "Não foi possível carregar a fila de auto-revisão";
 export async function loadAutoReviewQueue(
   client: SupabaseServerClient,
   projectId: string,
-  documentId?: string,
+  scope?: AutoReviewScope,
 ): Promise<AutoReviewQueue> {
+  const documentId = scope && "documentId" in scope ? scope.documentId : undefined;
   const [projectRead, documents, responses, reviews, equivalences, decisions, membersRead] = await Promise.all([
     client.from("projects").select("pydantic_fields, automation_mode").eq("id", projectId).maybeSingle(),
     readAllOrThrow(QUEUE, fetchAllAfterId<{ id: string }>(() =>
@@ -62,12 +87,14 @@ export async function loadAutoReviewQueue(
         .is("excluded_at", null)
         .is("exclusion_pending_at", null),
     )),
-    readAllOrThrow(QUEUE, fetchLatestResponses<AutoReviewResponse>(
-      client,
-      projectId,
-      "is_partial, answers, answer_field_hashes",
-      documentId,
-    )),
+    scopeDocumentIds(client, projectId, scope).then((documentIds) =>
+      readAllOrThrow(QUEUE, fetchLatestResponses<AutoReviewResponse>(
+        client,
+        projectId,
+        "is_partial, answers, answer_field_hashes",
+        documentIds,
+      )),
+    ),
     readAllOrThrow(QUEUE, fetchAllAfterId<ComparisonReview>(() =>
       client
         .from("reviews")

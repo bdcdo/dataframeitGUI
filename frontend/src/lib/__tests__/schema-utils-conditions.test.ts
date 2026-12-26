@@ -2,8 +2,8 @@ import { describe, it, expect } from "vitest";
 import {
   findConditionConflicts,
   stripOptionFromConditions,
-  validateGUIFields,
 } from "@/lib/schema-utils";
+import { validatePydanticFields as validateGUIFields } from "@/lib/pydantic-field-schema";
 import type { PydanticField } from "@/lib/types";
 
 let fieldIdSeq = 0;

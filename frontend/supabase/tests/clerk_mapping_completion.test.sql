@@ -255,7 +255,7 @@ BEGIN
     );
     RAISE EXCEPTION 'TESTE FALHOU: add aceitou snapshot stale';
   EXCEPTION
-    WHEN serialization_failure THEN
+    WHEN SQLSTATE 'P0R02' THEN
       NULL;
   END;
 
@@ -274,7 +274,7 @@ BEGIN
     );
     RAISE EXCEPTION 'TESTE FALHOU: add aceitou placeholder stale';
   EXCEPTION
-    WHEN serialization_failure THEN
+    WHEN SQLSTATE 'P0R02' THEN
       NULL;
   END;
 

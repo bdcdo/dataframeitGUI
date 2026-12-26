@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { validateGUIFields } from "@/lib/schema-utils";
 import { toast } from "sonner";
 import { SchemaBuilderGUI } from "./SchemaBuilderGUI";
 import { ValidationErrorPanel } from "./ValidationErrorPanel";
@@ -17,7 +16,7 @@ import {
   type SchemaDraftConflict,
 } from "@/hooks/useSchemaDraft";
 import type { PydanticField } from "@/lib/types";
-import { parsePydanticFields } from "@/lib/pydantic-field";
+import { parsePydanticFields, validatePydanticFields } from "@/lib/pydantic-field-schema";
 import { unresolvedSchemaConflicts } from "@/lib/schema-merge";
 
 interface SchemaEditorSessionProps {
@@ -92,7 +91,7 @@ function currentValidationErrors(
   attempted: boolean,
   fields: PydanticField[],
 ): string[] {
-  return attempted ? validateGUIFields(fields) : [];
+  return attempted ? validatePydanticFields(fields) : [];
 }
 
 function pendingConflictCount(conflict: SchemaDraftConflict | null): number | null {
