@@ -4,7 +4,7 @@ import { requirePageAuthUser } from "@/lib/auth/page-auth";
 import { coordinatorGate } from "@/lib/project-access";
 import { LlmInsightsView } from "@/components/stats/LlmInsightsView";
 import { fetchActiveDocuments } from "@/lib/supabase/fetch-active-documents";
-import { fetchAllAfterId, rowOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { fetchAllAfterId, fetchAllIn, rowOrThrow, type PagedRead } from "@/lib/supabase/fetch-all-paged";
 import { fetchProjectValueEquivalences } from "@/lib/server/value-equivalence-query";
 import {
   computeLlmErrorMetrics,
@@ -12,7 +12,7 @@ import {
   type MetricsResponse,
   type MetricsReview,
 } from "@/lib/llm-error-metrics";
-import { computeAutoReviewCells, type AutoReviewResponse } from "@/lib/auto-review-computed";
+import { computeAutoReviewCells, usesAutoReview, type AutoReviewResponse } from "@/lib/auto-review-computed";
 import { fetchAutoReviewDecisions } from "@/lib/server/auto-review-query";
 import { groupValueEquivalencesByField } from "@/lib/equivalence";
 import { withProfileNames } from "@/lib/respondent-names";
@@ -31,19 +31,6 @@ type InsightsResponse = MetricsResponse & AutoReviewResponse;
 // ver `fetch-all-paged.ts` para a ordem e o cursor.
 function fetchMetricsSources(supabase: SupabaseServer, id: string) {
   return Promise.all([
-    // Todas as responses, de todas as rodadas e dos dois tipos de respondente:
-    // o union-find de equivalência precisa dos dois endpoints de cada par, e
-    // `chosen_response_id` pode apontar para uma resposta que não é mais
-    // `is_latest`. Paginado — um projeto grande passa de 1000 responses.
-    fetchAllAfterId<InsightsResponse>(
-      () =>
-        supabase
-          .from("responses")
-          .select(
-            "id, document_id, respondent_type, respondent_id, respondent_name, is_latest, is_partial, answers, justifications, answer_field_hashes, created_at, schema_version_major, schema_version_minor, schema_version_patch",
-          )
-          .eq("project_id", id),
-    ),
     // Todas as reviews, de qualquer rodada: quais valem e qual vale por
     // célula a métrica decide pela regra de `review-validity.ts`, que precisa
     // de `field_hash`. Sem o filtro de `chosen_response_id`, que a escolha por
@@ -76,6 +63,53 @@ function fetchMetricsSources(supabase: SupabaseServer, id: string) {
   ] as const);
 }
 
+interface InsightsResponses {
+  responses: Awaited<PagedRead<InsightsResponse>>;
+  /** Documentos com resposta vigente do LLM, medidos ou não. */
+  llmDocIds: Awaited<PagedRead<{ id: string; document_id: string }>>;
+}
+
+// As responses que a métrica lê, de todas as rodadas e dos dois tipos de
+// respondente: o union-find de equivalência precisa dos dois endpoints de cada
+// par, e `chosen_response_id` pode apontar para uma resposta que não é mais
+// `is_latest`.
+//
+// Fora da auto-revisão, a métrica só mede documento com veredito ou com decisão
+// gravada, e o conteúdo vem só desses: as respostas do projeto inteiro passavam
+// de 50 MB com 5 mil documentos. Na auto-revisão, consenso também conta, e toda
+// resposta é lida.
+async function fetchInsightsResponses(
+  supabase: SupabaseServer,
+  id: string,
+  automationMode: string | null,
+  measuredDocIds: readonly string[],
+): Promise<InsightsResponses> {
+  const responsesQuery = () =>
+    supabase
+      .from("responses")
+      .select(
+        "id, document_id, respondent_type, respondent_id, respondent_name, is_latest, is_partial, answers, justifications, answer_field_hashes, created_at, schema_version_major, schema_version_minor, schema_version_patch",
+      )
+      .eq("project_id", id);
+  if (usesAutoReview(automationMode)) {
+    const responses = await fetchAllAfterId<InsightsResponse>(responsesQuery);
+    const llm = responses.data.filter((response) => response.respondent_type === "llm" && response.is_latest);
+    return { responses, llmDocIds: { data: llm, error: null } };
+  }
+  const [responses, llmDocIds] = await Promise.all([
+    fetchAllIn<InsightsResponse>(measuredDocIds, (ids) => responsesQuery().in("document_id", ids)),
+    fetchAllAfterId<{ id: string; document_id: string }>(() =>
+      supabase
+        .from("responses")
+        .select("id, document_id")
+        .eq("project_id", id)
+        .eq("respondent_type", "llm")
+        .eq("is_latest", true),
+    ),
+  ]);
+  return { responses, llmDocIds };
+}
+
 // Falha numa fonte não pode virar número: a leitura paginada devolve o
 // que já acumulou JUNTO com o erro, então ignorá-lo exibiria uma taxa calculada
 // sobre um recorte arbitrário dos dados — ou "0 erros / 0%" sem aviso nenhum.
@@ -97,7 +131,6 @@ async function loadInsightsData(
     accessResult,
     profileNames,
     [
-      responsesResult,
       reviewsResult,
       documentsResult,
       errorResolutionsResult,
@@ -115,11 +148,18 @@ async function loadInsightsData(
     fetchMetricsSources(supabase, id),
   ]);
   const project = rowOrThrow("[llm-insights] projeto", projectRead);
+  const { responses: responsesResult, llmDocIds: llmDocIdsResult } = await fetchInsightsResponses(
+    supabase,
+    id,
+    project?.automation_mode ?? null,
+    [...reviewsResult.data, ...errorResolutionsResult.data].map((row) => row.document_id),
+  );
 
   return {
     project,
     accessResult,
     responses: withProfileNames(responsesResult.data, profileNames),
+    llmDocIds: new Set(llmDocIdsResult.data.map((response) => response.document_id)),
     reviews: reviewsResult.data,
     documents: documentsResult.data,
     errorResolutions: errorResolutionsResult.data,
@@ -127,6 +167,7 @@ async function loadInsightsData(
     decisions: decisionsResult.data,
     structuralError: firstStructuralError([
       responsesResult,
+      llmDocIdsResult,
       reviewsResult,
       documentsResult,
       errorResolutionsResult,
@@ -139,14 +180,9 @@ async function loadInsightsData(
 // Documentos que o LLM respondeu e que a métrica ainda não alcançou — o
 // rodapé dos cards avisa que a taxa não cobre o projeto inteiro.
 function buildSummary(
-  responses: MetricsResponse[],
+  llmDocIds: ReadonlySet<string>,
   reviewedEntries: { documentId: string }[],
 ): { totalLlmDocs: number; unreviewedLlmDocs: number } {
-  const llmDocIds = new Set(
-    responses
-      .filter((r) => r.respondent_type === "llm" && r.is_latest)
-      .map((r) => r.document_id),
-  );
   const measuredDocIds = new Set(reviewedEntries.map((e) => e.documentId));
   return {
     totalLlmDocs: llmDocIds.size,
@@ -169,6 +205,7 @@ export default async function LlmInsightsPage({
     project,
     accessResult,
     responses,
+    llmDocIds,
     reviews,
     documents,
     errorResolutions,
@@ -237,7 +274,7 @@ export default async function LlmInsightsPage({
     ),
   });
 
-  const summary = buildSummary(responses, reviewedEntries);
+  const summary = buildSummary(llmDocIds, reviewedEntries);
 
   // O dropdown de filtro por campo lista exatamente os campos que a métrica
   // mede — mesmo predicado, não uma cópia dele (um campo `human_only` no filtro
