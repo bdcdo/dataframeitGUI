@@ -1,6 +1,5 @@
 "use client";
 
-import { memo } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { CopyLinkButton } from "@/components/ui/CopyLinkButton";
@@ -32,7 +31,7 @@ interface CompareNavProps {
   guardNavigation?: () => boolean;
 }
 
-export const CompareNav = memo(function CompareNav({
+export function CompareNav({
   title,
   docIndex,
   totalDocs,
@@ -89,4 +88,4 @@ export const CompareNav = memo(function CompareNav({
       </div>
     </div>
   );
-});
+}
