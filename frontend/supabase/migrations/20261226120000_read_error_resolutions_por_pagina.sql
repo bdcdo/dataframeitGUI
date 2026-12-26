@@ -1,28 +1,20 @@
--- Leitura das decisoes sobre erros do LLM (`read_error_resolutions`) sem
--- reavaliar o projeto inteiro a cada pagina.
+-- `read_error_resolutions` calcula o contexto so das decisoes da pagina lida.
 --
--- O app le a RPC em paginas de 1000 (`fetchAllAfterId`), e cada linha recalcula
--- o contexto atual da celula em `llm_error_context`. Com `SET search_path`, o
--- Postgres nao embute a funcao na consulta: toda pagina calculava o contexto de
--- TODAS as decisoes e so depois aplicava cursor e LIMIT. Com 10 mil decisoes a
--- primeira pagina passava do `statement_timeout` de 8 s, e Gabarito, LLM Insights
--- e exportacao falhavam.
+-- O app le a RPC em paginas de 1000 (`fetchAllAfterId`). Com `SET search_path`, o
+-- Postgres nao embute a funcao na consulta: cada pagina calculava o contexto de
+-- TODAS as decisoes do projeto antes do cursor e do LIMIT, e com 10 mil decisoes
+-- passava do `statement_timeout` de 8 s.
 --
--- Tres mudancas, com o mesmo resultado linha a linha:
---   1. `read_error_resolutions` perde o `SET search_path` e passa a ser embutida:
---      cursor e LIMIT chegam a tabela antes do calculo. Ela e SECURITY INVOKER e
---      qualifica todo nome, entao o search_path de quem chama nao muda nada e a
---      RLS de `error_resolutions` segue valendo. NAO recolocar o SET: a suite
---      `llm_error_decisions` confere que ela e embutida.
---   2. `llm_error_context` confere o acesso por consulta direta, com plano em
---      cache, em vez de tres helpers replanejados por linha. A regra e a mesma.
---   3. `error_resolution_cell_answers_hash` vira plpgsql, pelo mesmo motivo.
+-- NAO recolocar o SET: a funcao e SECURITY INVOKER e qualifica todo nome, entao o
+-- search_path de quem chama nao muda nada. A suite `llm_error_decisions` confere
+-- que ela e embutida.
 --
--- So troca corpo de funcao: nao trava tabela nem reescreve dado. As permissoes de
--- EXECUTE sao mantidas pelo CREATE OR REPLACE.
+-- As outras duas rodam uma vez por decisao e passam a guardar o plano, com o mesmo
+-- resultado: `llm_error_context` consulta o acesso direto, sem os helpers, e
+-- `error_resolution_cell_answers_hash` vira plpgsql.
 
 CREATE OR REPLACE FUNCTION public.read_error_resolutions(p_project_id uuid) RETURNS TABLE(id uuid, project_id uuid, document_id uuid, field_name text, decision text, context jsonb, current_context jsonb, resolved_at timestamp with time zone, resolved_by uuid, note text, approved_value jsonb)
-    LANGUAGE sql STABLE
+    LANGUAGE sql STABLE SECURITY INVOKER
     AS $$
   SELECT r.id, r.project_id, r.document_id, r.field_name, r.decision, r.context,
     CASE WHEN r.context IS NOT NULL THEN public.llm_error_context(
