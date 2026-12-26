@@ -272,3 +272,12 @@ it("PDF com o nome do ID externo entra no documento só de texto, sem mudar o te
   });
   expect(await hardDeleteDocuments(projectId, [id, other])).toEqual({ count: 2 });
 });
+
+it("equivalência sem autor é recusada para quem não coordena o projeto", async () => {
+  signIn(researcher);
+  const session = await createSupabaseServer();
+  const { error } = await session.rpc("record_value_equivalences", {
+    p_rows: [{ project_id: projectId, document_id: documentId, field_name: "resumo", reviewer_id: null, source: "comparacao" }],
+  });
+  expect(error?.message).toBe("not allowed to record equivalences for this reviewer/project");
+});

@@ -186,20 +186,17 @@ BEGIN
     RAISE EXCEPTION 'FALHOU contrato: grants de apply_lottery_assignments';
   END IF;
 
-  -- Varredura sobre TODAS as views e TODOS os privilégios, não sobre uma lista
-  -- de nomes com SELECT. A primeira versão desta asserção checava apenas SELECT
-  -- em duas views, e por isso daria produção por limpa: lá, uma delas
-  -- (`final_answers`, removida em 20261223175000) tinha o SELECT revogado mas conservava
-  -- INSERT/UPDATE/DELETE para `anon` (ver 20260724140000).
+  -- O app não lê o banco como `anon`, e a chave publicável é pública: nenhuma
+  -- tabela, view ou função de `public` fica ao alcance dele (20261226210000).
   --
   -- Limitação conhecida: o Supabase local não reproduz os default privileges do
-  -- remoto, então esta asserção passa localmente mesmo quando o remoto viola.
-  -- Ela é uma rede contra regressão introduzida por migration, não substituto de
-  -- auditar o catálogo de produção.
+  -- remoto, então esta asserção pode passar aqui com o remoto violando. Ela é uma
+  -- rede contra regressão introduzida por migration, não substituto de auditar o
+  -- catálogo de produção.
   SELECT relation.oid::regclass::text INTO achado
   FROM pg_class AS relation
   WHERE relation.relnamespace = 'public'::regnamespace
-    AND relation.relkind = 'v'
+    AND relation.relkind IN ('r', 'v', 'm', 'p')
     AND has_table_privilege(
       'anon', relation.oid,
       'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'
@@ -207,7 +204,29 @@ BEGIN
   ORDER BY 1
   LIMIT 1;
   IF achado IS NOT NULL THEN
-    RAISE EXCEPTION 'FALHOU contrato: anon tem privilégio em view de public: %', achado;
+    RAISE EXCEPTION 'FALHOU contrato: anon tem privilégio em relação de public: %', achado;
+  END IF;
+
+  SELECT procedure.oid::regprocedure::text INTO achado
+  FROM pg_proc AS procedure
+  WHERE procedure.pronamespace = 'public'::regnamespace
+    AND has_function_privilege('anon', procedure.oid, 'EXECUTE')
+  ORDER BY 1
+  LIMIT 1;
+  IF achado IS NOT NULL THEN
+    RAISE EXCEPTION 'FALHOU contrato: função de public executável por anon: %', achado;
+  END IF;
+
+  -- TRUNCATE ignora a RLS.
+  SELECT relation.oid::regclass::text INTO achado
+  FROM pg_class AS relation
+  WHERE relation.relnamespace = 'public'::regnamespace
+    AND relation.relkind IN ('r', 'v', 'm', 'p')
+    AND has_table_privilege('authenticated', relation.oid, 'TRUNCATE')
+  ORDER BY 1
+  LIMIT 1;
+  IF achado IS NOT NULL THEN
+    RAISE EXCEPTION 'FALHOU contrato: authenticated pode truncar: %', achado;
   END IF;
 
   -- O Postgres não registra o que o corpo de uma função usa: remover tabela ou
