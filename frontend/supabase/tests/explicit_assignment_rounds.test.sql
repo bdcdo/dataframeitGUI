@@ -957,6 +957,78 @@ BEGIN
   RAISE NOTICE 'OK: contagem nula na fotografia e payload invalido, nao ausencia';
 END $$;
 
+-- O status da tarefa de codificação sai da resposta vigente, e a linha tem de
+-- trazer essa leitura. Sem a chave `response_id` ela diz "não havia resposta": com
+-- uma já gravada na rodada, é recusada. A rodada nova, que manda a linha sem a
+-- chave para quem codificou na rodada anterior, é o caso do projeto ...06 acima.
+INSERT INTO public.projects (id, name) VALUES
+  ('71000000-0000-0000-0000-000000000008', 'lottery coding read');
+INSERT INTO public.project_members (project_id, user_id, role) VALUES
+  ('71000000-0000-0000-0000-000000000008',
+   '70000000-0000-0000-0000-000000000001', 'coordenador'),
+  ('71000000-0000-0000-0000-000000000008',
+   '70000000-0000-0000-0000-000000000002', 'pesquisador');
+INSERT INTO public.documents (id, project_id, text) VALUES
+  ('72000000-0000-0000-0000-00000000000b', '71000000-0000-0000-0000-000000000008', 'coded doc');
+INSERT INTO public.responses (
+  project_id, document_id, respondent_id, respondent_type, answers, is_partial, schema_version_major, schema_version_minor, schema_version_patch
+) VALUES
+  ('71000000-0000-0000-0000-000000000008', '72000000-0000-0000-0000-00000000000b',
+   '70000000-0000-0000-0000-000000000002', 'humano', '{"q": "a"}'::jsonb, false, 0, 1, 0);
+
+DO $$
+DECLARE
+  v_project_id CONSTANT uuid := '71000000-0000-0000-0000-000000000008';
+  v_coder_row CONSTANT jsonb := '{"document_id":"72000000-0000-0000-0000-00000000000b","user_id":"70000000-0000-0000-0000-000000000002"}';
+  v_round_id uuid;
+  v_read jsonb;
+  v_constraint text;
+  v_rejected boolean := false;
+BEGIN
+  SELECT current_round_id INTO v_round_id FROM public.projects WHERE id = v_project_id;
+
+  BEGIN
+    PERFORM public.apply_lottery_assignments(
+      v_project_id, 'codificacao', v_round_id, NULL, false, '{}'::jsonb,
+      jsonb_build_array(v_coder_row), false);
+  EXCEPTION WHEN SQLSTATE 'P0R02' THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'FALHOU: sorteio gravou status de codificacao sem a leitura da resposta';
+  END IF;
+
+  -- A mesma linha, com a leitura vigente, passa: a recusa veio da falta dela.
+  SELECT jsonb_build_object('response_id', response.id, 'response_updated_at', response.updated_at)
+  INTO STRICT v_read
+  FROM public.responses AS response WHERE response.project_id = v_project_id;
+  PERFORM public.apply_lottery_assignments(
+    v_project_id, 'codificacao', v_round_id, NULL, false, '{}'::jsonb,
+    jsonb_build_array(v_coder_row || v_read), false);
+
+  -- Na comparação a leitura não se aplica: quem não codificou recebe a tarefa, e
+  -- quem codificou é barrado pela regra da comparação, não pela da leitura.
+  BEGIN
+    PERFORM public.apply_lottery_assignments(
+      v_project_id, 'comparacao', v_round_id, NULL, false, '{}'::jsonb,
+      jsonb_build_array(v_coder_row), false);
+  EXCEPTION WHEN check_violation OR SQLSTATE 'P0R02' THEN
+    GET STACKED DIAGNOSTICS v_constraint = CONSTRAINT_NAME;
+  END;
+  IF v_constraint IS DISTINCT FROM 'comparison_assignment_actor' THEN
+    RAISE EXCEPTION 'FALHOU: comparacao de quem codificou nao parou na regra dela: %', v_constraint;
+  END IF;
+  PERFORM public.apply_lottery_assignments(
+    v_project_id, 'comparacao', v_round_id, NULL, false, '{}'::jsonb,
+    '[{"document_id":"72000000-0000-0000-0000-00000000000b","user_id":"70000000-0000-0000-0000-000000000001"}]'::jsonb,
+    false);
+
+  IF (SELECT count(*) FROM public.assignments WHERE project_id = v_project_id) <> 2 THEN
+    RAISE EXCEPTION 'FALHOU: esperava a codificacao com leitura e a comparacao';
+  END IF;
+  RAISE NOTICE 'OK: sorteio de codificacao exige a leitura; o de comparacao, nao';
+END $$;
+
 -- #678: codificação humana parcial (is_partial) não conta como codificação no
 -- sorteio. Documento próprio, no fim da suíte, para não alterar os asserts
 -- anteriores sobre o documento ...03.
