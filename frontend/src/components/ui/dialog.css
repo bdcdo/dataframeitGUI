@@ -1,0 +1,22 @@
+/*
+ * Ao abrir um diálogo, o Radix muda no <body> duas propriedades herdadas, e o
+ * navegador recalcula o estilo da página inteira (19 mil elementos na tela de
+ * erros do LLM). As regras abaixo param a herança no contêiner da página.
+ */
+
+/* Variável do react-remove-scroll que nenhuma regra da página lê. */
+@property --removed-body-scroll-bar-size {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+/*
+ * O `pointer-events: none` do body é redundante com o overlay, que cobre a tela
+ * e recebe os cliques. Select e menu não têm overlay e continuam dependendo dele.
+ * `.min-h-screen` é o contêiner dos layouts. Um seletor genérico no lugar da
+ * classe faria o `:has` revisar milhares de elementos a cada abertura.
+ */
+body:has(> [data-slot="dialog-overlay"], > [data-slot="alert-dialog-overlay"]) > .min-h-screen {
+  pointer-events: auto;
+}
