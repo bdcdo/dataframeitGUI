@@ -139,3 +139,69 @@ describe("useDocumentText", () => {
     expect(mockGet).not.toHaveBeenCalled();
   });
 });
+
+describe("useDocumentText: documento seguinte", () => {
+  /** Buscas sob controle do teste, por id. */
+  function controlledFetches() {
+    const calls: Record<string, { resolve: () => void; reject: () => void }[]> = {};
+    mockGet.mockImplementation((_p, id) => new Promise((resolve, reject) => {
+      (calls[id] ??= []).push({
+        resolve: () => resolve({ text: `txt-${id}`, title: id, pdfUrl: null }),
+        reject: () => reject(new Error("rede")),
+      });
+    }));
+    return calls;
+  }
+  const open = (id: string, next: string | null, max?: number) =>
+    renderHook((p: { id: string; next: string | null }) => useDocumentText("p1", p.id, max, p.next), {
+      initialProps: { id, next },
+    });
+
+  it("só é buscado depois do aberto, e abri-lo não espera nem busca de novo", async () => {
+    const calls = controlledFetches();
+    const { result, rerender } = open("d1", "d2");
+    expect(Object.keys(calls)).toEqual(["d1"]);
+    await act(async () => calls.d1[0].resolve());
+    expect(Object.keys(calls)).toEqual(["d1", "d2"]);
+    expect(result.current.text).toBe("txt-d1");
+    await act(async () => calls.d2[0].resolve());
+
+    rerender({ id: "d2", next: null });
+    expect(result.current.text).toBe("txt-d2");
+    expect(result.current.loading).toBe(false);
+    expect(mockGet).toHaveBeenCalledTimes(2);
+  });
+
+  it("aberto com a busca ainda em voo, aproveita a mesma busca", async () => {
+    const calls = controlledFetches();
+    const { result, rerender } = open("d1", "d2");
+    await act(async () => calls.d1[0].resolve());
+    rerender({ id: "d2", next: null });
+    expect(result.current.loading).toBe(true);
+    await act(async () => calls.d2[0].resolve());
+    expect(result.current.text).toBe("txt-d2");
+    expect(calls.d2).toHaveLength(1);
+  });
+
+  it("a falha dele não aparece, e abri-lo busca de novo", async () => {
+    const calls = controlledFetches();
+    const { result, rerender } = open("d1", "d2");
+    await act(async () => calls.d1[0].resolve());
+    await act(async () => calls.d2[0].reject());
+    expect(result.current).toMatchObject({ text: "txt-d1", error: false });
+
+    rerender({ id: "d2", next: null });
+    expect(result.current).toMatchObject({ loading: true, error: false });
+    await act(async () => calls.d2[1].resolve());
+    expect(result.current.text).toBe("txt-d2");
+  });
+
+  it("não despeja do cache o documento aberto", async () => {
+    const calls = controlledFetches();
+    const { result } = open("d1", "d2", 1);
+    await act(async () => calls.d1[0].resolve());
+    await act(async () => calls.d2[0].resolve());
+    expect(result.current).toMatchObject({ text: "txt-d1", loading: false });
+    expect(calls.d1).toHaveLength(1);
+  });
+});
