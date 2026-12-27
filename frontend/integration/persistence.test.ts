@@ -19,6 +19,8 @@ vi.mock("@clerk/nextjs/server", () => ({
   currentUser: session.currentUser,
   auth: async () => ({ getToken: session.getToken }),
 }));
+// O que roda depois da resposta precisa de uma requisição: fora deste teste.
+vi.mock("next/server", async (original) => ({ ...(await original<object>()), after: vi.fn() }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 const projectId = randomUUID();
