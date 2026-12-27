@@ -7,9 +7,9 @@ import { resolveActor } from "@/lib/auth";
 import {
   loadCompareState,
   readComparison,
-  retryStaleComparison,
   type EquivalencesAfterWrite,
 } from "@/lib/server/compare-sync";
+import { retryStaleWrite } from "@/lib/server/retry-stale-write";
 import {
   logBlockedCompareStatus,
   type BlockedCompareStatus,
@@ -290,7 +290,7 @@ export async function unmarkEquivalencePair(
 
   try {
     const row = documentId
-      ? await retryStaleComparison(() =>
+      ? await retryStaleWrite("[compare-sync]", () =>
           unmarkFromDocument(supabase, { projectId, documentId, reviewerId: actor.user.id }, equivalenceId))
       : await unmarkInProject(supabase, projectId, equivalenceId);
 
