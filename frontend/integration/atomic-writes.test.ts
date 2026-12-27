@@ -9,6 +9,7 @@ import { saveResponse } from "@/actions/responses";
 import { submitVerdict } from "@/actions/reviews";
 import { confirmEquivalentVerdict, unmarkEquivalencePair } from "@/actions/equivalences";
 import { cycleAssignment, smartRandomize } from "@/actions/assignments";
+import { removeMember } from "@/actions/members";
 import { reopenReviewComment, resolveReviewComment } from "@/actions/stats";
 import { resyncProjectCompareAssignments } from "@/lib/server/compare-assignment-sync";
 import { saveSchemaFromGUI } from "@/actions/schema";
@@ -649,6 +650,23 @@ describe("comparação sem divergência", () => {
     expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
   });
 
+  it("remover quem ainda ia codificar conclui a comparação que só esperava por isso", async () => {
+    const leaver = await createUser();
+    const { data: member } = await db.from("project_members")
+      .insert({ project_id: projectId, user_id: leaver, role: "pesquisador" }).select("id").single().throwOnError();
+    const { documentId } = await comparison();
+    await assign(documentId, leaver, "codificacao");
+    deferred.length = 0;
+    signIn(colleague);
+    await save(documentId, FULL);
+    await runAfter();
+    expect(await status(documentId, coordinator, "comparacao")).toBe("pendente");
+
+    signIn(coordinator);
+    expect(await removeMember(member.id)).toBeUndefined();
+    expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
+  });
+
   it("o sorteio só atribui o documento que diverge", async () => {
     signIn(coordinator);
     const documentIds = [await newDocument(), await newDocument()];
@@ -864,9 +882,43 @@ describe("pergunta alterada volta a ficar em aberto só nela", () => {
     await vote(documentId, "resumo", researcher);
     await vote(documentId, "observacao", researcher);
     await change(["resumo"]);
+    deferred.length = 0;
     await code(documentId, researcher, { resumo: "igual", observacao: researcher });
+    await runAfter();
     expect(await status(documentId, coordinator, "comparacao")).not.toBe("concluido");
     await code(documentId, colleague, { resumo: "igual", observacao: colleague });
+    await runAfter();
+    expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
+  });
+
+  // Duas codificações iguais, com a comparação de `coordinator` no status dado.
+  const agreeing = async (values: Record<string, unknown>) => {
+    const documentId = await newDocument();
+    for (const userId of [researcher, colleague]) {
+      await assign(documentId, userId, "codificacao");
+      await code(documentId, userId, COMPLETE);
+    }
+    await assign(documentId, coordinator, "comparacao", values);
+    return documentId;
+  };
+
+  it("discordar na pergunta refeita reabre a comparação concluída, mesmo com colega ainda por responder", async () => {
+    const documentId = await agreeing(concluded());
+    await change(["resumo"]);
+    expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
+    deferred.length = 0;
+    await code(documentId, researcher, { ...COMPLETE, resumo: "outra" });
+    await runAfter();
+    expect(await task(documentId, colleague)).toMatchObject({ reopened_fields: ["resumo"] });
+    expect(await status(documentId, coordinator, "comparacao")).toBe("pendente");
+  });
+
+  it("retirar o pedido conclui a comparação que só esperava por ele", async () => {
+    const documentId = await agreeing({});
+    await change(["resumo"]);
+    expect(await status(documentId, coordinator, "comparacao")).toBe("pendente");
+    signIn(coordinator);
+    expect(await requestOutdatedQuestions(projectId, { asked: [], kept: ["resumo"] })).toEqual({ codings: 0 });
     expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
   });
 

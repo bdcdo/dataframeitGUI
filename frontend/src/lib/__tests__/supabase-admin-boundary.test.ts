@@ -53,15 +53,13 @@ const EXPECTED_RUNTIME_IMPORTERS = [
   // A RLS esconde de cada pessoa as decisões das outras, e a fila precisa de
   // todas para não devolver campo já decidido; elas ficam no servidor.
   "lib/server/auto-review-queue.ts",
-  // Pós-envio da codificação: conclui a comparação de outra pessoa quando a
-  // divergência acabou; a RLS de quem codifica não alcança a tarefa dela.
+  // Pós-envio da codificação: recalcula a comparação de outra pessoa, que pode ter
+  // ficado sem divergência ou esperar a pergunta alterada (#1128); a RLS de quem
+  // codifica não alcança a tarefa dela.
   "lib/server/coding-effects.ts",
   // O bucket dos PDFs não tem policy de DELETE, para ninguém tirar o arquivo de
   // um documento que ainda existe; quem apaga é o servidor (#1100).
   "lib/server/document-pdfs.ts",
-  // Quem respondeu de novo a pergunta alterada não alcança, pela RLS, a tarefa de
-  // quem compara o documento, que é recalculada depois do envio (#1128).
-  "lib/server/reopened-answer-effects.ts",
   // Propagação pós-commit da equivalência de valor: ressincroniza os
   // documentos do projeto com os mesmos valores; a RLS de quem clicou não
   // alcança assignments nem contestações de peers, e a mudança já foi

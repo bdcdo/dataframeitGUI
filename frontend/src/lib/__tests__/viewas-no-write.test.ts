@@ -20,7 +20,7 @@ vi.mock("next/cache", () => ({
 vi.mock("@/lib/supabase/server", () => harness.supabaseServerModule);
 vi.mock("@/lib/auth", () => harness.authModule);
 // Roda depois da resposta, com `after`, que só existe dentro de uma requisição.
-vi.mock("@/lib/server/coding-effects", () => ({ scheduleComparisonConclusion: vi.fn() }));
+vi.mock("@/lib/server/coding-effects", () => ({ scheduleComparisonSync: vi.fn() }));
 
 // Carga a frio fora do primeiro teste (eslint-rules/test-cold-imports.mjs).
 beforeAll(async () => {

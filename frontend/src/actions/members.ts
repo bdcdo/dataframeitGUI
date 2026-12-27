@@ -10,6 +10,7 @@ import {
 } from "@/lib/auth/clerk-sync";
 import { retryPendingArbitrations } from "@/actions/field-reviews";
 import { revalidatePath } from "next/cache";
+import { concludeSettledComparisons } from "@/lib/server/compare-assignment-sync";
 import { STALE_STATE_SQLSTATE } from "@/lib/pg-errors";
 import { serverErrorScope } from "@/lib/server-error";
 
@@ -395,6 +396,8 @@ export async function removeMember(memberId: string) {
   const removed = data as { project_id: string } | null;
   if (!removed) return { error: "Membro não encontrado ou sem permissão." };
   const projectId = removed.project_id;
+  // As codificações abertas de quem saiu deixam de segurar a comparação.
+  await concludeSettledComparisons(supabase, projectId);
 
   revalidatePath(`/projects/${projectId}`);
 }
