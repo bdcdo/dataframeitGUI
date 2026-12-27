@@ -14,9 +14,9 @@ import {
 import {
   loadCompareState,
   readComparison,
-  retryStaleComparison,
   type EquivalencesAfterWrite,
 } from "@/lib/server/compare-sync";
+import { retryStaleWrite } from "@/lib/server/retry-stale-write";
 import { fieldNamed } from "@/lib/server/reviews/field-definition";
 
 // O que as RPCs de equivalência devolvem: o campo e os valores gravados ou
@@ -52,7 +52,7 @@ export async function recordCompareVerdict(
   cell: CompareCell,
   { fieldName, verdict, chosenResponseId, comment, responseSnapshot, merge }: CompareVerdict,
 ): Promise<ChangedEquivalence[]> {
-  return retryStaleComparison(async () => {
+  return retryStaleWrite("[compare-sync]", async () => {
     const state = await loadCompareState(supabase, cell);
     const field = fieldNamed(state.project, fieldName);
 

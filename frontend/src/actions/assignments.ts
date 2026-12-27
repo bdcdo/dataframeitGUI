@@ -28,9 +28,8 @@ import {
   resolveInitialCodingStatus,
   type InitialCodingStatus,
 } from "@/lib/coding-initial-status";
-import type { ResponseRoundFields, RoundContext } from "@/lib/rounds";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
-import type { AnswerFieldHashes, PydanticField, Round } from "@/lib/types";
+import type { PydanticField } from "@/lib/types";
 import { decideSelfComparison, planAssignmentCycle, type CycleStep } from "@/lib/assignment-cycle";
 import { z } from "zod";
 import {
@@ -39,6 +38,7 @@ import {
   UserFacingError,
   type ServerError,
 } from "@/lib/server-error";
+import { retryStaleWrite } from "@/lib/server/retry-stale-write";
 import { PostgrestWriteError } from "@/lib/supabase/rls-guard";
 
 // Erro do Postgres ou PostgREST: o texto vai para o log, e o toast recebe a
@@ -51,41 +51,7 @@ const assignmentServerError = serverErrorScope("assignments");
 
 // --- Status inicial do assignment de codificação (issue #521) ---
 
-/**
- * Response humana `is_latest` de um par (documento, codificador), sem o jsonb
- * pesado de `answers`: identifica quem codificou o quê e a que rodada aquilo
- * pertence. Serve a dois consumidores — o veto de par do sorteio de comparação
- * e a fase 1 do status inicial de codificação, que só busca `answers` dos pares
- * que a criação vai de fato tocar.
- */
-interface HumanCoderRow extends ResponseRoundFields {
-  id: string;
-  document_id: string;
-  respondent_id: string;
-  updated_at: string | null;
-}
-
 const pairKey = (documentId: string, userId: string) => `${documentId}:${userId}`;
-
-/**
- * Fase 2 do status inicial: dadas as responses leves dos pares que serão
- * criados, carrega o que falta para julgar — `answers`/`answer_field_hashes`
- * das responses relevantes, o schema e a rodada corrente do projeto — e devolve
- * o status por par. Sem candidatos, não faz I/O nenhum.
- *
- * A régua vive em `resolveInitialCodingStatus` (lib/coding-initial-status);
- * aqui só se junta o insumo. `rounds` só é lido na estratégia manual, que é a
- * única em que `classifyDocStatus` consulta o mapa.
- */
-interface InitialStatusInputs {
-  ctx: RoundContext;
-  fields: PydanticField[];
-  /** answers por id de response — só das que interessam ao lote */
-  answersById: Map<
-    string,
-    { answers: Record<string, unknown> | null; answer_field_hashes?: AnswerFieldHashes }
-  >;
-}
 
 /**
  * Falha alto em vez de degradar para 'pendente': o silêncio aqui reintroduz
@@ -102,154 +68,107 @@ function requireData<T>(
   return result.data as NonNullable<T>;
 }
 
-async function loadRounds(
-  supabase: SupabaseServerClient,
-  projectId: string,
-): Promise<Round[]> {
-  const result = await supabase.from("rounds").select("id, label").eq("project_id", projectId);
-  if (result.error) {
-    throw new PostgrestWriteError(result.error, "Erro ao ler as rodadas do projeto");
-  }
-  return (result.data ?? []) as Round[];
+/** A tarefa de codificação a criar, e a leitura de que o status saiu. */
+interface NewCodingAssignment extends LotteryAssignment, InitialCodingStatus {
+  /** A resposta vigente do par na rodada; nula, se não havia. O banco confere. */
+  response_id: string | null;
+  response_updated_at: string | null;
 }
 
-async function loadInitialStatusInputs(
+/**
+ * As tarefas de codificação dos pares, com o status inicial: se o pesquisador já
+ * codificou o documento na rodada (tipicamente pelo Explorar, antes de existir
+ * atribuição), a linha nasce refletindo esse trabalho, porque nada a promoveria
+ * depois (#521). A régua vive em `resolveInitialCodingStatus`.
+ */
+async function newCodingAssignments(
+  supabase: SupabaseServerClient,
+  projectId: string,
+  roundId: string,
+  pairs: readonly LotteryAssignment[],
+): Promise<NewCodingAssignment[]> {
+  const userIds = [...new Set(pairs.map((pair) => pair.user_id))];
+  // Primeiro sem o jsonb: o filtro traz também quem codificou um dos documentos e
+  // foi sorteado para outro.
+  const codings = requireData(
+    await fetchAllIn(pairs.map((pair) => pair.document_id), (documentIds) =>
+      supabase
+        .from("responses")
+        .select("id, document_id, respondent_id, updated_at, is_partial")
+        .eq("project_id", projectId)
+        .eq("round_id", roundId)
+        .eq("respondent_type", "humano")
+        .eq("is_latest", true)
+        .in("respondent_id", userIds)
+        .in("document_id", documentIds),
+    ),
+    "Erro ao ler as codificações existentes",
+  );
+  const codingByPair = new Map(codings.map((c) => [pairKey(c.document_id, c.respondent_id), c]));
+  const codedIds = pairs.flatMap((pair) => codingByPair.get(pairKey(pair.document_id, pair.user_id))?.id ?? []);
+  const { fields, answersById } = await loadCodingContent(supabase, projectId, codedIds);
+
+  return pairs.map(({ document_id, user_id }) => {
+    const coding = codingByPair.get(pairKey(document_id, user_id));
+    const response = coding && { ...coding, answers: null, ...answersById.get(coding.id) };
+    return {
+      document_id,
+      user_id,
+      ...resolveInitialCodingStatus(response, fields),
+      response_id: coding?.id ?? null,
+      response_updated_at: coding?.updated_at ?? null,
+    };
+  });
+}
+
+/**
+ * O schema e o conteúdo das codificações a julgar; sem nenhuma, não lê nada. A
+ * resposta que mudar depois da leitura dos metadados é recusada pelo banco: o
+ * `updated_at` que vai é o de lá.
+ */
+async function loadCodingContent(
   supabase: SupabaseServerClient,
   projectId: string,
   responseIds: string[],
-): Promise<InitialStatusInputs> {
+) {
+  if (responseIds.length === 0) return { fields: [], answersById: new Map<string, never>() };
   const [projectResult, answersResult] = await Promise.all([
-    supabase
-      .from("projects")
-      .select("pydantic_fields, current_round_id")
-      .eq("id", projectId)
-      .single(),
-    // Um sorteio de projeto inteiro pode ter centenas de pares já codificados:
-    // a lista vai na URL, então a leitura sai em lotes.
+    supabase.from("projects").select("pydantic_fields").eq("id", projectId).single(),
     fetchAllIn(responseIds, (ids) =>
       supabase.from("responses").select("id, answers, answer_field_hashes").in("id", ids),
     ),
   ]);
-
-  const project = requireData(
-    projectResult,
-    "Erro ao ler o schema do projeto para o status inicial",
-  );
-  const answerRows = requireData(answersResult, "Erro ao ler as codificações existentes");
-
+  const project = requireData(projectResult, "Erro ao ler o schema do projeto para o status inicial");
+  const answers = requireData(answersResult, "Erro ao ler as codificações existentes");
   return {
-    ctx: buildRoundContext(project, await loadRounds(supabase, projectId)),
     fields: (project.pydantic_fields as PydanticField[]) ?? [],
-    answersById: indexAnswers(answerRows),
+    answersById: new Map(answers.map((row) => [row.id, row])),
   };
 }
 
-function buildRoundContext(
-  project: Record<string, unknown>,
-  rounds: Round[],
-): RoundContext {
-  return {
-    strategy: "manual",
-    currentRoundId: (project.current_round_id as string | null) ?? null,
-    currentVersion: { major: 0, minor: 0, patch: 0 },
-    rounds,
-  };
-}
-
-function indexAnswers(rows: Record<string, unknown>[]): InitialStatusInputs["answersById"] {
-  return new Map(
-    rows.map((a) => [
-      a.id as string,
-      {
-        answers: a.answers as Record<string, unknown> | null,
-        answer_field_hashes: a.answer_field_hashes as AnswerFieldHashes | undefined,
-      },
-    ]),
-  );
-}
-
-async function resolveInitialCodingStatuses(
-  supabase: SupabaseServerClient,
-  projectId: string,
-  candidates: HumanCoderRow[],
-): Promise<Map<string, InitialCodingStatus>> {
-  const statuses = new Map<string, InitialCodingStatus>();
-  if (!candidates.length) return statuses;
-
-  const { ctx, fields, answersById } = await loadInitialStatusInputs(
-    supabase,
-    projectId,
-    candidates.map((c) => c.id),
-  );
-  const roundsById = new Map(ctx.rounds.map((r) => [r.id, r]));
-
-  for (const candidate of candidates) {
-    const payload = answersById.get(candidate.id);
-    const response = {
-      ...candidate,
-      round_id: candidate.round_id ?? ctx.currentRoundId,
-      answers: payload?.answers ?? null,
-      answer_field_hashes: payload?.answer_field_hashes,
-    };
-    statuses.set(
-      pairKey(candidate.document_id, candidate.respondent_id),
-      resolveInitialCodingStatus(ctx, roundsById, response, fields),
-    );
-  }
-  return statuses;
-}
-
-/**
- * Cria o assignment de codificação de um par. O status NÃO é o default
- * 'pendente' da coluna: se este pesquisador já codificou o documento
- * (tipicamente pelo Explorar, antes de existir atribuição), a linha nasce
- * refletindo esse trabalho — nada a promoveria depois, porque
- * `save_coding_response` só roda no save (#521).
- */
 async function insertCodingAssignment(
   supabase: SupabaseServerClient,
   projectId: string,
-  documentId: string,
-  // Falso positivo: `userId` é o dono da atribuição criada, não um campo de
-  // autorização — quem autoriza é a policy de coordenador em assignments.
-  // react-doctor-disable-next-line react-doctor/supabase-client-owned-authz-field
-  userId: string,
-): Promise<{ error?: string }> {
-  const { data: existingResponse, error: responseError } = await supabase
-    .from("responses")
-    .select(
-      "id, document_id, respondent_id, updated_at, round_id, is_partial, schema_version_major, schema_version_minor, schema_version_patch",
-    )
-    .eq("project_id", projectId)
-    .eq("document_id", documentId)
-    .eq("respondent_id", userId)
-    .eq("respondent_type", "humano")
-    .eq("is_latest", true)
-    // `is_latest` único por par é invariante de trigger (20260716160100), não de
-    // índice: sem o order+limit, uma duplicata faria o `maybeSingle` devolver
-    // PGRST116 e a atribuição manual daquele par ficaria IMPOSSÍVEL — trocar um
-    // status errado por um bloqueio de operação é pior que o bug original.
-    .order("updated_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (responseError) return { error: assignmentServerError("leitura da codificação", responseError, CODING_ASSIGNMENT_FAILED) };
-
-  const statuses = await resolveInitialCodingStatuses(
-    supabase,
-    projectId,
-    existingResponse ? [existingResponse as HumanCoderRow] : [],
-  );
-  const initial = statuses.get(pairKey(documentId, userId));
-
-  const { error } = await supabase.from("assignments").insert({
-    project_id: projectId,
-    document_id: documentId,
-    user_id: userId,
-    type: "codificacao",
-    status: initial?.status ?? "pendente",
-    completed_at: initial?.completed_at ?? null,
+  roundId: string,
+  pair: LotteryAssignment,
+): Promise<void> {
+  await retryStaleWrite("[assignments]", async () => {
+    const [assignment] = await newCodingAssignments(supabase, projectId, roundId, [pair]);
+    const { error } = await supabase.rpc("create_coding_assignment", {
+      p_project_id: projectId,
+      p_round_id: roundId,
+      p_assignment: assignment,
+    });
+    if (error) throw new PostgrestWriteError(error);
   });
-  return error ? { error: assignmentServerError("inserção da atribuição", error, CODING_ASSIGNMENT_FAILED) } : {};
+}
+
+/**
+ * Nenhuma linha estava mais pendente na hora da escrita: o pesquisador acabou de
+ * codificar. Nada foi gravado, e o próximo clique relê a célula.
+ */
+function requireStillPending(changed: { id: string }[] | null): void {
+  if (!changed?.length) throw new UserFacingError(CODING_ASSIGNMENT_FAILED);
 }
 
 /**
@@ -266,19 +185,25 @@ async function insertCodingAssignment(
  * pesquisador codificou o documento). O banco recusa sem a liberação
  * (enforce_comparison_assignment_actor) e carimba quem e quando a partir da
  * sessão (guard_self_comparison_approval, 20261113120000).
+ *
+ * Só a pendente: o status vai junto na linha, e uma codificação concluída nesse
+ * meio-tempo viraria comparação concluída sem veredito nenhum.
  */
 async function promoteToComparison(
   supabase: SupabaseServerClient,
   assignmentId: string,
   selfComparisonApprover: string | null,
 ): Promise<ComparisonWriteResult> {
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("assignments")
     .update({
       type: "comparacao",
       ...selfComparisonApproval(selfComparisonApprover),
     })
-    .eq("id", assignmentId);
+    .eq("id", assignmentId)
+    .eq("status", "pendente")
+    .select("id");
+  if (!error) requireStillPending(data);
   return comparisonWriteResult(error);
 }
 
@@ -395,28 +320,18 @@ async function getCurrentRound(
     : { error: "O projeto não possui uma rodada atual." };
 }
 
-async function insertCodingAssignmentOrThrow(
-  supabase: SupabaseServerClient,
-  projectId: string,
-  documentId: string,
-  userId: string,
-): Promise<void> {
-  const { error } = await insertCodingAssignment(
-    supabase,
-    projectId,
-    documentId,
-    userId,
-  );
-  // A copy pt-BR já vem pronta, e o erro já foi logado com o código.
-  if (error) throw new UserFacingError(error);
-}
-
 async function deleteAssignmentsOrThrow(
   supabase: SupabaseServerClient,
   assignmentIds: string[],
 ): Promise<void> {
-  const { error } = await supabase.from("assignments").delete().in("id", assignmentIds);
+  const { data, error } = await supabase
+    .from("assignments")
+    .delete()
+    .in("id", assignmentIds)
+    .eq("status", "pendente")
+    .select("id");
   if (error) throw new PostgrestWriteError(error);
+  requireStillPending(data);
 }
 
 export interface CycleAssignmentResult {
@@ -432,6 +347,7 @@ export interface CycleAssignmentResult {
 async function applyCycleStep(
   supabase: SupabaseServerClient,
   projectId: string,
+  roundId: string,
   documentId: string,
   userId: string,
   step: CycleStep,
@@ -441,7 +357,7 @@ async function applyCycleStep(
     case "none":
       return {};
     case "insertCoding":
-      await insertCodingAssignmentOrThrow(supabase, projectId, documentId, userId);
+      await insertCodingAssignment(supabase, projectId, roundId, { document_id: documentId, user_id: userId });
       return {};
     case "delete":
       await deleteAssignmentsOrThrow(supabase, step.ids);
@@ -501,6 +417,7 @@ export async function cycleAssignment(
     const result = await applyCycleStep(
       supabase,
       projectId,
+      currentRound.id,
       documentId,
       userId,
       decision.step,
@@ -744,7 +661,6 @@ interface LotteryData extends LotteryDocStatsResult {
     type: string;
     round_id: string;
   }[];
-  humanCoderRows: HumanCoderRow[];
 }
 
 /**
@@ -857,7 +773,7 @@ async function fetchLotteryDocStats(projectId: string): Promise<LotteryDocStatsR
 async function fetchLotteryData(projectId: string): Promise<LotteryData> {
   const supabase = await createSupabaseServer();
 
-  const [stats, assignmentsResult, humanCodersResult] = await Promise.all([
+  const [stats, assignmentsResult] = await Promise.all([
     fetchLotteryDocStats(projectId),
     fetchAllAfterId(() =>
       supabase
@@ -865,33 +781,11 @@ async function fetchLotteryData(projectId: string): Promise<LotteryData> {
         .select("id, document_id, user_id, status, type, round_id")
         .eq("project_id", projectId),
     ),
-    // Mesmo predicado do trigger enforce_comparison_assignment_actor
-    // (20260716160100): resposta humana is_latest define quem codificou.
-    // Colunas de rodada e `updated_at` entram para o status inicial (#521); o
-    // jsonb `answers` continua FORA daqui — é o fetch bruto do projeto inteiro
-    // que a issue #182 tirou deste caminho, e só os pares efetivamente
-    // sorteados precisam dele (fase 2, em resolveInitialCodingStatuses).
-    fetchAllAfterId(() =>
-      supabase
-        .from("responses")
-        .select(
-          "id, document_id, respondent_id, updated_at, round_id, is_partial, schema_version_major, schema_version_minor, schema_version_patch",
-        )
-        .eq("project_id", projectId)
-        .eq("respondent_type", "humano")
-        .eq("is_latest", true)
-        .not("respondent_id", "is", null),
-    ),
   ]);
   const assignments = requireData(
     assignmentsResult,
     "Erro ao ler as atribuições existentes do sorteio",
   );
-  const humanCoders = requireData(
-    humanCodersResult,
-    "Erro ao ler as codificações humanas do sorteio",
-  );
-
   return {
     ...stats,
     assignmentRows: assignments.map((a) => ({
@@ -901,24 +795,27 @@ async function fetchLotteryData(projectId: string): Promise<LotteryData> {
       type: a.type,
       round_id: a.round_id ?? stats.currentRoundId ?? "",
     })),
-    humanCoderRows: humanCoders.flatMap((r) =>
-      r.respondent_id
-        ? [
-            {
-              id: r.id,
-              document_id: r.document_id,
-              respondent_id: r.respondent_id,
-              updated_at: r.updated_at,
-              round_id: r.round_id ?? stats.currentRoundId,
-              is_partial: r.is_partial,
-              schema_version_major: r.schema_version_major,
-              schema_version_minor: r.schema_version_minor,
-              schema_version_patch: r.schema_version_patch,
-            },
-          ]
-        : [],
-    ),
   };
+}
+
+/**
+ * Quem codificou o quê na rodada: resposta humana is_latest, o predicado do
+ * trigger enforce_comparison_assignment_actor (20260716160100).
+ */
+async function fetchHumanCoders(supabase: SupabaseServerClient, projectId: string, roundId: string) {
+  return requireData(
+    await fetchAllAfterId(() =>
+      supabase
+        .from("responses")
+        .select("id, document_id, respondent_id")
+        .eq("project_id", projectId)
+        .eq("round_id", roundId)
+        .eq("respondent_type", "humano")
+        .eq("is_latest", true)
+        .not("respondent_id", "is", null),
+    ),
+    "Erro ao ler as codificações humanas do sorteio",
+  );
 }
 
 /**
@@ -953,8 +850,6 @@ interface LotteryComputationCommon {
   batchData: Record<string, unknown>;
   /** tipo normalizado aqui — quem grava reusa em vez de renormalizar */
   assignmentType: "codificacao" | "comparacao";
-  /** fase 1 do status inicial (#521): responses humanas leves do projeto */
-  humanCoderRows: HumanCoderRow[];
   target: NonNullable<LotteryParams["target"]>;
 }
 
@@ -1086,9 +981,7 @@ async function computeLottery(params: LotteryParams): Promise<LotteryComputation
   // mesmo invariante entra como par vetado do sorteio manual — veto de par,
   // não de vaga: o codificador continua elegível para outros documentos.
   if (assignmentType === "comparacao") {
-    for (const row of data.humanCoderRows.filter(
-      (candidate) => candidate.round_id === data.currentRoundId,
-    )) {
+    for (const row of await fetchHumanCoders(supabase, params.projectId, data.currentRoundId)) {
       preservedSet.add(`${row.document_id}:${row.respondent_id}`);
     }
   }
@@ -1240,7 +1133,6 @@ async function computeLottery(params: LotteryParams): Promise<LotteryComputation
     seed,
     batchData,
     assignmentType,
-    humanCoderRows: data.humanCoderRows,
     target,
   };
   if (newAssignments.length > 0) {
@@ -1318,19 +1210,20 @@ export async function previewLottery(
 const LOTTERY_STALE_MESSAGE =
   "O sorteio mudou desde que foi aberto (rodada, escopo ou trabalho em aberto). Recarregue o sorteio e tente novamente.";
 
-// O erro a lançar quando `apply_lottery_assignments` recusa o lote. Duas
-// recusas têm copy que a usuária precisa ler; o resto vai para o log.
-function lotteryRpcError(rpcError: ServerError): Error {
+// Duas recusas de `apply_lottery_assignments` têm copy que a usuária precisa ler;
+// o resto passa como veio e vai para o log.
+function lotteryError(e: unknown): unknown {
+  if (!(e instanceof PostgrestWriteError)) return e;
   // A rodada, o escopo ou o trabalho aberto mudou desde a prévia, e a saída é
   // recarregar o sorteio.
-  if (rpcError.code === STALE_STATE_SQLSTATE) return new UserFacingError(LOTTERY_STALE_MESSAGE);
+  if (e.code === STALE_STATE_SQLSTATE) return new UserFacingError(LOTTERY_STALE_MESSAGE);
   // P0001: a nova rodada encerraria trabalho em aberto sem a confirmação.
-  if (rpcError.code === "P0001" && rpcError.message.includes("trabalhos abertos")) {
+  if (e.code === "P0001" && e.message.includes("trabalhos abertos")) {
     return new UserFacingError(
-      `Não foi possível iniciar a nova rodada: ${rpcError.message}. Reabra o sorteio e confirme o trabalho em aberto.`,
+      `Não foi possível iniciar a nova rodada: ${e.message}. Reabra o sorteio e confirme o trabalho em aberto.`,
     );
   }
-  return new PostgrestWriteError(rpcError, "Erro ao gravar as atribuições do sorteio");
+  return e;
 }
 
 export async function smartRandomize(
@@ -1352,47 +1245,14 @@ export async function smartRandomize(
     if (computation.kind === "empty") {
       return { error: LOTTERY_EMPTY_MESSAGES[computation.emptyReason] };
     }
-    const { newAssignments, preservedCount, batchData, assignmentType, humanCoderRows, target } =
-      computation;
-
-    // Status inicial por linha (#521): um documento já codificado por completo
-    // pelo próprio sorteado nasce 'concluido', não 'pendente'. Calculado ANTES
-    // do registro do lote — uma falha de leitura aqui aborta o sorteio sem
-    // deixar lote órfão. Só codificação: no sorteio de comparação o mapa fica
-    // vazio, as chaves não vão no payload e o COALESCE da RPC aplica o default.
-    const responsesByPair =
-      assignmentType === "codificacao"
-        ? new Map(humanCoderRows.map((r) => [pairKey(r.document_id, r.respondent_id), r]))
-        : new Map<string, HumanCoderRow>();
-    const initialStatuses =
-      target.kind === "new"
-        ? new Map<string, InitialCodingStatus>()
-        : await resolveInitialCodingStatuses(
-            supabase,
-            validatedParams.projectId,
-            newAssignments.flatMap((a) => {
-              const response = responsesByPair.get(pairKey(a.document_id, a.user_id));
-              return response ? [response] : [];
-            }),
-          );
+    const { newAssignments, preservedCount, batchData, assignmentType, target } = computation;
 
     // Descarte das pendentes (modo substituir) + gravação das novas numa
     // transação única via RPC (issue #181): uma falha entre o delete e o insert
     // não perde mais as pendentes. SECURITY INVOKER — a RLS do coordenador vale
     // dentro da função. Dispensa o chunk de 100 (era limite de payload PostgREST).
-    const assignmentRows = newAssignments.map((a) => {
-      const initial = initialStatuses.get(pairKey(a.document_id, a.user_id));
-      return {
-        document_id: a.document_id,
-        user_id: a.user_id,
-        ...(initial
-          ? { status: initial.status, completed_at: initial.completed_at }
-          : {}),
-      };
-    });
-    const { data: result, error: rpcError } = await supabase.rpc(
-      "apply_lottery_assignments",
-      {
+    const writeLottery = async (assignmentRows: LotteryAssignment[]) => {
+      const { data, error } = await supabase.rpc("apply_lottery_assignments", {
         p_project_id: validatedParams.projectId,
         p_type: assignmentType,
         p_expected_round_id: target.expectedRoundId,
@@ -1405,20 +1265,39 @@ export async function smartRandomize(
         p_batch: batchData,
         p_assignments: assignmentRows,
         p_replace: validatedParams.mode === "replace",
-      },
-    );
-    if (rpcError) throw lotteryRpcError(rpcError);
+      });
+      if (error) throw new PostgrestWriteError(error);
+      return data as { inserted?: number } | null;
+    };
+
+    // Status inicial por linha (#521): um documento já codificado por completo
+    // pelo próprio sorteado nasce 'concluido', não 'pendente'. Em rodada nova e no
+    // sorteio de comparação não há o que ler, e o default da RPC vale. A repetição
+    // refaz só essa leitura: o sorteio é o mesmo, e a rodada ou o escopo que mudou
+    // é recusado de novo.
+    const rpcResult =
+      assignmentType === "codificacao" && target.kind === "current"
+        ? await retryStaleWrite("[assignments]", async () =>
+            writeLottery(
+              await newCodingAssignments(
+                supabase,
+                validatedParams.projectId,
+                target.expectedRoundId,
+                newAssignments,
+              ),
+            ),
+          )
+        : await writeLottery(newAssignments);
 
     // A RPC exige correspondência exata entre proposta e inserção. Qualquer
     // conflito concorrente reverte o lote inteiro com P0R02.
-    const rpcResult = result as { inserted?: number } | null;
     count = rpcResult?.inserted ?? newAssignments.length;
     preserved = preservedCount;
   } catch (e) {
     return {
       error: caughtErrorCopy(
         "[assignments] sorteio falhou",
-        e,
+        lotteryError(e),
         "Não foi possível gravar o sorteio. Tente novamente.",
       ),
     };

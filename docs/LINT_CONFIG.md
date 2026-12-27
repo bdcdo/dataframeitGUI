@@ -85,8 +85,6 @@ Casos posteriores seguem a mesma política: suprimir no menor escopo possível, 
 
 `src/lib/compare-sync.ts` entrou na mesma lista em 2026-07-23, pelo motivo mais direto de todos: o arquivo abre com `import "server-only"` na linha 1 — não é código client —, e a linha acusada é a declaração `userId: string;` dentro de uma `interface` de parâmetros. O `userId` é usado como filtro (`.eq(...)`) e o UPDATE escreve apenas `status` e `completed_at`, exatamente o padrão já auditado em `arbitragem-sync.ts` e `coding-sync.ts` no parágrafo acima.
 
-`src/lib/compare-assignment-sync.ts` (extraído de `compare-sync.ts`, por isso fora do override daquele arquivo) dispara na 0.9.22 na mesma declaração `userId: string;` da interface de parâmetros de `updateCompareAssignmentStatus`. Ali o `userId` só entra no `console.warn` da regressão bloqueada; o UPDATE filtra por `assignments.id` e grava `status` e `completed_at`. Supressão inline na linha.
-
 Se algum desses fluxos migrar para depender de coluna client-fornecida sem RLS, **remover o override ou a supressão inline do trecho afetado** e corrigir.
 
 ## Por que `supabase-table-missing-rls` está silenciada nas 2 migrations auditadas

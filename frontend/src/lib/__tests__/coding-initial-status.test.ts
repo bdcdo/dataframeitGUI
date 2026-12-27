@@ -4,8 +4,7 @@ import {
   type CodingResponseRow,
 } from "@/lib/coding-initial-status";
 import { OTHER_PREFIX } from "@/lib/other-option";
-import type { RoundContext } from "@/lib/rounds";
-import type { PydanticField, Round } from "@/lib/types";
+import type { PydanticField } from "@/lib/types";
 
 // Regressão da issue #521: o assignment de codificação criado DEPOIS da response
 // (sorteio ou atribuição manual sobre documento já codificado pelo Explorar)
@@ -25,45 +24,33 @@ const FIELDS = [field({ name: "q1" }), field({ name: "q2" })];
 const COMPLETE = { q1: "a", q2: "b" };
 const UPDATED_AT = "2026-07-20T10:00:00.000Z";
 
-const SCHEMA_CTX: RoundContext = {
-  strategy: "schema_version",
-  currentRoundId: null,
-  currentVersion: { major: 1, minor: 2, patch: 0 },
-  rounds: [],
-};
-
-const NO_ROUNDS = new Map<string, Round>();
-
 function response(partial: Partial<CodingResponseRow> = {}): CodingResponseRow {
   return {
     answers: COMPLETE,
     updated_at: UPDATED_AT,
     is_partial: false,
-    schema_version_major: 1,
-    schema_version_minor: 2,
-    schema_version_patch: 0,
     ...partial,
   };
 }
 
 describe("resolveInitialCodingStatus", () => {
   it("sem response → pendente", () => {
-    expect(resolveInitialCodingStatus(SCHEMA_CTX, NO_ROUNDS, undefined, FIELDS)).toEqual({
+    expect(resolveInitialCodingStatus(undefined, FIELDS)).toEqual({
       status: "pendente",
       completed_at: null,
     });
   });
 
-  it("codificação completa da rodada atual → concluido com completed_at da response", () => {
-    expect(resolveInitialCodingStatus(SCHEMA_CTX, NO_ROUNDS, response(), FIELDS)).toEqual({
+  it("codificação completa → concluido com completed_at da response", () => {
+    expect(resolveInitialCodingStatus(response(), FIELDS)).toEqual({
       status: "concluido",
       completed_at: UPDATED_AT,
     });
   });
 
-  it("codificação parcial da rodada atual → em_andamento", () => {
+  it("codificação parcial → em_andamento", () => {
     const partial = response({ answers: { q1: "a" } });
-    expect(resolveInitialCodingStatus(SCHEMA_CTX, NO_ROUNDS, partial, FIELDS)).toEqual({
+    expect(resolveInitialCodingStatus(partial, FIELDS)).toEqual({
       status: "em_andamento",
       completed_at: null,
     });
@@ -78,7 +65,7 @@ describe("resolveInitialCodingStatus", () => {
     // o caso acima prova que o veredito vem do is_partial, e não do conteúdo:
     // as mesmas respostas completas, só a flag muda.
     const naoEnviada = response({ is_partial: true });
-    expect(resolveInitialCodingStatus(SCHEMA_CTX, NO_ROUNDS, naoEnviada, FIELDS)).toEqual({
+    expect(resolveInitialCodingStatus(naoEnviada, FIELDS)).toEqual({
       status: "em_andamento",
       completed_at: null,
     });
@@ -91,45 +78,12 @@ describe("resolveInitialCodingStatus", () => {
     const semTexto = response({ answers: { q1: "a", q2: OTHER_PREFIX } });
     const comTexto = response({ answers: { q1: "a", q2: `${OTHER_PREFIX}liminar` } });
 
-    expect(resolveInitialCodingStatus(SCHEMA_CTX, NO_ROUNDS, semTexto, fields).status).toBe(
+    expect(resolveInitialCodingStatus(semTexto, fields).status).toBe(
       "em_andamento",
     );
-    expect(resolveInitialCodingStatus(SCHEMA_CTX, NO_ROUNDS, comTexto, fields).status).toBe(
+    expect(resolveInitialCodingStatus(comTexto, fields).status).toBe(
       "concluido",
     );
-  });
-
-  it("response de versão de schema anterior → pendente, não concluido", () => {
-    // Sem isto, um sorteio aberto para nova rodada nasceria concluído sobre
-    // trabalho da rodada passada e esconderia a recodificação pedida.
-    const previous = response({ schema_version_major: 1, schema_version_minor: 1 });
-    expect(resolveInitialCodingStatus(SCHEMA_CTX, NO_ROUNDS, previous, FIELDS)).toEqual({
-      status: "pendente",
-      completed_at: null,
-    });
-  });
-
-  it("estratégia manual: rodada atual → concluido; rodada anterior → pendente", () => {
-    const rounds: Round[] = [
-      { id: "r-atual", project_id: "p1", label: "Rodada 2", created_at: UPDATED_AT },
-      { id: "r-velha", project_id: "p1", label: "Rodada 1", created_at: UPDATED_AT },
-    ];
-    const ctx: RoundContext = {
-      strategy: "manual",
-      currentRoundId: "r-atual",
-      currentVersion: { major: 1, minor: 2, patch: 0 },
-      rounds,
-    };
-    const roundsById = new Map(rounds.map((r) => [r.id, r]));
-
-    expect(
-      resolveInitialCodingStatus(ctx, roundsById, response({ round_id: "r-atual" }), FIELDS)
-        .status,
-    ).toBe("concluido");
-    expect(
-      resolveInitialCodingStatus(ctx, roundsById, response({ round_id: "r-velha" }), FIELDS)
-        .status,
-    ).toBe("pendente");
   });
 
   it("campo obrigatório adicionado DEPOIS da codificação não a torna incompleta", () => {
@@ -140,7 +94,7 @@ describe("resolveInitialCodingStatus", () => {
       answer_field_hashes: { q1: "h1", q2: "h2" },
     });
     const fieldsComNovo = [...FIELDS, field({ name: "q3" })];
-    expect(resolveInitialCodingStatus(SCHEMA_CTX, NO_ROUNDS, withHashes, fieldsComNovo)).toEqual(
+    expect(resolveInitialCodingStatus(withHashes, fieldsComNovo)).toEqual(
       { status: "concluido", completed_at: UPDATED_AT },
     );
   });
