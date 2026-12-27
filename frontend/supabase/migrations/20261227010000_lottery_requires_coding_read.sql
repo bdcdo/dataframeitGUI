@@ -1,7 +1,7 @@
--- Toda tarefa de codificação criada pelo sorteio passa pela conferência da
--- leitura. A 20261227000000 pulava a linha sem `response_id`, para o app anterior
--- seguir funcionando até o deploy. O deploy saiu, e a exceção só deixaria gravar
--- status sem conferir a leitura.
+-- Toda tarefa de codificação criada por RPC, no sorteio ou à mão, passa pela
+-- conferência da leitura. A 20261227000000 pulava a linha sem `response_id`, para
+-- o app anterior seguir funcionando até o deploy. O deploy saiu, e a exceção só
+-- deixaria gravar status sem conferir a leitura.
 --
 -- Sem a chave, a linha agora diz "não havia resposta". É o caso da rodada nova,
 -- em que o app não manda a leitura porque a rodada ainda não tem resposta.

@@ -998,6 +998,18 @@ BEGIN
     RAISE EXCEPTION 'FALHOU: sorteio gravou status de codificacao sem a leitura da resposta';
   END IF;
 
+  -- A atribuição manual usa a mesma conferência.
+  v_rejected := false;
+  BEGIN
+    PERFORM public.create_coding_assignment(
+      v_project_id, v_round_id, v_coder_row || '{"status":"pendente"}');
+  EXCEPTION WHEN SQLSTATE 'P0R02' THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'FALHOU: atribuicao manual gravou status sem a leitura da resposta';
+  END IF;
+
   -- A mesma linha, com a leitura vigente, passa: a recusa veio da falta dela.
   SELECT jsonb_build_object('response_id', response.id, 'response_updated_at', response.updated_at)
   INTO STRICT v_read
