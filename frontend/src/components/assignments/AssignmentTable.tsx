@@ -99,6 +99,7 @@ export function AssignmentTable({ projectId, documents, researchers, assignments
       const result = await cycleAssignment(projectId, request.docId, request.userId);
       if (result.needsSelfComparisonConfirmation) setSelfComparison(request);
       else if (result.error) toast.error(result.error);
+      else if (result.notice) toast.info(result.notice);
     });
   };
 

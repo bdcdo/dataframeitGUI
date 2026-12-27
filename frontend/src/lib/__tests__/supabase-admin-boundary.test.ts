@@ -53,6 +53,9 @@ const EXPECTED_RUNTIME_IMPORTERS = [
   // A RLS esconde de cada pessoa as decisões das outras, e a fila precisa de
   // todas para não devolver campo já decidido; elas ficam no servidor.
   "lib/server/auto-review-queue.ts",
+  // Pós-envio da codificação: conclui a comparação de outra pessoa quando a
+  // divergência acabou; a RLS de quem codifica não alcança a tarefa dela.
+  "lib/server/coding-effects.ts",
   // O bucket dos PDFs não tem policy de DELETE, para ninguém tirar o arquivo de
   // um documento que ainda existe; quem apaga é o servidor (#1100).
   "lib/server/document-pdfs.ts",
@@ -435,7 +438,6 @@ describe("fronteira do Supabase admin client", () => {
     // e-mail e unificar membros saíram do app. O fim do gatilho
     // automático de comparação tira 2.
     // A #1100 acrescenta 1: apagar o PDF junto com o documento.
-    // A #1128 acrescenta 1: a comparação depois da pergunta respondida de novo.
     expect(adminFactoryCalls).toBe(17);
   });
 

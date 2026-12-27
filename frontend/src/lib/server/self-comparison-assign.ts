@@ -9,6 +9,7 @@
 
 import { fetchAllIn, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
+import { concludeSettledComparisons, readComparisonStates } from "@/lib/server/compare-assignment-sync";
 
 export interface SelfComparisonArgs {
   projectId: string;
@@ -55,7 +56,8 @@ type SkipReason =
   | "não codificou"
   | "codificação em aberto na rodada"
   | "comparação ativa na rodada"
-  | "já tem comparação nesta rodada";
+  | "já tem comparação nesta rodada"
+  | "respostas concordam";
 
 interface SelfComparisonPlan {
   assign: string[];
@@ -67,8 +69,9 @@ interface SelfComparisonPlan {
  * documento arquivado ou em revisão de escopo; documento sem codificação
  * entregue do pesquisador (rascunho não conta: não haveria o que comparar);
  * codificação dele ainda aberta na rodada (a tela também não oferece); outra
- * comparação ativa na rodada (um revisor por documento por rodada); e
- * comparação dele já existente na rodada (a UNIQUE da rodada recusaria).
+ * comparação ativa na rodada (um revisor por documento por rodada);
+ * comparação dele já existente na rodada (a UNIQUE da rodada recusaria); e
+ * respostas que concordam (não haveria o que comparar).
  */
 export function planSelfComparisons(input: {
   documentIds: readonly string[];
@@ -77,6 +80,7 @@ export function planSelfComparisons(input: {
   openCodingThisRound: ReadonlySet<string>;
   activeComparisonThisRound: ReadonlySet<string>;
   userComparisonThisRound: ReadonlySet<string>;
+  responsesAgree: ReadonlySet<string>;
 }): SelfComparisonPlan {
   const skipReason = (id: string): SkipReason | null => {
     if (!input.inBase.has(id)) return "documento fora da base";
@@ -84,6 +88,7 @@ export function planSelfComparisons(input: {
     if (input.openCodingThisRound.has(id)) return "codificação em aberto na rodada";
     if (input.activeComparisonThisRound.has(id)) return "comparação ativa na rodada";
     if (input.userComparisonThisRound.has(id)) return "já tem comparação nesta rodada";
+    if (input.responsesAgree.has(id)) return "respostas concordam";
     return null;
   };
   const plan: SelfComparisonPlan = { assign: [], skipped: [] };
@@ -120,7 +125,7 @@ export async function assignSelfComparisons(
   if (!roundId) throw new Error("O projeto não possui uma rodada atual.");
   const { documentIds } = args;
 
-  const [documentsResult, codedResult, assignmentsResult] = await Promise.all([
+  const [documentsResult, codedResult, assignmentsResult, states] = await Promise.all([
     fetchAllIn(documentIds, (ids) =>
       client
         .from("documents")
@@ -150,6 +155,7 @@ export async function assignSelfComparisons(
         .in("type", ["codificacao", "comparacao"])
         .in("document_id", ids),
     ),
+    readComparisonStates(client, args.projectId, documentIds),
   ]);
   const assignments = rowsOrThrow("assignments", assignmentsResult);
   const ids = (rows: { document_id: string }[]) => new Set(rows.map((r) => r.document_id));
@@ -162,6 +168,7 @@ export async function assignSelfComparisons(
     ),
     activeComparisonThisRound: ids(assignments.filter((a) => a.type === "comparacao" && a.status !== "concluido")),
     userComparisonThisRound: ids(assignments.filter((a) => a.type === "comparacao" && a.user_id === args.userId)),
+    responsesAgree: new Set(documentIds.filter((id) => states.get(id) === "concordam")),
   });
   if (args.dryRun || plan.assign.length === 0) return plan;
 
@@ -182,6 +189,7 @@ export async function assignSelfComparisons(
     );
   }
   if (error) throw new Error(`assignments: ${error.message}`);
+  await concludeSettledComparisons(client, args.projectId, plan.assign);
   return plan;
 }
 

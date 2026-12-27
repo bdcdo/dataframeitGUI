@@ -14,6 +14,11 @@ vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
 }));
 
+// O recálculo da comparação corre depois da resposta ao clique; o módulo de
+// verdade, com o banco, está em integration/atomic-writes.test.ts.
+const { scheduleComparisonConclusion } = vi.hoisted(() => ({ scheduleComparisonConclusion: vi.fn() }));
+vi.mock("@/lib/server/coding-effects", () => ({ scheduleComparisonConclusion }));
+
 vi.mock("@/lib/auth", () => ({
   resolveActor: vi.fn(async () => ({
     ok: true,
@@ -81,6 +86,7 @@ beforeEach(() => {
   };
   resync.mockClear();
   vi.mocked(revalidatePath).mockClear();
+  scheduleComparisonConclusion.mockClear();
 });
 
 vi.mock("@/lib/supabase/server", () => ({
@@ -194,6 +200,19 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     const r = await saveResponse("proj-1", "doc-1", { q1: "a" });
     expect(r.success).toBe(true);
     expect(state.saved?.p_completes_assignment).toBe(true);
+  });
+
+  it("recalcula a comparação do documento depois de gravar, e só depois de gravar", async () => {
+    const saveResponse = await loadSaveResponse();
+    await saveResponse("proj-1", "doc-1", { q1: "a" });
+    expect(scheduleComparisonConclusion.mock.calls).toEqual([["proj-1", "doc-1"]]);
+
+    scheduleComparisonConclusion.mockClear();
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    state.saveErrorQueue = [{ code: "XX000", message: "caiu" }];
+    await saveResponse("proj-1", "doc-1", { q1: "a" });
+    expect(scheduleComparisonConclusion).not.toHaveBeenCalled();
+    consoleError.mockRestore();
   });
 
   it("grava response com is_partial=false", async () => {

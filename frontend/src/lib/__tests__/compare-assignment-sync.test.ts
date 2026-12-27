@@ -11,7 +11,7 @@ import {
   type RpcResult,
   type WriteCall,
 } from "@/test-utils/supabase-mock";
-import { resyncProjectCompareAssignments } from "@/lib/server/compare-assignment-sync";
+import { concludeSettledComparisons, resyncProjectCompareAssignments } from "@/lib/server/compare-assignment-sync";
 import { parseResyncArgs, resyncProjects } from "../../../scripts/compare-assignments/resync";
 
 const HASH = "aaaaaaaaaaaa";
@@ -212,6 +212,59 @@ describe("resyncProjectCompareAssignments", () => {
 
     expect(report).toEqual({ checked: 0, changes: [] });
     expect(rpcCalls).toEqual([]);
+  });
+});
+
+describe("concludeSettledComparisons", () => {
+  it("conclui a pendente cujas respostas concordam, e não reabre a concluída que voltou a divergir", async () => {
+    tableData.assignments = [assignment("a-doc1", "doc1", "pendente"), assignment("a-doc2", "doc2", "concluido")];
+    tableData.reviews = [];
+    tableData.responses = [resp("doc1-a", "doc1", "proc"), resp("doc1-b", "doc1", "proc"),
+      resp("doc2-a", "doc2", "proc"), resp("doc2-b", "doc2", "improc")];
+
+    await concludeSettledComparisons(client(), "p1", ["doc1", "doc2"]);
+
+    expect(synced()).toEqual(["a-doc1"]);
+    expect(rpcCalls[0].args).toMatchObject({ p_comparison: { fields_to_resolve: [] } });
+  });
+
+  it("espera a codificação ainda aberta no documento: ela pode divergir", async () => {
+    tableData.responses = [resp("doc1-a", "doc1", "proc"), resp("doc1-b", "doc1", "proc")];
+    const open = { ...assignment("cod", "doc1", "em_andamento", "u3"), type: "codificacao" };
+    tableData.assignments = [assignment("a-doc1", "doc1", "pendente"), open];
+    await concludeSettledComparisons(client(), "p1", ["doc1"]);
+    // Vale também para o save do schema e a equivalência.
+    await resyncProjectCompareAssignments(client(), "p1");
+    expect(rpcCalls).toEqual([]);
+
+    tableData.assignments = [assignment("a-doc1", "doc1", "pendente"), { ...open, status: "concluido" }];
+    await concludeSettledComparisons(client(), "p1", ["doc1"]);
+    expect(synced()).toEqual(["a-doc1"]);
+  });
+
+  it("não conclui sem duas respostas a comparar", async () => {
+    tableData.assignments = [assignment("a-doc1", "doc1", "pendente")];
+    tableData.responses = [resp("doc1-a", "doc1", "proc")];
+    await concludeSettledComparisons(client(), "p1", ["doc1"]);
+    expect(rpcCalls).toEqual([]);
+  });
+
+  it("a repetição do documento que mudou também não reabre", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    tableData.assignments = [assignment("a-doc1", "doc1", "pendente"),
+      { ...assignment("a-outra", "doc1", "concluido", "rev2") }];
+    syncResults = [{ error: { code: "P0R02", message: "o documento mudou depois da leitura" } }, { data: null }];
+    await concludeSettledComparisons(client(), "p1", ["doc1"]);
+    expect(synced()).toEqual(["a-doc1", "a-doc1"]);
+    warn.mockRestore();
+  });
+
+  it("falha vai ao log: a gravação que a antecedeu já valeu", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    queryErrors["assignments:select"] = { message: "caiu" };
+    await expect(concludeSettledComparisons(client(), "p1", ["doc1"])).resolves.toBeUndefined();
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("caiu"));
+    error.mockRestore();
   });
 });
 

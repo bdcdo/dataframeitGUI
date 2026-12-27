@@ -396,7 +396,9 @@ export function useLotteryRun({
           toast.error(result.error);
         } else {
           toast.success(
-            `${result.count} novas atribuições criadas! (${result.preserved} preservadas)`
+            `${result.count} novas atribuições criadas! (${result.preserved} preservadas${
+              result.nothingToCompare ? `, ${result.nothingToCompare} fora por não ter o que comparar` : ""
+            })`
           );
           setPreviewState(null);
           onLotteryDone();

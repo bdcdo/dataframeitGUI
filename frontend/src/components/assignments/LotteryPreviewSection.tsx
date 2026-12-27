@@ -49,6 +49,12 @@ export function LotteryPreviewSection({
               {LOTTERY_EMPTY_MESSAGES[preview.emptyReason]}
             </p>
           )}
+          {preview.nothingToCompare > 0 && (
+            <p className="text-xs text-muted-foreground">
+              Fora do sorteio por não ter o que comparar: {preview.nothingToCompare}. As respostas
+              concordam, ou faltam duas respostas na versão atual do formulário.
+            </p>
+          )}
           {!preview.emptyReason && preview.unfilledSlots > 0 && (
             <p className="text-xs text-muted-foreground">
               {preview.unfilledSlots} vagas não puderam ser preenchidas com os participantes e limites atuais.

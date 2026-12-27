@@ -56,6 +56,7 @@ const previewResult: LotteryPreview = {
   totalNew: 2,
   totalPreserved: 0,
   eligibleDocs: 3,
+  nothingToCompare: 0,
   unfilledSlots: 0,
   seed: 4242,
 };

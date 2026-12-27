@@ -8,6 +8,7 @@ import { isCodingComplete, missingRequiredHumanFields } from "@/lib/coding-compl
 import { acceptedConfirmations, questionsLeftOpen, storedCoding } from "@/lib/reopened-questions";
 import { resyncAfterReopenedAnswer } from "@/lib/server/reopened-answer-effects";
 import { STALE_STATE_SQLSTATE } from "@/lib/pg-errors";
+import { scheduleComparisonConclusion } from "@/lib/server/coding-effects";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import { caughtErrorCopy, serverErrorCopy, type ServerError } from "@/lib/server-error";
 import { profileFullName } from "@/lib/respondent-names";
@@ -396,6 +397,7 @@ async function runSaveAttempt({
   // A pergunta reaberta foi respondida: a comparação volta a decidir só ela.
   if (reopenedFields.length > 0) await resyncAfterReopenedAnswer(projectId, documentId);
   revalidateAfterSave(projectId);
+  scheduleComparisonConclusion(projectId, documentId);
   return { success: true, missingRequiredFields };
 }
 

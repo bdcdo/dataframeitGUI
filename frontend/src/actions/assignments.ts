@@ -30,7 +30,14 @@ import {
 } from "@/lib/coding-initial-status";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import type { PydanticField } from "@/lib/types";
-import { decideSelfComparison, planAssignmentCycle, type CycleStep } from "@/lib/assignment-cycle";
+import {
+  decideSelfComparison,
+  givesComparison,
+  planAssignmentCycle,
+  skipComparison,
+  type CycleStep,
+} from "@/lib/assignment-cycle";
+import { concludeSettledComparisons, readComparisonStates } from "@/lib/server/compare-assignment-sync";
 import { z } from "zod";
 import {
   caughtErrorCopy,
@@ -336,6 +343,8 @@ async function deleteAssignmentsOrThrow(
 
 export interface CycleAssignmentResult {
   error?: string;
+  /** O ciclo andou, mas não como de costume: a tela mostra o motivo. */
+  notice?: string;
   /**
    * O passo daria a comparação a quem codificou o documento. Nada foi
    * gravado: a tela pede a confirmação do coordenador e repete a chamada com
@@ -372,12 +381,32 @@ async function applyCycleStep(
 }
 
 /**
+ * O passo do ciclo, sem a comparação que nasceria sem nada a resolver. Documento
+ * ainda sem duas respostas segue o ciclo normal: a comparação pode ser atribuída
+ * antes delas, e o envio da codificação a conclui se concordarem.
+ */
+async function planComparableStep(
+  supabase: SupabaseServerClient,
+  projectId: string,
+  documentId: string,
+  rows: Parameters<typeof planAssignmentCycle>[0],
+): Promise<{ step: CycleStep; notice?: string } | { error: string }> {
+  const step = planAssignmentCycle(rows);
+  if (!givesComparison(step)) return { step };
+  const states = await readComparisonStates(supabase, projectId, [documentId]);
+  return states.get(documentId) === "concordam" ? skipComparison(step) : { step };
+}
+
+/**
  * Cicla a atribuição de um par (documento, pesquisador) por três estados:
  *   vazio → codificacao → comparacao → vazio
  *
  * Assignments em_andamento/concluido de qualquer tipo bloqueiam o ciclo, salvo
  * a comparação da própria codificação concluída (ver `planAssignmentCycle`).
  * Só atribuições pendentes podem ser modificadas/removidas.
+ *
+ * Documento em que as respostas concordam pula a comparação: a codificação
+ * pendente vai direto para vazio, com aviso, senão não haveria como removê-la.
  *
  * Dar a comparação a quem codificou o documento exige `allowSelfComparison`:
  * sem ela a action devolve `needsSelfComparisonConfirmation` sem gravar nada.
@@ -394,6 +423,7 @@ export async function cycleAssignment(
   const currentRound = await getCurrentRound(supabase, projectId);
   if ("error" in currentRound) return currentRound;
 
+  let result: CycleAssignmentResult;
   try {
     // Independentes: as linhas do par na rodada e a autoria do documento.
     const [{ data: existing, error: existingError }, coder] = await Promise.all([
@@ -407,14 +437,16 @@ export async function cycleAssignment(
       isHumanCoder(supabase, projectId, documentId, userId),
     ]);
     if (existingError) throw new PostgrestWriteError(existingError);
+    const planned = await planComparableStep(supabase, projectId, documentId, existing ?? []);
+    if ("error" in planned) return planned;
     const decision = decideSelfComparison(
-      planAssignmentCycle(existing ?? []),
+      planned.step,
       coder,
       options.allowSelfComparison === true,
     );
     if (decision.outcome === "confirm") return { needsSelfComparisonConfirmation: true };
     if (decision.outcome === "rejected") return { error: decision.error };
-    const result = await applyCycleStep(
+    result = await applyCycleStep(
       supabase,
       projectId,
       currentRound.id,
@@ -424,6 +456,11 @@ export async function cycleAssignment(
       options.allowSelfComparison ? gate.user.id : null,
     );
     if (result.error || result.needsSelfComparisonConfirmation) return result;
+    if (planned.notice) result = { notice: planned.notice };
+    // A comparação que nasce: o revisor pode já ter os vereditos, de outra rodada, e
+    // a resposta pode ter mudado depois da leitura acima. A codificação removida: a
+    // comparação do documento podia estar esperando por ela.
+    await concludeSettledComparisons(supabase, projectId, [documentId]);
   } catch (e) {
     return {
       error: caughtErrorCopy(
@@ -437,7 +474,7 @@ export async function cycleAssignment(
   revalidatePath(`/projects/${projectId}/analyze/assignments`);
   revalidatePath(`/projects/${projectId}/analyze/code`);
   revalidatePath(`/projects/${projectId}/analyze/compare`);
-  return {};
+  return result;
 }
 
 export async function clearPendingAssignments(
@@ -461,6 +498,9 @@ export async function clearPendingAssignments(
   if (error) {
     return { error: assignmentServerError("limpeza das pendentes", error, "Não foi possível limpar as atribuições pendentes. Tente novamente.") };
   }
+
+  // Comparação que esperava uma das codificações removidas.
+  if (type === "codificacao" && count) await concludeSettledComparisons(supabase, projectId);
 
   revalidatePath(`/projects/${projectId}/analyze/assignments`);
   revalidatePath(`/projects/${projectId}/analyze/code`);
@@ -632,6 +672,8 @@ export interface LotteryPreview {
   totalPreserved: number;
   /** nº de docs elegíveis pós-filtros (pré-subset) */
   eligibleDocs: number;
+  /** docs com vaga fora do sorteio de comparação: as respostas concordam, ou não há duas que contem */
+  nothingToCompare: number;
   /** vagas pedidas que não puderam ser preenchidas */
   unfilledSlots: number;
   /** presente somente quando nenhuma atribuição nova é possível */
@@ -845,6 +887,7 @@ interface LotteryComputationCommon {
   preservedCount: number;
   preservedByUser: Record<string, number>;
   eligibleCount: number;
+  nothingToCompare: number;
   unfilledSlots: number;
   seed: number;
   batchData: Record<string, unknown>;
@@ -973,19 +1016,6 @@ async function computeLottery(params: LotteryParams): Promise<LotteryComputation
   // então o par pode voltar a ser sorteado sem violar UNIQUE(doc, user, type).
   const preservedSet = new Set(preserved.map((a) => `${a.document_id}:${a.user_id}`));
 
-  // O trigger enforce_comparison_assignment_actor (20260716160100) rejeita
-  // comparação atribuída a quem tem resposta humana is_latest no documento, e
-  // apply_lottery_assignments é uma transação única: um único par
-  // codificador×próprio-doc abortaria o LOTE inteiro com 23514. O caminho
-  // automático já exclui codificadores (loadEligibleReviewerIds); aqui o
-  // mesmo invariante entra como par vetado do sorteio manual — veto de par,
-  // não de vaga: o codificador continua elegível para outros documentos.
-  if (assignmentType === "comparacao") {
-    for (const row of await fetchHumanCoders(supabase, params.projectId, data.currentRoundId)) {
-      preservedSet.add(`${row.document_id}:${row.respondent_id}`);
-    }
-  }
-
   // Ocupação de vaga ≠ anti-duplicidade de par. Para comparação a vaga só é
   // ocupada por uma atribuição ATIVA: o invariante é "no máximo 1 comparação
   // ativa por documento" (o mesmo do guard do gatilho automático e do índice
@@ -1032,7 +1062,26 @@ async function computeLottery(params: LotteryParams): Promise<LotteryComputation
   let eligibleDocIds = filteredDocs
     .filter((d) => (docAssignedCount[d.id] || 0) < researchersPerDoc)
     .map((d) => d.id);
+  const openDocCount = eligibleDocIds.length;
+  if (assignmentType === "comparacao") {
+    const [states, coders] = await Promise.all([
+      readComparisonStates(supabase, params.projectId, eligibleDocIds),
+      fetchHumanCoders(supabase, params.projectId, data.currentRoundId),
+    ]);
+    // Sem divergência a comparação nasceria pendente e nunca fecharia: o documento
+    // não entra na fila, e o voto não chega.
+    eligibleDocIds = eligibleDocIds.filter((id) => states.get(id) === "divergem");
+    // O trigger enforce_comparison_assignment_actor (20260716160100) rejeita
+    // comparação atribuída a quem tem resposta humana is_latest no documento, e
+    // apply_lottery_assignments é uma transação única: um único par
+    // codificador×próprio-doc abortaria o LOTE inteiro com 23514. O caminho
+    // automático já exclui codificadores (loadEligibleReviewerIds); aqui o
+    // mesmo invariante entra como par vetado do sorteio manual — veto de par,
+    // não de vaga: o codificador continua elegível para outros documentos.
+    for (const coder of coders) preservedSet.add(`${coder.document_id}:${coder.respondent_id}`);
+  }
   const eligibleCount = eligibleDocIds.length;
+  const nothingToCompare = openDocCount - eligibleCount;
 
   if (params.docSubsetSize && params.docSubsetSize < eligibleDocIds.length) {
     eligibleDocIds = shuffleWithRng(eligibleDocIds, rng).slice(0, params.docSubsetSize);
@@ -1129,6 +1178,7 @@ async function computeLottery(params: LotteryParams): Promise<LotteryComputation
     preservedCount: preserved.length,
     preservedByUser,
     eligibleCount,
+    nothingToCompare,
     unfilledSlots: Math.max(0, requestedSlots - newAssignments.length),
     seed,
     batchData,
@@ -1145,7 +1195,7 @@ async function computeLottery(params: LotteryParams): Promise<LotteryComputation
 
   const emptyReason: LotteryEmptyReason =
     eligibleDocIds.length === 0
-      ? "all_slots_filled"
+      ? nothingToCompare > 0 ? "nothing_to_compare" : "all_slots_filled"
       : participants.every((participant) => participant.capacity <= 0)
         ? "capacity_exhausted"
         : "no_available_pairs";
@@ -1166,6 +1216,7 @@ export async function previewLottery(
       preservedCount,
       preservedByUser,
       eligibleCount,
+      nothingToCompare,
       unfilledSlots,
       seed,
       target,
@@ -1186,6 +1237,7 @@ export async function previewLottery(
         totalNew: newAssignments.length,
         totalPreserved: preservedCount,
         eligibleDocs: eligibleCount,
+        nothingToCompare,
         unfilledSlots,
         emptyReason:
           computation.kind === "empty" ? computation.emptyReason : undefined,
@@ -1228,7 +1280,7 @@ function lotteryError(e: unknown): unknown {
 
 export async function smartRandomize(
   params: LotteryParams,
-): Promise<{ count?: number; preserved?: number; error?: string }> {
+): Promise<{ count?: number; preserved?: number; nothingToCompare?: number; error?: string }> {
   const request = await validateAndAuthorizeLottery(params);
   if (!request.ok) return { error: request.error };
   const validatedParams = request.params;
@@ -1237,6 +1289,7 @@ export async function smartRandomize(
 
   let count: number;
   let preserved: number;
+  let nothingToCompare: number;
 
   // Operação crítica: computeLottery + registro do lote + RPC transacional. Só
   // um erro aqui (nada gravado, ou gravação abortada) deve virar { error }.
@@ -1293,6 +1346,15 @@ export async function smartRandomize(
     // conflito concorrente reverte o lote inteiro com P0R02.
     count = rpcResult?.inserted ?? newAssignments.length;
     preserved = preservedCount;
+    nothingToCompare = computation.nothingToCompare;
+
+    // Como em `cycleAssignment`: vereditos de outra rodada, resposta que mudou depois
+    // da leitura, ou codificação pendente que o modo substituir removeu. Não lança.
+    if (assignmentType === "comparacao") {
+      await concludeSettledComparisons(supabase, validatedParams.projectId, newAssignments.map((a) => a.document_id));
+    } else if (validatedParams.mode === "replace") {
+      await concludeSettledComparisons(supabase, validatedParams.projectId);
+    }
   } catch (e) {
     return {
       error: caughtErrorCopy(
@@ -1339,5 +1401,5 @@ export async function smartRandomize(
     console.error(`[lottery] falha nos efeitos pós-sorteio: ${errorMessage(e)}`);
   }
 
-  return { count, preserved };
+  return { count, preserved, nothingToCompare };
 }

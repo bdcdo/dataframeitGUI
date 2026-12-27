@@ -29,8 +29,12 @@ vi.mock("@clerk/nextjs/server", () => ({
   auth: async () => ({ getToken: session.getToken }),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
-// A propagação aos outros documentos roda depois da resposta: fora deste teste.
-vi.mock("next/server", async (original) => ({ ...(await original<object>()), after: vi.fn() }));
+// O que roda depois da resposta (propagação, recálculo da comparação alheia) fica
+// guardado, e só corre no teste que chama `runAfter`.
+const deferred = vi.hoisted(() => [] as Array<() => unknown>);
+vi.mock("next/server", async (original) => ({
+  ...(await original<object>()), after: (callback: () => unknown) => void deferred.push(callback),
+}));
 
 const projectId = randomUUID();
 const HASH = { resumo: "666b31814034", observacao: "0feea7dd6b3d", grau: "a28d20d56f9a" };
@@ -153,6 +157,10 @@ const comparisonRead = async (documentId: string, fields: string[]) => ({
 });
 const vote = (documentId: string, fieldName: string, verdict: string) =>
   submitVerdict({ projectId, documentId, fieldName, verdict });
+
+const runAfter = async () => {
+  await Promise.all(deferred.splice(0).map((callback) => callback()));
+};
 
 const later = <T>(run: () => PromiseLike<T>) => new Promise((resolve) => setTimeout(resolve, 200)).then(run);
 const concluded = (at = new Date().toISOString()) => ({ status: "concluido", completed_at: at });
@@ -594,6 +602,79 @@ describe("ressincronização da comparação", () => {
     });
     expect(await rows("reviews", documentId)).toEqual([]);
     consoleError.mockRestore();
+  });
+});
+
+// Tarefa sem nada a resolver não fica pendente: o documento não entra na fila, e o
+// voto que a fecharia não chega.
+describe("comparação sem divergência", () => {
+  const FULL = { resumo: "A", observacao: "X" };
+
+  it("o envio que acaba com a divergência conclui a comparação de outra pessoa", async () => {
+    const { documentId } = await comparison();
+    deferred.length = 0;
+    signIn(colleague);
+    expect(await save(documentId, FULL)).toMatchObject({ success: true });
+    expect(await status(documentId, coordinator, "comparacao")).toBe("pendente");
+    await runAfter();
+    expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
+  });
+
+  it("espera quem ainda codifica o documento", async () => {
+    const { documentId } = await comparison();
+    await assign(documentId, outsider, "codificacao");
+    deferred.length = 0;
+    signIn(colleague);
+    await save(documentId, FULL);
+    await runAfter();
+    expect(await status(documentId, coordinator, "comparacao")).toBe("pendente");
+
+    signIn(coordinator);
+    // O ciclo da codificação de `outsider`: as respostas concordam, e ela sai.
+    expect(await cycleAssignment(projectId, documentId, outsider)).toMatchObject({ notice: expect.any(String) });
+    expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
+  });
+
+  it("o envio que ainda diverge a deixa pendente, e o que diverge depois não a reabre", async () => {
+    const { documentId, assignmentId } = await comparison();
+    deferred.length = 0;
+    signIn(colleague);
+    await save(documentId, { resumo: "C", observacao: "X" });
+    await runAfter();
+    expect(await status(documentId, coordinator, "comparacao")).toBe("pendente");
+
+    await db.from("assignments").update(concluded()).eq("id", assignmentId).throwOnError();
+    await save(documentId, { resumo: "D", observacao: "X" });
+    await runAfter();
+    expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
+  });
+
+  it("o sorteio só atribui o documento que diverge", async () => {
+    signIn(coordinator);
+    const documentIds = [await newDocument(), await newDocument()];
+    for (const [index, documentId] of documentIds.entries()) {
+      await seedResponse(documentId, researcher, FULL);
+      await seedResponse(documentId, colleague, { ...FULL, resumo: index === 0 ? "A" : "B" });
+    }
+    const result = await smartRandomize({
+      projectId, type: "comparacao", mode: "append", balancing: "round",
+      participantIds: [coordinator], filters: { manualDocIds: documentIds },
+    });
+    expect(result).toMatchObject({ count: 1, nothingToCompare: 1 });
+    expect(await rows("assignments", documentIds[0])).toEqual([]);
+    expect(await status(documentIds[1], coordinator, "comparacao")).toBe("pendente");
+  });
+
+  it("a comparação dada a quem já tem veredito de outra rodada nasce e conclui", async () => {
+    signIn(coordinator);
+    const { documentId, assignmentId } = await comparison();
+    await vote(documentId, "resumo", "A");
+    await vote(documentId, "observacao", "X");
+    // A mesma tarefa, como codificação pendente, volta a ser promovida.
+    await db.from("assignments").delete().eq("id", assignmentId).throwOnError();
+    await assign(documentId, coordinator, "codificacao");
+    expect(await cycleAssignment(projectId, documentId, coordinator)).toEqual({});
+    expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
   });
 });
 

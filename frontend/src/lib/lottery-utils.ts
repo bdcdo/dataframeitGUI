@@ -8,12 +8,15 @@ export type LotteryBalancing = "round" | "history";
 export type AssignmentFilter = "any" | "noActiveOfType" | "neverAssigned";
 export type LotteryEmptyReason =
   | "all_slots_filled"
+  | "nothing_to_compare"
   | "capacity_exhausted"
   | "no_available_pairs";
 
 export const LOTTERY_EMPTY_MESSAGES: Record<LotteryEmptyReason, string> = {
   all_slots_filled:
     "Todos os documentos selecionados já têm o número solicitado de atribuições nesta rodada. Para redistribuir o trabalho, inicie uma nova rodada.",
+  nothing_to_compare:
+    "Nenhum documento sem revisor tem o que comparar: as respostas concordam, ou faltam duas respostas na versão atual do formulário.",
   capacity_exhausted:
     "Os participantes selecionados atingiram os limites de documentos configurados. Aumente ou remova os limites para continuar.",
   no_available_pairs:
@@ -101,7 +104,8 @@ export function computeCapacity(opts: {
 /**
  * Gate de elegibilidade do sorteio de COMPARAÇÃO, derivado do modo de
  * automação do projeto (projects.automation_mode). Libera por presença de
- * respostas, de propósito: não exige que os codificadores divirjam.
+ * respostas; a divergência depende do conteúdo delas, e quem a confere é o server,
+ * na prévia e no sorteio (`computeLottery`). A contagem ao vivo é um teto.
  *   - compare_llm    → 1 humano + resposta do LLM (a 2ª resposta é o LLM)
  *   - demais modos   → min_responses_for_comparison humanos (piso de 1)
  * Compõe ANTES de filterEligibleDocs (que não recebe esse limiar). `mode` é
