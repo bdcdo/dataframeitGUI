@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { FieldHeaderLabel } from "@/components/shared/FieldHeaderLabel";
 import type { PydanticField } from "@/lib/types";
 import { resolveRequired } from "@/lib/pydantic-field";
-import { ReopenedNotice } from "./ReopenedNotice";
+import { ReopenedNotice, type ConfirmKeeps } from "./ReopenedNotice";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 
@@ -28,7 +28,7 @@ interface SortableQuestionProps {
   previousAnswer?: string;
   isChanged?: boolean;
   isConfirmed?: boolean;
-  canConfirm?: boolean;
+  confirmKeeps?: ConfirmKeeps;
   onConfirm?: (fieldName: string, confirmed: boolean) => void;
 }
 
@@ -49,7 +49,7 @@ export const SortableQuestion = memo(function SortableQuestion({
   previousAnswer,
   isChanged = false,
   isConfirmed = false,
-  canConfirm = false,
+  confirmKeeps,
   onConfirm,
 }: SortableQuestionProps) {
   const sortable = useSortable({ id: field.name, disabled: !draggable });
@@ -113,7 +113,7 @@ export const SortableQuestion = memo(function SortableQuestion({
               previousAnswer={previousAnswer}
               isChanged={isChanged}
               isConfirmed={isConfirmed}
-              canConfirm={canConfirm}
+              confirmKeeps={confirmKeeps}
               onConfirm={(confirmed) => onConfirm(field.name, confirmed)}
             />
           )}

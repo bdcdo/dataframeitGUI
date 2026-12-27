@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireCoordinator } from "@/lib/auth";
-import { countReopenable, planReopening } from "@/lib/reopened-questions";
+import { countOutdated, planReopening, type OutdatedCount, type ReopenRequest } from "@/lib/reopened-questions";
 import { loadCodingTasks } from "@/lib/server/coding-tasks";
 import { retryStaleWrite } from "@/lib/server/retry-stale-write";
 import { caughtErrorCopy } from "@/lib/server-error";
@@ -11,11 +11,9 @@ import { PostgrestWriteError } from "@/lib/supabase/rls-guard";
 import { createSupabaseServer, type SupabaseServerClient } from "@/lib/supabase/server";
 import type { PydanticField } from "@/lib/types";
 
-export interface OutdatedQuestion {
+export interface OutdatedQuestion extends OutdatedCount {
   name: string;
   description: string;
-  /** Codificações que voltariam a ficar em aberto nela. */
-  codings: number;
 }
 
 const ONLY_COORDINATORS = "Apenas coordenadores podem pedir respostas de novo.";
@@ -39,7 +37,7 @@ async function loadProjectCodings(supabase: SupabaseServerClient, projectId: str
   };
 }
 
-/** As perguntas que mudaram depois de respondidas e não foram pedidas de novo. */
+/** As perguntas que mudaram depois de respondidas, já pedidas de novo ou não. */
 export async function previewOutdatedQuestions(
   projectId: string,
 ): Promise<{ questions: OutdatedQuestion[] } | { error: string }> {
@@ -47,10 +45,10 @@ export async function previewOutdatedQuestions(
   if (!gate.ok) return { error: gate.error };
   try {
     const { fields, tasks } = await loadProjectCodings(await createSupabaseServer(), projectId);
-    const counts = countReopenable(fields, tasks.filter((state) => !state.isArchived));
+    const counts = countOutdated(fields, tasks.filter((state) => !state.isArchived));
     return {
       questions: fields.flatMap(({ name, description }) =>
-        counts[name] ? [{ name, description, codings: counts[name] }] : [],
+        counts[name] ? [{ name, description, ...counts[name] }] : [],
       ),
     };
   } catch (e) {
@@ -58,10 +56,13 @@ export async function previewOutdatedQuestions(
   }
 }
 
-/** Reabre `questions` para quem as respondeu numa versão anterior. */
+/**
+ * Reabre as perguntas `asked` para quem as respondeu numa versão anterior e retira
+ * o pedido das `kept`. Devolve quantas codificações ganharam pergunta em aberto.
+ */
 export async function requestOutdatedQuestions(
   projectId: string,
-  questions: string[],
+  request: ReopenRequest,
 ): Promise<{ codings: number } | { error: string }> {
   const gate = await requireCoordinator(projectId, ONLY_COORDINATORS);
   if (!gate.ok) return { error: gate.error };
@@ -69,7 +70,7 @@ export async function requestOutdatedQuestions(
     const supabase = await createSupabaseServer();
     const codings = await retryStaleWrite("[reopened-questions]", async () => {
       const { fields, revision, tasks } = await loadProjectCodings(supabase, projectId);
-      const plan = planReopening(fields, tasks, questions);
+      const plan = planReopening(fields, tasks, request);
       const { error } = await supabase.rpc("request_reopened_questions", {
         p_project_id: projectId,
         p_expected_revision: revision,

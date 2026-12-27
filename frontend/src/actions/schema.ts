@@ -482,7 +482,7 @@ async function persistSchema(
   // meio recusa com P0R02, e a leitura é refeita.
   const commit = async () => {
     const reopen = await loadReopenPlan(
-      supabase, projectId, context.project.current_round_id, fieldsWithHash, asked,
+      supabase, projectId, context.project.current_round_id, fieldsWithHash, { asked, kept: keepAnswers },
     );
     const written = await supabase
       .rpc("commit_schema_and_reopen", {

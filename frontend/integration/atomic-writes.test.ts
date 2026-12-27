@@ -798,8 +798,12 @@ describe("pergunta alterada volta a ficar em aberto só nela", () => {
     signIn(coordinator);
     const preview = await previewOutdatedQuestions(projectId);
     expect("questions" in preview && preview.questions.map((q) => q.name)).toEqual(["resumo", "observacao"]);
-    expect(await requestOutdatedQuestions(projectId, ["observacao"])).toEqual({ codings: expect.any(Number) });
+    expect(await requestOutdatedQuestions(projectId, { asked: ["observacao"], kept: [] })).toEqual({ codings: expect.any(Number) });
     expect(await task(documentId)).toMatchObject({ status: "em_andamento", reopened_fields: ["observacao"] });
+
+    // Desistir devolve a tarefa ao que era, com a resposta anterior.
+    expect(await requestOutdatedQuestions(projectId, { asked: [], kept: ["observacao"] })).toEqual({ codings: 0 });
+    expect(await task(documentId)).toEqual(before);
   });
 
   // Confirmar não muda `answers`, e o gatilho de rodada não segura o projeto: o
@@ -854,7 +858,7 @@ describe("pergunta alterada volta a ficar em aberto só nela", () => {
         p_version_major: version.schema_version_major, p_version_minor: version.schema_version_minor + 1, p_version_patch: 0,
         p_change_type: "minor", p_changed_by: coordinator,
         p_log_entries: [{ field_name: "observacao", change_summary: "x", before_value: {}, after_value: {} }],
-        p_reopen: planReopening(fieldsWithHash, states, ["observacao"]),
+        p_reopen: planReopening(fieldsWithHash, states, { asked: ["observacao"], kept: [] }),
       }).throwOnError();
       signIn(researcher);
       const send = () => saveResponse(projectId, documentId, { resumo: researcher, observacao: researcher }, {
@@ -873,7 +877,7 @@ describe("pergunta alterada volta a ficar em aberto só nela", () => {
     const client = await sessionClient();
     const { pydantic_fields, schema_revision } = await project();
     const states = await loadCodingTasks(client as unknown as SupabaseServerClient, projectId, roundId);
-    const plan = planReopening(edited(pydantic_fields, "resumo").map((f) => (f.name === "resumo" ? { ...f, hash: "outro" } : f)), states, ["resumo"]);
+    const plan = planReopening(edited(pydantic_fields, "resumo").map((f) => (f.name === "resumo" ? { ...f, hash: "outro" } : f)), states, { asked: ["resumo"], kept: [] });
     const request = async (p_plan: ReopenPlan, p_expected_revision = schema_revision) =>
       (await client.rpc("request_reopened_questions", { p_project_id: projectId, p_expected_revision, p_plan })).error?.code;
 
@@ -900,7 +904,7 @@ describe("pergunta alterada volta a ficar em aberto só nela", () => {
     const documentId = await coded(researcher, colleague);
     const { schema_revision } = await project();
     const states = await loadCodingTasks(db as unknown as SupabaseServerClient, projectId, roundId);
-    const { read } = planReopening([], states, []);
+    const { read } = planReopening([], states, { asked: [], kept: [] });
     const { data: target } = await db.from("assignments").select("id").eq("document_id", documentId)
       .eq("user_id", colleague).single().throwOnError();
     const p_plan: ReopenPlan = {

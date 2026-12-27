@@ -444,6 +444,12 @@ describe("salvar o formulário pede de novo a pergunta alterada (#1128)", () => 
     });
   });
 
+  it("desmarcada depois de já pedida, o pedido é retirado", async () => {
+    state.tableData.assignments = [{ ...TASK, round_id: "atual", reopened_fields: ["q1"], documents: { excluded_at: null } }];
+    await saveSchemaFromGUI("p1", edited, EMPTY_BASELINE, ["q1"]);
+    expect(reopenOf()).toEqual({ read: { a1: ["em-r1", ["q1"]] }, updates: [{ id: "a1", reopened_fields: [] }] });
+  });
+
   it("mudança que não altera a pergunta não reabre", async () => {
     await saveSchemaFromGUI("p1", [{ ...FIELD, help_text: "Só esclarece" }], EMPTY_BASELINE);
     expect(reopenOf()).toBeNull();

@@ -74,7 +74,7 @@ Manter a resposta exige um gesto por pergunta: "Confirmar resposta". Reenviar o 
 
 Na Comparação, a pergunta reaberta sai da fila até que todos os codificadores a tenham respondido de novo, porque o voto cairia sobre respostas que vão mudar. As outras perguntas do documento seguem na fila, e o documento que só tem perguntas nessa espera é contado com o motivo.
 
-Mudança anterior a essa regra não reabre sozinha. Em Schema, "Perguntas alteradas" lista o que mudou depois de respondido, e nada vem marcado, porque a equipe já conviveu com aquelas respostas.
+Mudança anterior a essa regra não reabre sozinha. Em Schema, "Perguntas alteradas" lista o que mudou depois de respondido. Só vem marcado o que já foi pedido, porque a equipe já conviveu com as outras respostas, e desmarcar retira o pedido. O pedido alcança o documento atribuído: codificação feita pelo Explorar não tem tarefa a reabrir, e a resposta segue marcada como anterior à mudança.
 
 ## A plataforma não dispara o LLM
 

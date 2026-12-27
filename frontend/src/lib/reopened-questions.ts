@@ -127,23 +127,33 @@ export interface ReopenPlan {
   updates: { id: string; reopened_fields: string[] }[];
 }
 
+/** O que a coordenação decidiu sobre as perguntas alteradas. */
+export interface ReopenRequest {
+  /** Pedidas de novo. */
+  asked: readonly string[];
+  /** Cuja resposta anterior fica: o pedido já feito é retirado. */
+  kept: readonly string[];
+}
+
 /**
- * As marcas de cada tarefa sob `fields`, com as perguntas `asked` pedidas de novo.
+ * As marcas de cada tarefa sob `fields`, com as perguntas `asked` pedidas de novo
+ * e sem as `kept`.
  * A marca que perdeu o objeto (pergunta removida, escondida ou de volta à versão
  * respondida) sai. O status da tarefa decorre das marcas, e quem o grava é o banco.
  */
 export function planReopening(
   fields: PydanticField[],
   states: readonly CodingTaskState[],
-  asked: readonly string[],
+  { asked, kept }: ReopenRequest,
 ): ReopenPlan {
+  const keptNames = new Set(kept);
   return {
     read: Object.fromEntries(
       states.map(({ task, response }) => [task.id, [response?.updated_at ?? null, task.reopened_fields]]),
     ),
     updates: states.flatMap(({ task, response, isMember }) => {
       if (!response) return [];
-      const wanted = isMember ? [...task.reopened_fields, ...asked] : task.reopened_fields;
+      const wanted = [...task.reopened_fields, ...(isMember ? asked : [])].filter((name) => !keptNames.has(name));
       const next = awaitingQuestions(fields, storedCoding(response), wanted);
       const current = new Set(task.reopened_fields);
       if (next.length === current.size && next.every((name) => current.has(name))) return [];
@@ -152,16 +162,25 @@ export function planReopening(
   };
 }
 
-/** Quantas codificações voltariam a ficar em aberto em cada pergunta. */
-export function countReopenable(
+export interface OutdatedCount {
+  /** Codificações com resposta de outra versão da pergunta. */
+  codings: number;
+  /** Dessas, as que já foram pedidas de novo e ainda esperam resposta. */
+  open: number;
+}
+
+/** Por pergunta, quantas codificações um pedido alcança. */
+export function countOutdated(
   fields: PydanticField[],
   states: readonly CodingTaskState[],
-): Record<string, number> {
-  const counts: Record<string, number> = {};
+): Record<string, OutdatedCount> {
+  const counts: Record<string, OutdatedCount> = {};
   for (const { task, response, isMember } of states) {
     if (!response || !isMember) continue;
     for (const name of outdatedQuestions(fields, storedCoding(response))) {
-      if (!task.reopened_fields.includes(name)) counts[name] = (counts[name] ?? 0) + 1;
+      const count = (counts[name] ??= { codings: 0, open: 0 });
+      count.codings += 1;
+      if (task.reopened_fields.includes(name)) count.open += 1;
     }
   }
   return counts;

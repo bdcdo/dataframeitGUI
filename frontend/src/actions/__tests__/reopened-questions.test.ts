@@ -54,14 +54,14 @@ describe("perguntas que já tinham mudado", () => {
   it("lista as alteradas com quantas codificações voltariam, só de quem vê cada uma", async () => {
     expect(await previewOutdatedQuestions("p1")).toEqual({
       questions: [
-        { name: "q2", description: "Outra", codings: 2 },
-        { name: "q3", description: "Detalhe", codings: 1 },
+        { name: "q2", description: "Outra", codings: 2, open: 0 },
+        { name: "q3", description: "Detalhe", codings: 1, open: 0 },
       ],
     });
   });
 
   it("reabre só as escolhidas, sobre a revisão lida", async () => {
-    expect(await requestOutdatedQuestions("p1", ["q3"])).toEqual({ codings: 1 });
+    expect(await requestOutdatedQuestions("p1", { asked: ["q3"], kept: [] })).toEqual({ codings: 1 });
     expect(state.rpcs).toEqual([{
       fn: "request_reopened_questions",
       args: {
@@ -74,16 +74,23 @@ describe("perguntas que já tinham mudado", () => {
     }]);
   });
 
+  it("retira o pedido já feito, e a contagem mostra o que está em aberto", async () => {
+    state.tableData.assignments = [{ ...task(1), reopened_fields: ["q2"] }, task(2)];
+    expect(await previewOutdatedQuestions("p1")).toMatchObject({ questions: [{ name: "q2", codings: 2, open: 1 }, { name: "q3" }] });
+    expect(await requestOutdatedQuestions("p1", { asked: [], kept: ["q2"] })).toEqual({ codings: 0 });
+    expect(state.rpcs[0].args).toMatchObject({ p_plan: { updates: [{ id: "a1", reopened_fields: [] }] } });
+  });
+
   it("codificação enviada no meio: relê e tenta de novo", async () => {
     state.rpcResults = { request_reopened_questions: [{ error: { code: "P0R02", message: "mudou" } }, { data: null }] };
-    expect(await requestOutdatedQuestions("p1", ["q2"])).toEqual({ codings: 2 });
+    expect(await requestOutdatedQuestions("p1", { asked: ["q2"], kept: [] })).toEqual({ codings: 2 });
     expect(state.rpcs).toHaveLength(2);
   });
 
   it("só a coordenação conta e pede", async () => {
     state.isCoordinator = false;
     expect(await previewOutdatedQuestions("p1")).toEqual({ error: expect.any(String) });
-    expect(await requestOutdatedQuestions("p1", ["q2"])).toEqual({ error: expect.any(String) });
+    expect(await requestOutdatedQuestions("p1", { asked: ["q2"], kept: [] })).toEqual({ error: expect.any(String) });
     expect(state.rpcs).toEqual([]);
   });
 });

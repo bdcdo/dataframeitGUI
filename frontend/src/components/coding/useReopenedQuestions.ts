@@ -6,6 +6,7 @@ import { canConfirmAnswer } from "@/lib/reopened-questions";
 import { stableStringify } from "@/lib/schema-utils";
 import { isSubfieldRecord } from "@/lib/subfield-value";
 import type { PydanticField } from "@/lib/types";
+import type { ConfirmKeeps } from "./ReopenedNotice";
 
 /** A codificação enviada em que perguntas alteradas voltaram a ficar em aberto. */
 export interface ReopenedCoding {
@@ -26,6 +27,15 @@ const isChanged = ({ savedAnswers }: ReopenedCoding, { name }: PydanticField, an
 function previousAnswerText({ subfields }: PydanticField, answer: unknown): string {
   if (!subfields || !isSubfieldRecord(answer)) return formatAnswerDisplay(answer);
   return subfields.map(({ key, label }) => `${label}: ${formatAnswerDisplay(answer[key])}`).join("; ");
+}
+
+/**
+ * O que confirmar grava: a tela já não mostra a opção que saiu da pergunta, e
+ * confirmar "a resposta anterior" a apagaria sem aviso.
+ */
+function whatConfirmKeeps(reopened: ReopenedCoding, field: PydanticField): ConfirmKeeps {
+  if (!isChanged(reopened, field, reopened.previousAnswers)) return "all";
+  return (reopened.savedAnswers[field.name] ?? null) === null ? "blank" : "part";
 }
 
 /**
@@ -75,7 +85,8 @@ export function useReopenedQuestions(
           previousAnswer: previousAnswerText(field, reopened.previousAnswers[field.name]),
           isChanged: isChanged(reopened, field, answers),
           isConfirmed: reopened.confirmed.has(field.name),
-          canConfirm: !readOnly && canConfirmAnswer(field, answers[field.name]),
+          confirmKeeps:
+            !readOnly && canConfirmAnswer(field, answers[field.name]) ? whatConfirmKeeps(reopened, field) : undefined,
           onConfirm: reopened.onConfirm,
         }
       : undefined;

@@ -5,6 +5,7 @@ import {
   type CodingTask,
   type CodingTaskState,
   type ReopenPlan,
+  type ReopenRequest,
 } from "@/lib/reopened-questions";
 import { fetchAllAfterId, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
@@ -80,9 +81,9 @@ export async function loadReopenPlan(
   projectId: string,
   roundId: string | null,
   fields: PydanticField[],
-  asked: readonly string[],
+  request: ReopenRequest,
 ): Promise<ReopenPlan | null> {
   if (!roundId) return null;
-  if (asked.length === 0 && !(await hasReopenedTask(client, projectId, roundId))) return null;
-  return planReopening(fields, await loadCodingTasks(client, projectId, roundId), asked);
+  if (request.asked.length === 0 && !(await hasReopenedTask(client, projectId, roundId))) return null;
+  return planReopening(fields, await loadCodingTasks(client, projectId, roundId), request);
 }

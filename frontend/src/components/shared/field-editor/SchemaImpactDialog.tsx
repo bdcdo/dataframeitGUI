@@ -87,7 +87,7 @@ export function SchemaImpactDialog({
               questions={listed.map((name) => ({ name, codings: codings?.[name] }))}
               asked={asked}
               onAskedChange={setAsked}
-              hint="A pergunta marcada volta a ficar em aberto, só ela, com a resposta anterior à vista para confirmar ou trocar. Desmarcada, a resposta anterior fica como está."
+              hint="A pergunta marcada volta a ficar em aberto, só ela, com a resposta anterior à vista para confirmar ou trocar. Desmarcada, a resposta anterior fica como está, e um pedido já feito é retirado."
             />
           )}
         </AlertDialogHeader>

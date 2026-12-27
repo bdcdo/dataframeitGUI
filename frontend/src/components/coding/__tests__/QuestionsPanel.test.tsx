@@ -361,6 +361,24 @@ describe("QuestionsPanel — só a pergunta alterada em aberto (#1128)", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
+  // A opção "z" saiu da pergunta: a tela abre sem ela, e é isso que se grava.
+  it.each([
+    ["em branco", { type: "single" as const }, "z", {}, "Deixar em branco"],
+    ["só com parte das opções", { type: "multi" as const }, ["a", "z"], { q9: ["a"] }, "Confirmar só o que está marcado"],
+  ])("confirmar diz o que será gravado quando a resposta anterior abre %s", async (_label, over, previous, shown, label) => {
+    const field: PydanticField = { ...q3, name: "q9", options: ["a", "b"], required: false, ...over };
+    const onConfirm = vi.fn();
+    render(
+      <QuestionsPanel
+        fields={[field]} answers={shown} onAnswer={vi.fn()} onSubmit={vi.fn()}
+        reopened={{ previousAnswers: { q9: previous }, savedAnswers: shown, confirmed: new Set(), onConfirm }}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Confirmar resposta" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: label }));
+    expect(onConfirm).toHaveBeenCalledWith("q9", true);
+  });
+
   it("resposta de grupo aparece com os rótulos dos subcampos", () => {
     const group: PydanticField = { ...q3, subfields: [{ key: "cid", label: "CID" }, { key: "nome", label: "Doença" }] };
     render(

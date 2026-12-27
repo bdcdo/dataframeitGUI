@@ -23,7 +23,7 @@ const askButton = () => screen.getByRole("button", { name: "Pedir de novo" }) as
 describe("ReopenQuestionsDialog", () => {
   it("nada vem marcado, e só a escolhida é pedida", async () => {
     hoisted.preview.mockResolvedValue({
-      questions: [{ name: "q1", description: "Um", codings: 2 }, { name: "q2", description: "Dois", codings: 1 }],
+      questions: [{ name: "q1", description: "Um", codings: 2, open: 0 }, { name: "q2", description: "Dois", codings: 1, open: 0 }],
     });
     hoisted.request.mockResolvedValue({ codings: 1 });
     const onClose = vi.fn();
@@ -35,14 +35,26 @@ describe("ReopenQuestionsDialog", () => {
     await userEvent.click(boxes[1]);
     await userEvent.click(askButton());
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(hoisted.request).toHaveBeenCalledWith("p1", ["q2"]);
+    expect(hoisted.request).toHaveBeenCalledWith("p1", { asked: ["q2"], kept: [] });
     expect(hoisted.toast.success).toHaveBeenCalledWith("1 codificação voltou a ficar em aberto.");
+  });
+
+  it("a já pedida vem marcada, e desmarcar retira o pedido", async () => {
+    hoisted.preview.mockResolvedValue({ questions: [{ name: "q1", description: "Um", codings: 2, open: 2 }] });
+    hoisted.request.mockResolvedValue({ codings: 0 });
+    render(<ReopenQuestionsDialog projectId="p1" onClose={vi.fn()} />);
+    const box = await screen.findByRole("checkbox", { checked: true });
+    expect(askButton().disabled).toBe(true);
+    await userEvent.click(box);
+    await userEvent.click(screen.getByRole("button", { name: "Retirar pedido" }));
+    await waitFor(() => expect(hoisted.request).toHaveBeenCalledWith("p1", { asked: [], kept: ["q1"] }));
+    expect(hoisted.toast.success).toHaveBeenCalledWith(expect.stringContaining("Pedido retirado"));
   });
 
   it("sem pergunta alterada, diz isso", async () => {
     hoisted.preview.mockResolvedValue({ questions: [] });
     render(<ReopenQuestionsDialog projectId="p1" onClose={vi.fn()} />);
-    expect(await screen.findByText(/Nenhuma resposta desta rodada/)).toBeTruthy();
+    expect(await screen.findByText(/Nenhuma codificação atribuída/)).toBeTruthy();
     expect(askButton().disabled).toBe(true);
   });
 });

@@ -25,13 +25,14 @@ type Preview = { questions: OutdatedQuestion[] } | { error: string };
 
 /**
  * Pedir de novo perguntas que já tinham mudado. Montado a cada abertura: a
- * contagem é a de agora. Nada vem marcado, porque a coordenação já conviveu com
- * essas respostas e escolhe quais refazer.
+ * contagem é a de agora. Só vem marcado o que já foi pedido, e desmarcar retira o
+ * pedido: a coordenação já conviveu com essas respostas e escolhe quais refazer.
  */
 export function ReopenQuestionsDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
   const { refresh } = useRouter();
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [asked, setAsked] = useState<ReadonlySet<string>>(new Set());
+  // `null`: ninguém mexeu nas marcas, e valem as do que já foi pedido.
+  const [edited, setEdited] = useState<ReadonlySet<string> | null>(null);
   const [isPending, startTransition] = useTransition();
 
   useEffect(() => {
@@ -46,15 +47,25 @@ export function ReopenQuestionsDialog({ projectId, onClose }: { projectId: strin
     };
   }, [projectId]);
 
+  const questions = preview && "questions" in preview ? preview.questions : [];
+  const alreadyAsked = new Set(questions.flatMap(({ name, open }) => (open > 0 ? [name] : [])));
+  const asked = edited ?? alreadyAsked;
+  const kept = [...alreadyAsked.difference(asked)];
+  const reopens = questions.some(({ name, codings, open }) => asked.has(name) && open < codings);
+
   const handleConfirm = () =>
     startTransition(async () => {
       try {
-        const result = await requestOutdatedQuestions(projectId, [...asked]);
+        const result = await requestOutdatedQuestions(projectId, { asked: [...asked], kept });
         if ("error" in result) {
           toast.error(result.error);
           return;
         }
-        toast.success(`${plural(result.codings, "codificação voltou", "codificações voltaram")} a ficar em aberto.`);
+        toast.success(
+          reopens
+            ? `${plural(result.codings, "codificação voltou", "codificações voltaram")} a ficar em aberto.`
+            : "Pedido retirado. As respostas anteriores continuam valendo.",
+        );
         onClose();
         refresh();
       } catch (e: unknown) {
@@ -68,16 +79,16 @@ export function ReopenQuestionsDialog({ projectId, onClose }: { projectId: strin
         <DialogHeader>
           <DialogTitle>Pedir de novo perguntas alteradas</DialogTitle>
           <DialogDescription>
-            Perguntas que mudaram depois de respondidas nesta rodada e ainda não foram pedidas de novo.
+            Perguntas que mudaram depois de respondidas nesta rodada, em documentos atribuídos.
           </DialogDescription>
         </DialogHeader>
-        <PreviewBody preview={preview} asked={asked} onAskedChange={setAsked} />
+        <PreviewBody preview={preview} asked={asked} onAskedChange={setEdited} />
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancelar
           </Button>
-          <Button disabled={isPending || asked.size === 0} onClick={handleConfirm}>
-            Pedir de novo
+          <Button disabled={isPending || !(reopens || kept.length > 0)} onClick={handleConfirm}>
+            {!reopens && kept.length > 0 ? "Retirar pedido" : "Pedir de novo"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -97,7 +108,7 @@ function PreviewBody({
   if (!preview) return <p role="status" className="text-sm">Contando as respostas desatualizadas…</p>;
   if ("error" in preview) return <p role="alert" className="text-sm">{preview.error}</p>;
   if (preview.questions.length === 0) {
-    return <p className="text-sm">Nenhuma resposta desta rodada é de uma versão anterior da pergunta.</p>;
+    return <p className="text-sm">Nenhuma codificação atribuída nesta rodada respondeu uma versão anterior da pergunta.</p>;
   }
   return (
     <AskAgainList
@@ -105,7 +116,7 @@ function PreviewBody({
       questions={preview.questions}
       asked={asked}
       onAskedChange={onAskedChange}
-      hint="A pergunta marcada volta a ficar em aberto, só ela, para quem a respondeu antes da mudança, com a resposta anterior à vista para confirmar ou trocar."
+      hint="A pergunta marcada volta a ficar em aberto, só ela, para quem a respondeu antes da mudança, com a resposta anterior à vista para confirmar ou trocar. Desmarcar uma já pedida retira o pedido."
     />
   );
 }

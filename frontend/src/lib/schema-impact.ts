@@ -8,7 +8,7 @@ import {
   type SchemaVersion,
   type VersionedResponse,
 } from "@/lib/compare-version";
-import { countReopenable, type CodingTaskState } from "@/lib/reopened-questions";
+import { countOutdated, type CodingTaskState } from "@/lib/reopened-questions";
 import { reviewIsValid, type ValidatableReview } from "@/lib/review-validity";
 import { fieldHashOf } from "@/lib/schema-utils";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
@@ -23,8 +23,8 @@ export interface SchemaImpact {
   /** Comparações da rodada corrente nos documentos dessas respostas e vereditos. */
   comparisons: number;
   /**
-   * Por pergunta alterada, as codificações que voltam a ficar em aberto nela se a
-   * coordenação pedir de novo. Só as que têm ao menos uma.
+   * Por pergunta alterada, as codificações que ficam em aberto nela se a
+   * coordenação pedir de novo, inclusive as que já estavam. Só as que têm ao menos uma.
    */
   reopenable: Record<string, number>;
 }
@@ -71,7 +71,7 @@ export function computeSchemaImpact(input: {
 }): SchemaImpact {
   const { before, after } = input;
   const changed = changedQuestions(before.fields, after.fields);
-  const reopenable = countReopenable(after.fields, input.codingTasks);
+  const outdated = countOutdated(after.fields, input.codingTasks);
   const staleUnder = (state: SchemaState) => {
     const currentFieldHashes = buildFieldHashMap(state.fields);
     return (response: ImpactResponse, fieldName: string) =>
@@ -108,7 +108,7 @@ export function computeSchemaImpact(input: {
     verdicts: reviews.length,
     comparisons: input.comparisonDocumentIds.filter((id) => documents.has(id)).length,
     reopenable: Object.fromEntries(
-      changed.flatMap((name) => (reopenable[name] ? [[name, reopenable[name]]] : [])),
+      changed.flatMap((name) => (outdated[name] ? [[name, outdated[name].codings]] : [])),
     ),
   };
 }

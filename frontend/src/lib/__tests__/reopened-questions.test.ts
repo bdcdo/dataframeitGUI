@@ -3,7 +3,7 @@ import {
   acceptedConfirmations,
   awaitingByDocument,
   awaitingQuestions,
-  countReopenable,
+  countOutdated,
   outdatedQuestions,
   planReopening,
   questionsLeftOpen,
@@ -110,7 +110,7 @@ const state = (over: Partial<CodingTaskState> = {}, reopened_fields: string[] = 
 
 describe("planReopening", () => {
   it("abre só o que foi pedido e a pessoa vê, e registra o que leu", () => {
-    expect(planReopening(FIELDS, [state()], ["outra", "detalhe"])).toEqual({
+    expect(planReopening(FIELDS, [state()], { asked: ["outra", "detalhe"], kept: [] })).toEqual({
       read: { t1: ["2026-12-01T00:00:00+00:00", []] },
       updates: [{ id: "t1", reopened_fields: ["outra"] }],
     });
@@ -123,20 +123,26 @@ describe("planReopening", () => {
     ["resposta legada", state({ response: response({ answer_field_hashes: null }) })],
     ["já em aberto nela", state({}, ["outra"])],
   ])("não mexe: %s", (label, given) => {
-    expect(planReopening(FIELDS, [given], label === "sem nada pedido" ? [] : ["outra"]).updates).toEqual([]);
+    expect(planReopening(FIELDS, [given], { asked: label === "sem nada pedido" ? [] : ["outra"], kept: [] }).updates).toEqual([]);
+  });
+
+  it("a pergunta que a coordenação decide manter perde a marca já feita", () => {
+    expect(planReopening(FIELDS, [state({}, ["outra"])], { asked: [], kept: ["outra"] }).updates).toEqual([
+      { id: "t1", reopened_fields: [] },
+    ]);
   });
 
   it("pergunta que voltou à versão respondida solta a tarefa", () => {
     const reverted = [FIELDS[0], detail, field("outra", { hash: "velho" })];
-    expect(planReopening(reverted, [state({}, ["outra"])], []).updates).toEqual([
+    expect(planReopening(reverted, [state({}, ["outra"])], { asked: [], kept: [] }).updates).toEqual([
       { id: "t1", reopened_fields: [] },
     ]);
   });
 });
 
-describe("countReopenable", () => {
-  it("conta por pergunta, sem quem já a tem em aberto nem quem saiu", () => {
-    expect(countReopenable(FIELDS, [state(), state(), state({}, ["outra"]), state({ isMember: false })])).toEqual({ outra: 2 });
+describe("countOutdated", () => {
+  it("conta por pergunta, com as que já estão em aberto e sem quem saiu", () => {
+    expect(countOutdated(FIELDS, [state(), state(), state({}, ["outra"]), state({ isMember: false })])).toEqual({ outra: { codings: 3, open: 1 } });
   });
 });
 
