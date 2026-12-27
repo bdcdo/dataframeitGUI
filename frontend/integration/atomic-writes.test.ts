@@ -638,9 +638,11 @@ describe("atribuição enquanto o pesquisador codifica", () => {
     const { documentId, send } = await setup();
     await assign(documentId, researcher, "codificacao");
     await assign(documentId, researcher, "comparacao", { self_comparison_approved_by: coordinator });
-    await withTrigger("test_slow_write", "BEFORE UPDATE", "assignments", documentId, () =>
+    const [, result] = await withTrigger("test_slow_write", "BEFORE UPDATE", "assignments", documentId, () =>
       Promise.all([send(), later(() => manual(documentId))]));
-    expect(await status(documentId, researcher)).toBe("concluido");
+    // A comparação, ainda pendente, saiu: a tela recarrega, em vez de dar erro.
+    expect(result).toEqual({});
+    expect(await rows("assignments", documentId, "type, status")).toEqual([{ type: "codificacao", status: "concluido" }]);
   });
 
   it("só a coordenação cria a atribuição pela função, e só na rodada corrente", async () => {

@@ -3,9 +3,7 @@ import "server-only";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import type { ComparisonCandidate } from "@/lib/comparison-set";
 import { groupValueEquivalencesByField, type ValueEquivalence } from "@/lib/equivalence";
-import { STALE_STATE_SQLSTATE } from "@/lib/pg-errors";
 import { rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
-import { PostgrestWriteError } from "@/lib/supabase/rls-guard";
 import { fetchProjectValueEquivalences } from "@/lib/server/value-equivalence-query";
 import {
   COMPARE_PROJECT_SELECT,
@@ -95,19 +93,4 @@ export async function readComparison(
       equivalencesAfterWrite(rowsOrThrow("value_equivalences", equivalences), responses),
     ),
   });
-}
-
-/**
- * Lê e grava de novo, uma vez, quando o banco recusa porque o documento mudou
- * entre a leitura e a escrita. `attempt` refaz a leitura.
- */
-export async function retryStaleComparison<T>(attempt: () => Promise<T>): Promise<T> {
-  try {
-    return await attempt();
-  } catch (e) {
-    if (!(e instanceof PostgrestWriteError && e.code === STALE_STATE_SQLSTATE)) throw e;
-    // Sinal de frequência da corrida, como em saveResponse.
-    console.warn("[compare-sync] o documento mudou entre a leitura e a gravação; repetindo");
-    return attempt();
-  }
 }

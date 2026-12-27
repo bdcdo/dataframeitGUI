@@ -162,6 +162,7 @@ $$;
 -- A revisão do schema não é conferida: o schema que muda logo depois da
 -- atribuição também não recalcula a codificação.
 CREATE FUNCTION public.assert_coding_reads_current(
+  p_project_id uuid,
   p_round_id uuid,
   p_assignments jsonb
 ) RETURNS void
@@ -174,7 +175,8 @@ BEGIN
     SELECT 1
     FROM pg_catalog.jsonb_array_elements(p_assignments) AS proposed(entry)
     LEFT JOIN public.responses AS response
-      ON response.document_id = (proposed.entry ->> 'document_id')::uuid
+      ON response.project_id = p_project_id
+     AND response.document_id = (proposed.entry ->> 'document_id')::uuid
      AND response.respondent_id = (proposed.entry ->> 'user_id')::uuid
      AND response.respondent_type = 'humano'
      AND response.round_id = p_round_id
@@ -206,7 +208,7 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'a rodada atual mudou, ou o projeto esta inacessivel' USING ERRCODE = 'P0R02';
   END IF;
-  PERFORM public.assert_coding_reads_current(p_round_id, pg_catalog.jsonb_build_array(p_assignment));
+  PERFORM public.assert_coding_reads_current(p_project_id, p_round_id, pg_catalog.jsonb_build_array(p_assignment));
 
   INSERT INTO public.assignments (
     project_id, round_id, document_id, user_id, type, status, completed_at
@@ -227,7 +229,7 @@ DECLARE
   v_patched text := pg_catalog.replace(v_definition,
     '  INSERT INTO public.assignments (',
     '  -- O status de cada linha saiu desta leitura; o projeto ja esta travado.' || E'\n' ||
-    '  PERFORM public.assert_coding_reads_current(v_target_round_id, p_assignments);' || E'\n\n' ||
+    '  PERFORM public.assert_coding_reads_current(p_project_id, v_target_round_id, p_assignments);' || E'\n\n' ||
     '  INSERT INTO public.assignments (');
 BEGIN
   IF pg_catalog.length(v_definition) - pg_catalog.length(
@@ -246,7 +248,7 @@ DECLARE
 BEGIN
   FOREACH v_function IN ARRAY ARRAY[
     'public.sync_compare_assignment(uuid,jsonb)',
-    'public.assert_coding_reads_current(uuid,jsonb)',
+    'public.assert_coding_reads_current(uuid,uuid,jsonb)',
     'public.create_coding_assignment(uuid,uuid,jsonb)'
   ]::regprocedure[] LOOP
     EXECUTE pg_catalog.format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, service_role', v_function);

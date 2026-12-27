@@ -11,7 +11,10 @@
 //
 // Limite conhecido: resposta nova ou refeita depois da conclusão (envio do
 // pesquisador, publicação do LLM) não ressincroniza. A comparação concluída fica
-// assim até o próximo voto, equivalência ou save do schema.
+// assim até o próximo voto, equivalência ou save do schema. E o banco confere o
+// schema e as respostas da leitura, não as equivalências: a que for gravada entre
+// a leitura e a escrita de uma ressincronização pode deixar a comparação aberta
+// sem nada a resolver, até a próxima.
 //
 // Fica fora de compare-sync.ts porque aquele módulo é `server-only`, e o
 // script roda fora do Next. Nada aqui lê credencial: quem chama passa o
@@ -51,7 +54,7 @@ export type CompareProjectRow = ProjectVersionRow & {
   schema_revision: number;
   current_round_id: string | null;
 };
-export type CompareResponseRow = ComparisonCandidate & { updated_at: string };
+export type CompareResponseRow = ComparisonCandidate & { document_id: string; updated_at: string };
 
 /**
  * O `p_comparison` das funções do banco: os campos que o revisor precisa resolver
@@ -69,7 +72,7 @@ export interface CompareCell {
   reviewerId: string;
 }
 
-/** A recusa do banco a mudar o status, na forma de `sync_own_compare_assignment`. */
+/** A recusa do banco a mudar o status, na forma de `sync_compare_assignment`. */
 export interface BlockedCompareStatus {
   assignmentId: string;
   previousStatus: string;
@@ -195,8 +198,9 @@ export interface CompareResyncReport {
   /** Assignments de comparação lidos. */
   checked: number;
   /**
-   * Os que mudaram de status. Em `dryRun`, os que mudariam, incluindo a
-   * reabertura que o banco viesse a recusar.
+   * Os que mudaram de status, sem os recusados. Se um voto chegou no meio, o
+   * gravado é o que ele deu, e não `to`. Em `dryRun`, os que mudariam, incluindo
+   * a reabertura que o banco viesse a recusar.
    */
   changes: CompareAssignmentChange[];
 }
@@ -212,12 +216,10 @@ interface ReviewRow extends ValidatableReview {
   reviewer_id: string | null;
 }
 
-type ResponseRow = CompareResponseRow & { document_id: string };
-
 interface ProjectCompareState {
   project: CompareProjectRow;
   assignments: AssignmentRow[];
-  responses: ResponseRow[];
+  responses: CompareResponseRow[];
   reviews: ReviewRow[];
   equivalencesByField: ValueEquivalencesByField;
 }
@@ -261,9 +263,9 @@ async function loadProjectCompareState(
   const reviewColumns = "id, document_id, reviewer_id, field_name, verdict, field_hash, chosen_response_id";
   const [responses, reviews, equivalences] = await Promise.all([
     documentIds === null
-      ? fetchAllAfterId<ResponseRow>(() => supabase
+      ? fetchAllAfterId<CompareResponseRow>(() => supabase
           .from("responses").select(COMPARE_RESPONSE_SELECT).eq("project_id", projectId))
-      : fetchAllIn<ResponseRow>(documentIds, (ids) => supabase
+      : fetchAllIn<CompareResponseRow>(documentIds, (ids) => supabase
           .from("responses").select(COMPARE_RESPONSE_SELECT).eq("project_id", projectId).in("document_id", ids)),
     documentIds === null
       ? fetchAllAfterId<ReviewRow>(() => supabase
@@ -304,6 +306,7 @@ function planCompareResync(state: ProjectCompareState): DocumentPlan[] {
 }
 
 interface AppliedDocument {
+  documentId: string;
   changes: CompareAssignmentChange[];
   /** O documento mudou depois da leitura; o resto dele não foi gravado. */
   stale: boolean;
@@ -324,13 +327,13 @@ async function applyDocumentPlan(
       p_assignment_id: change.assignmentId,
       p_comparison: comparison,
     });
-    if (error?.code === STALE_STATE_SQLSTATE) return { changes: applied, stale: true };
+    if (error?.code === STALE_STATE_SQLSTATE) return { documentId, changes: applied, stale: true };
     if (error) throw new PostgrestWriteError(error, `assignments ${change.assignmentId}`);
     const blocked = data as BlockedCompareStatus | null;
     logBlockedCompareStatus({ projectId, documentId, reviewerId: change.userId }, blocked);
     if (!blocked) applied.push(change);
   }
-  return { changes: applied, stale: false };
+  return { documentId, changes: applied, stale: false };
 }
 
 /**
@@ -355,7 +358,10 @@ export async function resyncProjectCompareAssignments(
   console.warn(`[compare-sync] ${first.staleDocumentIds.length} documento(s) mudaram durante a ressincronização; repetindo`);
   const second = await resyncOnce(supabase, projectId, { documentIds: first.staleDocumentIds });
   if (second.staleDocumentIds.length > 0) {
-    throw new Error(`documentos mudaram de novo durante a ressincronização: ${second.staleDocumentIds.join(", ")}`);
+    const saved = first.report.changes.length + second.report.changes.length;
+    throw new Error(
+      `documentos mudaram de novo durante a ressincronização: ${second.staleDocumentIds.join(", ")} (${saved} mudança(s) já gravada(s))`,
+    );
   }
   return { checked: first.report.checked, changes: [...first.report.changes, ...second.report.changes] };
 }
@@ -376,6 +382,6 @@ async function resyncOnce(
   const applied = await Promise.all(plan.map((doc) => applyDocumentPlan(supabase, projectId, doc)));
   return {
     report: { checked, changes: applied.flatMap((doc) => doc.changes) },
-    staleDocumentIds: plan.flatMap((doc, index) => (applied[index].stale ? [doc.documentId] : [])),
+    staleDocumentIds: applied.filter((doc) => doc.stale).map((doc) => doc.documentId),
   };
 }

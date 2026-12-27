@@ -28,7 +28,6 @@ import {
   resolveInitialCodingStatus,
   type InitialCodingStatus,
 } from "@/lib/coding-initial-status";
-import type { RoundContext } from "@/lib/rounds";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import type { PydanticField } from "@/lib/types";
 import { decideSelfComparison, planAssignmentCycle, type CycleStep } from "@/lib/assignment-cycle";
@@ -39,6 +38,7 @@ import {
   UserFacingError,
   type ServerError,
 } from "@/lib/server-error";
+import { retryStaleWrite } from "@/lib/server/retry-stale-write";
 import { PostgrestWriteError } from "@/lib/supabase/rls-guard";
 
 // Erro do Postgres ou PostgREST: o texto vai para o log, e o toast recebe a
@@ -88,16 +88,13 @@ async function newCodingAssignments(
   pairs: readonly LotteryAssignment[],
 ): Promise<NewCodingAssignment[]> {
   const userIds = [...new Set(pairs.map((pair) => pair.user_id))];
-  const [projectResult, responsesResult] = await Promise.all([
-    supabase.from("projects").select("pydantic_fields").eq("id", projectId).single(),
-    // Um sorteio de projeto inteiro pode ter centenas de pares já codificados:
-    // a lista vai na URL, então a leitura sai em lotes.
-    fetchAllIn(pairs.map((pair) => pair.document_id), (documentIds) =>
+  // Primeiro sem o jsonb: o filtro traz também quem codificou um dos documentos e
+  // foi sorteado para outro.
+  const codings = requireData(
+    await fetchAllIn(pairs.map((pair) => pair.document_id), (documentIds) =>
       supabase
         .from("responses")
-        .select(
-          "id, document_id, respondent_id, updated_at, round_id, is_partial, schema_version_major, schema_version_minor, schema_version_patch, answers, answer_field_hashes",
-        )
+        .select("id, document_id, respondent_id, updated_at, is_partial")
         .eq("project_id", projectId)
         .eq("round_id", roundId)
         .eq("respondent_type", "humano")
@@ -105,48 +102,48 @@ async function newCodingAssignments(
         .in("respondent_id", userIds)
         .in("document_id", documentIds),
     ),
-  ]);
-  const project = requireData(
-    projectResult,
-    "Erro ao ler o schema do projeto para o status inicial",
+    "Erro ao ler as codificações existentes",
   );
-  const responses = requireData(responsesResult, "Erro ao ler as codificações existentes");
+  const codingByPair = new Map(codings.map((c) => [pairKey(c.document_id, c.respondent_id), c]));
+  const codedIds = pairs.flatMap((pair) => codingByPair.get(pairKey(pair.document_id, pair.user_id))?.id ?? []);
+  const { fields, answersById } = await loadCodingContent(supabase, projectId, codedIds);
 
-  const fields = (project.pydantic_fields as PydanticField[]) ?? [];
-  // Só respostas da rodada corrente: o rótulo das outras não é consultado.
-  const ctx: RoundContext = {
-    strategy: "manual",
-    currentRoundId: roundId,
-    currentVersion: { major: 0, minor: 0, patch: 0 },
-    rounds: [],
-  };
-  const responseByPair = new Map(responses.map((r) => [pairKey(r.document_id, r.respondent_id), r]));
   return pairs.map(({ document_id, user_id }) => {
-    const response = responseByPair.get(pairKey(document_id, user_id));
+    const coding = codingByPair.get(pairKey(document_id, user_id));
+    const response = coding && { ...coding, answers: null, ...answersById.get(coding.id) };
     return {
       document_id,
       user_id,
-      ...resolveInitialCodingStatus(ctx, new Map(), response, fields),
-      response_id: response?.id ?? null,
-      response_updated_at: response?.updated_at ?? null,
+      ...resolveInitialCodingStatus(response, fields),
+      response_id: coding?.id ?? null,
+      response_updated_at: coding?.updated_at ?? null,
     };
   });
 }
 
 /**
- * Lê e grava de novo, uma vez, quando o banco recusa porque a codificação mudou
- * entre a leitura e a escrita. `write` refaz a leitura.
+ * O schema e o conteúdo das codificações a julgar; sem nenhuma, não lê nada. A
+ * resposta que mudar depois da leitura dos metadados é recusada pelo banco: o
+ * `updated_at` que vai é o de lá.
  */
-async function retryStaleCoding<T extends { error: ServerError | null }>(
-  write: () => Promise<T>,
-): Promise<T> {
-  const first = await write();
-  if (first.error?.code !== STALE_STATE_SQLSTATE) return first;
-  // Sinal de frequência da corrida, como em saveResponse. Síncrono: roda entre
-  // tentativas, e `after()` o separaria da repetição.
-  // react-doctor-disable-next-line react-doctor/server-after-nonblocking
-  console.warn("[assignments] a codificação mudou entre a leitura e a atribuição; repetindo");
-  return write();
+async function loadCodingContent(
+  supabase: SupabaseServerClient,
+  projectId: string,
+  responseIds: string[],
+) {
+  if (responseIds.length === 0) return { fields: [], answersById: new Map<string, never>() };
+  const [projectResult, answersResult] = await Promise.all([
+    supabase.from("projects").select("pydantic_fields").eq("id", projectId).single(),
+    fetchAllIn(responseIds, (ids) =>
+      supabase.from("responses").select("id, answers, answer_field_hashes").in("id", ids),
+    ),
+  ]);
+  const project = requireData(projectResult, "Erro ao ler o schema do projeto para o status inicial");
+  const answers = requireData(answersResult, "Erro ao ler as codificações existentes");
+  return {
+    fields: (project.pydantic_fields as PydanticField[]) ?? [],
+    answersById: new Map(answers.map((row) => [row.id, row])),
+  };
 }
 
 async function insertCodingAssignment(
@@ -155,24 +152,23 @@ async function insertCodingAssignment(
   roundId: string,
   pair: LotteryAssignment,
 ): Promise<void> {
-  const { error } = await retryStaleCoding(async () => {
+  await retryStaleWrite("[assignments]", async () => {
     const [assignment] = await newCodingAssignments(supabase, projectId, roundId, [pair]);
-    return supabase.rpc("create_coding_assignment", {
+    const { error } = await supabase.rpc("create_coding_assignment", {
       p_project_id: projectId,
       p_round_id: roundId,
       p_assignment: assignment,
     });
+    if (error) throw new PostgrestWriteError(error);
   });
-  if (error) throw new PostgrestWriteError(error, "inserção da atribuição");
 }
 
 /**
- * A linha deixou de estar pendente entre a leitura do ciclo e a escrita: o
- * pesquisador acabou de codificar. Essa linha fica como está, e o próximo clique
- * relê a célula.
+ * Nenhuma linha estava mais pendente na hora da escrita: o pesquisador acabou de
+ * codificar. Nada foi gravado, e o próximo clique relê a célula.
  */
-function requireStillPending(changed: { id: string }[] | null, expected: number): void {
-  if ((changed?.length ?? 0) !== expected) throw new UserFacingError(CODING_ASSIGNMENT_FAILED);
+function requireStillPending(changed: { id: string }[] | null): void {
+  if (!changed?.length) throw new UserFacingError(CODING_ASSIGNMENT_FAILED);
 }
 
 /**
@@ -207,7 +203,7 @@ async function promoteToComparison(
     .eq("id", assignmentId)
     .eq("status", "pendente")
     .select("id");
-  if (!error) requireStillPending(data, 1);
+  if (!error) requireStillPending(data);
   return comparisonWriteResult(error);
 }
 
@@ -335,7 +331,7 @@ async function deleteAssignmentsOrThrow(
     .eq("status", "pendente")
     .select("id");
   if (error) throw new PostgrestWriteError(error);
-  requireStillPending(data, assignmentIds.length);
+  requireStillPending(data);
 }
 
 export interface CycleAssignmentResult {
@@ -665,7 +661,6 @@ interface LotteryData extends LotteryDocStatsResult {
     type: string;
     round_id: string;
   }[];
-  humanCoderRows: { document_id: string; respondent_id: string; round_id: string | null }[];
 }
 
 /**
@@ -778,7 +773,7 @@ async function fetchLotteryDocStats(projectId: string): Promise<LotteryDocStatsR
 async function fetchLotteryData(projectId: string): Promise<LotteryData> {
   const supabase = await createSupabaseServer();
 
-  const [stats, assignmentsResult, humanCodersResult] = await Promise.all([
+  const [stats, assignmentsResult] = await Promise.all([
     fetchLotteryDocStats(projectId),
     fetchAllAfterId(() =>
       supabase
@@ -786,30 +781,11 @@ async function fetchLotteryData(projectId: string): Promise<LotteryData> {
         .select("id, document_id, user_id, status, type, round_id")
         .eq("project_id", projectId),
     ),
-    // Mesmo predicado do trigger enforce_comparison_assignment_actor
-    // (20260716160100): resposta humana is_latest define quem codificou.
-    // O jsonb `answers` fica FORA daqui: é o fetch bruto do projeto inteiro que
-    // a issue #182 tirou deste caminho. Só os pares sorteados precisam dele, e
-    // `newCodingAssignments` o lê na hora de gravar.
-    fetchAllAfterId(() =>
-      supabase
-        .from("responses")
-        .select("id, document_id, respondent_id, round_id")
-        .eq("project_id", projectId)
-        .eq("respondent_type", "humano")
-        .eq("is_latest", true)
-        .not("respondent_id", "is", null),
-    ),
   ]);
   const assignments = requireData(
     assignmentsResult,
     "Erro ao ler as atribuições existentes do sorteio",
   );
-  const humanCoders = requireData(
-    humanCodersResult,
-    "Erro ao ler as codificações humanas do sorteio",
-  );
-
   return {
     ...stats,
     assignmentRows: assignments.map((a) => ({
@@ -819,18 +795,27 @@ async function fetchLotteryData(projectId: string): Promise<LotteryData> {
       type: a.type,
       round_id: a.round_id ?? stats.currentRoundId ?? "",
     })),
-    humanCoderRows: humanCoders.flatMap((r) =>
-      r.respondent_id
-        ? [
-            {
-              document_id: r.document_id,
-              respondent_id: r.respondent_id,
-              round_id: r.round_id ?? stats.currentRoundId,
-            },
-          ]
-        : [],
-    ),
   };
+}
+
+/**
+ * Quem codificou o quê na rodada: resposta humana is_latest, o predicado do
+ * trigger enforce_comparison_assignment_actor (20260716160100).
+ */
+async function fetchHumanCoders(supabase: SupabaseServerClient, projectId: string, roundId: string) {
+  return requireData(
+    await fetchAllAfterId(() =>
+      supabase
+        .from("responses")
+        .select("id, document_id, respondent_id")
+        .eq("project_id", projectId)
+        .eq("round_id", roundId)
+        .eq("respondent_type", "humano")
+        .eq("is_latest", true)
+        .not("respondent_id", "is", null),
+    ),
+    "Erro ao ler as codificações humanas do sorteio",
+  );
 }
 
 /**
@@ -996,9 +981,7 @@ async function computeLottery(params: LotteryParams): Promise<LotteryComputation
   // mesmo invariante entra como par vetado do sorteio manual — veto de par,
   // não de vaga: o codificador continua elegível para outros documentos.
   if (assignmentType === "comparacao") {
-    for (const row of data.humanCoderRows.filter(
-      (candidate) => candidate.round_id === data.currentRoundId,
-    )) {
+    for (const row of await fetchHumanCoders(supabase, params.projectId, data.currentRoundId)) {
       preservedSet.add(`${row.document_id}:${row.respondent_id}`);
     }
   }
@@ -1227,19 +1210,20 @@ export async function previewLottery(
 const LOTTERY_STALE_MESSAGE =
   "O sorteio mudou desde que foi aberto (rodada, escopo ou trabalho em aberto). Recarregue o sorteio e tente novamente.";
 
-// O erro a lançar quando `apply_lottery_assignments` recusa o lote. Duas
-// recusas têm copy que a usuária precisa ler; o resto vai para o log.
-function lotteryRpcError(rpcError: ServerError): Error {
+// Duas recusas de `apply_lottery_assignments` têm copy que a usuária precisa ler;
+// o resto passa como veio e vai para o log.
+function lotteryError(e: unknown): unknown {
+  if (!(e instanceof PostgrestWriteError)) return e;
   // A rodada, o escopo ou o trabalho aberto mudou desde a prévia, e a saída é
   // recarregar o sorteio.
-  if (rpcError.code === STALE_STATE_SQLSTATE) return new UserFacingError(LOTTERY_STALE_MESSAGE);
+  if (e.code === STALE_STATE_SQLSTATE) return new UserFacingError(LOTTERY_STALE_MESSAGE);
   // P0001: a nova rodada encerraria trabalho em aberto sem a confirmação.
-  if (rpcError.code === "P0001" && rpcError.message.includes("trabalhos abertos")) {
+  if (e.code === "P0001" && e.message.includes("trabalhos abertos")) {
     return new UserFacingError(
-      `Não foi possível iniciar a nova rodada: ${rpcError.message}. Reabra o sorteio e confirme o trabalho em aberto.`,
+      `Não foi possível iniciar a nova rodada: ${e.message}. Reabra o sorteio e confirme o trabalho em aberto.`,
     );
   }
-  return new PostgrestWriteError(rpcError, "Erro ao gravar as atribuições do sorteio");
+  return e;
 }
 
 export async function smartRandomize(
@@ -1267,8 +1251,8 @@ export async function smartRandomize(
     // transação única via RPC (issue #181): uma falha entre o delete e o insert
     // não perde mais as pendentes. SECURITY INVOKER — a RLS do coordenador vale
     // dentro da função. Dispensa o chunk de 100 (era limite de payload PostgREST).
-    const writeLottery = async (assignmentRows: LotteryAssignment[]) =>
-      supabase.rpc("apply_lottery_assignments", {
+    const writeLottery = async (assignmentRows: LotteryAssignment[]) => {
+      const { data, error } = await supabase.rpc("apply_lottery_assignments", {
         p_project_id: validatedParams.projectId,
         p_type: assignmentType,
         p_expected_round_id: target.expectedRoundId,
@@ -1282,15 +1266,18 @@ export async function smartRandomize(
         p_assignments: assignmentRows,
         p_replace: validatedParams.mode === "replace",
       });
+      if (error) throw new PostgrestWriteError(error);
+      return data as { inserted?: number } | null;
+    };
 
     // Status inicial por linha (#521): um documento já codificado por completo
     // pelo próprio sorteado nasce 'concluido', não 'pendente'. Em rodada nova e no
     // sorteio de comparação não há o que ler, e o default da RPC vale. A repetição
     // refaz só essa leitura: o sorteio é o mesmo, e a rodada ou o escopo que mudou
     // é recusado de novo.
-    const { data: result, error: rpcError } =
+    const rpcResult =
       assignmentType === "codificacao" && target.kind === "current"
-        ? await retryStaleCoding(async () =>
+        ? await retryStaleWrite("[assignments]", async () =>
             writeLottery(
               await newCodingAssignments(
                 supabase,
@@ -1301,18 +1288,16 @@ export async function smartRandomize(
             ),
           )
         : await writeLottery(newAssignments);
-    if (rpcError) throw lotteryRpcError(rpcError);
 
     // A RPC exige correspondência exata entre proposta e inserção. Qualquer
     // conflito concorrente reverte o lote inteiro com P0R02.
-    const rpcResult = result as { inserted?: number } | null;
     count = rpcResult?.inserted ?? newAssignments.length;
     preserved = preservedCount;
   } catch (e) {
     return {
       error: caughtErrorCopy(
         "[assignments] sorteio falhou",
-        e,
+        lotteryError(e),
         "Não foi possível gravar o sorteio. Tente novamente.",
       ),
     };

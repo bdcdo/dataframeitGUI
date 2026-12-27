@@ -424,8 +424,8 @@ describe("sorteio de comparação: um revisor por documento (#490)", () => {
     tableData = {
       ...comparisonFixture(),
       responses: [
-          { document_id: "d1", project_id: "p1", respondent_type: "humano", is_latest: true, respondent_id: "u1" },
-          { document_id: "d1", project_id: "p1", respondent_type: "humano", is_latest: true, respondent_id: "u2" },
+          { document_id: "d1", project_id: "p1", round_id: "round-1", respondent_type: "humano", is_latest: true, respondent_id: "u1" },
+          { document_id: "d1", project_id: "p1", round_id: "round-1", respondent_type: "humano", is_latest: true, respondent_id: "u2" },
         ],
     };
 
