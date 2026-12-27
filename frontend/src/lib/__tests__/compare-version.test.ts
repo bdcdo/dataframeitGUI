@@ -113,12 +113,10 @@ describe("compareVersions", () => {
 });
 
 describe("latestMajorAnchor", () => {
-  // Núcleo da correção B2: em projetos major 0 o piso é o MINOR corrente,
-  // não {0,0,0} (que aceitaria todas as minors e não separaria rodada nenhuma).
-  it("ancora no minor corrente quando major é 0", () => {
-    expect(latestMajorAnchor(v(0, 20, 0))).toEqual(v(0, 20, 0));
-    expect(latestMajorAnchor(v(0, 20, 3))).toEqual(v(0, 20, 0));
-    expect(latestMajorAnchor(v(0, 1, 5))).toEqual(v(0, 1, 0));
+  // Salvar o formulário sobe a MINOR. Com o piso nela, acrescentar uma opção
+  // tirava da fila todas as respostas do projeto.
+  it("em projeto 0.x toda versão conta: ainda não houve MAJOR", () => {
+    expect(latestMajorAnchor(v(0, 20, 3))).toEqual(v(0, 0, 0));
   });
   it("ancora no major corrente quando major >= 1", () => {
     expect(latestMajorAnchor(v(2, 5, 1))).toEqual(v(2, 0, 0));
@@ -130,9 +128,6 @@ describe("resolveMinVersion", () => {
   it("retorna null para 'all'", () => {
     expect(resolveMinVersion("all", v(0, 20, 0))).toBeNull();
   });
-  it("regressão B2: latest_major em projeto 0.20.0 não vira {0,0,0}", () => {
-    expect(resolveMinVersion("latest_major", v(0, 20, 0))).toEqual(v(0, 20, 0));
-  });
   it("latest_major em projeto major >= 1 zera minor/patch", () => {
     expect(resolveMinVersion("latest_major", v(1, 2, 3))).toEqual(v(1, 0, 0));
   });
@@ -142,7 +137,7 @@ describe("resolveMinVersion", () => {
 });
 
 describe("responseQualifiesForVersion", () => {
-  const floor = v(0, 20, 0); // piso latest_major de um projeto 0.20.0
+  const floor = v(0, 20, 0); // piso escolhido no filtro, "desde a 0.20.0"
 
   it("descarta resposta LLM superseded (is_latest=false)", () => {
     expect(
@@ -267,23 +262,19 @@ describe("fecho espelha o filtro default da UI (#217/#218/#247)", () => {
     );
   });
 
-  // Incidente Zolgensma sob o default vivo latest_major: doc com codificações
-  // humanas — uma SUPERSEDED (is_latest=false), uma pré-versionamento
-  // (sem versão), uma de minor antiga (0.18.0) divergindo em "decisao",
-  // e duas da MAJOR corrente (0.20.0) concordando. Sob latest_major o fecho
-  // descarta superseded, pré-versionamento E a minor antiga, sobrando só a major
-  // corrente — exatamente o que a revisora vê na fila default. A divergência que
-  // só existe na rodada antiga (improc vs proc) NÃO trava o fecho: é o que
-  // restaura o acoplamento visão==fecho do #218 (e evita a regressão do #217).
+  // Respostas de duas MAJOR: uma superseded, uma sem versão, uma da MAJOR
+  // anterior divergindo em "decisao" e duas da corrente concordando. A fila
+  // default e o fecho descartam as três primeiras, e o parecer fecha sem exigir
+  // um campo que a tela não mostra (#217/#218).
   type Row = VersionedResponse & {
     id: string;
     answers: Record<string, unknown>;
   };
-  const minVersion = resolveMinVersion(COMPARE_DEFAULT_VERSION, v(0, 20, 0));
+  const minVersion = resolveMinVersion(COMPARE_DEFAULT_VERSION, v(2, 1, 0));
   // Piso antigo ('all' = null), para contraste com o comportamento que travava.
   const minVersionLegado = resolveMinVersion(
     DEFAULT_COMPARE_FILTERS.version,
-    v(0, 20, 0),
+    v(2, 1, 0),
   );
 
   const human = (
@@ -296,8 +287,8 @@ describe("fecho espelha o filtro default da UI (#217/#218/#247)", () => {
     respondent_type: "humano",
     is_latest: true,
     is_partial: false,
-    schema_version_major: 0,
-    schema_version_minor: 20,
+    schema_version_major: 2,
+    schema_version_minor: 0,
     schema_version_patch: 0,
     ...over,
   });
@@ -306,7 +297,7 @@ describe("fecho espelha o filtro default da UI (#217/#218/#247)", () => {
     human(
       "sup",
       { decisao: "improc", obs: "irrelevante" },
-      { is_latest: false, schema_version_minor: 18 },
+      { is_latest: false, schema_version_major: 1 },
     ),
     human(
       "pre",
@@ -318,12 +309,12 @@ describe("fecho espelha o filtro default da UI (#217/#218/#247)", () => {
       },
     ),
     human(
-      "v18",
+      "v1",
       { decisao: "improc", obs: "irrelevante" },
-      { schema_version_minor: 18 },
+      { schema_version_major: 1 },
     ),
-    human("v20a", { decisao: "proc", obs: "irrelevante" }, {}),
-    human("v20b", { decisao: "proc", obs: "irrelevante" }, {}),
+    human("v2a", { decisao: "proc", obs: "irrelevante" }, {}),
+    human("v2b", { decisao: "proc", obs: "irrelevante" }, {}),
   ];
 
   const fields: PydanticField[] = [
@@ -353,7 +344,7 @@ describe("fecho espelha o filtro default da UI (#217/#218/#247)", () => {
   );
 
   it("sob latest_major o fecho mantém só a major corrente (descarta antigas)", () => {
-    expect(active.map((r) => r.id)).toEqual(["v20a", "v20b"]);
+    expect(active.map((r) => r.id)).toEqual(["v2a", "v2b"]);
   });
 
   it("a divergência só existe nas rodadas antigas — invisível na fila default", () => {
@@ -367,11 +358,11 @@ describe("fecho espelha o filtro default da UI (#217/#218/#247)", () => {
   });
 
   it("sob o piso antigo 'all', a divergência da rodada antiga travaria o fecho (regressão #217)", () => {
-    // Contraste: com 'all' (minVersion null) a minor 0.18.0 e a pré-versionamento
+    // Contraste: com 'all' (minVersion null) a MAJOR anterior e a pré-versionamento
     // voltam a contar, "decisao" diverge (improc vs proc) e o parecer NÃO fecha
     // sem resolver um campo que a fila latest_major nem mostra. É o cenário que o
     // default vivo latest_major evita.
-    expect(activeLegado.map((r) => r.id)).toEqual(["pre", "v18", "v20a", "v20b"]);
+    expect(activeLegado.map((r) => r.id)).toEqual(["pre", "v1", "v2a", "v2b"]);
     const divergentLegado = computeDivergentFieldNames(fields, activeLegado.map(withProvenance));
     expect(divergentLegado).toContain("decisao");
     expect(resolveCompareStatus(divergentLegado, new Set())).not.toBe(

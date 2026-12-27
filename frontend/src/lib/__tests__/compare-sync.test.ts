@@ -112,6 +112,15 @@ describe("readComparison: o que falta resolver no documento", () => {
     expect(await fieldsToResolve()).toEqual([]);
   });
 
+  it("resposta de minor anterior conta: salvar o formulário não a tira da comparação", async () => {
+    tableData.projects = [projectRow({ schema_version_major: 0, schema_version_minor: 7 })];
+    tableData.responses = [
+      resp("a", "proc", { schema_version_major: 0, schema_version_minor: 7 }),
+      resp("llm", "improc", { schema_version_major: 0, schema_version_minor: 5, respondent_type: "llm" }),
+    ];
+    expect(await fieldsToResolve()).toEqual(["decisao"]);
+  });
+
   it("divergência na major corrente é o que falta", async () => {
     tableData.responses = [resp("a", "proc"), resp("b", "improc")];
     expect(await fieldsToResolve()).toEqual(["decisao"]);

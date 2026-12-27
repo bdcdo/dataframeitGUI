@@ -142,3 +142,15 @@ describe("ComparisonPanel — multi com opção fora das opções atuais (#484)"
     expect(screen.getByText("w")).toBeTruthy();
   });
 });
+
+describe("ComparisonPanel: multi respondido antes da mudança da pergunta", () => {
+  it("nomeia quem respondeu antes, e só esses", () => {
+    renderPanel([
+      resp({ id: "llm", respondent_name: "LLM", answer: ["x"], isFieldStale: true }),
+      resp({ id: "ana", respondent_name: "Ana", answer: ["x", "y"] }),
+    ]);
+    expect(screen.getByText(/Respondida antes da mudança da pergunta/).textContent).toBe(
+      "Respondida antes da mudança da pergunta: LLM",
+    );
+  });
+});

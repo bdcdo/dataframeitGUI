@@ -4,6 +4,7 @@
 
 import type { ReviewsByDoc } from "@/lib/compare-reviews";
 import type { PydanticField } from "@/lib/types";
+import type { QueueAbsence } from "@/lib/compare-types";
 import type { DocListEntry } from "./CompareDocList";
 import type { CompareDocument, DocCoverage } from "./compare-types";
 
@@ -61,6 +62,11 @@ export function buildDocListEntries(
   });
 }
 
+// Documentos do escopo da fila que ficaram fora dela, por qualquer motivo.
+export function absentCount(absence: QueueAbsence): number {
+  return Object.values(absence.reasons).reduce((sum, count) => sum + count, 0);
+}
+
 // O `queueContext` do `ComparePage` mais o que a mensagem precisa além dele.
 export interface EmptyQueueContext {
   showingAll: boolean;
@@ -85,8 +91,8 @@ function personalQueueEmptyMessage(
 ): string {
   if (hasAssignedDocs) {
     return isImpersonating
-      ? "Os documentos atribuídos a este membro não atendem aos filtros atuais (respostas mínimas, versão, etc.). Ajuste os filtros ou use a aba \"Todos\" para ver a fila completa."
-      : "Seus documentos atribuídos não atendem aos filtros atuais (respostas mínimas, versão, etc.). Ajuste os filtros ou use a aba \"Todos\" para ver a fila completa.";
+      ? "Nenhum dos documentos atribuídos a este membro está na fila de comparação."
+      : "Nenhum dos seus documentos atribuídos está na fila de comparação.";
   }
   return isImpersonating
     ? 'Este membro não tem documentos atribuídos para comparação. Use a aba "Todos" acima para ver a fila completa do projeto.'
@@ -98,7 +104,7 @@ export function resolveEmptyMessage(ctx: EmptyQueueContext): string {
   if (ctx.isCoordinator && !ctx.showingAll) {
     return personalQueueEmptyMessage(ctx.hasAssignedDocs, ctx.isImpersonating);
   }
-  return "Nenhum documento na fila com os filtros atuais.";
+  return "Nenhum documento na fila de comparação.";
 }
 
 // Comentários do campo exibido: os do par (doc, campo) mais os do documento

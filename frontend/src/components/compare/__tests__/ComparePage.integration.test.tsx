@@ -151,6 +151,7 @@ const props = {
   suggestionCountsByField: {},
   availableVersions: ["1.0.0"],
   latestMajorLabel: null,
+  absence: { total: 1, reasons: {}, olderVersions: [] },
   currentProjectVersion: "1.0.0",
   equivalencesByField: {},
   currentUserId: "u1",

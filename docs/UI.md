@@ -58,6 +58,14 @@ Por padrão quem codificou um documento não recebe a comparação dele, e o ban
 
 A alternativa descartada foi uma opção do projeto em Configurações > Regras que deixasse os sorteios usarem o codificador quando não houvesse revisor neutro. A exceção por atribuição venceu porque o caso de uso é pontual (pesquisador comparando a própria codificação com a do LLM muito tempo depois, ou equipe pequena demais), porque cada liberação fica registrada com quem a deu e quando, e porque não muda o comportamento dos sorteios. Os vereditos de autocomparação contam no gabarito e nas métricas como os demais. O export apenas os marca na coluna `autocomparacao`.
 
+## Mudar o formulário não tira documento da Comparação
+
+Salvar o formulário nunca esvazia a fila. O que envelhece é a resposta à pergunta que mudou, e ela continua na comparação com a marca "respondida antes da mudança da pergunta". Só publicar uma versão MAJOR, gesto explícito do coordenador, tira da fila as respostas anteriores, e o diálogo de publicação diz isso.
+
+Até dezembro de 2026, num projeto 0.x, a fila só contava respostas da MINOR corrente, e todo save que mexe em opção sobe a MINOR. A regra veio da [#247](https://github.com/bdcdo/dataframeitGUI/issues/247), para não misturar versões. No projeto do pembrolizumabe, acrescentar uma opção a duas perguntas tirou da fila as 200 respostas do LLM e, com elas, as 199 comparações atribuídas, e a tela só dizia que nada atendia aos filtros. O custo da regra atual é conhecido: opção que não existia quando o LLM respondeu aparece como divergência, e a marca é o que permite ao revisor distinguir isso de erro.
+
+Pelo mesmo motivo, documento atribuído que não está na fila é contado na tela com a razão, e salvar uma pergunta alterada avisa antes quantas respostas, vereditos e comparações ela alcança.
+
 ## A plataforma não dispara o LLM
 
 A aba "Configurar LLM" guarda o prompt complementar e o modelo do projeto, mas não tem botão de executar, e os botões "Rodar LLM" da Codificação e da Comparação saíram. A execução roda fora da plataforma, pelo CLI local do backend, que lê a mesma configuração e publica as respostas pelas mesmas RPCs. As telas que leem respostas do LLM (Comparação, Auto-revisão, Gabarito, LLM Insights, Execuções e Respostas) não mudaram.
