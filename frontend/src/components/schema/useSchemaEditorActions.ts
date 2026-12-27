@@ -12,7 +12,7 @@ import {
   applyInstructionChoices,
   type InstructionChangeChoices,
 } from "@/lib/question-revision";
-import { useInstructionChangeGuard } from "@/components/shared/field-editor/useInstructionChangeGuard";
+import { useSchemaSaveGuards } from "@/components/shared/field-editor/useSchemaSaveGuards";
 import type {
   PydanticField,
   SchemaBaselineIdentity,
@@ -61,8 +61,7 @@ export function useSchemaEditorActions({
 }: SchemaEditorActionsDeps) {
   const { refresh } = useRouter();
   const [isPending, startTransition] = useTransition();
-  const { confirmInstructionChanges, dialogProps: instructionDialogProps } =
-    useInstructionChangeGuard();
+  const { confirmSave, guardDialogs } = useSchemaSaveGuards(projectId);
 
   const handlePublishMajor = () => {
     if (isDirty || conflict) {
@@ -91,8 +90,8 @@ export function useSchemaEditorActions({
     });
   };
 
-  // A pergunta sobre a instrução alterada vem antes da transição, e não dentro
-  // dela: ver `useInstructionChangeGuard`.
+  // As perguntas vêm antes da transição, e não dentro dela: ver
+  // `useSchemaSaveGuards`.
   const confirmSaveChoices = async (): Promise<InstructionChangeChoices | null> => {
     try {
       const submission = prepareSubmission();
@@ -100,10 +99,7 @@ export function useSchemaEditorActions({
       const errs = validatePydanticFields(submission.fields);
       if (errs.length > 0) return null;
       setValidationAttempted(false);
-      return await confirmInstructionChanges(
-        submission.baseFields,
-        submission.fields,
-      );
+      return await confirmSave(submission.baseFields, submission.fields);
     } catch (e: unknown) {
       toast.error(actionErrorMessage(e, "Erro ao salvar schema"));
       return null;
@@ -160,6 +156,6 @@ export function useSchemaEditorActions({
     isPending,
     handlePublishMajor,
     handleSave,
-    instructionDialogProps,
+    guardDialogs,
   };
 }

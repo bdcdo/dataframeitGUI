@@ -148,8 +148,9 @@ export function SchemaEditorDialogs({
             <AlertDialogDescription>
               Isso bumpa a versão do projeto de <strong>{currentVersion}</strong> para uma nova MAJOR
               (próximo inteiro). Use quando o codebook estiver estável e você quiser declarar uma
-              baseline oficial. A partir daí, o filtro padrão da aba Comparar ignorará respostas
-              de versões anteriores. Respostas antigas continuam salvas.
+              baseline oficial. As respostas de versões anteriores, inclusive as do LLM, saem da fila
+              da Comparação até serem refeitas na versão nova. Elas continuam salvas e voltam com o
+              filtro &quot;Todas as versões&quot;.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

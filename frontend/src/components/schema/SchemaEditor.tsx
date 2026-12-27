@@ -7,7 +7,6 @@ import { ValidationErrorPanel } from "./ValidationErrorPanel";
 import { SchemaEditorHeader } from "./SchemaEditorHeader";
 import { SchemaEditorBanners } from "./SchemaEditorBanners";
 import { SchemaEditorDialogs } from "./SchemaEditorDialogs";
-import { InstructionChangeDialog } from "@/components/shared/field-editor/InstructionChangeDialog";
 import { SchemaEditorFooter } from "./SchemaEditorFooter";
 import { useSchemaEditorDialogs } from "./useSchemaEditorDialogs";
 import { useSchemaEditorActions } from "./useSchemaEditorActions";
@@ -143,7 +142,7 @@ function SchemaEditor({
     isPending,
     handlePublishMajor,
     handleSave,
-    instructionDialogProps,
+    guardDialogs,
   } = useSchemaEditorActions({
     projectId,
     isDirty,
@@ -257,9 +256,7 @@ function SchemaEditor({
         onDiscardConflictingDraft={discardConflictingDraft}
       />
 
-      {instructionDialogProps && (
-        <InstructionChangeDialog open {...instructionDialogProps} />
-      )}
+      {guardDialogs}
     </div>
   );
 }

@@ -36,6 +36,24 @@ export interface DocCoverage {
   assignmentStatus: "pendente" | "em_andamento" | "concluido" | null;
 }
 
+// Por que um documento do escopo da fila (os atribuídos à pessoa, ou os do
+// projeto na aba "Todos") não aparece nela.
+export type QueueAbsenceReason =
+  | "filtro" // apareceria sem os filtros escolhidos na tela
+  | "versao" // só tem par com respostas anteriores à última MAJOR
+  | "concordam" // as respostas não divergem
+  | "faltam_respostas" // não há par a comparar
+  | "indisponivel"; // sem resposta enviada, ou com exclusão em análise
+
+export interface QueueAbsence {
+  /** Documentos do escopo, na fila ou fora dela. */
+  total: number;
+  /** Quantos ficaram fora, por motivo; só motivos com ao menos um. */
+  reasons: Partial<Record<QueueAbsenceReason, number>>;
+  /** Versões das respostas que o motivo "versao" deixou de fora, da mais nova à mais antiga. */
+  olderVersions: string[];
+}
+
 export interface CompareDocument {
   id: string;
   title: string | null;

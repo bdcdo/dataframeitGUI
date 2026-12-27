@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
+import { WarningNote } from "@/components/shared/WarningNote";
 import { cn } from "@/lib/utils";
 import { computeInitialChoices } from "@/lib/compare-multi-choices";
 import {
@@ -74,6 +75,10 @@ export function MultiOptionReview({
     });
   }, [options, responses]);
 
+  const staleNames = responses
+    .filter((r) => r.answer !== undefined && r.isFieldStale)
+    .map((r) => r.respondent_name);
+
   // Escolhas iniciais: verdict existente, senão a maioria por opção.
   // O reset ao trocar de documento/campo é feito pelo `key` no pai
   // (ComparisonPanel, igual ao AgreementGroup): a troca de key remonta o
@@ -136,6 +141,11 @@ export function MultiOptionReview({
   return (
     <TooltipProvider delayDuration={200}>
       <div className="space-y-1">
+        {/* Opção criada depois da resposta aparece como "não marcou"; sem este
+            aviso, passaria por erro de quem não a tinha. */}
+        {staleNames.length > 0 && (
+          <WarningNote>Respondida antes da mudança da pergunta: {staleNames.join(", ")}</WarningNote>
+        )}
         {optionStats.map((stat, i) => (
           <label
             key={stat.option}

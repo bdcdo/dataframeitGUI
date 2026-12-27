@@ -122,7 +122,7 @@ function tables(seed: Seed): Record<string, unknown[]> {
       };
     }),
     schema_change_log: withProject(seed.versionLog),
-    assignments: withProject(seed.assignments),
+    assignments: withProject(seed.assignments?.map((row) => ({ "documents.excluded_at": null, ...row }))),
     value_equivalences: withProject(seed.equivalences),
     reviews: withProject(seed.reviews),
     project_comments: withProject(seed.comments),
@@ -618,6 +618,114 @@ describe("loadCompareQueue: qualificação do documento", () => {
     expect(props.defaultVersion).toBe("latest_major");
     expect(props.latestMajorLabel).toBe("2.0.0");
     expect(props.currentProjectVersion).toBe("2.1.0");
+  });
+});
+
+// O caso do projeto do pembrolizumabe: o LLM respondeu na 0.5.0, a equipe
+// terminou na 0.7.0, e a fila de quem ia comparar abria vazia.
+describe("loadCompareQueue: salvar o formulário não esvazia a fila", () => {
+  const v = (minor: number, major = 0) => ({
+    schema_version_major: major, schema_version_minor: minor, schema_version_patch: 0,
+  });
+  const llmPair = (documentId: string, llm: Row = {}, human: Row = {}): Row[] => {
+    const [first, second] = divergentPair(documentId);
+    return [
+      { ...first, ...v(5), respondent_type: "llm", respondent_id: null, respondent_name: "LLM", ...llm },
+      { ...second, ...v(7), ...human },
+    ];
+  };
+  const assigned = (...documentIds: string[]) =>
+    documentIds.map((document_id) => ({ document_id, user_id: "me", type: "comparacao", status: "pendente" }));
+  const project = { ...v(7), automation_mode: "compare_llm" };
+
+  it("humano da minor corrente e LLM de minor anterior entram, sem ninguém de fora", async () => {
+    const props = await loadProps(
+      { project, responses: llmPair("d1"), assignments: assigned("d1") },
+      { searchParams: {} },
+    );
+    expect(ids(props)).toEqual(["d1"]);
+    expect(props.absence).toEqual({ total: 1, reasons: {}, olderVersions: [] });
+  });
+
+  it("cada documento atribuído fora da fila é contado com o motivo", async () => {
+    const major = { ...project, ...v(1, 1) };
+    const now = v(0, 1);
+    const same = { answers: { a: "igual" } };
+    const props = await loadProps(
+      {
+        project: major,
+        responses: [
+          ...llmPair("na-fila", now, now),
+          ...llmPair("antiga", v(5), now),
+          ...llmPair("iguais", { ...now, ...same }, { ...now, ...same }),
+          ...llmPair("sem-llm", now, now).slice(1),
+        ],
+        assignments: assigned("na-fila", "antiga", "iguais", "sem-llm", "sem-nada"),
+      },
+      { searchParams: {} },
+    );
+    expect(ids(props)).toEqual(["na-fila"]);
+    expect(props.absence).toEqual({
+      total: 5,
+      reasons: { versao: 1, concordam: 1, faltam_respostas: 1, indisponivel: 1 },
+      olderVersions: ["0.5.0"],
+    });
+  });
+
+  it("o que só o filtro da tela esconde aparece como filtro", async () => {
+    const props = await loadProps(
+      { project, responses: llmPair("d1"), assignments: assigned("d1") },
+      { searchParams: { version: "0.7.0" } },
+    );
+    expect(ids(props)).toEqual([]);
+    expect(props.absence.reasons).toEqual({ filtro: 1 });
+  });
+
+  it.each<[string, Row, Record<string, string>, Record<string, number>]>([
+    ["as respostas concordam", { a: "igual" }, { version: "all" }, { concordam: 1 }],
+    ["outro filtro esconde", { a: "outra" }, { version: "all", min_humans: "3" }, { filtro: 1 }],
+  ])("com \"Todas as versões\", o motivo não é a versão quando %s", async (_name, answers, searchParams, reasons) => {
+    const old = v(5);
+    const props = await loadProps(
+      {
+        project: { ...project, ...v(1, 1) },
+        responses: llmPair("d1", { ...old, answers: { a: "igual" } }, { ...old, answers }),
+        assignments: assigned("d1"),
+      },
+      { searchParams },
+    );
+    expect(props.absence).toEqual({ total: 1, reasons, olderVersions: [] });
+  });
+
+  it("rascunho da versão corrente não entra nas versões antigas", async () => {
+    const [llm, human] = llmPair("d1", v(5), v(5));
+    const draft = { ...human, id: "d1-r3", respondent_id: "u3", is_partial: true, ...v(1, 1) };
+    const props = await loadProps(
+      { project: { ...project, ...v(1, 1) }, responses: [llm, human, draft], assignments: assigned("d1") },
+      { searchParams: {} },
+    );
+    expect(props.absence).toEqual({ total: 1, reasons: { versao: 1 }, olderVersions: ["0.5.0"] });
+  });
+
+  it("documento arquivado sai do escopo, mesmo ainda atribuído", async () => {
+    const [archived] = assigned("arquivado");
+    const props = await loadProps(
+      {
+        project,
+        responses: llmPair("d1"),
+        assignments: [...assigned("d1"), { ...archived, "documents.excluded_at": "2026-12-01T00:00:00Z" }],
+      },
+      { searchParams: {} },
+    );
+    expect(props.absence).toEqual({ total: 1, reasons: {}, olderVersions: [] });
+  });
+
+  it.each<[Row, string | null]>([
+    [v(7), null],
+    [v(2, 1), "1.0.0"],
+  ])("o filtro só nomeia a última MAJOR quando houve uma", async (version, label) => {
+    const props = await loadProps({ project: { ...project, ...version } }, { searchParams: {} });
+    expect(props.latestMajorLabel).toBe(label);
   });
 });
 

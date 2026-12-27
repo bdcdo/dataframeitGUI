@@ -21,8 +21,7 @@ import { JustificationPromptField } from "@/components/shared/field-editor/Justi
 import { OptionsAllowOtherEditor } from "@/components/shared/field-editor/OptionsAllowOtherEditor";
 import { DateSentinelEditor } from "@/components/shared/field-editor/DateSentinelEditor";
 import { useOptionRemovalGuard } from "@/components/shared/field-editor/useOptionRemovalGuard";
-import { useInstructionChangeGuard } from "@/components/shared/field-editor/useInstructionChangeGuard";
-import { InstructionChangeDialog } from "@/components/shared/field-editor/InstructionChangeDialog";
+import { useSchemaSaveGuards } from "@/components/shared/field-editor/useSchemaSaveGuards";
 import { applyInstructionChoices } from "@/lib/question-revision";
 import { TYPE_LABELS } from "@/lib/field-labels";
 import { saveSchemaFromGUI } from "@/actions/schema";
@@ -174,8 +173,7 @@ export function EditFieldDialog({
   );
   const handleBeforeRemoveOption = async (opt: string): Promise<boolean> =>
     (await confirmRemoval(opt)).confirmed;
-  const { confirmInstructionChanges, dialogProps: instructionDialogProps } =
-    useInstructionChangeGuard();
+  const { confirmSave, guardDialogs } = useSchemaSaveGuards(projectId);
 
   // O campo pode ter sido deletado remotamente com o diálogo aberto; o form
   // segue ancorado no base capturado e o merge do save expõe o edit-delete.
@@ -213,7 +211,7 @@ export function EditFieldDialog({
     // Fora da transição, como no SchemaEditor: ver `useInstructionChangeGuard`.
     // A base é a capturada na abertura, a mesma do merge de três vias abaixo,
     // então o contador sobe sobre o valor que o usuário viu.
-    const choices = await confirmInstructionChanges(baseFields, editedFields);
+    const choices = await confirmSave(baseFields, editedFields);
     if (!choices) return;
     const localFields = applyInstructionChoices(baseFields, editedFields, choices);
     startSave(async () => {
@@ -336,9 +334,7 @@ export function EditFieldDialog({
     </Dialog>
 
     {dialogProps && <RemoveOptionDialog open {...dialogProps} />}
-    {instructionDialogProps && (
-      <InstructionChangeDialog open {...instructionDialogProps} />
-    )}
+    {guardDialogs}
     </>
   );
 }

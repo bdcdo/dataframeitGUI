@@ -93,6 +93,7 @@ const props: React.ComponentProps<typeof ComparePage> = {
   suggestionCountsByField: {},
   availableVersions: [],
   latestMajorLabel: null,
+  absence: { total: 1, reasons: {}, olderVersions: [] },
   currentProjectVersion: "0.1.0",
   equivalencesByField: {},
   currentUserId: "u1",

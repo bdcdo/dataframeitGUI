@@ -27,9 +27,11 @@ import {
   type SchemaVersion,
   formatVersion,
   compareVersions,
+  isSubmittedResponse,
   latestMajorAnchor,
   projectSchemaVersion,
   resolveMinVersion,
+  responseQualifiesForVersion,
   responseVersionLabel,
   storedVersion,
 } from "@/lib/compare-version";
@@ -41,7 +43,13 @@ import { byId, fetchAllAfterId, fetchAllIn, type PagedResult } from "@/lib/supab
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import type { PydanticField } from "@/lib/types";
 import { fetchProjectValueEquivalences } from "@/lib/server/value-equivalence-query";
-import type { CompareDocument, CompareResponse, DocCoverage } from "@/lib/compare-types";
+import type {
+  CompareDocument,
+  CompareResponse,
+  DocCoverage,
+  QueueAbsence,
+  QueueAbsenceReason,
+} from "@/lib/compare-types";
 
 // A row da fila é o tipo wire (`CompareResponse`, o mesmo que <ComparePage>
 // recebe na prop `responses`) mais o `document_id`, que a query traz e o
@@ -213,13 +221,28 @@ function buildCompareAssignmentStatusByDoc(
   return compareAssignmentStatusByDoc;
 }
 
+// Os filtros da fila com o que se resolve deles.
+interface QueueLens {
+  filters: CompareFiltersValue;
+  minVersion: SchemaVersion | null;
+  sinceMs: number | null;
+}
+
+function queueLens(filters: CompareFiltersValue, projectVersion: SchemaVersion): QueueLens {
+  return {
+    filters,
+    minVersion: resolveMinVersion(filters.version, projectVersion),
+    sinceMs: filters.since ? new Date(filters.since).getTime() : null,
+  };
+}
+
 interface QualifyDocumentsContext {
   compareAssignedDocIds: Set<string> | null;
   codingAssignedByDoc: Map<string, Set<string>>;
   compareAssignmentStatusByDoc: Map<string, "pendente" | "em_andamento" | "concluido">;
-  filters: CompareFiltersValue;
-  minVersion: SchemaVersion | null;
-  sinceMs: number | null;
+  lens: QueueLens;
+  /** A fila sem nenhum filtro escolhido na tela. */
+  defaultLens: QueueLens;
   fields: PydanticField[];
   equivalencesByField: ValueEquivalencesByField;
 }
@@ -229,6 +252,7 @@ interface QualifiedDocumentsResult {
   divergentFields: Record<string, string[]>;
   responsesMap: Record<string, CompareQueueResponse[]>;
   coverageByDoc: Record<string, QualifiedCoverage>;
+  absence: QueueAbsence;
 }
 
 // Lentes efêmeras da URL (since/respondent). Aplicadas antes do conjunto de
@@ -236,8 +260,7 @@ interface QualifiedDocumentsResult {
 // comparison-set.ts.
 function applyQueueLens(
   docResponses: CompareQueueResponse[],
-  sinceMs: number | null,
-  respondentFilter: string,
+  { sinceMs, filters: { respondent: respondentFilter } }: QueueLens,
 ): CompareQueueResponse[] {
   return docResponses.filter((r) => {
     if (sinceMs !== null && new Date(r.created_at).getTime() < sinceMs) return false;
@@ -311,26 +334,33 @@ function onlyFields(response: CompareQueueResponse, names: string[]): CompareQue
   };
 }
 
+type QualifyOutcome =
+  | ({ status: "na_fila" } & QualifiedDocument)
+  | { status: "concordam" }
+  | { status: "sem_par" };
+
 function qualifyDocument(
   docId: string,
   docResponses: CompareQueueResponse[],
   ctx: QualifyDocumentsContext,
-): QualifiedDocument | null {
+  lens: QueueLens,
+): QualifyOutcome {
   const set = comparisonSet({
     fields: ctx.fields,
-    responses: applyQueueLens(docResponses, ctx.sinceMs, ctx.filters.respondent),
-    minVersion: ctx.minVersion,
+    responses: applyQueueLens(docResponses, lens),
+    minVersion: lens.minVersion,
     equivalencesByField: ctx.equivalencesByField,
   });
   const assignedUsers = ctx.codingAssignedByDoc.get(docId) ?? new Set<string>();
   const metrics = computeCoverageMetrics(set, assignedUsers);
 
-  if (!meetsCoverageThresholds(metrics, ctx.filters)) return null;
+  if (!meetsCoverageThresholds(metrics, lens.filters)) return { status: "sem_par" };
 
   const divergent = set.toResolve;
-  if (divergent.length === 0) return null;
+  if (divergent.length === 0) return { status: "concordam" };
 
   return {
+    status: "na_fila",
     qualifiedResponses: set.counted.map((response) => onlyFields(response, divergent)),
     divergent,
     coverage: {
@@ -342,6 +372,58 @@ function qualifyDocument(
       divergentCount: divergent.length,
       assignmentStatus: ctx.compareAssignmentStatusByDoc.get(docId) ?? null,
     },
+  };
+}
+
+// Por que o documento não entrou. Mede de novo sem os filtros da tela, depois só
+// com a versão escolhida nela (que pode alcançar mais que o padrão) e, por fim,
+// sem piso de versão: o primeiro desfecho com par a comparar dá o motivo.
+function absenceReason(
+  docId: string,
+  docResponses: CompareQueueResponse[],
+  ctx: QualifyDocumentsContext,
+): QueueAbsenceReason {
+  const statusFrom = (minVersion: SchemaVersion | null) =>
+    qualifyDocument(docId, docResponses, ctx, { ...ctx.defaultLens, minVersion }).status;
+  for (const minVersion of [ctx.defaultLens.minVersion, ctx.lens.minVersion]) {
+    const status = statusFrom(minVersion);
+    if (status === "na_fila") return "filtro";
+    if (status === "concordam") return "concordam";
+  }
+  return statusFrom(null) === "sem_par" ? "faltam_respostas" : "versao";
+}
+
+// Versões, da mais nova à mais antiga, das respostas que o piso padrão corta.
+function versionsBelowFloor(responses: CompareQueueResponse[], floor: SchemaVersion | null): string[] {
+  const labels = responses
+    .filter((r) => isSubmittedResponse(r) && !responseQualifiesForVersion(r, floor))
+    .map(responseVersionLabel)
+    .filter((label) => label !== null);
+  return [...new Set(labels)].toSorted((a, b) => compareVersions(b, a));
+}
+
+function buildQueueAbsence(
+  scope: readonly string[],
+  queued: Record<string, unknown>,
+  responsesByDoc: Map<string, CompareQueueResponse[]>,
+  ctx: QualifyDocumentsContext,
+): QueueAbsence {
+  const absent = scope
+    .filter((docId) => !Object.hasOwn(queued, docId))
+    .map((docId) => {
+      const responses = responsesByDoc.get(docId) ?? [];
+      const reason = responses.length > 0 ? absenceReason(docId, responses, ctx) : "indisponivel";
+      return { reason, responses };
+    });
+  const reasons: QueueAbsence["reasons"] = {};
+  for (const { reason } of absent) reasons[reason] = (reasons[reason] ?? 0) + 1;
+  return {
+    total: scope.length,
+    reasons,
+    olderVersions: versionsBelowFloor(
+      absent.flatMap(({ reason, responses }) => (reason === "versao" ? responses : [])),
+      ctx.defaultLens.minVersion,
+    ),
   };
 }
 
@@ -359,8 +441,8 @@ function qualifyDocumentsForCompare(
     if (ctx.compareAssignedDocIds && !ctx.compareAssignedDocIds.has(docId)) continue;
     if (!docsMetaMap.has(docId)) continue;
 
-    const result = qualifyDocument(docId, docResponses, ctx);
-    if (!result) continue;
+    const result = qualifyDocument(docId, docResponses, ctx, ctx.lens);
+    if (result.status !== "na_fila") continue;
 
     qualifiedDocIds.push(docId);
     divergentFields[docId] = result.divergent;
@@ -368,7 +450,14 @@ function qualifyDocumentsForCompare(
     coverageByDoc[docId] = result.coverage;
   }
 
-  return { qualifiedDocIds, divergentFields, responsesMap, coverageByDoc };
+  const scope = [...(ctx.compareAssignedDocIds ?? responsesByDoc.keys())];
+  return {
+    qualifiedDocIds,
+    divergentFields,
+    responsesMap,
+    coverageByDoc,
+    absence: buildQueueAbsence(scope, coverageByDoc, responsesByDoc, ctx),
+  };
 }
 
 // Vereditos da identidade efetiva e, a partir deles, a cobertura final de
@@ -527,7 +616,7 @@ const CURRENT_RESPONSE_SELECT =
   "id, document_id, respondent_type, respondent_name, respondent_id, answers, justifications, is_latest, is_partial, answer_field_hashes, schema_version_major, schema_version_minor, schema_version_patch, created_at, documents!inner(id, title, external_id)";
 const RESPONSE_LABEL_SELECT =
   "id, respondent_type, respondent_id, respondent_name, schema_version_major, schema_version_minor, schema_version_patch, documents!inner(id)";
-const ASSIGNMENT_SELECT = "id, document_id, user_id, type, status";
+const ASSIGNMENT_SELECT = "id, document_id, user_id, type, status, documents!inner(id)";
 
 // As respostas dos documentos ativos do projeto, de todas as rodadas.
 // `documents!inner` + filtro excluded_at: documentos arquivados não entram na
@@ -568,7 +657,13 @@ async function loadQueueSources(
   const currentQuery = () =>
     activeDocumentResponsesQuery(supabase, projectId, CURRENT_RESPONSE_SELECT).eq("is_latest", true);
   const labelsQuery = () => activeDocumentResponsesQuery(supabase, projectId, RESPONSE_LABEL_SELECT);
-  const assignmentsQuery = () => supabase.from("assignments").select(ASSIGNMENT_SELECT).eq("project_id", projectId);
+  // Arquivar o documento não apaga a atribuição, que deixa de valer para a fila.
+  const assignmentsQuery = () =>
+    supabase
+      .from("assignments")
+      .select(ASSIGNMENT_SELECT)
+      .eq("project_id", projectId)
+      .is("documents.excluded_at", null);
 
   if (assignedTo === null) {
     const [responses, labels, assignments] = await Promise.all([
@@ -742,10 +837,8 @@ export async function loadCompareQueue(
 
   // Versão do projeto pelo helper compartilhado (compare-version.ts) — a MESMA
   // fonte e fallback {0,1,0} do fecho (compare-assignment-sync.ts). A fila resolve seu `minVersion` a partir da URL
-  // (`filters.version`, que pode ser uma lente manual), não da constante.
+  // (`filters.version`, que pode ser uma lente manual), não da constante; ver `queueLens`.
   const projectVersion = projectSchemaVersion(project ?? {});
-  const minVersion = resolveMinVersion(filters.version, projectVersion);
-  const sinceMs = filters.since ? new Date(filters.since).getTime() : null;
 
   // Compare-type assignments filter (ver assignedCompareDocIds).
   const compareAssignedDocIds = assignedCompareDocIds(
@@ -763,14 +856,13 @@ export async function loadCompareQueue(
 
   const { responsesByDoc, docsMetaMap } = indexResponsesByDoc(currentResponses);
 
-  const { qualifiedDocIds, divergentFields, responsesMap, coverageByDoc: qualifiedCoverageByDoc } =
+  const { qualifiedDocIds, divergentFields, responsesMap, coverageByDoc: qualifiedCoverageByDoc, absence } =
     qualifyDocumentsForCompare(responsesByDoc, docsMetaMap, {
       compareAssignedDocIds,
       codingAssignedByDoc: buildCodingAssignedByDoc(allAssignments),
       compareAssignmentStatusByDoc,
-      filters,
-      minVersion,
-      sinceMs,
+      lens: queueLens(filters, projectVersion),
+      defaultLens: queueLens(compareDefaults, projectVersion),
       fields,
       equivalencesByField,
     });
@@ -877,12 +969,14 @@ export async function loadCompareQueue(
       commentCountsByKey,
       suggestionCountsByField,
       availableVersions: buildAvailableVersions(versionLog, responseLabels),
-      latestMajorLabel: formatVersion(latestMajorAnchor(projectVersion)),
+      // Em 0.x nenhuma MAJOR foi publicada: "0.0.0" seria uma versão que não existiu.
+      latestMajorLabel: projectVersion.major > 0 ? formatVersion(latestMajorAnchor(projectVersion)) : null,
       currentProjectVersion: formatVersion(projectVersion),
       // Maps don't cross the RSC boundary.
       equivalencesByField: serializeEquivalencesForClient(equivalencesByField, fields),
       currentUserId: ownMemberUserId,
       canManageAnyPair: isCoordinator,
+      absence,
       isCoordinator,
       queueContext: {
         showingAll: showAllQueue,

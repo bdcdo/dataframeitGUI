@@ -389,8 +389,8 @@ function AnswerMetaRow({
   canUnmarkPair?: (variant: EquivalentVariant) => boolean;
 }) {
   const fusedCount = equivalentVariants?.length ?? 0;
-  // "desatualizada" no singular quando TODAS estão: dizer "2 de 2
-  // desatualizadas" para um grupo inteiro velho é ruído, não informação.
+  // Sem a conta quando TODAS são antigas: dizer "2 de 2" para um grupo inteiro
+  // velho é ruído, não informação.
   const allStale = staleCount > 0 && staleCount === respondentCount;
   return (
     <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
@@ -419,8 +419,8 @@ function AnswerMetaRow({
         <span className="inline-flex items-center gap-1 text-amber-600">
           <AlertTriangle className="size-3" />
           {allStale
-            ? "desatualizada"
-            : `${staleCount} de ${respondentCount} desatualizadas`}
+            ? "respondida antes da mudança da pergunta"
+            : `${staleCount} de ${respondentCount} respondidas antes da mudança da pergunta`}
         </span>
       )}
 

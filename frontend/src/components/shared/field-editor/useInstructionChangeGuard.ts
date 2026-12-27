@@ -20,9 +20,8 @@ export interface InstructionChangeDialogProps {
 
 /**
  * Pergunta, antes de gravar, se cada instrução alterada muda como responder.
- * Compartilhada pelas duas entradas de save de schema (SchemaEditor e
- * EditFieldDialog); o pai renderiza
- * `{dialogProps && <InstructionChangeDialog open {...dialogProps} />}`.
+ * Usada só por `useSchemaSaveGuards`, que renderiza o diálogo e é o que as
+ * entradas de save chamam.
  *
  * `confirmInstructionChanges` devolve as escolhas, ou `null` quando quem edita
  * desiste; sem instrução alterada, devolve `{}` sem abrir nada. Quem chama

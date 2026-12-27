@@ -14,6 +14,7 @@ import {
 
 const hoisted = vi.hoisted(() => ({
   saveSchemaFromGUI: vi.fn(),
+  previewSchemaImpact: vi.fn(),
   refresh: vi.fn(),
   toast: {
     success: vi.fn(),
@@ -27,6 +28,7 @@ vi.mock("@/actions/schema", () => ({
   saveSchemaFromGUI: hoisted.saveSchemaFromGUI,
   publishMajorVersion: vi.fn(),
 }));
+vi.mock("@/actions/schema-impact", () => ({ previewSchemaImpact: hoisted.previewSchemaImpact }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: hoisted.refresh }) }));
 vi.mock("sonner", () => ({ toast: hoisted.toast }));
 vi.mock("../SchemaEditorHeader", () => ({
@@ -102,6 +104,7 @@ beforeAll(() => warmUpJsdom(), 30_000);
 beforeEach(() => {
   window.localStorage.clear();
   hoisted.saveSchemaFromGUI.mockReset();
+  hoisted.previewSchemaImpact.mockReset().mockResolvedValue({ impact: { llmResponses: 0, humanResponses: 0, verdicts: 0, comparisons: 0 } });
   Object.values(hoisted.toast).forEach((mock) => mock.mockClear());
 });
 afterEach(() => {
@@ -187,6 +190,21 @@ describe("SchemaEditor — ciclo do draft", () => {
     expect(window.localStorage.getItem(schemaDraftStorageKey(SCOPE))).toBeNull();
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByText("Versão 0.1.1")).toBeTruthy();
+  });
+
+  it("pergunta alterada que alcança respostas pede confirmação, e cancelar mantém o rascunho", async () => {
+    hoisted.previewSchemaImpact.mockResolvedValue({
+      impact: { llmResponses: 200, humanResponses: 0, verdicts: 0, comparisons: 199 },
+    });
+    await renderEditor();
+    await editAndSave();
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(/200 respostas do LLM/)).toBeTruthy();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+
+    expect(hoisted.saveSchemaFromGUI).not.toHaveBeenCalled();
+    expect(screen.getByRole("status").textContent).toContain("Alterações não salvas");
   });
 
   // Ponta a ponta no editor: a pergunta abre FORA da transição do save (dentro

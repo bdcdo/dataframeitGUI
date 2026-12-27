@@ -4,9 +4,11 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { CopyLinkButton } from "@/components/ui/CopyLinkButton";
 import { Maximize2 } from "lucide-react";
+import type { ReactNode } from "react";
 import { FieldFilterSelect } from "@/components/shared/FieldFilterSelect";
-import { CompareFilters } from "./CompareFilters";
+import { QueueAbsencePopover } from "./QueueAbsencePopover";
 import { DocPager } from "@/components/shared/DocPager";
+import type { QueueAbsence } from "@/lib/compare-types";
 import type { PydanticField } from "@/lib/types";
 
 interface CompareNavProps {
@@ -20,15 +22,9 @@ interface CompareNavProps {
   reviewedDocsCount: number;
   onToggleFullscreen: () => void;
   parecerUrl?: string;
-  respondentNames: string[];
-  defaultMinHumans: number;
-  defaultVersion: string;
-  availableVersions: string[];
-  latestMajorLabel: string | null;
   currentProjectVersion: string;
-  /** Gate de navegação com rascunho pendente (#430) — repassado ao
-   * CompareFilters, que faz o próprio push de URL. */
-  guardNavigation?: () => boolean;
+  absence: QueueAbsence;
+  filters: ReactNode;
 }
 
 export function CompareNav({
@@ -42,13 +38,9 @@ export function CompareNav({
   reviewedDocsCount,
   onToggleFullscreen,
   parecerUrl,
-  respondentNames,
-  defaultMinHumans,
-  defaultVersion,
-  availableVersions,
-  latestMajorLabel,
   currentProjectVersion,
-  guardNavigation,
+  absence,
+  filters,
 }: CompareNavProps) {
   return (
     <div className="flex h-10 items-center justify-between border-b px-4 text-sm shrink-0">
@@ -67,14 +59,8 @@ export function CompareNav({
         <Badge variant="secondary" className="text-xs">
           {reviewedDocsCount}/{totalDocs} docs
         </Badge>
-        <CompareFilters
-          respondentNames={respondentNames}
-          defaultMinHumans={defaultMinHumans}
-          defaultVersion={defaultVersion}
-          availableVersions={availableVersions}
-          latestMajorLabel={latestMajorLabel}
-          guardNavigation={guardNavigation}
-        />
+        <QueueAbsencePopover absence={absence} />
+        {filters}
         <FieldFilterSelect
           value={filter}
           onChange={onFilterChange}
