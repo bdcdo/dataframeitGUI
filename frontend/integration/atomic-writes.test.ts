@@ -630,7 +630,8 @@ describe("comparação sem divergência", () => {
 
   it("espera quem ainda codifica o documento", async () => {
     const { documentId } = await comparison();
-    await assign(documentId, outsider, "codificacao");
+    const { userId: coder } = await createMember();
+    await assign(documentId, coder, "codificacao");
     deferred.length = 0;
     signIn(colleague);
     await save(documentId, FULL);
@@ -638,8 +639,8 @@ describe("comparação sem divergência", () => {
     expect(await status(documentId, coordinator, "comparacao")).toBe("pendente");
 
     signIn(coordinator);
-    // O ciclo da codificação de `outsider`: as respostas concordam, e ela sai.
-    expect(await cycleAssignment(projectId, documentId, outsider)).toMatchObject({ notice: expect.any(String) });
+    // O ciclo da codificação de `coder`: as respostas concordam, e ela sai.
+    expect(await cycleAssignment(projectId, documentId, coder)).toMatchObject({ notice: expect.any(String) });
     expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
   });
 
