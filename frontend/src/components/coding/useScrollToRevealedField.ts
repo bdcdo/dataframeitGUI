@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useMemo, useRef, type RefObject } from "react";
 import { getScrollBehavior } from "@/lib/browser/scroll";
 import type { PydanticField } from "@/lib/types";
 
@@ -9,12 +9,14 @@ import type { PydanticField } from "@/lib/types";
  * invisível para visível e rola suavemente até ele.
  */
 export function useScrollToRevealedField(
+  fields: PydanticField[],
   visibleFields: PydanticField[],
-  visibleNames: Set<string>,
-  allNamesKey: string,
+  /** As que têm card na tela: todas as visíveis, ou o recorte das alteradas. */
+  shownFields: PydanticField[],
   readOnly: boolean,
   questionRefs: RefObject<(HTMLDivElement | null)[]>,
 ): void {
+  const visibleNames = useMemo(() => new Set(visibleFields.map((f) => f.name)), [visibleFields]);
   // Conjunto de nomes visíveis no render anterior — detecta condicionais que
   // acabaram de aparecer. `null` até o 1º effect (semeado lá dentro, nunca no
   // corpo do render — escrita de ref durante o render não é concurrent-safe).
@@ -24,6 +26,7 @@ export function useScrollToRevealedField(
   // assíncrono de `fieldOrder` reordenam mas não mudam o conjunto, então não
   // suprimem um scroll legítimo (ver #252); a comparação por identidade da prop
   // `fields` suprimia-os por engano.
+  const allNamesKey = useMemo(() => fields.map((f) => f.name).sort().join(","), [fields]);
   const prevAllNamesKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -39,7 +42,7 @@ export function useScrollToRevealedField(
     if (structuralChange) return; // add/remove de campo (schema), não resposta
     if (readOnly) return;
 
-    const newIdx = visibleFields.findIndex(
+    const newIdx = shownFields.findIndex(
       (f) => f.condition && !prev.has(f.name),
     );
     if (newIdx < 0) return;

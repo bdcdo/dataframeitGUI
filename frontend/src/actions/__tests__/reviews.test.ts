@@ -95,6 +95,25 @@ describe("submitVerdict: gravação", () => {
     });
   });
 
+  // A aba aberta antes do save do formulário ainda mostra a pergunta (#1128).
+  it("pergunta reaberta à espera de resposta nova não recebe voto, e as outras recebem", async () => {
+    const q2 = { ...Q1, name: "q2" };
+    tableData.projects = [projectRow([Q1, q2])];
+    tableData.assignments = [{
+      id: "c1", project_id: "p1", document_id: "doc1", user_id: "ana", type: "codificacao", round_id: "round-1",
+      reopened_fields: ["q1"],
+    }];
+    tableData.responses = [{
+      id: "r1", project_id: "p1", document_id: "doc1", respondent_type: "humano", respondent_id: "ana", is_latest: true,
+      is_partial: false, answers: { q1: "sim", q2: "sim" }, answer_field_hashes: { q1: "velho", q2: q2.hash },
+    }];
+    const submitVerdict = await loadSubmit();
+
+    expect(await submitVerdict({ ...CELL, verdict: "sim" })).toEqual({ error: expect.stringContaining("ainda vai respondê-la") });
+    expect(rpcCalls).toEqual([]);
+    expect(await submitVerdict({ ...CELL, fieldName: "q2", verdict: "sim" })).toEqual({});
+  });
+
   // P0R02: o documento ou o schema mudou entre a leitura e a gravação.
   const STALE = { error: { message: "o documento mudou depois da leitura", code: "P0R02" } };
 

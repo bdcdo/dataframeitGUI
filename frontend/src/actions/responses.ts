@@ -3,9 +3,10 @@
 import { createSupabaseServer, type SupabaseServerClient } from "@/lib/supabase/server";
 import { resolveActor } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
-import { parseAnswerProvenance } from "@/lib/answer-staleness";
 import { buildPersistedResponseSnapshot } from "@/lib/response-snapshot";
 import { isCodingComplete, missingRequiredHumanFields } from "@/lib/coding-completeness";
+import { acceptedConfirmations, questionsLeftOpen, storedCoding } from "@/lib/reopened-questions";
+import { resyncAfterReopenedAnswer } from "@/lib/server/reopened-answer-effects";
 import { STALE_STATE_SQLSTATE } from "@/lib/pg-errors";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import { caughtErrorCopy, serverErrorCopy, type ServerError } from "@/lib/server-error";
@@ -15,12 +16,20 @@ export interface SaveResponseOpts {
   notes?: string;
   /** Rodada exibida quando o formulário foi aberto; evita salvar aba obsoleta. */
   expectedRoundId: string;
+  /**
+   * `field.hash` de cada pergunta como a tela a mostrava. Ausente na aba aberta
+   * antes de a tela passar a mandá-lo: vale o hash atual, como era.
+   */
+  presentedHashes?: Record<string, string>;
+  /** Perguntas alteradas cuja resposta anterior a pessoa confirmou, uma a uma. */
+  confirmedFields?: string[];
 }
 
 export type SaveResponseResult =
   // `missingRequiredFields`: NOMES das obrigatórias ainda em branco no conjunto
-  // GRAVADO (vazio = codificação completa). É a mesma avaliação que decide
-  // `is_partial`, e vai ao cliente para o feedback distinguir "salvo" de
+  // GRAVADO e das perguntas alteradas que continuam à espera de resposta (vazio =
+  // nada falta). A primeira parte é a mesma avaliação que decide
+  // `is_partial`, e a lista vai ao cliente para o feedback distinguir "salvo" de
   // "concluído" (#519) e para apontar QUAL pergunta falta (#608).
   //
   // Nomes, e não uma contagem ao lado deles: `missingRequiredHumanFields` já
@@ -82,6 +91,7 @@ async function fetchSaveContext(
     { data: existing, error: existingErr },
     { data: project, error: projErr },
     { data: doc, error: docErr },
+    { data: task, error: taskErr },
   ] = await Promise.all([
     supabase
       .from("profiles")
@@ -104,12 +114,23 @@ async function fetchSaveContext(
       .eq("id", documentId)
       .eq("project_id", projectId)
       .maybeSingle(),
+    supabase
+      .from("assignments")
+      .select("reopened_fields")
+      .eq("project_id", projectId)
+      .eq("document_id", documentId)
+      .eq("user_id", userId)
+      .eq("type", "codificacao")
+      .eq("round_id", expectedRoundId)
+      .maybeSingle<{ reopened_fields: string[] }>(),
   ]);
   return {
     profile,
     existing,
     project,
     doc,
+    // Sem tarefa (codificação pelo Explorar), nada foi reaberto.
+    reopenedFields: task?.reopened_fields ?? [],
     readErrors: [
       ["leitura do projeto", projErr],
       ["leitura da resposta corrente", existingErr],
@@ -117,6 +138,7 @@ async function fetchSaveContext(
       // documento, a resposta entraria num documento já excluído.
       ["leitura do perfil", profileErr],
       ["leitura do documento", docErr],
+      ["leitura da tarefa", taskErr],
     ] satisfies SaveReadErrors,
   };
 }
@@ -145,7 +167,9 @@ interface BuildSaveWriteParams {
   fields: PydanticField[];
   existing: ExistingResponseRow | null;
   answers: Record<string, unknown>;
-  notes?: string;
+  opts: SaveResponseOpts;
+  /** As perguntas em aberto na tarefa (`assignments.reopened_fields`). */
+  reopenedFields: string[];
 }
 
 // Tudo que é derivado do que está gravado AGORA. Separado da tentativa porque é
@@ -155,20 +179,19 @@ function buildSaveWrite({
   fields,
   existing,
   answers,
-  notes,
+  opts: { notes, presentedHashes = {}, confirmedFields = [] },
+  reopenedFields,
 }: BuildSaveWriteParams) {
+  const before = existing && storedCoding(existing);
   // O formulário devolve um snapshot sanitizado, não um patch. A reconciliação
   // compara esse snapshot com a projeção que foi apresentada e preserva o
   // valor bruto + sua proveniência quando o campo não mudou (#484).
   const snapshot = buildPersistedResponseSnapshot({
     fields,
-    existing: existing
-      ? {
-          answers: existing.answers,
-          provenance: parseAnswerProvenance(existing.answer_field_hashes),
-        }
-      : null,
+    existing: before,
     rawSubmittedAnswers: answers,
+    presentedHashes,
+    confirmedFields: acceptedConfirmations(fields, answers, reopenedFields, confirmedFields),
   });
 
   // Régua de completude aplicada UMA vez, ao conjunto que vai ser gravado
@@ -185,8 +208,25 @@ function buildSaveWrite({
   ).map((f) => f.name);
 
   const { provenance } = snapshot;
+  const leftOpen = questionsLeftOpen({
+    fields,
+    before,
+    after: { answers: snapshot.persistedAnswers, provenance },
+    reopenedFields,
+  });
+
+  // A atribuição conclui pela régua sem o carimbo por campo, sobre o que foi
+  // enviado: obrigatória nova em branco não conclui. A tarefa reaberta conclui
+  // pelo que foi gravado: só a pergunta alterada estava em aberto. Pergunta à
+  // espera de resposta nunca conclui, e projeto sem perguntas não tem fila.
+  const completes =
+    leftOpen.length === 0 &&
+    (reopenedFields.length > 0
+      ? missingRequiredFields.length === 0
+      : isCodingComplete(fields, snapshot.submittedAnswers));
+
   return {
-    missingRequiredFields,
+    missingRequiredFields: [...new Set([...missingRequiredFields, ...leftOpen])],
     args: {
       p_answers: snapshot.persistedAnswers,
       p_justifications: notes ? { _notes: notes } : null,
@@ -212,11 +252,9 @@ function buildSaveWrite({
       // cliente (#519). Um envio que encolhe o conjunto o rebaixa a `true`, mas
       // não desfaz a conclusão da atribuição: a função preserva a concluída.
       p_is_partial: missingRequiredFields.length > 0,
-      // A atribuição conclui pela régua sem o carimbo por campo, sobre o que foi
-      // enviado: obrigatória nova em branco não conclui. Projeto sem perguntas
-      // não tem fila a atualizar.
-      p_completes_assignment:
-        fields.length === 0 ? null : isCodingComplete(fields, snapshot.submittedAnswers),
+      p_completes_assignment: fields.length === 0 ? null : completes,
+      p_expected_reopened: reopenedFields,
+      p_reopened: leftOpen,
     },
   };
 }
@@ -274,8 +312,7 @@ interface SaveAttemptParams {
   userId: string;
   userEmail: string;
   answers: Record<string, unknown>;
-  notes?: string;
-  expectedRoundId: string;
+  opts: SaveResponseOpts;
 }
 
 // Uma tentativa completa: lê o contexto, monta o snapshot a partir do que está
@@ -291,10 +328,10 @@ async function runSaveAttempt({
   userId,
   userEmail,
   answers,
-  notes,
-  expectedRoundId,
+  opts,
 }: SaveAttemptParams): Promise<SaveResponseResult | { conflict: true }> {
-  const { profile, existing, project, doc, readErrors } =
+  const { expectedRoundId } = opts;
+  const { profile, existing, project, doc, reopenedFields, readErrors } =
     await fetchSaveContext(
       supabase,
       projectId,
@@ -320,7 +357,8 @@ async function runSaveAttempt({
     fields: (project.pydantic_fields as PydanticField[]) || [],
     existing,
     answers,
-    notes,
+    opts,
+    reopenedFields,
   });
 
   const { error } = await supabase.rpc("save_coding_response", {
@@ -355,6 +393,8 @@ async function runSaveAttempt({
     };
   }
 
+  // A pergunta reaberta foi respondida: a comparação volta a decidir só ela.
+  if (reopenedFields.length > 0) await resyncAfterReopenedAnswer(projectId, documentId);
   revalidateAfterSave(projectId);
   return { success: true, missingRequiredFields };
 }
@@ -371,8 +411,6 @@ export async function saveResponse(
   answers: Record<string, unknown>,
   opts: SaveResponseOpts,
 ): Promise<SaveResponseResult> {
-  const { notes, expectedRoundId } = opts;
-
   try {
     const actor = await resolveActor();
     if (!actor.ok) return { success: false, error: actor.error };
@@ -388,8 +426,7 @@ export async function saveResponse(
         userId,
         userEmail,
         answers,
-        notes,
-        expectedRoundId,
+        opts,
       });
       if (!("conflict" in result)) return result;
 

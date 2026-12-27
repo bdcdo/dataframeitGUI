@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { FieldHeaderLabel } from "@/components/shared/FieldHeaderLabel";
 import type { PydanticField } from "@/lib/types";
 import { resolveRequired } from "@/lib/pydantic-field";
+import { ReopenedNotice, type ConfirmKeeps } from "./ReopenedNotice";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 
@@ -23,6 +24,12 @@ interface SortableQuestionProps {
   onAnswer: (fieldName: string, value: unknown) => void;
   setRef: (index: number, el: HTMLDivElement | null) => void;
   draggable: boolean;
+  /** Presente quando a pergunta mudou e voltou a ficar em aberto. */
+  previousAnswer?: string;
+  isChanged?: boolean;
+  isConfirmed?: boolean;
+  confirmKeeps?: ConfirmKeeps;
+  onConfirm?: (fieldName: string, confirmed: boolean) => void;
 }
 
 /**
@@ -39,6 +46,11 @@ export const SortableQuestion = memo(function SortableQuestion({
   onAnswer,
   setRef,
   draggable,
+  previousAnswer,
+  isChanged = false,
+  isConfirmed = false,
+  confirmKeeps,
+  onConfirm,
 }: SortableQuestionProps) {
   const sortable = useSortable({ id: field.name, disabled: !draggable });
   const style = draggable
@@ -58,7 +70,7 @@ export const SortableQuestion = memo(function SortableQuestion({
       style={style}
       className={cn(
         "border-l-2 pl-4 py-1.5 rounded-r-md transition-colors",
-        isHighlighted
+        isHighlighted && !isConfirmed
           ? "border-l-destructive bg-destructive/10"
           : isAnswered
             ? "border-brand"
@@ -96,6 +108,15 @@ export const SortableQuestion = memo(function SortableQuestion({
             )}
             {isAnswered && <Check className="size-3.5 text-brand shrink-0" />}
           </FieldHeaderLabel>
+          {previousAnswer !== undefined && onConfirm && (
+            <ReopenedNotice
+              previousAnswer={previousAnswer}
+              isChanged={isChanged}
+              isConfirmed={isConfirmed}
+              confirmKeeps={confirmKeeps}
+              onConfirm={(confirmed) => onConfirm(field.name, confirmed)}
+            />
+          )}
           <FieldRenderer
             field={field}
             value={answerValue ?? null}

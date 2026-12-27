@@ -13,13 +13,18 @@ import {
   bumpVersion,
   planSchemaPersistence,
   PROJECT_LOG_FIELD_NAME,
+  withKeptAnswersNote,
   type SchemaPersistencePlan,
 } from "@/lib/schema-utils";
-import { updateOrThrow } from "@/lib/supabase/rls-guard";
+import { changedQuestions } from "@/lib/schema-impact";
+import { PostgrestWriteError, updateOrThrow } from "@/lib/supabase/rls-guard";
+import { loadReopenPlan } from "@/lib/server/coding-tasks";
+import { retryStaleWrite } from "@/lib/server/retry-stale-write";
+import { STALE_STATE_SQLSTATE } from "@/lib/pg-errors";
 import { resyncProjectCompareAssignments } from "@/lib/server/compare-assignment-sync";
 import { errorMessage } from "@/lib/utils";
 import { caughtErrorCopy, serverErrorCopy, type ServerError, type ServerErrorCopy } from "@/lib/server-error";
-import { generateFieldId } from "@/lib/pydantic-field";
+import { generateFieldId, isHumanField } from "@/lib/pydantic-field";
 import { parsePydanticFields, parseSaveablePydanticFields } from "@/lib/pydantic-field-schema";
 import {
   projectSchemaVersion,
@@ -44,10 +49,11 @@ interface SchemaProjectRow {
   // todo leitor a inventar um significado para o nulo — e os dois que existiam
   // discordavam entre si (um mapeava para 0, o outro para conflito).
   schema_revision: number;
+  current_round_id: string | null;
 }
 
 const SCHEMA_PROJECT_SELECT =
-  "pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, schema_revision";
+  "pydantic_fields, current_round_id, schema_version_major, schema_version_minor, schema_version_patch, schema_revision";
 
 // Todo caminho que vá escrever schema recusa antes de escrever quando o que
 // está persistido não passa no Zod: a RPC commita antes de o chamador ver o
@@ -375,16 +381,26 @@ function prepareSchemaCommit(
   };
 }
 
+interface SchemaSaveOptions {
+  suggestionId?: string;
+  /**
+   * Perguntas alteradas que a coordenação escolheu não pedir de novo. As demais
+   * voltam a ficar em aberto para quem já as respondeu.
+   */
+  keepAnswers: readonly string[];
+}
+
 function schemaCommitArgs(
   projectId: string,
   expectedRevision: number,
   userId: string,
   prepared: PreparedSchemaCommit,
-  suggestionId?: string,
+  suggestionId: string | undefined,
+  kept: ReadonlySet<string>,
 ) {
   const { plan, targetVersion } = prepared;
   return {
-    ...(suggestionId && { p_suggestion_id: suggestionId }),
+    p_suggestion_id: suggestionId ?? null,
     p_project_id: projectId,
     p_expected_revision: expectedRevision,
     p_pydantic_fields: plan.fieldsWithHash,
@@ -392,7 +408,9 @@ function schemaCommitArgs(
     p_version_minor: targetVersion.minor,
     p_version_patch: targetVersion.patch,
     p_change_type: plan.changeType ?? "patch",
-    p_log_entries: plan.logEntries,
+    p_log_entries: plan.logEntries.map((entry) =>
+      kept.has(entry.field_name) ? withKeptAnswersNote(entry) : entry,
+    ),
     p_changed_by: userId,
   };
 }
@@ -429,7 +447,7 @@ async function persistSchema(
   fields: PydanticField[],
   expectedBaseline: SchemaBaselineIdentity,
   loaded: Exclude<AuthenticatedSchemaContextLoad, { result: SchemaSaveResult }>,
-  suggestionId?: string,
+  { suggestionId, keepAnswers }: SchemaSaveOptions,
 ): Promise<SchemaSaveResult> {
   const { supabase, userId, context } = loaded;
   const prepared = prepareSchemaCommit(fields, context);
@@ -454,18 +472,37 @@ async function persistSchema(
   const rpc: SchemaCommitRpc = suggestionId
     ? "approve_schema_suggestion"
     : "commit_project_schema";
-  const { data, error } = await supabase
-    .rpc(
-      rpc,
-      schemaCommitArgs(
-        projectId,
-        expectedBaseline.revision,
-        userId,
-        prepared,
-        suggestionId,
-      ),
-    )
-    .single();
+  const { fieldsWithHash } = prepared.plan;
+  const kept = new Set(keepAnswers);
+  const changed = new Set(changedQuestions(context.oldFields, fieldsWithHash));
+  const asked = fieldsWithHash
+    .filter((field) => isHumanField(field) && changed.has(field.name) && !kept.has(field.name))
+    .map((field) => field.name);
+  // O formulário e as perguntas reabertas gravam juntos. Envio de codificação no
+  // meio recusa com P0R02, e a leitura é refeita.
+  const commit = async () => {
+    const reopen = await loadReopenPlan(
+      supabase, projectId, context.project.current_round_id, fieldsWithHash, { asked, kept: keepAnswers },
+    );
+    const written = await supabase
+      .rpc("commit_schema_and_reopen", {
+        ...schemaCommitArgs(projectId, expectedBaseline.revision, userId, prepared, suggestionId, kept),
+        p_reopen: reopen,
+      })
+      .single();
+    if (written.error?.code === STALE_STATE_SQLSTATE) throw new PostgrestWriteError(written.error);
+    return written;
+  };
+  let written: Awaited<ReturnType<typeof commit>>;
+  try {
+    written = await retryStaleWrite("[schema]", commit);
+  } catch (e) {
+    return {
+      status: "error",
+      message: caughtErrorCopy("[schema] reabertura das perguntas falhou", e, SCHEMA_RPC_COPY[rpc].generic),
+    };
+  }
+  const { data, error } = written;
   const result = mapCommitResult(rpc, data as SchemaCommitRow | null, error);
   if (result.status === "saved") await afterSchemaCommit(supabase, projectId);
   return result;
@@ -475,10 +512,9 @@ export async function saveSchemaFromGUI(
   projectId: string,
   fields: PydanticField[],
   expectedBaseline: SchemaBaselineIdentity,
+  keepAnswers: string[] = [],
 ): Promise<SchemaSaveResult> {
-  const loaded = await loadAuthenticatedSchemaContext(projectId, expectedBaseline);
-  if ("result" in loaded) return loaded.result;
-  return persistSchema(projectId, fields, expectedBaseline, loaded);
+  return loadAndPersistSchema(projectId, fields, expectedBaseline, { keepAnswers });
 }
 
 export async function saveSchemaAndApproveSuggestion(
@@ -486,16 +522,20 @@ export async function saveSchemaAndApproveSuggestion(
   suggestionId: string,
   fields: PydanticField[],
   expectedBaseline: SchemaBaselineIdentity,
+  keepAnswers: string[] = [],
+): Promise<SchemaSaveResult> {
+  return loadAndPersistSchema(projectId, fields, expectedBaseline, { suggestionId, keepAnswers });
+}
+
+async function loadAndPersistSchema(
+  projectId: string,
+  fields: PydanticField[],
+  expectedBaseline: SchemaBaselineIdentity,
+  options: SchemaSaveOptions,
 ): Promise<SchemaSaveResult> {
   const loaded = await loadAuthenticatedSchemaContext(projectId, expectedBaseline);
   if ("result" in loaded) return loaded.result;
-  return persistSchema(
-    projectId,
-    fields,
-    expectedBaseline,
-    loaded,
-    suggestionId,
-  );
+  return persistSchema(projectId, fields, expectedBaseline, loaded, options);
 }
 
 // ---------- MAJOR version bump (manual) ----------
@@ -571,7 +611,7 @@ export async function toggleLlmField(
         fields = fields.filter((f) => f.name !== fieldDef.name);
       }
       // react-doctor-disable-next-line react-doctor/async-await-in-loop
-      result = await persistSchema(projectId, fields, baseline, loaded);
+      result = await persistSchema(projectId, fields, baseline, loaded, { keepAnswers: [] });
     }
     if (result.status !== "conflict" || attempt === 1) return result;
     baseline = { revision: result.current.revision };

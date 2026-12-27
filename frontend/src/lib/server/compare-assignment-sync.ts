@@ -11,7 +11,9 @@
 //
 // Limite conhecido: resposta nova ou refeita depois da conclusão (envio do
 // pesquisador, publicação do LLM) não ressincroniza. A comparação concluída fica
-// assim até o próximo voto, equivalência ou save do schema. E o banco confere o
+// assim até o próximo voto, equivalência ou save do schema. A exceção é a pergunta
+// alterada que alguém responde de novo (#1128): ela ressincroniza o documento
+// (reopened-answer-effects.ts). E o banco confere o
 // schema e as respostas da leitura, não as equivalências: a que for gravada entre
 // a leitura e a escrita de uma ressincronização pode deixar a comparação aberta
 // sem nada a resolver, até a próxima.

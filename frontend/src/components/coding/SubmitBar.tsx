@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { cn, plural } from "@/lib/utils";
 import { Loader2 } from "lucide-react";
 
 interface SubmitBarProps {
@@ -10,6 +10,8 @@ interface SubmitBarProps {
   submitting: boolean;
   /** Obrigatórias visíveis ainda em branco, pela régua de `isCodingComplete`. */
   missingRequiredCount: number;
+  /** Perguntas alteradas à espera de confirmação ou troca. */
+  toReviewCount: number;
   onClick: () => void;
 }
 
@@ -27,6 +29,7 @@ function resolveSubmitBarState({
   readOnly,
   submitting,
   missingRequiredCount,
+  toReviewCount,
 }: Omit<SubmitBarProps, "onClick">): SubmitBarState {
   if (outOfScopeBlocked) {
     return { label: "Aguardando revisão do coordenador", pending: false, spinner: false };
@@ -39,6 +42,13 @@ function resolveSubmitBarState({
         missingRequiredCount === 1
           ? "Falta 1 obrigatória"
           : `Faltam ${missingRequiredCount} obrigatórias`,
+      pending: true,
+      spinner: false,
+    };
+  }
+  if (toReviewCount > 0) {
+    return {
+      label: `${toReviewCount === 1 ? "Falta" : "Faltam"} ${plural(toReviewCount, "pergunta alterada", "perguntas alteradas")}`,
       pending: true,
       spinner: false,
     };

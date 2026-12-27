@@ -15,7 +15,7 @@ export function errorMessage(e: unknown): string {
 // recebido). `on` explícito serve para uso controlado (ex: checkbox que já
 // emite o novo estado); omitido, alterna com base na presença atual.
 export function toggleInSet<T>(
-  set: Set<T>,
+  set: ReadonlySet<T>,
   id: T,
   on: boolean = !set.has(id),
 ): Set<T> {

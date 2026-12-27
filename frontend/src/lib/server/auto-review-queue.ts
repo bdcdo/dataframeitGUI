@@ -11,6 +11,7 @@ import {
 import { fetchAutoReviewDecisions } from "@/lib/server/auto-review-query";
 import { isSubmittedResponse } from "@/lib/compare-version";
 import { groupValueEquivalencesByField } from "@/lib/equivalence";
+import { awaitingByCoder, coderKey, type CodingTask } from "@/lib/reopened-questions";
 import { reviewIsValid, type ValidatableReview } from "@/lib/review-validity";
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { fetchAllAfterId, readAllOrThrow, rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
@@ -77,8 +78,8 @@ export async function loadAutoReviewQueue(
   scope?: AutoReviewScope,
 ): Promise<AutoReviewQueue> {
   const documentId = scope && "documentId" in scope ? scope.documentId : undefined;
-  const [projectRead, documents, responses, reviews, equivalences, decisions, membersRead] = await Promise.all([
-    client.from("projects").select("pydantic_fields, automation_mode").eq("id", projectId).maybeSingle(),
+  const [projectRead, documents, responses, reviews, equivalences, decisions, membersRead, reopenedRead] = await Promise.all([
+    client.from("projects").select("pydantic_fields, automation_mode, current_round_id").eq("id", projectId).maybeSingle(),
     readAllOrThrow(QUEUE, fetchAllAfterId<{ id: string }>(() =>
       client
         .from("documents")
@@ -104,6 +105,13 @@ export async function loadAutoReviewQueue(
     readAllOrThrow(QUEUE, fetchProjectValueEquivalences(client, projectId)),
     readAllOrThrow(QUEUE, fetchAutoReviewDecisions(createSupabaseAdmin(), projectId, documentId)),
     client.from("project_members").select("user_id").eq("project_id", projectId),
+    readAllOrThrow(QUEUE, fetchAllAfterId<CodingTask & { round_id: string }>(() =>
+      client
+        .from("assignments")
+        .select("id, document_id, user_id, round_id, reopened_fields")
+        .match({ project_id: projectId, type: "codificacao", document_id: documentId })
+        .neq("reopened_fields", "{}"),
+    )),
   ]);
   const project = rowOrThrow(QUEUE, projectRead);
   const members = rowsOrThrow(QUEUE, membersRead);
@@ -119,12 +127,19 @@ export async function loadAutoReviewQueue(
     equivalencesByField: groupValueEquivalencesByField(equivalences),
     decisions,
   });
+  // Pergunta reaberta: a pessoa responde de novo antes de rever a resposta antiga.
+  const awaiting = awaitingByCoder({
+    fields, tasks: reopenedRead, currentRoundId: project?.current_round_id ?? null, responses: active,
+  });
   return {
     fields,
     cells,
     pending: pendingSelfReviews(
       withoutComparisonVerdict(cells, reviews, fields),
       new Set(members.map((member) => member.user_id)),
+    ).filter(
+      ({ documentId, fieldName, human }) =>
+        !awaiting.get(coderKey(documentId, human?.respondent_id ?? null))?.has(fieldName),
     ),
     responseById: new Map(active.map((response) => [response.id, response])),
     documentsWithoutLlm: usesAutoReview(automationMode) ? countDocumentsWithoutLlm(active) : 0,

@@ -60,7 +60,7 @@ afterEach(() => {
 function setup(
   visibleFields: PydanticField[],
   answers: Record<string, unknown>,
-  overrides: { submitting?: boolean; outOfScopeBlocked?: boolean } = {},
+  overrides: { submitting?: boolean; outOfScopeBlocked?: boolean; toReview?: string[] } = {},
 ) {
   const onSubmit = vi.fn();
   const onAnswer = vi.fn();
@@ -74,6 +74,7 @@ function setup(
       overrides.submitting ?? false,
       overrides.outOfScopeBlocked ?? false,
       refs,
+      overrides.toReview ?? [],
     ),
   );
   return { view, onSubmit, onAnswer, refs };
@@ -146,6 +147,14 @@ describe("useQuestionValidation — envio", () => {
 
     expect(view.result.current.highlightedFields).toEqual(new Set());
     expect(refs.current![0]!.scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it("pergunta alterada sem confirmação não envia, e é apontada", () => {
+    const { view, onSubmit } = setup([field({ name: "q1" })], { q1: "sim" }, { toReview: ["q1"] });
+    act(() => view.result.current.handleSubmitWithValidation());
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith("Confirme ou troque a resposta das perguntas alteradas");
+    expect([...view.result.current.highlightedFields]).toEqual(["q1"]);
   });
 
   it("nome fora do formulário não rola para lugar nenhum", async () => {

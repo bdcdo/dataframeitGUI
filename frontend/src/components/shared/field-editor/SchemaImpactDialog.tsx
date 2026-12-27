@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -10,6 +11,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { AskAgainList } from "@/components/shared/field-editor/AskAgainList";
 import { plural } from "@/lib/utils";
 import type { SchemaImpact } from "@/lib/schema-impact";
 import type { SchemaImpactDialogProps } from "./useSchemaImpactGuard";
@@ -26,7 +28,8 @@ function ImpactList({ impact }: { impact: SchemaImpact }) {
       )}
       {humanResponses > 0 && (
         <li>
-          {plural(humanResponses, "codificação fica", "codificações ficam")} como de antes da mudança.
+          {plural(humanResponses, "codificação foi feita", "codificações foram feitas")} antes da
+          mudança.
         </li>
       )}
       {verdicts > 0 && (
@@ -37,7 +40,8 @@ function ImpactList({ impact }: { impact: SchemaImpact }) {
       {comparisons > 0 && (
         <li>
           {plural(comparisons, "comparação atribuída usa", "comparações atribuídas usam")} essas
-          respostas, que continuam contando, com uma marca na pergunta alterada.
+          respostas. A pergunta pedida de novo só volta a ser decidida depois das respostas novas; na
+          que não for, a resposta anterior continua contando, com uma marca.
         </li>
       )}
     </ul>
@@ -53,10 +57,14 @@ function ImpactSummary({ preview }: Pick<SchemaImpactDialogProps, "preview">) {
 export function SchemaImpactDialog({
   open,
   questions,
+  askable,
   preview,
   onOpenChange,
   onConfirm,
 }: SchemaImpactDialogProps & { open: boolean }) {
+  const [asked, setAsked] = useState<ReadonlySet<string>>(() => new Set(askable));
+  const codings = preview && "impact" in preview ? preview.impact.reopenable : null;
+  const listed = askable.filter((name) => preview && (!codings || codings[name]));
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent>
@@ -73,10 +81,19 @@ export function SchemaImpactDialog({
               <ImpactSummary preview={preview} />
             </div>
           </AlertDialogDescription>
+          {listed.length > 0 && (
+            <AskAgainList
+              legend="Pedir de novo a quem já codificou"
+              questions={listed.map((name) => ({ name, codings: codings?.[name] }))}
+              asked={asked}
+              onAskedChange={setAsked}
+              hint="A pergunta marcada volta a ficar em aberto, só ela, com a resposta anterior à vista para confirmar ou trocar. Desmarcada, a resposta anterior fica como está, e um pedido já feito é retirado."
+            />
+          )}
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancelar</AlertDialogCancel>
-          <AlertDialogAction disabled={!preview} onClick={onConfirm}>
+          <AlertDialogAction disabled={!preview} onClick={() => onConfirm(askable.filter((name) => !asked.has(name)))}>
             Salvar mesmo assim
           </AlertDialogAction>
         </AlertDialogFooter>

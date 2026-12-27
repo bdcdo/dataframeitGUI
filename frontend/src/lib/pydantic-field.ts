@@ -121,6 +121,12 @@ export function resolveTarget(
   return value ?? "all";
 }
 
+/** Se a pergunta aparece para quem codifica. */
+export function isHumanField(field: { target?: PydanticFieldTarget | null }): boolean {
+  const target = resolveTarget(field.target);
+  return target !== "llm_only" && target !== "none";
+}
+
 export function resolveAllowOther(value: boolean | null | undefined): boolean {
   return value ?? false;
 }

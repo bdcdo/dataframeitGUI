@@ -135,6 +135,7 @@ describe("buildPersistedResponseSnapshot", () => {
     const result = buildPersistedResponseSnapshot({
       fields,
       existing: { answers: storedAnswers, provenance: parseAnswerProvenance(storedHashes) },
+      presentedHashes: {},
       rawSubmittedAnswers,
     });
 
@@ -174,6 +175,7 @@ describe("buildPersistedResponseSnapshot", () => {
         answers: { gatilho: "sim", detalhe: "texto" },
         provenance: parseAnswerProvenance({ gatilho: "g-old", detalhe: "d-old" }),
       },
+      presentedHashes: {},
       rawSubmittedAnswers: { gatilho: "nao" },
     });
 
@@ -202,6 +204,7 @@ describe("buildPersistedResponseSnapshot", () => {
         answers: { gatilho: "sim", detalhe: "antigo" },
         provenance: parseAnswerProvenance({ gatilho: "g-old", detalhe: "d-old" }),
       },
+      presentedHashes: {},
       rawSubmittedAnswers: { gatilho: "nao" },
     });
 
@@ -233,6 +236,7 @@ describe("buildPersistedResponseSnapshot", () => {
         answers: { gatilho: "sim", filho: "antigo", neto: "texto" },
         provenance: parseAnswerProvenance({ gatilho: "g-old", filho: "f-old", neto: "n-old" }),
       },
+      presentedHashes: {},
       rawSubmittedAnswers: { gatilho: "nao" },
     });
 
@@ -271,6 +275,7 @@ describe("buildPersistedResponseSnapshot", () => {
         },
         provenance: parseAnswerProvenance({ gatilho: "g-old", intermediario: "i-old", descendente: "d-old" }),
       },
+      presentedHashes: {},
       rawSubmittedAnswers: { gatilho: "B", intermediario: "ocultar" },
     });
 
@@ -299,6 +304,7 @@ describe("buildPersistedResponseSnapshot", () => {
         answers: { gatilho: "sim", detalhe: "texto" },
         provenance: parseAnswerProvenance({ gatilho: "g-old", detalhe: "d-old" }),
       },
+      presentedHashes: {},
       rawSubmittedAnswers: { outro: "novo" },
     });
 
@@ -339,6 +345,7 @@ describe("buildPersistedResponseSnapshot", () => {
       const result = buildPersistedResponseSnapshot({
         fields,
         existing: { answers: { stale: "A" }, provenance: parseAnswerProvenance(storedHashes) },
+        presentedHashes: {},
         rawSubmittedAnswers: { outro: "novo" },
       });
 
@@ -359,6 +366,7 @@ describe("buildPersistedResponseSnapshot", () => {
     const result = buildPersistedResponseSnapshot({
       fields,
       existing: { answers: { q1: "a", q2: "velho" }, provenance: parseAnswerProvenance(null) },
+      presentedHashes: {},
       rawSubmittedAnswers: { q1: "b", q2: "novo" },
     });
 
@@ -379,6 +387,7 @@ describe("buildPersistedResponseSnapshot", () => {
     const { provenance } = buildPersistedResponseSnapshot({
       fields,
       existing: { answers: { q1: "a", q2: "velho" }, provenance: parseAnswerProvenance(null) },
+      presentedHashes: {},
       rawSubmittedAnswers: { q1: "b", q2: "novo" },
     });
 
@@ -409,6 +418,7 @@ describe("buildPersistedResponseSnapshot", () => {
     const result = buildPersistedResponseSnapshot({
       fields,
       existing: { answers: { q1: "a" }, provenance: parseAnswerProvenance(null) },
+      presentedHashes: {},
       rawSubmittedAnswers: { q1: "b" },
     });
 
@@ -427,6 +437,7 @@ describe("buildPersistedResponseSnapshot", () => {
     const result = buildPersistedResponseSnapshot({
       fields,
       existing: null,
+      presentedHashes: {},
       rawSubmittedAnswers: { respondido: "x" },
     });
 
@@ -449,6 +460,7 @@ describe("buildPersistedResponseSnapshot", () => {
     const result = buildPersistedResponseSnapshot({
       fields,
       existing: { answers: { antigo: "a" }, provenance: parseAnswerProvenance({ antigo: "antigo-hash" }) },
+      presentedHashes: {},
       rawSubmittedAnswers: { antigo: "b" },
     });
 
@@ -465,6 +477,7 @@ describe("buildPersistedResponseSnapshot", () => {
     const result = buildPersistedResponseSnapshot({
       fields,
       existing: { answers: { antigo: "a" }, provenance: parseAnswerProvenance({ antigo: "antigo-hash" }) },
+      presentedHashes: {},
       rawSubmittedAnswers: { antigo: "a", novo_obrigatorio: "resposta" },
     });
 
@@ -478,6 +491,7 @@ describe("buildPersistedResponseSnapshot", () => {
     const result = buildPersistedResponseSnapshot({
       fields: [],
       existing: { answers: { legado: "valor" }, provenance: parseAnswerProvenance({ legado: "hash-antigo" }) },
+      presentedHashes: {},
       rawSubmittedAnswers: {},
     });
 
@@ -518,6 +532,7 @@ describe("buildPersistedResponseSnapshot", () => {
           answers: { q7: "18 anos e 6 meses" },
           provenance: parseAnswerProvenance({ q7: "q7-antigo" }),
         },
+        presentedHashes: {},
         rawSubmittedAnswers: { q7: "18 anos e 6 meses" },
       });
 
@@ -533,6 +548,7 @@ describe("buildPersistedResponseSnapshot", () => {
           answers: { q7: "18 anos e 6 meses" },
           provenance: parseAnswerProvenance({ q7: "q7-antigo" }),
         },
+        presentedHashes: {},
         rawSubmittedAnswers: { q7: { anos: "18 anos e 6 meses" } },
       });
 
@@ -554,6 +570,7 @@ describe("buildPersistedResponseSnapshot — stampsCurrentSchema (#529/#548)", (
     const result = buildPersistedResponseSnapshot({
       fields: [single("q1", "h1")],
       existing: { answers: { q1: "a" }, provenance: parseAnswerProvenance({ q1: "h1" }) },
+      presentedHashes: {},
       rawSubmittedAnswers: { q1: "a" },
     });
 
@@ -564,6 +581,7 @@ describe("buildPersistedResponseSnapshot — stampsCurrentSchema (#529/#548)", (
     const result = buildPersistedResponseSnapshot({
       fields: [single("q1", "h1")],
       existing: { answers: { q1: "a" }, provenance: parseAnswerProvenance({ q1: "h1" }) },
+      presentedHashes: {},
       rawSubmittedAnswers: { q1: "b" },
     });
 
@@ -575,6 +593,7 @@ describe("buildPersistedResponseSnapshot — stampsCurrentSchema (#529/#548)", (
     const result = buildPersistedResponseSnapshot({
       fields: [single("antigo", "antigo-hash"), single("novo", "novo-hash")],
       existing: { answers: { antigo: "a" }, provenance: parseAnswerProvenance({ antigo: "antigo-hash" }) },
+      presentedHashes: {},
       rawSubmittedAnswers: { antigo: "a", novo: "b" },
     });
 
@@ -587,6 +606,7 @@ describe("buildPersistedResponseSnapshot — stampsCurrentSchema (#529/#548)", (
     const result = buildPersistedResponseSnapshot({
       fields: [single("q1", "h1")],
       existing: { answers: { q1: "a" }, provenance: parseAnswerProvenance({ q1: "h1" }) },
+      presentedHashes: {},
       rawSubmittedAnswers: {},
     });
 
@@ -598,6 +618,7 @@ describe("buildPersistedResponseSnapshot — stampsCurrentSchema (#529/#548)", (
     const result = buildPersistedResponseSnapshot({
       fields: [single("q1", "h1")],
       existing: null,
+      presentedHashes: {},
       rawSubmittedAnswers: { q1: "a" },
     });
 
@@ -614,10 +635,57 @@ describe("buildPersistedResponseSnapshot — stampsCurrentSchema (#529/#548)", (
     const result = buildPersistedResponseSnapshot({
       fields: [single("q1", "h1")],
       existing: { answers: { q1: "a" }, provenance: parseAnswerProvenance(null) },
+      presentedHashes: {},
       rawSubmittedAnswers: { q1: "a" },
     });
 
     expect(result.provenance).toEqual(parseAnswerProvenance({ q1: "h1" }));
     expect(result.stampsCurrentSchema).toBe(true);
+  });
+});
+
+// #1128: confirmar é revisar, e o carimbo é o da pergunta que a tela mostrou.
+describe("buildPersistedResponseSnapshot: pergunta alterada", () => {
+  const q = (options = ["a", "b"]) =>
+    ({ id: "id-q1", name: "q1", type: "single", options, description: "q1", hash: "novo" }) as PydanticField;
+  const build = (over: Partial<Parameters<typeof buildPersistedResponseSnapshot>[0]> = {}) =>
+    buildPersistedResponseSnapshot({
+      fields: [q()],
+      existing: { answers: { q1: "a" }, provenance: parseAnswerProvenance({ q1: "velho" }) },
+      presentedHashes: { q1: "novo" },
+      rawSubmittedAnswers: { q1: "a" },
+      ...over,
+    });
+  const hashes = (result: ReturnType<typeof build>) =>
+    result.provenance.kind === "per_field" ? result.provenance.hashes : null;
+
+  it("reenviar o mesmo valor não conta como revisar", () => {
+    expect(hashes(build())).toEqual({ q1: "velho" });
+    expect(build().stampsCurrentSchema).toBe(false);
+  });
+
+  it("confirmar conta, sem mudar a resposta", () => {
+    const result = build({ confirmedFields: ["q1"] });
+    expect(result.persistedAnswers).toEqual({ q1: "a" });
+    expect(hashes(result)).toEqual({ q1: "novo" });
+    expect(result.stampsCurrentSchema).toBe(true);
+  });
+
+  it("confirmar opcional em branco grava a revisão sem valor", () => {
+    const result = build({
+      fields: [{ ...q(["b"]), required: false }], rawSubmittedAnswers: {}, confirmedFields: ["q1"],
+    });
+    expect(result.persistedAnswers).toEqual({});
+    expect(hashes(result)).toEqual({ q1: "novo" });
+  });
+
+  it("formulário que mudou com a tela aberta: o carimbo é o da pergunta mostrada", () => {
+    const result = build({ presentedHashes: { q1: "do-meio" }, rawSubmittedAnswers: { q1: "b" } });
+    expect(hashes(result)).toEqual({ q1: "do-meio" });
+    expect(result.stampsCurrentSchema).toBe(false);
+  });
+
+  it("codificação nova também leva o carimbo do que foi mostrado", () => {
+    expect(hashes(build({ existing: null, presentedHashes: { q1: "do-meio" } }))).toEqual({ q1: "do-meio" });
   });
 });

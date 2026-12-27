@@ -672,6 +672,32 @@ describe("loadCompareQueue: salvar o formulário não esvazia a fila", () => {
     });
   });
 
+  // #1128: só a pergunta reaberta espera; as outras do documento seguem na fila.
+  it("pergunta reaberta sai da fila até a resposta nova, e o motivo é dito", async () => {
+    const [llm, human] = llmPair("d1", { answers: { a: "x", b: "x" } }, { answers: { a: "y", b: "y" } });
+    const load = (reopened_fields: string[], hashes: Row, round_id = "atual") => loadProps(
+      {
+        project: { ...project, current_round_id: "atual" },
+        fields: [field({ name: "a" }), field({ name: "b" })],
+        responses: [llm, { ...human, answer_field_hashes: hashes }],
+        assignments: [
+          ...assigned("d1"),
+          { document_id: "d1", user_id: human.respondent_id, type: "codificacao", status: "em_andamento", round_id, reopened_fields },
+        ],
+      },
+      { searchParams: {} },
+    );
+    const divergent = async (...args: Parameters<typeof load>) => (await load(...args)).divergentFields.d1;
+
+    expect(await divergent(["a"], { a: "velho", b: "h-b" })).toEqual(["b"]);
+    expect(await divergent(["a"], { a: "h-a", b: "h-b" })).toEqual(["a", "b"]);
+    expect(await divergent(["a"], { a: "velho", b: "h-b" }, "antiga")).toEqual(["a", "b"]);
+
+    const waiting = await load(["a", "b"], { a: "velho", b: "velho" });
+    expect(ids(waiting)).toEqual([]);
+    expect(waiting.absence.reasons).toEqual({ aguardam_resposta: 1 });
+  });
+
   it("o que só o filtro da tela esconde aparece como filtro", async () => {
     const props = await loadProps(
       { project, responses: llmPair("d1"), assignments: assigned("d1") },

@@ -2,6 +2,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from "vitest";
 import { warmUpJsdom } from "@/test-utils/jsdom-warm-up";
 import { render, screen, cleanup } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { QuestionsPanel } from "@/components/coding/QuestionsPanel";
 import type { PydanticField } from "@/lib/types";
 import { hydrateFromServerHtml } from "@/test-utils/hydration";
@@ -311,5 +313,88 @@ describe("QuestionsPanel — hidratação com reordenação ligada", () => {
       const target = element.getAttribute("aria-describedby")!;
       expect(container.contains(document.getElementById(target))).toBe(true);
     }
+  });
+});
+
+describe("QuestionsPanel — só a pergunta alterada em aberto (#1128)", () => {
+  const onSubmit = vi.fn();
+  const saved = { q1: "sim", q2: "a", q3: "livre" };
+
+  function Reopened({ previous }: { previous: Record<string, unknown> }) {
+    const [answers, setAnswers] = useState<Record<string, unknown>>(saved);
+    const [confirmed, setConfirmed] = useState<ReadonlySet<string>>(new Set());
+    return (
+      <QuestionsPanel
+        fields={baseFields}
+        answers={answers}
+        onAnswer={(name, value) => setAnswers((current) => ({ ...current, [name]: value }))}
+        onSubmit={onSubmit}
+        reopened={{
+          previousAnswers: previous,
+          savedAnswers: saved,
+          confirmed,
+          onConfirm: (name, on) => setConfirmed(new Set(on ? [name] : [])),
+        }}
+      />
+    );
+  }
+  const submit = () => userEvent.click(screen.getByRole("button", { name: /Enviar|Falta/ }));
+
+  beforeEach(() => onSubmit.mockClear());
+
+  it("mostra só ela, com a resposta anterior, e as outras a um clique", async () => {
+    render(<Reopened previous={{ q2: "a" }} />);
+    expect(screen.getByText("Pergunta condicional")).toBeTruthy();
+    expect(screen.getByText("Sua resposta anterior: a")).toBeTruthy();
+    expect(screen.queryByText("Pergunta final")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Mostrar todas as perguntas" }));
+    expect(screen.getByText("Pergunta final")).toBeTruthy();
+  });
+
+  it("não envia sem confirmar ou trocar", async () => {
+    render(<Reopened previous={{ q2: "a" }} />);
+    await submit();
+    expect(onSubmit).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Confirmar resposta" }));
+    expect(screen.getByRole("button", { name: "Resposta confirmada" }).getAttribute("aria-pressed")).toBe("true");
+    await submit();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  // A opção "z" saiu da pergunta: a tela abre sem ela, e é isso que se grava.
+  it.each([
+    ["em branco", { type: "single" as const }, "z", {}, "Deixar em branco"],
+    ["só com parte das opções", { type: "multi" as const }, ["a", "z"], { q9: ["a"] }, "Confirmar só o que está marcado"],
+  ])("confirmar diz o que será gravado quando a resposta anterior abre %s", async (_label, over, previous, shown, label) => {
+    const field: PydanticField = { ...q3, name: "q9", options: ["a", "b"], required: false, ...over };
+    const onConfirm = vi.fn();
+    render(
+      <QuestionsPanel
+        fields={[field]} answers={shown} onAnswer={vi.fn()} onSubmit={vi.fn()}
+        reopened={{ previousAnswers: { q9: previous }, savedAnswers: shown, confirmed: new Set(), onConfirm }}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Confirmar resposta" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: label }));
+    expect(onConfirm).toHaveBeenCalledWith("q9", true);
+  });
+
+  it("resposta de grupo aparece com os rótulos dos subcampos", () => {
+    const group: PydanticField = { ...q3, subfields: [{ key: "cid", label: "CID" }, { key: "nome", label: "Doença" }] };
+    render(
+      <QuestionsPanel
+        fields={[group]} answers={{}} onAnswer={vi.fn()} onSubmit={vi.fn()}
+        reopened={{ previousAnswers: { q3: { cid: "G12" } }, savedAnswers: {}, confirmed: new Set(), onConfirm: vi.fn() }}
+      />,
+    );
+    expect(screen.getByText("Sua resposta anterior: CID: G12; Doença: (vazio)")).toBeTruthy();
+  });
+
+  it("trocar a resposta dispensa confirmar", async () => {
+    render(<Reopened previous={{ q2: "a" }} />);
+    await userEvent.click(screen.getByRole("radio", { name: "b" }));
+    expect(screen.getByText("Resposta trocada")).toBeTruthy();
+    await submit();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 });

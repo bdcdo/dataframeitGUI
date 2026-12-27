@@ -104,7 +104,7 @@ beforeAll(() => warmUpJsdom(), 30_000);
 beforeEach(() => {
   window.localStorage.clear();
   hoisted.saveSchemaFromGUI.mockReset();
-  hoisted.previewSchemaImpact.mockReset().mockResolvedValue({ impact: { llmResponses: 0, humanResponses: 0, verdicts: 0, comparisons: 0 } });
+  hoisted.previewSchemaImpact.mockReset().mockResolvedValue({ impact: { llmResponses: 0, humanResponses: 0, verdicts: 0, comparisons: 0, reopenable: {} } });
   Object.values(hoisted.toast).forEach((mock) => mock.mockClear());
 });
 afterEach(() => {
@@ -186,6 +186,7 @@ describe("SchemaEditor — ciclo do draft", () => {
       "project-1",
       [{ ...BASE_FIELDS[0], description: "Editada" }],
       { revision: 0 },
+      [],
     );
     expect(window.localStorage.getItem(schemaDraftStorageKey(SCOPE))).toBeNull();
     expect(screen.queryByRole("status")).toBeNull();
@@ -194,7 +195,7 @@ describe("SchemaEditor — ciclo do draft", () => {
 
   it("pergunta alterada que alcança respostas pede confirmação, e cancelar mantém o rascunho", async () => {
     hoisted.previewSchemaImpact.mockResolvedValue({
-      impact: { llmResponses: 200, humanResponses: 0, verdicts: 0, comparisons: 199 },
+      impact: { llmResponses: 200, humanResponses: 0, verdicts: 0, comparisons: 199, reopenable: {} },
     });
     await renderEditor();
     await editAndSave();
@@ -226,7 +227,7 @@ describe("SchemaEditor — ciclo do draft", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Salvar" }));
 
     await waitFor(() => expect(hoisted.toast.success).toHaveBeenCalledWith("Schema salvo!"));
-    expect(hoisted.saveSchemaFromGUI).toHaveBeenCalledWith("project-1", [revised], { revision: 0 });
+    expect(hoisted.saveSchemaFromGUI).toHaveBeenCalledWith("project-1", [revised], { revision: 0 }, []);
     expect(screen.queryByRole("status")).toBeNull();
     expect(window.localStorage.getItem(schemaDraftStorageKey(SCOPE))).toBeNull();
   });
@@ -245,7 +246,7 @@ describe("SchemaEditor — ciclo do draft", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Salvar" }));
 
     await waitFor(() => expect(hoisted.toast.success).toHaveBeenCalledWith("Schema salvo!"));
-    expect(hoisted.saveSchemaFromGUI).toHaveBeenCalledWith("project-1", [clarified], { revision: 0 });
+    expect(hoisted.saveSchemaFromGUI).toHaveBeenCalledWith("project-1", [clarified], { revision: 0 }, []);
   });
 
   it("cancelar a pergunta não salva e mantém a edição", async () => {

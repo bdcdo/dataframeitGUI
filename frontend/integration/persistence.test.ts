@@ -113,7 +113,7 @@ afterAll(async () => {
 it("enviar persiste os valores que o pesquisador relê e conclui a atribuição", async () => {
   signIn(researcher);
   const answers = { resumo: "Primeiro", observacao: "Segundo" };
-  expect(await saveResponse(projectId, documentId, answers, { expectedRoundId: roundId }))
+  expect(await saveResponse(projectId, documentId, answers, { expectedRoundId: roundId, presentedHashes: {} }))
     .toEqual({ success: true, missingRequiredFields: [] });
 
   const reader = await createSupabaseServer();

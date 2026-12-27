@@ -11,6 +11,7 @@ import {
   type ImpactReview,
   type SchemaImpact,
 } from "@/lib/schema-impact";
+import { loadCodingTasks } from "@/lib/server/coding-tasks";
 import { planSchemaPersistence } from "@/lib/schema-utils";
 import { caughtErrorCopy } from "@/lib/server-error";
 import type { PydanticField } from "@/lib/types";
@@ -58,7 +59,7 @@ export async function previewSchemaImpact(
     );
     const plan = planSchemaPersistence(saved, edited, version);
 
-    const [responses, reviews, comparisons] = await Promise.all([
+    const [responses, reviews, comparisons, codingTasks] = await Promise.all([
       fetchAllAfterId<ImpactResponse & { id: string }>(() =>
         supabase
           .from("responses")
@@ -86,6 +87,7 @@ export async function previewSchemaImpact(
               .is("documents.excluded_at", null),
           )
         : { data: [], error: null },
+      loadCodingTasks(supabase, projectId, project.current_round_id),
     ]);
     return {
       impact: computeSchemaImpact({
@@ -94,6 +96,7 @@ export async function previewSchemaImpact(
         responses: rowsOrThrow("responses", responses),
         reviews: rowsOrThrow("reviews", reviews),
         comparisonDocumentIds: rowsOrThrow("assignments", comparisons).map((row) => row.document_id),
+        codingTasks: codingTasks.filter((state) => !state.isArchived),
       }),
     };
   } catch (e) {

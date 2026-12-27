@@ -230,6 +230,11 @@ const ROUND_STATUS_TAG: Record<
     Icon: RotateCcw,
     className: "text-muted-foreground",
   },
+  reopened: {
+    label: "Pergunta alterada",
+    Icon: RotateCcw,
+    className: "text-amber-700 dark:text-amber-500",
+  },
   current_done: null,
 };
 

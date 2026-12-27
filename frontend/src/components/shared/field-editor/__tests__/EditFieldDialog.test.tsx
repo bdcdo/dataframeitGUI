@@ -42,7 +42,7 @@ const fieldA: PydanticField = {
 
 beforeEach(() => {
   hoisted.saveSchemaFromGUI.mockReset();
-  hoisted.previewSchemaImpact.mockReset().mockResolvedValue({ impact: { llmResponses: 0, humanResponses: 0, verdicts: 0, comparisons: 0 } });
+  hoisted.previewSchemaImpact.mockReset().mockResolvedValue({ impact: { llmResponses: 0, humanResponses: 0, verdicts: 0, comparisons: 0, reopenable: {} } });
   hoisted.approveSchemaSuggestionWithEdits.mockReset();
   Object.values(hoisted.toast).forEach((mock) => mock.mockClear());
 });
@@ -111,6 +111,7 @@ describe("EditFieldDialog — remoto avança com o diálogo aberto", () => {
       "project-1",
       expect.anything(),
       { revision: 2 },
+      [],
     );
     expect(savedFieldsArg()[0]).toMatchObject({
       description: "Descrição editada",
@@ -156,6 +157,7 @@ describe("EditFieldDialog — remoto avança com o diálogo aberto", () => {
       "project-1",
       expect.anything(),
       { revision: 5 },
+      [],
     );
     expect(savedFieldsArg(1)[0]).toMatchObject({
       description: "Descrição editada",
@@ -319,7 +321,7 @@ describe("EditFieldDialog: instrução alterada", () => {
 
 // Acrescentar uma opção escondeu 199 comparações sem que nada avisasse.
 describe("EditFieldDialog: aviso do que a mudança alcança", () => {
-  const impact = { llmResponses: 200, humanResponses: 1, verdicts: 14, comparisons: 199 };
+  const impact = { llmResponses: 200, humanResponses: 1, verdicts: 14, comparisons: 199, reopenable: {} };
 
   async function saveEdited() {
     render(dialogAt([fieldA], 1));
@@ -335,13 +337,29 @@ describe("EditFieldDialog: aviso do que a mudança alcança", () => {
 
     const items = within(dialog).getAllByRole("listitem").map((item) => item.textContent);
     expect(items[0]).toContain("200 respostas do LLM ficam");
-    expect(items[1]).toContain("1 codificação fica");
+    expect(items[1]).toContain("1 codificação foi feita antes da mudança");
     expect(items[2]).toContain("14 vereditos deixam de valer");
     expect(items[3]).toContain("199 comparações atribuídas usam");
     expect(hoisted.saveSchemaFromGUI).not.toHaveBeenCalled();
 
     await userEvent.click(within(dialog).getByRole("button", { name: "Salvar mesmo assim" }));
     await waitFor(() => expect(hoisted.saveSchemaFromGUI).toHaveBeenCalledTimes(1));
+  });
+
+  // #1128: pedir de novo é o padrão; a coordenação pode desmarcar.
+  it.each<[string, boolean, string[]]>([
+    ["marcada por padrão, a pergunta é pedida de novo", false, []],
+    ["desmarcada, as respostas ficam como estão", true, ["a"]],
+  ])("%s", async (_label, uncheck, keepAnswers) => {
+    hoisted.previewSchemaImpact.mockResolvedValue({ impact: { ...impact, reopenable: { [fieldA.name]: 3 } } });
+    hoisted.saveSchemaFromGUI.mockResolvedValue({ status: "saved", snapshot: { fields: [], version: "0.1.1", revision: 2 } });
+    const dialog = await saveEdited();
+    const checkbox = within(dialog).getByRole("checkbox", { name: /3 codificações/ });
+    expect(checkbox.getAttribute("aria-checked")).toBe("true");
+    if (uncheck) await userEvent.click(checkbox);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Salvar mesmo assim" }));
+    await waitFor(() => expect(hoisted.saveSchemaFromGUI).toHaveBeenCalledTimes(1));
+    expect(hoisted.saveSchemaFromGUI.mock.calls[0][3]).toEqual(keepAnswers.map(() => fieldA.name));
   });
 
   it("cancelar não grava e mantém a digitação", async () => {
@@ -362,7 +380,7 @@ describe("EditFieldDialog: aviso do que a mudança alcança", () => {
     expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Salvar mesmo assim" }).disabled).toBe(true);
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
 
-    await act(async () => finish({ impact: { llmResponses: 0, humanResponses: 0, verdicts: 0, comparisons: 0 } }));
+    await act(async () => finish({ impact: { llmResponses: 0, humanResponses: 0, verdicts: 0, comparisons: 0, reopenable: {} } }));
     expect(hoisted.saveSchemaFromGUI).not.toHaveBeenCalled();
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });

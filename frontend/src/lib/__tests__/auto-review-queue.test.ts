@@ -77,6 +77,20 @@ describe("loadAutoReviewQueue", () => {
     expect((await load()).pending[0].human).toBeNull();
   });
 
+  it("pergunta reaberta sai da fila até a pessoa responder de novo", async () => {
+    tables.projects[0].current_round_id = "atual";
+    const task = { id: "t1", project_id: "p1", document_id: "d1", user_id: "ana", type: "codificacao", reopened_fields: ["q1"] };
+    tables.responses[0].answer_field_hashes = { q1: "h0" };
+    tables.assignments = [{ ...task, round_id: "antiga" }];
+    const before = await pendingDocuments();
+    tables.assignments = [{ ...task, round_id: "atual" }];
+    expect(await pendingDocuments()).toEqual([]);
+    tables.responses[0].answer_field_hashes = { q1: "h1" };
+    expect(await pendingDocuments()).toEqual(["d1"]);
+    // A marca de rodada fechada não esconde nada.
+    expect(before).toEqual(["d1"]);
+  });
+
   // A decisão é lida com a service key: a RLS só mostra a cada um as próprias.
   it("campo já decidido por outra pessoa não volta à fila", async () => {
     tables.project_members.push({ project_id: "p1", user_id: "bia" });

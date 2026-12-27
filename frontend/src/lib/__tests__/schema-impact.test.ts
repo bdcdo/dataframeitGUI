@@ -6,6 +6,7 @@ import {
   type ImpactResponse,
   type ImpactReview,
 } from "@/lib/schema-impact";
+import type { CodingTaskState } from "@/lib/reopened-questions";
 import { planSchemaPersistence } from "@/lib/schema-utils";
 import type { PydanticField } from "@/lib/types";
 
@@ -45,7 +46,7 @@ function review(document_id: string, field_name: string): ImpactReview {
 
 function impactOf(
   draft: PydanticField[],
-  rows: { responses?: ImpactResponse[]; reviews?: ImpactReview[]; comparisons?: string[] },
+  rows: { responses?: ImpactResponse[]; reviews?: ImpactReview[]; comparisons?: string[]; codingTasks?: CodingTaskState[] },
 ) {
   const plan = planSchemaPersistence(saved, draft, V05);
   return computeSchemaImpact({
@@ -54,6 +55,7 @@ function impactOf(
     responses: rows.responses ?? [],
     reviews: rows.reviews ?? [],
     comparisonDocumentIds: rows.comparisons ?? [],
+    codingTasks: rows.codingTasks ?? [],
   });
 }
 
@@ -78,7 +80,7 @@ describe("computeSchemaImpact", () => {
       reviews: [review("d1", "q1"), review("d1", "q2")],
       comparisons: ["d1", "d2", "d3"],
     });
-    expect(impact).toEqual({ llmResponses: 2, humanResponses: 1, verdicts: 1, comparisons: 2 });
+    expect(impact).toEqual({ llmResponses: 2, humanResponses: 1, verdicts: 1, comparisons: 2, reopenable: {} });
     expect(hasImpact(impact)).toBe(true);
   });
 

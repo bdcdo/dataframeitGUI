@@ -35,6 +35,8 @@ export function roundLabel(
 export type DocRoundStatus =
   | { kind: "current_pending" }
   | { kind: "current_done" }
+  /** Enviada na rodada atual, com pergunta alterada à espera de nova resposta. */
+  | { kind: "reopened" }
   | { kind: "previous"; label: string }
   | { kind: "no_response" };
 

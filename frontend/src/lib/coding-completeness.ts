@@ -6,10 +6,10 @@ import {
   type AnswerProvenance,
 } from "@/lib/answer-staleness";
 import {
+  isHumanField,
   resolveRequired,
   resolveSubfieldRequired,
   resolveSubfieldRule,
-  resolveTarget,
 } from "@/lib/pydantic-field";
 import { isSubfieldRecord } from "@/lib/subfield-value";
 import type { PydanticField } from "@/lib/types";
@@ -19,10 +19,8 @@ function isRequiredHumanField(
   answers: Record<string, unknown>,
   provenance: AnswerProvenance,
 ): boolean {
-  const target = resolveTarget(field.target);
   return (
-    target !== "llm_only" &&
-    target !== "none" &&
+    isHumanField(field) &&
     resolveRequired(field.required) &&
     isFieldVisible(field, answers) &&
     fieldExistedWhenCoded(provenance, field.name)
