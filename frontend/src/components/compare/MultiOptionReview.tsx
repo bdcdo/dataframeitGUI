@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
-import { AlertTriangle } from "lucide-react";
+import { WarningNote } from "@/components/shared/WarningNote";
 import { cn } from "@/lib/utils";
 import { computeInitialChoices } from "@/lib/compare-multi-choices";
 import {
@@ -144,10 +144,7 @@ export function MultiOptionReview({
         {/* Opção criada depois da resposta aparece como "não marcou"; sem este
             aviso, passaria por erro de quem não a tinha. */}
         {staleNames.length > 0 && (
-          <p className="flex items-start gap-1 text-xs text-amber-600">
-            <AlertTriangle className="mt-0.5 size-3 shrink-0" />
-            Respondida antes da mudança da pergunta: {staleNames.join(", ")}
-          </p>
+          <WarningNote>Respondida antes da mudança da pergunta: {staleNames.join(", ")}</WarningNote>
         )}
         {optionStats.map((stat, i) => (
           <label

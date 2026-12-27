@@ -61,7 +61,7 @@ export function useSchemaEditorActions({
 }: SchemaEditorActionsDeps) {
   const { refresh } = useRouter();
   const [isPending, startTransition] = useTransition();
-  const { confirmSave, isCheckingImpact, guardDialogs } = useSchemaSaveGuards(projectId);
+  const { confirmSave, guardDialogs } = useSchemaSaveGuards(projectId);
 
   const handlePublishMajor = () => {
     if (isDirty || conflict) {
@@ -153,8 +153,7 @@ export function useSchemaEditorActions({
   };
 
   return {
-    isPending: isPending || isCheckingImpact,
-    isCheckingImpact,
+    isPending,
     handlePublishMajor,
     handleSave,
     guardDialogs,

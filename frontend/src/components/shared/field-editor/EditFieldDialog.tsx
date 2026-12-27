@@ -173,13 +173,12 @@ export function EditFieldDialog({
   );
   const handleBeforeRemoveOption = async (opt: string): Promise<boolean> =>
     (await confirmRemoval(opt)).confirmed;
-  const { confirmSave, isCheckingImpact, guardDialogs } = useSchemaSaveGuards(projectId);
+  const { confirmSave, guardDialogs } = useSchemaSaveGuards(projectId);
 
   // O campo pode ter sido deletado remotamente com o diálogo aberto; o form
   // segue ancorado no base capturado e o merge do save expõe o edit-delete.
   if (!baseField) return null;
 
-  const isBusy = isSaving || isCheckingImpact;
   const descriptionChanged = description !== baseField.description;
 
   const submit = async (
@@ -250,8 +249,7 @@ export function EditFieldDialog({
 
   return (
     <>
-    {/* Fechar durante a contagem não a interromperia: o save seguiria depois. */}
-    <Dialog open={open} onOpenChange={isCheckingImpact ? undefined : onOpenChange}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -323,13 +321,12 @@ export function EditFieldDialog({
           <Button
             variant="outline"
             size="sm"
-            disabled={isCheckingImpact}
             onClick={() => onOpenChange(false)}
           >
             Cancelar
           </Button>
-          <Button size="sm" disabled={isBusy || !stripLikePython(description)} onClick={handleSave}>
-            {isBusy && <Loader2 className="mr-1.5 size-3.5 animate-spin" />}
+          <Button size="sm" disabled={isSaving || !stripLikePython(description)} onClick={handleSave}>
+            {isSaving && <Loader2 className="mr-1.5 size-3.5 animate-spin" />}
             Salvar
           </Button>
         </DialogFooter>

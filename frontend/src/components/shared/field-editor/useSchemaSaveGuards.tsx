@@ -17,11 +17,10 @@ import { useSchemaImpactGuard } from "./useSchemaImpactGuard";
  */
 export function useSchemaSaveGuards(projectId: string): {
   confirmSave: (saved: PydanticField[], draft: PydanticField[]) => Promise<InstructionChangeChoices | null>;
-  isCheckingImpact: boolean;
   guardDialogs: ReactNode;
 } {
   const { confirmInstructionChanges, dialogProps } = useInstructionChangeGuard();
-  const { confirmSchemaImpact, isCheckingImpact, impactDialogProps } = useSchemaImpactGuard(projectId);
+  const { confirmSchemaImpact, impactDialogProps } = useSchemaImpactGuard(projectId);
 
   const confirmSave = async (saved: PydanticField[], draft: PydanticField[]) => {
     const choices = await confirmInstructionChanges(saved, draft);
@@ -32,7 +31,6 @@ export function useSchemaSaveGuards(projectId: string): {
 
   return {
     confirmSave,
-    isCheckingImpact,
     guardDialogs: (
       <>
         {dialogProps && <InstructionChangeDialog open {...dialogProps} />}

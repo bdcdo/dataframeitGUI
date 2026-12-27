@@ -85,3 +85,8 @@ export function normalizeForComparison(answer: unknown): string {
     );
   return JSON.stringify(answer);
 }
+
+/** "1 resposta", "3 respostas". */
+export function plural(count: number, singular: string, pluralForm: string): string {
+  return `${count} ${count === 1 ? singular : pluralForm}`;
+}

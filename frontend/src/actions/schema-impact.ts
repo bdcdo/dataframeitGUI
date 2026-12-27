@@ -6,7 +6,6 @@ import { fetchAllAfterId, rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-a
 import { projectSchemaVersion, type ProjectVersionRow } from "@/lib/compare-version";
 import { parseSaveablePydanticFields } from "@/lib/pydantic-field-schema";
 import {
-  changedQuestions,
   computeSchemaImpact,
   type ImpactResponse,
   type ImpactReview,
@@ -73,6 +72,7 @@ export async function previewSchemaImpact(
           .from("reviews")
           .select("id, document_id, field_name, verdict, field_hash, chosen_response_id, documents!inner(id)")
           .eq("project_id", projectId)
+          .in("field_name", questions)
           .is("documents.excluded_at", null),
       ),
       project.current_round_id
@@ -91,7 +91,6 @@ export async function previewSchemaImpact(
       impact: computeSchemaImpact({
         before: { fields: saved, version },
         after: { fields: plan.fieldsWithHash, version: plan.bumped },
-        changed: changedQuestions(saved, plan.fieldsWithHash),
         responses: rowsOrThrow("responses", responses),
         reviews: rowsOrThrow("reviews", reviews),
         comparisonDocumentIds: rowsOrThrow("assignments", comparisons).map((row) => row.document_id),

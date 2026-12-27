@@ -51,7 +51,6 @@ function impactOf(
   return computeSchemaImpact({
     before: { fields: saved, version: V05 },
     after: { fields: plan.fieldsWithHash, version: plan.bumped },
-    changed: changedQuestions(saved, plan.fieldsWithHash),
     responses: rows.responses ?? [],
     reviews: rows.reviews ?? [],
     comparisonDocumentIds: rows.comparisons ?? [],

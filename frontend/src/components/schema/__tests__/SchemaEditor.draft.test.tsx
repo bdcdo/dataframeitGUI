@@ -207,18 +207,6 @@ describe("SchemaEditor — ciclo do draft", () => {
     expect(screen.getByRole("status").textContent).toContain("Alterações não salvas");
   });
 
-  it("o formulário fica parado enquanto conta, e volta depois", async () => {
-    let finish = (_: unknown) => {};
-    hoisted.previewSchemaImpact.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
-    await renderEditor();
-    await editAndSave();
-    await waitFor(() => expect(document.querySelector("[inert]")).not.toBeNull());
-
-    finish({ impact: { llmResponses: 1, humanResponses: 0, verdicts: 0, comparisons: 0 } });
-    await screen.findByRole("alertdialog");
-    expect(document.querySelector("[inert]")).toBeNull();
-  });
-
   // Ponta a ponta no editor: a pergunta abre FORA da transição do save (dentro
   // dela, o diálogo nunca apareceria), o contador vai no payload, e o rascunho
   // o herda do schema devolvido, o que deixa o editor limpo.

@@ -140,7 +140,6 @@ function SchemaEditor({
 
   const {
     isPending,
-    isCheckingImpact,
     handlePublishMajor,
     handleSave,
     guardDialogs,
@@ -219,9 +218,8 @@ function SchemaEditor({
         staleDraftDiscarded={staleDraftDiscarded}
       />
 
-      {/* Conteúdo. Parado durante a contagem: o save grava o rascunho de agora, e
-          o que se editasse no meio dela iria sem validação nem aviso. */}
-      <div className="flex-1 overflow-hidden" inert={isCheckingImpact}>
+      {/* Conteúdo */}
+      <div className="flex-1 overflow-hidden">
         <SchemaBuilderGUI fields={fields} onChange={setFields} />
       </div>
 

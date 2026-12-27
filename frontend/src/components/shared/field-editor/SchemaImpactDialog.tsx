@@ -10,12 +10,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { plural } from "@/lib/utils";
 import type { SchemaImpact } from "@/lib/schema-impact";
 import type { SchemaImpactDialogProps } from "./useSchemaImpactGuard";
-
-function counted(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`;
-}
 
 function ImpactList({ impact }: { impact: SchemaImpact }) {
   const { llmResponses, humanResponses, verdicts, comparisons } = impact;
@@ -23,28 +20,34 @@ function ImpactList({ impact }: { impact: SchemaImpact }) {
     <ul className="list-disc space-y-1 pl-4">
       {llmResponses > 0 && (
         <li>
-          {counted(llmResponses, "resposta do LLM fica", "respostas do LLM ficam")} como de antes da
+          {plural(llmResponses, "resposta do LLM fica", "respostas do LLM ficam")} como de antes da
           mudança, até o LLM rodar de novo.
         </li>
       )}
       {humanResponses > 0 && (
         <li>
-          {counted(humanResponses, "codificação fica", "codificações ficam")} como de antes da mudança.
+          {plural(humanResponses, "codificação fica", "codificações ficam")} como de antes da mudança.
         </li>
       )}
       {verdicts > 0 && (
         <li>
-          {counted(verdicts, "veredito deixa", "vereditos deixam")} de valer, e a decisão tem de ser refeita.
+          {plural(verdicts, "veredito deixa", "vereditos deixam")} de valer, e a decisão tem de ser refeita.
         </li>
       )}
       {comparisons > 0 && (
         <li>
-          {counted(comparisons, "comparação atribuída usa", "comparações atribuídas usam")} essas
+          {plural(comparisons, "comparação atribuída usa", "comparações atribuídas usam")} essas
           respostas, que continuam contando, com uma marca na pergunta alterada.
         </li>
       )}
     </ul>
   );
+}
+
+function ImpactSummary({ preview }: Pick<SchemaImpactDialogProps, "preview">) {
+  if (!preview) return <p role="status">Contando as respostas afetadas…</p>;
+  if ("impact" in preview) return <ImpactList impact={preview.impact} />;
+  return <p>{preview.error} Respostas e vereditos dessas perguntas podem ficar desatualizados.</p>;
 }
 
 export function SchemaImpactDialog({
@@ -58,24 +61,24 @@ export function SchemaImpactDialog({
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Esta mudança alcança respostas já dadas</AlertDialogTitle>
+          <AlertDialogTitle>
+            {preview ? "Esta mudança alcança respostas já dadas" : "Conferindo a mudança"}
+          </AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div className="space-y-2">
               <p className="break-words">
                 {questions.length === 1 ? "Pergunta alterada" : "Perguntas alteradas"}:{" "}
                 <span className="font-mono">{questions.join(", ")}</span>
               </p>
-              {"impact" in preview ? (
-                <ImpactList impact={preview.impact} />
-              ) : (
-                <p>{preview.error} Respostas e vereditos dessas perguntas podem ficar desatualizados.</p>
-              )}
+              <ImpactSummary preview={preview} />
             </div>
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancelar</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm}>Salvar mesmo assim</AlertDialogAction>
+          <AlertDialogAction disabled={!preview} onClick={onConfirm}>
+            Salvar mesmo assim
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

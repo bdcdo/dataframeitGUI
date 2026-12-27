@@ -57,13 +57,13 @@ export function changedQuestions(
 export function computeSchemaImpact(input: {
   before: SchemaState;
   after: SchemaState;
-  changed: readonly string[];
   responses: readonly ImpactResponse[];
   reviews: readonly ImpactReview[];
   /** Uma por comparação da rodada corrente. */
   comparisonDocumentIds: readonly string[];
 }): SchemaImpact {
-  const { before, after, changed } = input;
+  const { before, after } = input;
+  const changed = changedQuestions(before.fields, after.fields);
   const staleUnder = (state: SchemaState) => {
     const currentFieldHashes = buildFieldHashMap(state.fields);
     return (response: ImpactResponse, fieldName: string) =>

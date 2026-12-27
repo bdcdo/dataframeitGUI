@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi, beforeAll } from "vitest";
 import { warmUpJsdom } from "@/test-utils/jsdom-warm-up";
@@ -354,20 +354,17 @@ describe("EditFieldDialog: aviso do que a mudança alcança", () => {
     expect(descriptionInput().value).toBe("Descrição editada");
   });
 
-  it("não fecha durante a contagem, que seguiria até gravar o que foi cancelado", async () => {
+  it("desistir durante a contagem não grava, nem quando ela termina sem nada a avisar", async () => {
     let finish = (_: unknown) => {};
     hoisted.previewSchemaImpact.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
-    const onOpenChange = vi.fn();
-    render(<EditFieldDialog {...dialogAt([fieldA], 1).props} onOpenChange={onOpenChange} />);
-    await typeDescription("Descrição editada");
-    await userEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    const dialog = await saveEdited();
+    expect(within(dialog).getByRole("status").textContent).toContain("Contando");
+    expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Salvar mesmo assim" }).disabled).toBe(true);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
 
-    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Cancelar" }).disabled).toBe(true));
-    await userEvent.keyboard("{Escape}");
-    expect(onOpenChange).not.toHaveBeenCalled();
-
-    finish({ impact });
-    expect(await screen.findByRole("alertdialog")).toBeTruthy();
+    await act(async () => finish({ impact: { llmResponses: 0, humanResponses: 0, verdicts: 0, comparisons: 0 } }));
+    expect(hoisted.saveSchemaFromGUI).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("contagem que falha avisa sem números, em vez de gravar calada", async () => {
