@@ -155,9 +155,6 @@ beforeEach(() => {
   authMocks.getAuthUser.mockResolvedValue({
     id: "member-1",
     email: "ana@example.com",
-    firstName: "Conta",
-    lastName: "Souza",
-    clerkId: "clerk-1",
     isMaster: false,
   });
   authMocks.getProjectAccessContext.mockResolvedValue({

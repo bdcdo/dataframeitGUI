@@ -24,10 +24,10 @@ import type { PydanticField } from "@/lib/types";
 
 // Resposta e status da tarefa gravam juntos, ou nada grava. A segunda escrita é
 // derrubada por um gatilho no banco local, e o dado é relido pela service key.
-const session = vi.hoisted(() => ({ currentUser: vi.fn(), getToken: vi.fn() }));
+const session = vi.hoisted(() => ({ currentUser: vi.fn(), getToken: vi.fn(), claims: vi.fn() }));
 vi.mock("@clerk/nextjs/server", () => ({
   currentUser: session.currentUser,
-  auth: async () => ({ getToken: session.getToken }),
+  auth: async () => ({ getToken: session.getToken, ...session.claims() }),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 // O que roda depois da resposta (propagação, recálculo da comparação alheia) fica
@@ -70,6 +70,7 @@ async function createUser() {
 
 function signIn(id: string) {
   const sub = `test_${id}`;
+  session.claims.mockReturnValue({ userId: sub, sessionClaims: { supabase_uid: id } });
   session.currentUser.mockResolvedValue({
     id: sub, publicMetadata: { supabase_uid: id },
     primaryEmailAddressId: "primary",

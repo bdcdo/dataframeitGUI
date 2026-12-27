@@ -23,6 +23,8 @@ export interface FakeSessionOptions {
   mappingError?: string;
   masterError?: string;
   scenario?: LinkScenario;
+  /** `supabase_uid` do session token; ausente, o token não traz o vínculo. */
+  tokenUid?: string;
 }
 
 export interface FakeSession {
@@ -30,6 +32,7 @@ export interface FakeSession {
   supabaseUid: string;
   email: string | null;
   currentUser: () => Promise<unknown>;
+  auth: () => Promise<unknown>;
   admin: () => {
     from: (table: string) => Record<string, unknown>;
   };
@@ -133,6 +136,9 @@ export function makeFakeSession(opts: FakeSessionOptions = {}): FakeSession {
             error: opts.masterError ? { message: opts.masterError } : null,
           };
         }
+        if (table === "profiles") {
+          return { data: email ? { email } : null, error: null };
+        }
         return { data: null, error: null };
       };
       builder.maybeSingle = async () => resolveData();
@@ -148,6 +154,10 @@ export function makeFakeSession(opts: FakeSessionOptions = {}): FakeSession {
     supabaseUid,
     email,
     currentUser,
+    auth: async () => ({
+      userId: clerkUserId,
+      sessionClaims: opts.tokenUid ? { supabase_uid: opts.tokenUid } : {},
+    }),
     admin,
     lookupCount: () => lookups,
   };

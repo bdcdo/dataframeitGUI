@@ -103,6 +103,7 @@ function resolveServerQuery(table: string, filters: QueryFilters): QueryResult {
 }
 
 vi.mock("@clerk/nextjs/server", () => ({
+  auth: async () => ({ userId: null, sessionClaims: null }),
   currentUser: async () => {
     if (authThrows) throw new Error("Clerk indisponível");
     if (!authenticated) return null;
@@ -117,8 +118,6 @@ vi.mock("@clerk/nextjs/server", () => ({
           verification: { status: "verified" },
         },
       ],
-      firstName: "Conta",
-      lastName: "Souza",
     };
   },
 }));

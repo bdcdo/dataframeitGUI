@@ -38,9 +38,6 @@ describe("requirePageAuthUser", () => {
     const user = {
       id: "supabase-user",
       email: "user@example.com",
-      firstName: "User",
-      lastName: null,
-      clerkId: "clerk-user",
       isMaster: false,
     };
     state.resolution = { status: "authenticated", user };

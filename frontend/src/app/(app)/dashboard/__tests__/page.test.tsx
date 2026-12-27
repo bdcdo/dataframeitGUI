@@ -53,9 +53,6 @@ vi.mock("@/lib/auth/page-auth", () => ({
   requirePageAuthUser: async () => ({
     id: "member-1",
     email: "ana@example.com",
-    firstName: "Ana",
-    lastName: "Souza",
-    clerkId: "clerk-1",
     isMaster: false,
   }),
 }));
