@@ -4,6 +4,7 @@ const REASON_TEXT: Record<QueueAbsenceReason, string> = {
   filtro: "fora dos filtros escolhidos nesta tela",
   versao: "só com respostas anteriores à última versão MAJOR",
   concordam: "com todas as respostas de acordo",
+  aguardam_resposta: "com pergunta alterada à espera de nova resposta de quem codificou",
   faltam_respostas: "sem respostas suficientes para comparar (falta a do LLM ou a de alguém da equipe)",
   indisponivel: "sem resposta enviada, ou com exclusão em análise",
 };
@@ -11,6 +12,7 @@ const REASON_TEXT: Record<QueueAbsenceReason, string> = {
 const REASON_ORDER: QueueAbsenceReason[] = [
   "filtro",
   "versao",
+  "aguardam_resposta",
   "faltam_respostas",
   "indisponivel",
   "concordam",

@@ -11,7 +11,9 @@ import { sanitizeStoredAnswers } from "@/lib/response-snapshot";
 import { sortByAssignmentStatus } from "@/lib/coding-sort";
 import { byUploadOrder } from "@/lib/document-order";
 import { fetchAllAfterId, rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { awaitingQuestions, storedCoding } from "@/lib/reopened-questions";
 import type {
+  AnswerFieldHashes,
   Document,
   Assignment,
   PydanticField,
@@ -43,7 +45,7 @@ async function loadCodingQueue(
         // `getDocumentText` (ver `AssignedCodingView`). Trazê-lo aqui serializava
         // o texto de TODOS os atribuídos no payload RSC e respondia por 126s dos
         // 214s de CPU de query medidos em produção em 2026-08-20.
-        .select("id, status, document_id, round_id, documents!inner(id, external_id, title, created_at)")
+        .select("id, status, document_id, round_id, reopened_fields, documents!inner(id, external_id, title, created_at)")
         .eq("project_id", projectId)
         .eq("user_id", userId)
         .eq("type", "codificacao")
@@ -54,7 +56,7 @@ async function loadCodingQueue(
       supabase
         .from("responses")
         .select(
-          "id, document_id, answers, justifications, round_id, schema_version_major, schema_version_minor, schema_version_patch, is_partial, updated_at",
+          "id, document_id, answers, answer_field_hashes, justifications, round_id, schema_version_major, schema_version_minor, schema_version_patch, is_partial, updated_at",
         )
         .eq("project_id", projectId)
         .eq("respondent_id", userId)
@@ -101,6 +103,7 @@ function indexResponses(
     string,
     ResponseRoundFields & {
       answers: Record<string, unknown>;
+      answer_field_hashes: AnswerFieldHashes;
       justifications: Record<string, unknown> | null;
     }
   >();
@@ -111,6 +114,7 @@ function indexResponses(
   for (const r of oldestFirst) {
     responseByDoc.set(r.document_id, {
       answers: (r.answers as Record<string, unknown>) ?? {},
+      answer_field_hashes: r.answer_field_hashes as AnswerFieldHashes,
       justifications: (r.justifications as Record<string, unknown> | null) ?? null,
       round_id: r.round_id,
       schema_version_major: r.schema_version_major,
@@ -121,6 +125,22 @@ function indexResponses(
     if (r.updated_at) codedAtByDoc[r.document_id] = r.updated_at;
   }
   return { responseByDoc, codedAtByDoc };
+}
+
+// Por documento reaberto, a resposta anterior de cada pergunta que espera outra.
+function reopenedAnswersByDoc(
+  fields: PydanticField[],
+  assignments: readonly { document_id: string; reopened_fields: string[] }[],
+  responseByDoc: ReturnType<typeof indexResponses>["responseByDoc"],
+): Record<string, Record<string, unknown>> {
+  return Object.fromEntries(
+    assignments.flatMap(({ document_id, reopened_fields }) => {
+      const response = responseByDoc.get(document_id);
+      const awaiting = response ? awaitingQuestions(fields, storedCoding(response), reopened_fields) : [];
+      if (!response || awaiting.length === 0) return [];
+      return [[document_id, Object.fromEntries(awaiting.map((name) => [name, response.answers[name] ?? null]))]];
+    }),
+  );
 }
 
 export default async function CodePage({
@@ -223,6 +243,15 @@ export default async function CodePage({
 
   const { responseByDoc, codedAtByDoc } = indexResponses(responses);
 
+  const allFields = (project?.pydantic_fields || []) as PydanticField[];
+
+  // Só na rodada atual: numa anterior o painel é de leitura, e a marca que ficou
+  // nela não pede mais nada.
+  const reopenedByDoc =
+    selectedRoundId === ctx.currentRoundId
+      ? reopenedAnswersByDoc(allFields, assignments, responseByDoc)
+      : {};
+
   // Estado por documento, capturado do MESMO `classifyDocStatus` que decide o
   // filtro: a tela precisa dizer à pesquisadora por que o documento à sua frente
   // está na fila (parcial dela × resposta de rodada anterior), e classificar de
@@ -237,7 +266,9 @@ export default async function CodePage({
   // Filtro server-side conforme effectiveRound
   const filteredDocuments = allDocuments.filter((d) => {
     const resp = responseByDoc.get(d.id);
-    const status = classifyDocStatus(ctx, resp ?? null, roundsById);
+    const status: DocRoundStatus = reopenedByDoc[d.id]
+      ? { kind: "reopened" }
+      : classifyDocStatus(ctx, resp ?? null, roundsById);
     statusByDoc[d.id] = status;
 
     if (effectiveRound === CURRENT_FILTER_VALUE) {
@@ -248,7 +279,6 @@ export default async function CodePage({
     return true;
   });
 
-  const allFields = (project?.pydantic_fields || []) as PydanticField[];
   const fields = allFields.filter(
     (f) => f.target !== "llm_only" && f.target !== "none",
   );
@@ -283,6 +313,7 @@ export default async function CodePage({
         fields={fields}
         existingAnswers={existingAnswers}
         existingJustifications={existingJustifications}
+        reopenedByDoc={reopenedByDoc}
         hasAssignments={allDocuments.length > 0}
         outOfScopeEnabled={project?.out_of_scope_enabled ?? true}
         pendingExclusionByDoc={pendingExclusionByDoc}

@@ -8,11 +8,8 @@ import {
   publishMajorVersion,
 } from "@/actions/schema";
 import { validatePydanticFields } from "@/lib/pydantic-field-schema";
-import {
-  applyInstructionChoices,
-  type InstructionChangeChoices,
-} from "@/lib/question-revision";
-import { useSchemaSaveGuards } from "@/components/shared/field-editor/useSchemaSaveGuards";
+import { applyInstructionChoices } from "@/lib/question-revision";
+import { useSchemaSaveGuards, type SchemaSaveChoices } from "@/components/shared/field-editor/useSchemaSaveGuards";
 import type {
   PydanticField,
   SchemaBaselineIdentity,
@@ -92,7 +89,7 @@ export function useSchemaEditorActions({
 
   // As perguntas vêm antes da transição, e não dentro dela: ver
   // `useSchemaSaveGuards`.
-  const confirmSaveChoices = async (): Promise<InstructionChangeChoices | null> => {
+  const confirmSaveChoices = async (): Promise<SchemaSaveChoices | null> => {
     try {
       const submission = prepareSubmission();
       setValidationAttempted(true);
@@ -124,12 +121,13 @@ export function useSchemaEditorActions({
         const revised = applyInstructionChoices(
           current.baseFields,
           current.fields,
-          choices,
+          choices.instructions,
         );
         const r = await saveSchemaFromGUI(
           projectId,
           revised,
           current.expectedBaseline,
+          choices.keepAnswers,
         );
         if (r.status === "error") {
           toast.error(r.message);

@@ -16,7 +16,7 @@ import {
   formatType,
   propertyLabel,
 } from "@/lib/schema-change-format";
-import { isProjectScopedLogEntry } from "@/lib/schema-utils";
+import { isProjectScopedLogEntry, keptAnswers } from "@/lib/schema-utils";
 import {
   resolveAllowOther,
   resolveRequired,
@@ -59,7 +59,7 @@ const PILL_FORMATTERS: Partial<
 // `{major, minor, patch}`. `diffPydanticField` não reconhece nenhuma dessas
 // chaves e devolve `[]`, e o corpo do diff então não abre — a mudança existia no
 // banco, era auditável, e a tela mostrava uma linha vazia com o nome e mais
-// nada. É o `change_summary` que as descreve, e este é o único lugar que o lê.
+// nada. É o `change_summary` que as descreve.
 function ProjectScopedChange({ entry }: { entry: SchemaChangeEntry }) {
   const before = entry.beforeValue?.order;
   const after = entry.afterValue?.order;
@@ -130,6 +130,11 @@ export function FieldChangeDiff({ entry, defaultExpanded = true }: FieldChangeDi
             <Badge variant="outline" className="h-4 px-1.5 py-0 text-[10px] font-normal">
               removido
             </Badge>
+          )}
+          {keptAnswers(entry.changeSummary) && (
+            <span className="text-[11px] text-muted-foreground">
+              respostas anteriores mantidas, sem pedir de novo
+            </span>
           )}
         </div>
         <ChevronDown

@@ -56,6 +56,9 @@ const EXPECTED_RUNTIME_IMPORTERS = [
   // O bucket dos PDFs não tem policy de DELETE, para ninguém tirar o arquivo de
   // um documento que ainda existe; quem apaga é o servidor (#1100).
   "lib/server/document-pdfs.ts",
+  // Quem respondeu de novo a pergunta alterada não alcança, pela RLS, a tarefa de
+  // quem compara o documento, que é recalculada depois do envio (#1128).
+  "lib/server/reopened-answer-effects.ts",
   // Propagação pós-commit da equivalência de valor: ressincroniza os
   // documentos do projeto com os mesmos valores; a RLS de quem clicou não
   // alcança assignments nem contestações de peers, e a mudança já foi
@@ -432,7 +435,8 @@ describe("fronteira do Supabase admin client", () => {
     // e-mail e unificar membros saíram do app. O fim do gatilho
     // automático de comparação tira 2.
     // A #1100 acrescenta 1: apagar o PDF junto com o documento.
-    expect(adminFactoryCalls).toBe(16);
+    // A #1128 acrescenta 1: a comparação depois da pergunta respondida de novo.
+    expect(adminFactoryCalls).toBe(17);
   });
 
   it("varre o que o git enxerga e deixa de fora o ignorado", () => {

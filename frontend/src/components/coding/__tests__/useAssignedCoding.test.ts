@@ -108,10 +108,31 @@ describe("useAssignedCoding", () => {
     expect(mockSave).toHaveBeenCalledWith("p1", "d1", { q1: "sim" }, {
       notes: "",
       expectedRoundId: "round-1",
+      presentedHashes: {},
+      confirmedFields: [],
     });
     expect(params.markClean).toHaveBeenCalledWith("d1");
     expect(view.result.current.currentDoc?.id).toBe("d2");
     expect(params.updateDocParam).toHaveBeenCalledWith("d2");
+  });
+
+  // #1128: a confirmação vale para a pergunta que a pessoa via.
+  it("confirmar vai no envio, e cai se a pergunta mudar de novo", async () => {
+    const question = (hash: string) => [{ name: "q1", type: "text", options: null, description: "", hash }] as never;
+    const { view, params } = setup({ fields: question("h1"), existingAnswers: { d1: { q1: "a" } } });
+    act(() => view.result.current.handleConfirm("q1", true));
+    expect(view.result.current.confirmedFields).toEqual(["q1"]);
+    expect(params.markDirty).toHaveBeenCalledWith("d1");
+    await act(async () => {
+      await view.result.current.handleSubmit();
+    });
+    expect(mockSave).toHaveBeenCalledWith("p1", "d1", { q1: "a" }, expect.objectContaining({
+      presentedHashes: { q1: "h1" }, confirmedFields: ["q1"],
+    }));
+    act(() => view.result.current.handleDocNavigate(0));
+    params.fields = question("h2");
+    view.rerender();
+    expect(view.result.current.confirmedFields).toEqual([]);
   });
 
   it("save com obrigatórias em aberto NÃO avança de documento", async () => {

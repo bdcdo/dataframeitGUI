@@ -2,7 +2,7 @@
 
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Rocket } from "lucide-react";
+import { RotateCcw, Rocket } from "lucide-react";
 
 interface SchemaEditorHeaderProps {
   currentVersion: string;
@@ -10,6 +10,7 @@ interface SchemaEditorHeaderProps {
   llmOnlyCount: number;
   isPending: boolean;
   onOpenMajor: () => void;
+  onOpenReopen: () => void;
 }
 
 /** Header do editor de schema: versão, contadores e ações. */
@@ -19,6 +20,7 @@ export function SchemaEditorHeader({
   llmOnlyCount,
   isPending,
   onOpenMajor,
+  onOpenReopen,
 }: SchemaEditorHeaderProps) {
   return (
     <div className="flex items-center justify-between border-b px-4 py-2">
@@ -41,6 +43,17 @@ export function SchemaEditorHeader({
             {llmOnlyCount} LLM-only
           </Badge>
         )}
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 gap-1.5 text-xs"
+          onClick={onOpenReopen}
+          disabled={isPending}
+          title="Pedir nova resposta às perguntas que mudaram depois de respondidas"
+        >
+          <RotateCcw className="size-3.5" />
+          Perguntas alteradas
+        </Button>
         <Button
           variant="outline"
           size="sm"

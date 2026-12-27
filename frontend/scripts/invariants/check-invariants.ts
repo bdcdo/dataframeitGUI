@@ -349,9 +349,9 @@ const invariants: Invariant[] = [
           "id, project_id, document_id, respondent_id, round_id",
           (q) => q.eq("respondent_type", "humano").eq("is_latest", true).eq("is_partial", false),
         ),
-        fetchAll<{ document_id: string; user_id: string; round_id: string; status: string | null }>(
+        fetchAll<{ document_id: string; user_id: string; round_id: string; status: string | null; reopened_fields: string[] }>(
           "assignments",
-          "document_id, user_id, round_id, status",
+          "document_id, user_id, round_id, status, reopened_fields",
           (q) => q.eq("type", "codificacao"),
         ),
       ]);

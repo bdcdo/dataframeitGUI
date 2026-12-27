@@ -109,6 +109,7 @@ describe("useBrowseCoding", () => {
     expect(mockSave).toHaveBeenCalledWith("p1", "b1", { q: "sim" }, {
       notes: "n",
       expectedRoundId: "round-1",
+      presentedHashes: {},
     });
     expect(params.markClean).toHaveBeenCalledWith("b1");
     expect(markResponded).toHaveBeenCalledWith("b1");

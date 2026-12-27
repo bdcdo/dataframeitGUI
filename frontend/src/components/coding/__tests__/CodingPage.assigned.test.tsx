@@ -378,7 +378,7 @@ describe("CodingPage — modo Atribuídos (integração)", () => {
       "p1",
       "a1",
       { q1: "sim" },
-      { notes: "", expectedRoundId: "round-1" },
+      { notes: "", expectedRoundId: "round-1", presentedHashes: {}, confirmedFields: [] },
     );
   });
 

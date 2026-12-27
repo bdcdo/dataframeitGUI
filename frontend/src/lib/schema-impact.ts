@@ -8,6 +8,7 @@ import {
   type SchemaVersion,
   type VersionedResponse,
 } from "@/lib/compare-version";
+import { countReopenable, type CodingTaskState } from "@/lib/reopened-questions";
 import { reviewIsValid, type ValidatableReview } from "@/lib/review-validity";
 import { fieldHashOf } from "@/lib/schema-utils";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
@@ -21,6 +22,11 @@ export interface SchemaImpact {
   verdicts: number;
   /** Comparações da rodada corrente nos documentos dessas respostas e vereditos. */
   comparisons: number;
+  /**
+   * Por pergunta alterada, as codificações que voltam a ficar em aberto nela se a
+   * coordenação pedir de novo. Só as que têm ao menos uma.
+   */
+  reopenable: Record<string, number>;
 }
 
 export interface ImpactResponse extends VersionedResponse {
@@ -61,9 +67,11 @@ export function computeSchemaImpact(input: {
   reviews: readonly ImpactReview[];
   /** Uma por comparação da rodada corrente. */
   comparisonDocumentIds: readonly string[];
+  codingTasks: readonly CodingTaskState[];
 }): SchemaImpact {
   const { before, after } = input;
   const changed = changedQuestions(before.fields, after.fields);
+  const reopenable = countReopenable(after.fields, input.codingTasks);
   const staleUnder = (state: SchemaState) => {
     const currentFieldHashes = buildFieldHashMap(state.fields);
     return (response: ImpactResponse, fieldName: string) =>
@@ -99,9 +107,15 @@ export function computeSchemaImpact(input: {
     humanResponses: responses.length - llmResponses,
     verdicts: reviews.length,
     comparisons: input.comparisonDocumentIds.filter((id) => documents.has(id)).length,
+    reopenable: Object.fromEntries(
+      changed.flatMap((name) => (reopenable[name] ? [[name, reopenable[name]]] : [])),
+    ),
   };
 }
 
 export function hasImpact(impact: SchemaImpact): boolean {
-  return impact.llmResponses + impact.humanResponses + impact.verdicts > 0;
+  return (
+    impact.llmResponses + impact.humanResponses + impact.verdicts > 0 ||
+    Object.keys(impact.reopenable).length > 0
+  );
 }

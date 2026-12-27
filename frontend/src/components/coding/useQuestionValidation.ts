@@ -38,6 +38,8 @@ export function useQuestionValidation(
   submitting: boolean,
   outOfScopeBlocked: boolean,
   questionRefs: RefObject<(HTMLDivElement | null)[]>,
+  /** Perguntas alteradas ainda não confirmadas nem trocadas. */
+  toReview: readonly string[],
 ): {
   highlightedFields: Set<string>;
   isAnswered: (field: PydanticField) => boolean;
@@ -140,6 +142,11 @@ export function useQuestionValidation(
       toast.warning("Preencha todas as perguntas obrigatórias");
       return;
     }
+    if (toReview.length > 0) {
+      pointAtFields(toReview);
+      toast.warning("Confirme ou troque a resposta das perguntas alteradas");
+      return;
+    }
 
     // O envio pode gravar e AINDA devolver pendências: a régua do cliente é
     // staleness-blind contra o schema carregado, e o servidor reavalia contra o
@@ -163,6 +170,7 @@ export function useQuestionValidation(
     submitting,
     outOfScopeBlocked,
     pointAtFields,
+    toReview,
   ]);
 
   return {

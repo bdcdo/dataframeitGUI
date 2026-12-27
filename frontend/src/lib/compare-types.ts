@@ -42,6 +42,7 @@ export type QueueAbsenceReason =
   | "filtro" // apareceria sem os filtros escolhidos na tela
   | "versao" // só tem par com respostas anteriores à última MAJOR
   | "concordam" // as respostas não divergem
+  | "aguardam_resposta" // só diverge em pergunta alterada, à espera de quem codificou
   | "faltam_respostas" // não há par a comparar
   | "indisponivel"; // sem resposta enviada, ou com exclusão em análise
 

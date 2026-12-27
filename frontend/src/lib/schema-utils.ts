@@ -498,6 +498,18 @@ export interface SchemaLogEntry {
   after_value: Record<string, unknown>;
 }
 
+// Marca do histórico: a coordenação alterou a pergunta e escolheu não pedir nova
+// resposta a quem já tinha codificado (#1128).
+const KEPT_ANSWERS_SUFFIX = "; respostas anteriores mantidas, sem pedir de novo";
+
+export function withKeptAnswersNote(entry: SchemaLogEntry): SchemaLogEntry {
+  return { ...entry, change_summary: entry.change_summary + KEPT_ANSWERS_SUFFIX };
+}
+
+export function keptAnswers(changeSummary: string): boolean {
+  return changeSummary.endsWith(KEPT_ANSWERS_SUFFIX);
+}
+
 // Sentinelas de `field_name` para entradas de auditoria cujo escopo é o projeto,
 // não um campo. `schema_change_log.field_name` é NOT NULL, então essas entradas
 // precisam de algum nome; os parênteses garantem que ele jamais colida com um

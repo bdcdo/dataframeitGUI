@@ -163,7 +163,7 @@ O formato de cada item de `projects.pydantic_fields` é o schema Zod `PydanticFi
 |---|---|
 | `documents` | documentos a codificar: o texto (`text`) e, quando há, o PDF original (`pdf_hash`; ver "PDFs no Storage"); exclusão é lógica (`excluded_at`) |
 | `assignment_batches` | cada sorteio ou distribuição de atribuições, com os parâmetros usados |
-| `assignments` | tarefa de um membro num documento e numa rodada: codificação, comparação ou arbitragem. A fila da auto-revisão não é tarefa gravada: é calculada em `lib/server/auto-review-queue.ts` |
+| `assignments` | tarefa de um membro num documento e numa rodada: codificação, comparação ou arbitragem. A fila da auto-revisão não é tarefa gravada: é calculada em `lib/server/auto-review-queue.ts`. `reopened_fields` guarda as perguntas alteradas que a pessoa ainda tem de rever numa codificação já enviada; quem as calcula é `lib/reopened-questions.ts`, e `apply_reopened_questions` confere que o cálculo saiu do que está gravado |
 
 **Respostas e LLM**
 

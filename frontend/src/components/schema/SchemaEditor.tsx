@@ -6,6 +6,7 @@ import { SchemaBuilderGUI } from "./SchemaBuilderGUI";
 import { ValidationErrorPanel } from "./ValidationErrorPanel";
 import { SchemaEditorHeader } from "./SchemaEditorHeader";
 import { SchemaEditorBanners } from "./SchemaEditorBanners";
+import { ReopenQuestionsDialog } from "./ReopenQuestionsDialog";
 import { SchemaEditorDialogs } from "./SchemaEditorDialogs";
 import { SchemaEditorFooter } from "./SchemaEditorFooter";
 import { useSchemaEditorDialogs } from "./useSchemaEditorDialogs";
@@ -130,6 +131,7 @@ function SchemaEditor({
     currentVersion,
     currentRevision,
   });
+  const [reopenDialogOpen, setReopenDialogOpen] = useState(false);
   const [validationAttempted, setValidationAttempted] = useState(false);
   const {
     majorDialogOpen,
@@ -209,6 +211,7 @@ function SchemaEditor({
         llmOnlyCount={fields.filter((f) => f.target === "llm_only").length}
         isPending={isPending}
         onOpenMajor={() => setMajorDialogOpen(true)}
+        onOpenReopen={() => setReopenDialogOpen(true)}
       />
 
       <SchemaEditorBanners
@@ -257,6 +260,9 @@ function SchemaEditor({
       />
 
       {guardDialogs}
+      {reopenDialogOpen && (
+        <ReopenQuestionsDialog projectId={projectId} onClose={() => setReopenDialogOpen(false)} />
+      )}
     </div>
   );
 }

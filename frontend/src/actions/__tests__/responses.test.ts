@@ -51,7 +51,11 @@ interface State {
   profileError: { message: string } | null;
   // Linha de `profiles` de quem grava; `null` = leitura sem linha.
   profile: { first_name: string | null; last_name: string | null; email?: string } | null;
+  /** `assignments.reopened_fields` da tarefa de quem grava. */
+  reopenedFields: string[];
 }
+
+const resync = vi.fn(async (..._args: unknown[]) => {});
 
 let state: State;
 
@@ -73,7 +77,9 @@ beforeEach(() => {
     documentError: null,
     profileError: null,
     profile: { first_name: "Test", last_name: "User" },
+    reopenedFields: [],
   };
+  resync.mockClear();
   vi.mocked(revalidatePath).mockClear();
 });
 
@@ -146,9 +152,20 @@ vi.mock("@/lib/supabase/server", () => ({
           },
         };
       }
+      if (table === "assignments") {
+        const c: Record<string, unknown> = {};
+        c.select = () => c;
+        c.eq = () => c;
+        c.maybeSingle = async () => ({ data: { reopened_fields: state.reopenedFields }, error: null });
+        return c;
+      }
       return {};
     },
   }),
+}));
+
+vi.mock("@/lib/server/reopened-answer-effects", () => ({
+  resyncAfterReopenedAnswer: (...args: unknown[]) => resync(...args),
 }));
 
 async function loadSaveResponse() {
@@ -161,6 +178,7 @@ async function loadSaveResponse() {
   ) =>
     saveResponse(projectId, documentId, answers, {
       expectedRoundId: "round-1",
+      presentedHashes: {},
       ...opts,
     });
 }
@@ -823,5 +841,56 @@ describe("saveResponse — falha na gravação", () => {
     consoleError.mockRestore();
     expect(state.existingReadCount).toBe(1);
     expect(revalidatePath).not.toHaveBeenCalled();
+  });
+});
+
+describe("saveResponse — pergunta alterada em aberto (#1128)", () => {
+  const field = (name: string) => ({ name, type: "single", required: true, options: ["a", "b"], hash: `${name}-novo` });
+  const presentedHashes = { q1: "q1-novo", q2: "q2-novo" };
+
+  beforeEach(() => {
+    state.pydanticFields = [field("q1"), field("q2")];
+    state.reopenedFields = ["q1"];
+    state.existingResponse = {
+      id: "r1", updated_at: "em-r1", answers: { q1: "a", q2: "a" }, answer_field_hashes: { q1: "velho", q2: "q2-novo" },
+    };
+  });
+
+  it("confirmar conclui a tarefa e refaz a comparação do documento", async () => {
+    const save = await loadSaveResponse();
+    expect(await save("p1", "d1", { q1: "a", q2: "a" }, { presentedHashes, confirmedFields: ["q1"] }))
+      .toEqual({ success: true, missingRequiredFields: [] });
+    expect(state.saved).toMatchObject({
+      p_answers: { q1: "a", q2: "a" },
+      p_answer_field_hashes: { q1: "q1-novo", q2: "q2-novo" },
+      p_expected_reopened: ["q1"], p_reopened: [], p_completes_assignment: true, p_is_partial: false,
+    });
+    expect(resync).toHaveBeenCalledWith("p1", "d1");
+  });
+
+  it("reenviar sem confirmar deixa a pergunta em aberto e a aponta", async () => {
+    const save = await loadSaveResponse();
+    expect(await save("p1", "d1", { q1: "a", q2: "b" }, { presentedHashes }))
+      .toEqual({ success: true, missingRequiredFields: ["q1"] });
+    expect(state.saved).toMatchObject({ p_reopened: ["q1"], p_completes_assignment: false });
+  });
+
+  it("confirmação de pergunta que ninguém reabriu não recarimba", async () => {
+    state.reopenedFields = [];
+    const save = await loadSaveResponse();
+    await save("p1", "d1", { q1: "a", q2: "a" }, { presentedHashes, confirmedFields: ["q1"] });
+    expect(state.saved).toMatchObject({ p_answer_field_hashes: { q1: "velho" }, p_expected_reopened: [], p_reopened: [] });
+    expect(resync).not.toHaveBeenCalled();
+  });
+
+  it("formulário salvo com a tela aberta: a resposta à versão antiga fica em aberto", async () => {
+    state.reopenedFields = [];
+    state.existingResponse = null;
+    const save = await loadSaveResponse();
+    expect(await save("p1", "d1", { q1: "a", q2: "a" }, { presentedHashes: { ...presentedHashes, q2: "do-meio" } }))
+      .toEqual({ success: true, missingRequiredFields: ["q2"] });
+    expect(state.saved).toMatchObject({
+      p_answer_field_hashes: { q1: "q1-novo", q2: "do-meio" }, p_reopened: ["q2"], p_completes_assignment: false,
+    });
   });
 });

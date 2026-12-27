@@ -66,6 +66,16 @@ Até dezembro de 2026, num projeto 0.x, a fila só contava respostas da MINOR co
 
 Pelo mesmo motivo, documento atribuído que não está na fila é contado na tela com a razão, e salvar uma pergunta alterada avisa antes quantas respostas, vereditos e comparações ela alcança.
 
+## Pergunta alterada volta a ficar em aberto só ela
+
+Salvar uma pergunta alterada pede nova resposta a quem já codificou, só naquela pergunta. O documento volta à fila da pessoa com a resposta anterior à vista, e as outras respostas ficam a um clique, sem refazer o formulário ([#1128](https://github.com/bdcdo/dataframeitGUI/issues/1128)). Pedir é o padrão porque a resposta dada a outra versão da pergunta não prova nada sobre a atual. A coordenação pode desmarcar no aviso do save, para a correção de texto que não muda o que se pergunta, e o histórico do schema registra a escolha.
+
+Manter a resposta exige um gesto por pergunta: "Confirmar resposta". Reenviar o formulário com o mesmo valor não conta como revisar ([#529](https://github.com/bdcdo/dataframeitGUI/issues/529)), senão um envio feito por outro motivo daria por revista uma pergunta que a pessoa nem notou. Trocar a resposta dispensa a confirmação.
+
+Na Comparação, a pergunta reaberta sai da fila até que todos os codificadores a tenham respondido de novo, porque o voto cairia sobre respostas que vão mudar. As outras perguntas do documento seguem na fila, e o documento que só tem perguntas nessa espera é contado com o motivo.
+
+Mudança anterior a essa regra não reabre sozinha. Em Schema, "Perguntas alteradas" lista o que mudou depois de respondido, e nada vem marcado, porque a equipe já conviveu com aquelas respostas.
+
 ## A plataforma não dispara o LLM
 
 A aba "Configurar LLM" guarda o prompt complementar e o modelo do projeto, mas não tem botão de executar, e os botões "Rodar LLM" da Codificação e da Comparação saíram. A execução roda fora da plataforma, pelo CLI local do backend, que lê a mesma configuração e publica as respostas pelas mesmas RPCs. As telas que leem respostas do LLM (Comparação, Auto-revisão, Gabarito, LLM Insights, Execuções e Respostas) não mudaram.

@@ -4,16 +4,20 @@ import { useState } from "react";
 import { previewSchemaImpact } from "@/actions/schema-impact";
 import { changedQuestions, hasImpact, type SchemaImpact } from "@/lib/schema-impact";
 import { actionErrorMessage } from "@/lib/server-error";
+import { isHumanField } from "@/lib/pydantic-field";
 import type { PydanticField } from "@/lib/types";
 
 type ImpactPreview = { impact: SchemaImpact } | { error: string };
 
 export interface SchemaImpactDialogProps {
   questions: string[];
+  /** Das alteradas, as que quem codifica continua a responder. */
+  askable: string[];
   /** `null` enquanto conta. */
   preview: ImpactPreview | null;
   onOpenChange: (open: boolean) => void;
-  onConfirm: () => void;
+  /** `keepAnswers`: as perguntas que não devem ser pedidas de novo. */
+  onConfirm: (keepAnswers: string[]) => void;
 }
 
 /**
@@ -28,32 +32,37 @@ export interface SchemaImpactDialogProps {
  * pareceria "não afeta nada".
  */
 export function useSchemaImpactGuard(projectId: string): {
-  /** `false` quando quem edita desiste. */
-  confirmSchemaImpact: (saved: PydanticField[], draft: PydanticField[]) => Promise<boolean>;
+  /** As perguntas a não pedir de novo, ou `null` quando quem edita desiste. */
+  confirmSchemaImpact: (saved: PydanticField[], draft: PydanticField[]) => Promise<string[] | null>;
   impactDialogProps: SchemaImpactDialogProps | null;
 } {
   const [pending, setPending] = useState<{
     questions: string[];
+    askable: string[];
     preview: ImpactPreview | null;
-    settle: (confirmed: boolean) => void;
+    settle: (keepAnswers: string[] | null) => void;
   } | null>(null);
 
-  const confirmSchemaImpact = (saved: PydanticField[], draft: PydanticField[]): Promise<boolean> => {
+  const confirmSchemaImpact = (saved: PydanticField[], draft: PydanticField[]): Promise<string[] | null> => {
     const questions = changedQuestions(saved, draft);
-    if (questions.length === 0) return Promise.resolve(true);
+    if (questions.length === 0) return Promise.resolve([]);
+    const changed = new Set(questions);
+    const askable = draft
+      .filter((field) => changed.has(field.name) && isHumanField(field))
+      .map((field) => field.name);
     return new Promise((resolve) => {
       // A contagem que chega depois da desistência não mexe no diálogo seguinte.
-      const settle = (confirmed: boolean) => {
+      const settle = (keepAnswers: string[] | null) => {
         setPending((current) => (current?.settle === settle ? null : current));
-        resolve(confirmed);
+        resolve(keepAnswers);
       };
-      setPending({ questions, preview: null, settle });
+      setPending({ questions, askable, preview: null, settle });
       void previewSchemaImpact(projectId, draft, questions)
         .catch((e: unknown) => ({
           error: actionErrorMessage(e, "Não foi possível contar as respostas afetadas."),
         }))
         .then((preview: ImpactPreview) => {
-          if ("impact" in preview && !hasImpact(preview.impact)) return settle(true);
+          if ("impact" in preview && !hasImpact(preview.impact)) return settle([]);
           setPending((current) => (current?.settle === settle ? { ...current, preview } : current));
         });
     });
@@ -63,11 +72,12 @@ export function useSchemaImpactGuard(projectId: string): {
     confirmSchemaImpact,
     impactDialogProps: pending && {
       questions: pending.questions,
+      askable: pending.askable,
       preview: pending.preview,
       onOpenChange: (open) => {
-        if (!open) pending.settle(false);
+        if (!open) pending.settle(null);
       },
-      onConfirm: () => pending.settle(true),
+      onConfirm: pending.settle,
     },
   };
 }

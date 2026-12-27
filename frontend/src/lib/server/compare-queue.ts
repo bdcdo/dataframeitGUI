@@ -37,11 +37,12 @@ import {
 } from "@/lib/compare-version";
 import type { resolveProjectQueueIdentity } from "@/lib/auth";
 import type { ReviewsByDoc, StaleReviewsByDoc } from "@/lib/compare-reviews";
+import { awaitingByDocument } from "@/lib/reopened-questions";
 import { reviewValidity } from "@/lib/review-validity";
 import { serverErrorScope } from "@/lib/server-error";
 import { byId, fetchAllAfterId, fetchAllIn, type PagedResult } from "@/lib/supabase/fetch-all-paged";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
-import type { PydanticField } from "@/lib/types";
+import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import { fetchProjectValueEquivalences } from "@/lib/server/value-equivalence-query";
 import type {
   CompareDocument,
@@ -77,6 +78,8 @@ type QualifiedCoverage = Omit<DocCoverage, "reviewedCount">;
 // campos da row), e um index signature exigiria o mesmo em qualquer valor
 // passado.
 interface RawResponseRow extends ResponseLabelRow {
+  answers: Record<string, unknown> | null;
+  answer_field_hashes?: AnswerFieldHashes;
   document_id: string;
   documents?: unknown;
 }
@@ -108,6 +111,8 @@ interface AssignmentRow {
   user_id: string;
   type: string;
   status: string;
+  round_id: string;
+  reopened_fields: string[];
 }
 
 interface ReviewRow {
@@ -197,6 +202,17 @@ function buildCodingAssignedByDoc(
   return codingAssignedByDoc;
 }
 
+// Só a rodada corrente: a marca de rodada anterior ficou no histórico.
+function buildAwaitingByDoc(
+  fields: PydanticField[],
+  allAssignments: readonly AssignmentRow[],
+  responses: readonly RawResponseRow[],
+  currentRoundId: string | null,
+): Map<string, ReadonlySet<string>> {
+  const tasks = allAssignments.filter((a) => a.type === "codificacao" && a.round_id === currentRoundId);
+  return awaitingByDocument(fields, tasks, responses);
+}
+
 // Status per user-doc for compare assignment (used in list and panel).
 // showAll (coordenador na aba "Todos") não tem um único assignment individual
 // de referência — mapa vazio. Na aba "Meus" (showAll=false), vale tanto para
@@ -245,6 +261,8 @@ interface QualifyDocumentsContext {
   defaultLens: QueueLens;
   fields: PydanticField[];
   equivalencesByField: ValueEquivalencesByField;
+  /** Por documento, as perguntas reabertas à espera de nova resposta (#1128). */
+  awaitingByDoc: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 interface QualifiedDocumentsResult {
@@ -337,6 +355,7 @@ function onlyFields(response: CompareQueueResponse, names: string[]): CompareQue
 type QualifyOutcome =
   | ({ status: "na_fila" } & QualifiedDocument)
   | { status: "concordam" }
+  | { status: "aguardam_resposta" }
   | { status: "sem_par" };
 
 function qualifyDocument(
@@ -356,8 +375,11 @@ function qualifyDocument(
 
   if (!meetsCoverageThresholds(metrics, lens.filters)) return { status: "sem_par" };
 
-  const divergent = set.toResolve;
-  if (divergent.length === 0) return { status: "concordam" };
+  if (set.toResolve.length === 0) return { status: "concordam" };
+  // A pergunta reaberta só volta a ser decidida depois das respostas novas.
+  const awaiting = ctx.awaitingByDoc.get(docId);
+  const divergent = set.toResolve.filter((name) => !awaiting?.has(name));
+  if (divergent.length === 0) return { status: "aguardam_resposta" };
 
   return {
     status: "na_fila",
@@ -388,7 +410,7 @@ function absenceReason(
   for (const minVersion of [ctx.defaultLens.minVersion, ctx.lens.minVersion]) {
     const status = statusFrom(minVersion);
     if (status === "na_fila") return "filtro";
-    if (status === "concordam") return "concordam";
+    if (status === "concordam" || status === "aguardam_resposta") return status;
   }
   return statusFrom(null) === "sem_par" ? "faltam_respostas" : "versao";
 }
@@ -616,7 +638,7 @@ const CURRENT_RESPONSE_SELECT =
   "id, document_id, respondent_type, respondent_name, respondent_id, answers, justifications, is_latest, is_partial, answer_field_hashes, schema_version_major, schema_version_minor, schema_version_patch, created_at, documents!inner(id, title, external_id)";
 const RESPONSE_LABEL_SELECT =
   "id, respondent_type, respondent_id, respondent_name, schema_version_major, schema_version_minor, schema_version_patch, documents!inner(id)";
-const ASSIGNMENT_SELECT = "id, document_id, user_id, type, status, documents!inner(id)";
+const ASSIGNMENT_SELECT = "id, document_id, user_id, type, status, round_id, reopened_fields, documents!inner(id)";
 
 // As respostas dos documentos ativos do projeto, de todas as rodadas.
 // `documents!inner` + filtro excluded_at: documentos arquivados não entram na
@@ -753,7 +775,7 @@ export async function loadCompareQueue(
     supabase
       .from("projects")
       .select(
-        "pydantic_fields, min_responses_for_comparison, schema_version_major, schema_version_minor, schema_version_patch, automation_mode",
+        "pydantic_fields, current_round_id, min_responses_for_comparison, schema_version_major, schema_version_minor, schema_version_patch, automation_mode",
       )
       .eq("id", projectId)
       .single(),
@@ -865,6 +887,9 @@ export async function loadCompareQueue(
       defaultLens: queueLens(compareDefaults, projectVersion),
       fields,
       equivalencesByField,
+      awaitingByDoc: buildAwaitingByDoc(
+        fields, allAssignments, currentResponses, project?.current_round_id ?? null,
+      ),
     });
 
   const [activeDocsRead, reviewsRead, commentsRead, suggestionsRead] = await Promise.all([

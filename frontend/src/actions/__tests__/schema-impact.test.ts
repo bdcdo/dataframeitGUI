@@ -44,7 +44,7 @@ beforeEach(() => {
 describe("previewSchemaImpact", () => {
   it("conta a partir do que está gravado, só com as comparações da rodada corrente", async () => {
     expect(await previewSchemaImpact("p1", draft, [FIELD.name])).toEqual({
-      impact: { llmResponses: 1, humanResponses: 0, verdicts: 0, comparisons: 1 },
+      impact: { llmResponses: 1, humanResponses: 0, verdicts: 0, comparisons: 1, reopenable: {} },
     });
   });
 
@@ -55,13 +55,13 @@ describe("previewSchemaImpact", () => {
       }));
     }
     expect(await previewSchemaImpact("p1", draft, [FIELD.name])).toEqual({
-      impact: { llmResponses: 0, humanResponses: 0, verdicts: 0, comparisons: 0 },
+      impact: { llmResponses: 0, humanResponses: 0, verdicts: 0, comparisons: 0, reopenable: {} },
     });
   });
 
   it("pergunta que outra sessão mudou não conta como mudança deste rascunho", async () => {
     expect(await previewSchemaImpact("p1", draft, ["outra"])).toEqual({
-      impact: { llmResponses: 0, humanResponses: 0, verdicts: 0, comparisons: 0 },
+      impact: { llmResponses: 0, humanResponses: 0, verdicts: 0, comparisons: 0, reopenable: {} },
     });
   });
 

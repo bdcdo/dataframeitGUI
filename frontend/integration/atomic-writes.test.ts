@@ -11,6 +11,11 @@ import { confirmEquivalentVerdict, unmarkEquivalencePair } from "@/actions/equiv
 import { cycleAssignment, smartRandomize } from "@/actions/assignments";
 import { reopenReviewComment, resolveReviewComment } from "@/actions/stats";
 import { resyncProjectCompareAssignments } from "@/lib/server/compare-assignment-sync";
+import { saveSchemaFromGUI } from "@/actions/schema";
+import { previewOutdatedQuestions, requestOutdatedQuestions } from "@/actions/reopened-questions";
+import { planReopening, presentedHashes, type ReopenPlan } from "@/lib/reopened-questions";
+import { loadCodingTasks } from "@/lib/server/coding-tasks";
+import { planSchemaPersistence } from "@/lib/schema-utils";
 import { resolveCompareStatus } from "@/lib/compare-assignment-status";
 import { reviewIsValid } from "@/lib/review-validity";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
@@ -28,10 +33,10 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/server", async (original) => ({ ...(await original<object>()), after: vi.fn() }));
 
 const projectId = randomUUID();
-const HASH = { resumo: "666b31814034", observacao: "0feea7dd6b3d", grau: "abcabcabcabc" };
+const HASH = { resumo: "666b31814034", observacao: "0feea7dd6b3d", grau: "a28d20d56f9a" };
 const FIELDS = [
-  { id: randomUUID(), hash: HASH.resumo, name: "resumo", type: "text", description: "Resumo do documento" },
-  { id: randomUUID(), hash: HASH.observacao, name: "observacao", type: "text", description: "Observação livre" },
+  { id: randomUUID(), hash: HASH.resumo, name: "resumo", type: "text", options: null, description: "Resumo do documento" },
+  { id: randomUUID(), hash: HASH.observacao, name: "observacao", type: "text", options: null, description: "Observação livre" },
   { id: randomUUID(), hash: HASH.grau, name: "grau", type: "single", options: ["Alto", "Baixo"], description: "Grau", required: false },
 ] as PydanticField[];
 const COMPLETE = { resumo: "Primeiro", observacao: "Segundo" };
@@ -140,7 +145,7 @@ const status = async (documentId: string, userId: string, type = "codificacao") 
 const rows = async (table: string, documentId: string, columns = "id", column = "document_id") =>
   (await db.from(table).select(columns as "*").eq(column, documentId).limit(100).throwOnError()).data as Array<Record<string, unknown>>;
 const save = (documentId: string, answers: Record<string, unknown>) =>
-  saveResponse(projectId, documentId, answers, { expectedRoundId: roundId });
+  saveResponse(projectId, documentId, answers, { expectedRoundId: roundId, presentedHashes: {} });
 // O que `readComparison` manda, com os campos que o teste escolher.
 const comparisonRead = async (documentId: string, fields: string[]) => ({
   fields_to_resolve: fields, schema_revision: 0,
@@ -694,5 +699,234 @@ describe("quem pode o quê", () => {
       expect(await rows("responses", documentId, "respondent_id")).toEqual([{ respondent_id: user }]);
       expect(await rows("assignments", documentId)).toEqual([]);
     }
+  });
+});
+
+// #1128. Por último: aqui o formulário do projeto muda, e os testes acima contam
+// com o que o projeto nasceu com.
+describe("pergunta alterada volta a ficar em aberto só nela", () => {
+  const hashOf = (fields: PydanticField[]) => presentedHashes(fields);
+  const project = async () =>
+    (await db.from("projects").select("pydantic_fields, schema_revision").eq("id", projectId).single().throwOnError())
+      .data as { pydantic_fields: PydanticField[]; schema_revision: number };
+  const task = async (documentId: string, userId = researcher) =>
+    (await db.from("assignments").select("status, completed_at, reopened_fields").eq("document_id", documentId)
+      .eq("user_id", userId).eq("type", "codificacao").single().throwOnError()).data;
+  const edited = (fields: PydanticField[], ...names: string[]) =>
+    fields.map((f) => (names.includes(f.name) ? { ...f, description: `${f.name} ${randomUUID()}` } : f));
+  // A coordenação muda `names` e salva; devolve as perguntas gravadas.
+  const change = async (names: string[], keepAnswers: string[] = []) => {
+    signIn(coordinator);
+    const { pydantic_fields, schema_revision } = await project();
+    const result = await saveSchemaFromGUI(projectId, edited(pydantic_fields, ...names), { revision: schema_revision }, keepAnswers);
+    expect(result).toMatchObject({ status: "saved" });
+    return (await project()).pydantic_fields;
+  };
+  const code = async (documentId: string, userId: string, answers: Record<string, unknown>, confirmedFields: string[] = []) => {
+    signIn(userId);
+    return saveResponse(projectId, documentId, answers, {
+      expectedRoundId: roundId, presentedHashes: hashOf((await project()).pydantic_fields), confirmedFields,
+    });
+  };
+  const coded = async (...userIds: string[]) => {
+    const documentId = await newDocument();
+    for (const userId of userIds) {
+      await assign(documentId, userId, "codificacao");
+      expect(await code(documentId, userId, { resumo: userId, observacao: userId })).toMatchObject({ missingRequiredFields: [] });
+      expect(await status(documentId, userId)).toBe("concluido");
+    }
+    return documentId;
+  };
+  const answer = async (documentId: string) => (await rows("responses", documentId, "answers, answer_field_hashes"))[0];
+
+  it("só ela reabre; confirmar carimba só ela, e a comparação volta a decidir só ela", async () => {
+    const documentId = await coded(researcher, colleague);
+    await assign(documentId, coordinator, "comparacao");
+    signIn(coordinator);
+    await vote(documentId, "resumo", researcher);
+    await vote(documentId, "observacao", researcher);
+    expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
+    const before = await rows("responses", documentId, "id, answers, answer_field_hashes, updated_at");
+
+    const fields = await change(["resumo"]);
+    for (const userId of [researcher, colleague]) {
+      expect(await task(documentId, userId)).toEqual({ status: "em_andamento", completed_at: null, reopened_fields: ["resumo"] });
+    }
+    expect(await rows("responses", documentId, "id, answers, answer_field_hashes, updated_at")).toEqual(before);
+    expect(await status(documentId, coordinator, "comparacao")).not.toBe("concluido");
+    expect(await vote(documentId, "resumo", researcher)).toEqual({ error: expect.stringContaining("ainda vai respondê-la") });
+
+    // Reenviar sem confirmar não conta como revisar.
+    const same = { resumo: researcher, observacao: researcher };
+    expect(await code(documentId, researcher, same)).toEqual({ success: true, missingRequiredFields: ["resumo"] });
+    expect((await task(documentId)).reopened_fields).toEqual(["resumo"]);
+    expect(await code(documentId, researcher, same, ["resumo"])).toEqual({ success: true, missingRequiredFields: [] });
+    expect(await task(documentId)).toMatchObject({ status: "concluido", reopened_fields: [] });
+    const [mine] = (await rows("responses", documentId, "respondent_id, answers, answer_field_hashes"))
+      .filter((r) => r.respondent_id === researcher);
+    expect(mine).toMatchObject({ answers: same, answer_field_hashes: hashOf(fields.filter((f) => f.name !== "grau")) });
+
+    // Falta a colega: a pergunta continua fora da comparação.
+    signIn(coordinator);
+    expect(await vote(documentId, "resumo", researcher)).toMatchObject({ error: expect.any(String) });
+    await code(documentId, colleague, { resumo: "trocada", observacao: colleague });
+    expect(await task(documentId, colleague)).toMatchObject({ status: "concluido", reopened_fields: [] });
+    signIn(coordinator);
+    expect(await vote(documentId, "resumo", "trocada")).toEqual({});
+    expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
+  });
+
+  it("concordar na pergunta refeita conclui a comparação sem novo voto", async () => {
+    const documentId = await coded(researcher, colleague);
+    await assign(documentId, coordinator, "comparacao");
+    signIn(coordinator);
+    await vote(documentId, "resumo", researcher);
+    await vote(documentId, "observacao", researcher);
+    await change(["resumo"]);
+    await code(documentId, researcher, { resumo: "igual", observacao: researcher });
+    expect(await status(documentId, coordinator, "comparacao")).not.toBe("concluido");
+    await code(documentId, colleague, { resumo: "igual", observacao: colleague });
+    expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
+  });
+
+  it("desmarcada no aviso, nada muda; depois a coordenação pode pedir, escolhendo quais", async () => {
+    const documentId = await coded(researcher);
+    const before = await task(documentId);
+    await change(["resumo", "observacao"], ["resumo", "observacao"]);
+    expect(await task(documentId)).toEqual(before);
+
+    signIn(coordinator);
+    const preview = await previewOutdatedQuestions(projectId);
+    expect("questions" in preview && preview.questions.map((q) => q.name)).toEqual(["resumo", "observacao"]);
+    expect(await requestOutdatedQuestions(projectId, ["observacao"])).toEqual({ codings: expect.any(Number) });
+    expect(await task(documentId)).toMatchObject({ status: "em_andamento", reopened_fields: ["observacao"] });
+  });
+
+  // Confirmar não muda `answers`, e o gatilho de rodada não segura o projeto: o
+  // que ordena as duas gravações é o lock da tarefa.
+  describe("envio e save do formulário ao mesmo tempo: nenhum desfaz o outro", () => {
+    const reopenedOn = async () => {
+      const documentId = await coded(researcher);
+      await change(["resumo"]);
+      expect((await task(documentId)).reopened_fields).toEqual(["resumo"]);
+      return documentId;
+    };
+    const expectOnlyObservacaoOpen = async (documentId: string, shown: PydanticField[]) => {
+      const now = hashOf((await project()).pydantic_fields);
+      expect(await task(documentId)).toEqual({ status: "em_andamento", completed_at: null, reopened_fields: ["observacao"] });
+      expect((await answer(documentId)).answer_field_hashes).toMatchObject({
+        resumo: now.resumo, observacao: hashOf(shown).observacao,
+      });
+      expect(now.observacao).not.toBe(hashOf(shown).observacao);
+    };
+
+    it("o envio chega primeiro", async () => {
+      const documentId = await reopenedOn();
+      const { pydantic_fields: shown, schema_revision } = await project();
+      const [current] = await rows("responses", documentId, "id, updated_at, answers");
+      signIn(researcher);
+      const client = await sessionClient();
+      const confirm = async () => client.rpc("save_coding_response", {
+        p_project_id: projectId, p_document_id: documentId, p_round_id: roundId,
+        p_expected_response_id: current.id, p_expected_updated_at: current.updated_at,
+        p_expected_schema_revision: schema_revision, p_answers: current.answers, p_justifications: null,
+        p_answer_field_hashes: hashOf(shown), p_stamps_schema_version: false, p_is_partial: false,
+        p_completes_assignment: true, p_respondent_name: null, p_fallback_name: "x@example.test",
+        p_expected_reopened: ["resumo"], p_reopened: [],
+      }).throwOnError();
+      signIn(coordinator);
+      await withTrigger("test_slow_write", "BEFORE UPDATE", "assignments", documentId, () =>
+        Promise.all([confirm(), later(() => change(["observacao"]))]));
+      await expectOnlyObservacaoOpen(documentId, shown);
+    });
+
+    it("o save chega primeiro", async () => {
+      const documentId = await reopenedOn();
+      const { pydantic_fields: shown, schema_revision } = await project();
+      signIn(coordinator);
+      const client = await sessionClient();
+      const { fieldsWithHash } = planSchemaPersistence(shown, edited(shown, "observacao"), { major: 0, minor: 1, patch: 0 });
+      const states = await loadCodingTasks(client as unknown as SupabaseServerClient, projectId, roundId);
+      const { data: version } = await db.from("projects")
+        .select("schema_version_major, schema_version_minor").eq("id", projectId).single().throwOnError();
+      const saveForm = async () => client.rpc("commit_schema_and_reopen", {
+        p_suggestion_id: null, p_project_id: projectId, p_expected_revision: schema_revision, p_pydantic_fields: fieldsWithHash,
+        p_version_major: version.schema_version_major, p_version_minor: version.schema_version_minor + 1, p_version_patch: 0,
+        p_change_type: "minor", p_changed_by: coordinator,
+        p_log_entries: [{ field_name: "observacao", change_summary: "x", before_value: {}, after_value: {} }],
+        p_reopen: planReopening(fieldsWithHash, states, ["observacao"]),
+      }).throwOnError();
+      signIn(researcher);
+      const send = () => saveResponse(projectId, documentId, { resumo: researcher, observacao: researcher }, {
+        expectedRoundId: roundId, presentedHashes: hashOf(shown), confirmedFields: ["resumo"],
+      });
+      const [, sent] = await withTrigger("test_slow_write", "BEFORE UPDATE", "assignments", documentId, () =>
+        Promise.all([saveForm(), later(send)]));
+      expect(sent).toEqual({ success: true, missingRequiredFields: ["observacao"] });
+      await expectOnlyObservacaoOpen(documentId, shown);
+    });
+  });
+
+  it("plano velho é recusado inteiro, e a versão anterior do app não conclui tarefa reaberta", async () => {
+    const documentId = await coded(researcher);
+    signIn(coordinator);
+    const client = await sessionClient();
+    const { pydantic_fields, schema_revision } = await project();
+    const states = await loadCodingTasks(client as unknown as SupabaseServerClient, projectId, roundId);
+    const plan = planReopening(edited(pydantic_fields, "resumo").map((f) => (f.name === "resumo" ? { ...f, hash: "outro" } : f)), states, ["resumo"]);
+    const request = async (p_plan: ReopenPlan, p_expected_revision = schema_revision) =>
+      (await client.rpc("request_reopened_questions", { p_project_id: projectId, p_expected_revision, p_plan })).error?.code;
+
+    expect(await request(plan, schema_revision - 1)).toBe("P0R02");
+    const [{ id }] = await rows("responses", documentId);
+    await db.from("responses").update({ updated_at: new Date().toISOString() }).eq("id", id).throwOnError();
+    expect(await request(plan)).toBe("P0R02");
+    expect(await task(documentId)).toMatchObject({ status: "concluido", reopened_fields: [] });
+
+    await change(["resumo"]);
+    const [current] = await rows("responses", documentId, "id, updated_at, answers");
+    signIn(researcher);
+    const old = await (await sessionClient()).rpc("save_coding_response", {
+      p_project_id: projectId, p_document_id: documentId, p_round_id: roundId, p_expected_response_id: current.id,
+      p_expected_updated_at: current.updated_at, p_expected_schema_revision: (await project()).schema_revision,
+      p_answers: current.answers, p_justifications: null, p_answer_field_hashes: null, p_stamps_schema_version: false,
+      p_is_partial: false, p_completes_assignment: true, p_respondent_name: null, p_fallback_name: "x@example.test",
+    });
+    expect(old.error?.code).toBe("P0R02");
+    expect((await task(documentId)).reopened_fields).toEqual(["resumo"]);
+  });
+
+  it("quem codifica não reabre a tarefa de ninguém, e a marca só existe em codificação aberta", async () => {
+    const documentId = await coded(researcher, colleague);
+    const { schema_revision } = await project();
+    const states = await loadCodingTasks(db as unknown as SupabaseServerClient, projectId, roundId);
+    const { read } = planReopening([], states, []);
+    const { data: target } = await db.from("assignments").select("id").eq("document_id", documentId)
+      .eq("user_id", colleague).single().throwOnError();
+    const p_plan: ReopenPlan = {
+      read, updates: [{ id: target.id, reopened_fields: ["resumo"], status: "em_andamento", completed_at: null }],
+    };
+    for (const userId of [researcher, outsider]) {
+      signIn(userId);
+      const { error } = await (await sessionClient()).rpc("request_reopened_questions", {
+        p_project_id: projectId, p_expected_revision: schema_revision, p_plan,
+      });
+      expect(error?.code).toBe("42501");
+    }
+    expect(await task(documentId, colleague)).toMatchObject({ status: "concluido", reopened_fields: [] });
+    const { error } = await db.from("assignments").update({ reopened_fields: ["resumo"] }).eq("id", target.id);
+    expect(error?.code).toBe("23514");
+  });
+
+  it("quem sai do projeto deixa a tarefa concluída, com a resposta anterior", async () => {
+    const leaver = await createUser();
+    await db.from("project_members").insert({ project_id: projectId, user_id: leaver, role: "pesquisador" }).throwOnError();
+    const documentId = await coded(leaver);
+    await change(["resumo"]);
+    expect(await task(documentId, leaver)).toMatchObject({ status: "em_andamento", reopened_fields: ["resumo"] });
+    await db.from("project_members").delete().eq("project_id", projectId).eq("user_id", leaver).throwOnError();
+    expect(await task(documentId, leaver)).toMatchObject({
+      status: "concluido", completed_at: expect.any(String), reopened_fields: [],
+    });
   });
 });

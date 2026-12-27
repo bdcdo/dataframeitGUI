@@ -3,6 +3,8 @@ import "server-only";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import type { PydanticField } from "@/lib/types";
 import { ambiguityCommentBody } from "@/lib/reviews/ambiguity-comment";
+import { awaitingByDocument } from "@/lib/reopened-questions";
+import { rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import { copiedVerdictInDomain, OUT_OF_DOMAIN_VOTE_MESSAGE } from "@/lib/review-validity";
 import { UserFacingError } from "@/lib/server-error";
 import { PostgrestWriteError } from "@/lib/supabase/rls-guard";
@@ -10,6 +12,7 @@ import {
   logBlockedCompareStatus,
   type BlockedCompareStatus,
   type CompareCell,
+  type CompareProjectRow,
 } from "@/lib/server/compare-assignment-sync";
 import {
   loadCompareState,
@@ -42,6 +45,42 @@ interface CompareVerdict {
   };
 }
 
+const AWAITING_ANSWER_MESSAGE =
+  "Esta pergunta mudou e quem codificou ainda vai respondê-la de novo. Ela volta à comparação depois disso.";
+
+/**
+ * Recusa o voto em pergunta reaberta que alguém ainda vai responder. A fila já a
+ * esconde, mas a aba aberta antes disso ainda a mostra, e o voto valeria sobre
+ * respostas que vão ser refeitas.
+ */
+async function assertNoAnswerPending(
+  supabase: SupabaseServerClient,
+  { projectId, documentId }: CompareCell,
+  project: CompareProjectRow | null,
+  fieldName: string,
+): Promise<void> {
+  if (!project?.current_round_id) return;
+  // Uma tarefa por codificador do documento na rodada.
+  const tasks = rowsOrThrow("assignments", await supabase
+    .from("assignments")
+    .select("document_id, user_id, reopened_fields")
+    .eq("project_id", projectId)
+    .eq("document_id", documentId)
+    .eq("type", "codificacao")
+    .eq("round_id", project.current_round_id)
+    .limit(1000));
+  if (!tasks.some((task) => task.reopened_fields.includes(fieldName))) return;
+  const responses = rowsOrThrow("responses", await supabase
+    .from("responses")
+    .select("document_id, respondent_type, respondent_id, answers, answer_field_hashes")
+    .eq("project_id", projectId)
+    .eq("document_id", documentId)
+    .eq("is_latest", true)
+    .limit(1000));
+  const awaiting = awaitingByDocument(project.pydantic_fields ?? [], tasks, responses).get(documentId);
+  if (awaiting?.has(fieldName)) throw new UserFacingError(AWAITING_ANSWER_MESSAGE);
+}
+
 /**
  * Grava o veredito numa transação (`submit_compare_verdict`): a equivalência, se
  * houver, o veredito, o comentário de ambiguidade e o status da tarefa do
@@ -63,6 +102,8 @@ export async function recordCompareVerdict(
     if (chosenResponseId && !copiedVerdictInDomain(verdict, field)) {
       throw new UserFacingError(OUT_OF_DOMAIN_VOTE_MESSAGE);
     }
+
+    await assertNoAnswerPending(supabase, cell, state.project, fieldName);
 
     const { data, error } = await supabase.rpc("submit_compare_verdict", {
       p_project_id: cell.projectId,

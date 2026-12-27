@@ -184,13 +184,15 @@ export function EditFieldDialog({
   const submit = async (
     fields: PydanticField[],
     baseline: SchemaBaselineIdentity,
+    keepAnswers: string[],
   ): Promise<SubmitOutcome> => {
-    if (!pendingSuggestion) return saveSchemaFromGUI(projectId, fields, baseline);
+    if (!pendingSuggestion) return saveSchemaFromGUI(projectId, fields, baseline, keepAnswers);
     const result = await approveSchemaSuggestionWithEdits(
       pendingSuggestion.id,
       projectId,
       fields,
       baseline,
+      keepAnswers,
     );
     if (result.conflict) return { status: "conflict", current: result.conflict };
     if (result.error) return { status: "error", message: result.error };
@@ -213,7 +215,7 @@ export function EditFieldDialog({
     // então o contador sobe sobre o valor que o usuário viu.
     const choices = await confirmSave(baseFields, editedFields);
     if (!choices) return;
-    const localFields = applyInstructionChoices(baseFields, editedFields, choices);
+    const localFields = applyInstructionChoices(baseFields, editedFields, choices.instructions);
     startSave(async () => {
       try {
         const saved = await saveMergedEdit(
@@ -221,7 +223,7 @@ export function EditFieldDialog({
           localFields,
           allFields,
           schemaBaseline,
-          submit,
+          (fields, baseline) => submit(fields, baseline, choices.keepAnswers),
         );
         // Bloqueio e erro chegam pelo mesmo canal e param o save do mesmo jeito:
         // o diálogo fica aberto com a digitação intacta. O `catch` abaixo passa a

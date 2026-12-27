@@ -111,7 +111,7 @@ describe("saveResponse — escrita persiste o ator real, nunca o viewAs", () => 
     const { saveResponse } = await import("@/actions/responses");
 
     const result = await saveResponse("project-1", "doc-1", {}, {
-      expectedRoundId: "round-1",
+      expectedRoundId: "round-1", presentedHashes: {},
     });
 
     expect(result).toEqual({
