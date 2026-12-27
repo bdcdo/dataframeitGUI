@@ -10,8 +10,8 @@ import {
   type WriteCall,
 } from "@/test-utils/supabase-mock";
 
-const concludeSettledComparisons = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => {}));
-vi.mock("@/lib/server/compare-assignment-sync", () => ({ concludeSettledComparisons }));
+const refreshComparisons = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => {}));
+vi.mock("@/lib/server/compare-assignment-sync", () => ({ refreshComparisons }));
 
 let writeCalls: WriteCall[];
 let rpcCalls: RpcCall[];
@@ -241,7 +241,7 @@ describe("removeMember", () => {
       "/projects/p-canonical",
     );
     // A codificação aberta de quem saiu segurava a comparação do documento.
-    expect(concludeSettledComparisons.mock.calls).toEqual([[expect.anything(), "p-canonical"]]);
+    expect(refreshComparisons.mock.calls).toEqual([[expect.anything(), "p-canonical"]]);
   });
 
   it("linha ausente → erro fail-closed", async () => {

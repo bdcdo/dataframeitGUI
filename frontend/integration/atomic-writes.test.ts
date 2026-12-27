@@ -636,7 +636,7 @@ describe("comparação sem divergência", () => {
     expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
   });
 
-  it("o envio que ainda diverge a deixa pendente, e o que diverge depois não a reabre", async () => {
+  it("o envio que ainda diverge a deixa pendente; o que diverge depois reabre a concluída sem voto, e não a votada", async () => {
     const { documentId, assignmentId } = await comparison();
     deferred.length = 0;
     signIn(colleague);
@@ -646,6 +646,14 @@ describe("comparação sem divergência", () => {
 
     await db.from("assignments").update(concluded()).eq("id", assignmentId).throwOnError();
     await save(documentId, { resumo: "D", observacao: "X" });
+    await runAfter();
+    expect(await status(documentId, coordinator, "comparacao")).toBe("pendente");
+
+    signIn(coordinator);
+    await vote(documentId, "resumo", "D");
+    expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
+    signIn(colleague);
+    await save(documentId, { resumo: "D", observacao: "Y" });
     await runAfter();
     expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
   });
@@ -664,6 +672,20 @@ describe("comparação sem divergência", () => {
 
     signIn(coordinator);
     expect(await removeMember(member.id)).toBeUndefined();
+    expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
+  });
+
+  it("vale também para a codificação que quem saiu tinha começado", async () => {
+    const leaver = await createUser();
+    const { data: member } = await db.from("project_members")
+      .insert({ project_id: projectId, user_id: leaver, role: "pesquisador" }).select("id").single().throwOnError();
+    const { documentId } = await comparison();
+    await assign(documentId, leaver, "codificacao", { status: "em_andamento" });
+    signIn(colleague);
+    await save(documentId, FULL);
+    signIn(coordinator);
+    expect(await removeMember(member.id)).toBeUndefined();
+    expect(await status(documentId, leaver)).toBe("em_andamento");
     expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
   });
 

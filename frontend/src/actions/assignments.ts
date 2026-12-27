@@ -37,7 +37,7 @@ import {
   skipComparison,
   type CycleStep,
 } from "@/lib/assignment-cycle";
-import { concludeSettledComparisons, readComparisonStates } from "@/lib/server/compare-assignment-sync";
+import { refreshComparisons, readComparisonStates } from "@/lib/server/compare-assignment-sync";
 import { z } from "zod";
 import {
   caughtErrorCopy,
@@ -460,7 +460,7 @@ export async function cycleAssignment(
     // A comparação que nasce: o revisor pode já ter os vereditos, de outra rodada, e
     // a resposta pode ter mudado depois da leitura acima. A codificação removida: a
     // comparação do documento podia estar esperando por ela.
-    await concludeSettledComparisons(supabase, projectId, [documentId]);
+    await refreshComparisons(supabase, projectId, [documentId]);
   } catch (e) {
     return {
       error: caughtErrorCopy(
@@ -500,7 +500,7 @@ export async function clearPendingAssignments(
   }
 
   // Comparação que esperava uma das codificações removidas.
-  if (type === "codificacao" && count) await concludeSettledComparisons(supabase, projectId);
+  if (type === "codificacao" && count) await refreshComparisons(supabase, projectId);
 
   revalidatePath(`/projects/${projectId}/analyze/assignments`);
   revalidatePath(`/projects/${projectId}/analyze/code`);
@@ -1351,9 +1351,9 @@ export async function smartRandomize(
     // Como em `cycleAssignment`: vereditos de outra rodada, resposta que mudou depois
     // da leitura, ou codificação pendente que o modo substituir removeu. Não lança.
     if (assignmentType === "comparacao") {
-      await concludeSettledComparisons(supabase, validatedParams.projectId, newAssignments.map((a) => a.document_id));
+      await refreshComparisons(supabase, validatedParams.projectId, newAssignments.map((a) => a.document_id));
     } else if (validatedParams.mode === "replace") {
-      await concludeSettledComparisons(supabase, validatedParams.projectId);
+      await refreshComparisons(supabase, validatedParams.projectId);
     }
   } catch (e) {
     return {

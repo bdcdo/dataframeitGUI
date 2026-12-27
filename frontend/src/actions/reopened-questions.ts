@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireCoordinator } from "@/lib/auth";
 import { countOutdated, planReopening, type OutdatedCount, type ReopenRequest } from "@/lib/reopened-questions";
 import { loadCodingTasks } from "@/lib/server/coding-tasks";
-import { concludeSettledComparisons } from "@/lib/server/compare-assignment-sync";
+import { refreshComparisons } from "@/lib/server/compare-assignment-sync";
 import { retryStaleWrite } from "@/lib/server/retry-stale-write";
 import { caughtErrorCopy } from "@/lib/server-error";
 import { rowOrThrow } from "@/lib/supabase/fetch-all-paged";
@@ -89,7 +89,7 @@ export async function requestOutdatedQuestions(
     });
     // Retirar o pedido conclui a codificação sem envio nenhum, e a comparação que a
     // esperava pode já não ter o que resolver.
-    await concludeSettledComparisons(supabase, projectId, documentIds);
+    await refreshComparisons(supabase, projectId, documentIds);
     revalidatePath(`/projects/${projectId}/analyze/code`);
     revalidatePath(`/projects/${projectId}/analyze/compare`);
     revalidatePath(`/projects/${projectId}/config`, "layout");

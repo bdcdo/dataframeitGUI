@@ -9,7 +9,7 @@
 
 import { fetchAllIn, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
-import { concludeSettledComparisons, readComparisonStates } from "@/lib/server/compare-assignment-sync";
+import { refreshComparisons, readComparisonStates } from "@/lib/server/compare-assignment-sync";
 
 export interface SelfComparisonArgs {
   projectId: string;
@@ -189,7 +189,7 @@ export async function assignSelfComparisons(
     );
   }
   if (error) throw new Error(`assignments: ${error.message}`);
-  await concludeSettledComparisons(client, args.projectId, plan.assign);
+  await refreshComparisons(client, args.projectId, plan.assign);
   return plan;
 }
 
