@@ -34,6 +34,25 @@ export function planAssignmentCycle(rows: CycleRow[]): CycleStep {
   return { kind: "delete", ids: [coding?.id, comparison?.id].filter((id): id is string => Boolean(id)) };
 }
 
+const NOTHING_TO_COMPARE_MESSAGE =
+  "As respostas deste documento concordam, então não há o que comparar.";
+
+/** O passo cria uma comparação. */
+export const givesComparison = (step: CycleStep): boolean =>
+  step.kind === "promote" || step.kind === "selfComparisonBesideDone";
+
+/**
+ * O passo que daria a comparação, num documento em que as respostas concordam. A
+ * codificação pendente vai direto para vazio, senão não haveria como removê-la.
+ */
+export function skipComparison(step: CycleStep): { step: CycleStep; notice: string } | { error: string } {
+  if (step.kind !== "promote") return { error: NOTHING_TO_COMPARE_MESSAGE };
+  return {
+    step: { kind: "delete", ids: [step.codingId] },
+    notice: `${NOTHING_TO_COMPARE_MESSAGE} A atribuição foi removida.`,
+  };
+}
+
 type SelfComparisonDecision =
   | { outcome: "apply"; step: CycleStep }
   | { outcome: "confirm" }
@@ -56,8 +75,7 @@ export function decideSelfComparison(
   coder: boolean,
   allowed: boolean,
 ): SelfComparisonDecision {
-  const givesComparison = step.kind === "promote" || step.kind === "selfComparisonBesideDone";
-  const selfComparison = givesComparison && coder;
+  const selfComparison = givesComparison(step) && coder;
   if (allowed) {
     return selfComparison
       ? { outcome: "apply", step }

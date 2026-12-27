@@ -76,6 +76,12 @@ Na Comparação, a pergunta reaberta sai da fila até que todos os codificadores
 
 Mudança anterior a essa regra não reabre sozinha. Em Schema, "Perguntas alteradas" lista o que mudou depois de respondido. Só vem marcado o que já foi pedido, porque a equipe já conviveu com as outras respostas, e desmarcar retira o pedido. O pedido alcança o documento atribuído: codificação feita pelo Explorar não tem tarefa a reabrir, e a resposta segue marcada como anterior à mudança.
 
+## Documento em que todos concordam não vira comparação
+
+O sorteio de comparação deixa de fora o documento sem o que comparar (as respostas concordam, ou faltam duas na versão atual) e diz na prévia quantos ficaram. Na tabela de atribuições, o clique que promoveria a codificação pendente a comparação a remove, com aviso. Se a divergência acaba depois, por um envio ou uma equivalência, a tarefa aberta conclui sozinha, desde que ninguém ainda esteja codificando o documento: a resposta que falta pode divergir. A que concluiu assim, sem voto, reabre se um envio trouxer divergência, porque ninguém chegou a decidir nada. A que concluiu com voto não reabre com resposta nova, salvo a resposta a uma pergunta alterada que a coordenação pediu de novo.
+
+Até dezembro de 2026 o sorteio só contava respostas. Num projeto de uma pergunta só, 100 das 144 comparações nasceram sem nada a resolver: o documento não entra na fila, o voto que a fecharia nunca chega, e o progresso mostrava trabalho que não existia. A alternativa descartada foi criar a tarefa já concluída, que registraria como conferido um documento que ninguém abriu.
+
 ## A plataforma não dispara o LLM
 
 A aba "Configurar LLM" guarda o prompt complementar e o modelo do projeto, mas não tem botão de executar, e os botões "Rodar LLM" da Codificação e da Comparação saíram. A execução roda fora da plataforma, pelo CLI local do backend, que lê a mesma configuração e publica as respostas pelas mesmas RPCs. As telas que leem respostas do LLM (Comparação, Auto-revisão, Gabarito, LLM Insights, Execuções e Respostas) não mudaram.

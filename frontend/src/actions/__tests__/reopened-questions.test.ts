@@ -19,6 +19,9 @@ vi.mock("@/lib/supabase/server", () => ({
   }),
 }));
 
+const refreshComparisons = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("@/lib/server/compare-assignment-sync", () => ({ refreshComparisons }));
+
 import { previewOutdatedQuestions, requestOutdatedQuestions } from "../reopened-questions";
 
 const OTHER = { ...FIELD, id: "00000000-0000-4000-8000-0000000000ff", name: "q2", description: "Outra", hash: "q2-novo" };
@@ -37,6 +40,7 @@ const response = (n: number, q2: string) => ({
 });
 
 beforeEach(() => {
+  refreshComparisons.mockClear();
   state.isCoordinator = true;
   state.rpcs = [];
   state.rpcResults = { request_reopened_questions: { data: null } };
@@ -79,6 +83,8 @@ describe("perguntas que já tinham mudado", () => {
     expect(await previewOutdatedQuestions("p1")).toMatchObject({ questions: [{ name: "q2", codings: 2, open: 1 }, { name: "q3" }] });
     expect(await requestOutdatedQuestions("p1", { asked: [], kept: ["q2"] })).toEqual({ codings: 0 });
     expect(state.rpcs[0].args).toMatchObject({ p_plan: { updates: [{ id: "a1", reopened_fields: [] }] } });
+    // A tarefa volta a concluída sem envio, e a comparação do documento a esperava.
+    expect(refreshComparisons.mock.calls).toEqual([[expect.anything(), "p1", ["d1"]]]);
   });
 
   it("codificação enviada no meio: relê e tenta de novo", async () => {

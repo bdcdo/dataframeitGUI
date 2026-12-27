@@ -9,7 +9,7 @@ import {
 } from "@/lib/server/self-comparison-assign";
 import { makeFilterAwareSupabaseMock, type WriteCall } from "@/test-utils/supabase-mock";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
-import { makeHumanResponse } from "@/test-utils/comparison-fixtures";
+import { makeHumanResponse, makeProjectRow } from "@/test-utils/comparison-fixtures";
 
 type Fixture = Omit<Parameters<typeof makeFilterAwareSupabaseMock>[0], "writeCalls">;
 const mockClient = (fixture: Fixture, writeCalls: WriteCall[] = []) =>
@@ -43,12 +43,13 @@ describe("planSelfComparisons", () => {
   it("recusa cada caso pela primeira razão que se aplica", () => {
     expect(
       planSelfComparisons({
-        documentIds: ["ok", "arquivado", "alheio", "aberto", "ativo", "feito", "ok"],
-        inBase: new Set(["ok", "alheio", "aberto", "ativo", "feito"]),
-        codedByUser: new Set(["ok", "arquivado", "aberto", "ativo", "feito"]),
+        documentIds: ["ok", "arquivado", "alheio", "aberto", "ativo", "feito", "acordo", "ok"],
+        inBase: new Set(["ok", "alheio", "aberto", "ativo", "feito", "acordo"]),
+        codedByUser: new Set(["ok", "arquivado", "aberto", "ativo", "feito", "acordo"]),
         openCodingThisRound: new Set(["aberto"]),
         activeComparisonThisRound: new Set(["ativo"]),
         userComparisonThisRound: new Set(["feito"]),
+        responsesAgree: new Set(["feito", "acordo"]),
       }),
     ).toEqual({
       assign: ["ok"],
@@ -58,6 +59,7 @@ describe("planSelfComparisons", () => {
         { documentId: "aberto", reason: "codificação em aberto na rodada" },
         { documentId: "ativo", reason: "comparação ativa na rodada" },
         { documentId: "feito", reason: "já tem comparação nesta rodada" },
+        { documentId: "acordo", reason: "respostas concordam" },
       ],
     });
   });
@@ -155,6 +157,16 @@ describe("assignSelfComparisons", () => {
         { documentId: "d8", reason: "já tem comparação nesta rodada" },
       ],
     });
+  });
+
+  it("documento em que as respostas concordam fica de fora", async () => {
+    const fixture = tables({ current_round_id: "r1", pydantic_fields: makeProjectRow().pydantic_fields });
+    fixture.tableData.responses = [
+      response("d1", { id: "r1" }), response("d1", { id: "r2", respondent_id: "outro" }),
+      response("d9", { id: "r3" }), response("d9", { id: "r4", respondent_id: "outro", answers: { q1: "b" } }),
+    ];
+    const { plan } = await run(fixture, args({ documentIds: ["d1", "d9"], dryRun: true }));
+    expect(plan).toEqual({ assign: ["d9"], skipped: [{ documentId: "d1", reason: "respostas concordam" }] });
   });
 
   it("--dry-run não grava", async () => {

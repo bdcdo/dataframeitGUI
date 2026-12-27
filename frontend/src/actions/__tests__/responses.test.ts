@@ -8,11 +8,15 @@ import type { VersionedResponse } from "@/lib/compare-version";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import type { SaveResponseOpts } from "@/actions/responses";
 
-
 // Mocks precisam ser declarados antes do import dinamico do modulo sob teste.
 vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
 }));
+
+// O recálculo da comparação corre depois da resposta ao clique; o módulo de
+// verdade, com o banco, está em integration/atomic-writes.test.ts.
+const { scheduleComparisonSync } = vi.hoisted(() => ({ scheduleComparisonSync: vi.fn() }));
+vi.mock("@/lib/server/coding-effects", () => ({ scheduleComparisonSync }));
 
 vi.mock("@/lib/auth", () => ({
   resolveActor: vi.fn(async () => ({
@@ -55,8 +59,6 @@ interface State {
   reopenedFields: string[];
 }
 
-const resync = vi.fn(async (..._args: unknown[]) => {});
-
 let state: State;
 
 // A resposta ou o schema mudou entre a leitura e a escrita.
@@ -79,8 +81,8 @@ beforeEach(() => {
     profile: { first_name: "Test", last_name: "User" },
     reopenedFields: [],
   };
-  resync.mockClear();
   vi.mocked(revalidatePath).mockClear();
+  scheduleComparisonSync.mockClear();
 });
 
 vi.mock("@/lib/supabase/server", () => ({
@@ -164,10 +166,6 @@ vi.mock("@/lib/supabase/server", () => ({
   }),
 }));
 
-vi.mock("@/lib/server/reopened-answer-effects", () => ({
-  resyncAfterReopenedAnswer: (...args: unknown[]) => resync(...args),
-}));
-
 async function loadSaveResponse() {
   const saveResponse = (await import("@/actions/responses")).saveResponse;
   return (
@@ -194,6 +192,19 @@ describe("saveResponse — gravação pelo envio explícito", () => {
     const r = await saveResponse("proj-1", "doc-1", { q1: "a" });
     expect(r.success).toBe(true);
     expect(state.saved?.p_completes_assignment).toBe(true);
+  });
+
+  it("recalcula a comparação do documento depois de gravar, e só depois de gravar", async () => {
+    const saveResponse = await loadSaveResponse();
+    await saveResponse("proj-1", "doc-1", { q1: "a" });
+    expect(scheduleComparisonSync.mock.calls).toEqual([["proj-1", "doc-1", { answeredReopened: false }]]);
+
+    scheduleComparisonSync.mockClear();
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    state.saveErrorQueue = [{ code: "XX000", message: "caiu" }];
+    await saveResponse("proj-1", "doc-1", { q1: "a" });
+    expect(scheduleComparisonSync).not.toHaveBeenCalled();
+    consoleError.mockRestore();
   });
 
   it("grava response com is_partial=false", async () => {
@@ -865,7 +876,7 @@ describe("saveResponse — pergunta alterada em aberto (#1128)", () => {
       p_answer_field_hashes: { q1: "q1-novo", q2: "q2-novo" },
       p_expected_reopened: ["q1"], p_reopened: [], p_completes_assignment: true, p_is_partial: false,
     });
-    expect(resync).toHaveBeenCalledWith("p1", "d1");
+    expect(scheduleComparisonSync.mock.calls).toEqual([["p1", "d1", { answeredReopened: true }]]);
   });
 
   it("reenviar sem confirmar deixa a pergunta em aberto e a aponta", async () => {
@@ -880,7 +891,7 @@ describe("saveResponse — pergunta alterada em aberto (#1128)", () => {
     const save = await loadSaveResponse();
     await save("p1", "d1", { q1: "a", q2: "a" }, { presentedHashes, confirmedFields: ["q1"] });
     expect(state.saved).toMatchObject({ p_answer_field_hashes: { q1: "velho" }, p_expected_reopened: [], p_reopened: [] });
-    expect(resync).not.toHaveBeenCalled();
+    expect(scheduleComparisonSync.mock.calls).toEqual([["p1", "d1", { answeredReopened: false }]]);
   });
 
   it("formulário salvo com a tela aberta: a resposta à versão antiga fica em aberto", async () => {

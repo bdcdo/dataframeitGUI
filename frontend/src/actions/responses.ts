@@ -6,8 +6,8 @@ import { revalidatePath } from "next/cache";
 import { buildPersistedResponseSnapshot } from "@/lib/response-snapshot";
 import { isCodingComplete, missingRequiredHumanFields } from "@/lib/coding-completeness";
 import { acceptedConfirmations, questionsLeftOpen, storedCoding } from "@/lib/reopened-questions";
-import { resyncAfterReopenedAnswer } from "@/lib/server/reopened-answer-effects";
 import { STALE_STATE_SQLSTATE } from "@/lib/pg-errors";
+import { scheduleComparisonSync } from "@/lib/server/coding-effects";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import { caughtErrorCopy, serverErrorCopy, type ServerError } from "@/lib/server-error";
 import { profileFullName } from "@/lib/respondent-names";
@@ -393,9 +393,8 @@ async function runSaveAttempt({
     };
   }
 
-  // A pergunta reaberta foi respondida: a comparação volta a decidir só ela.
-  if (reopenedFields.length > 0) await resyncAfterReopenedAnswer(projectId, documentId);
   revalidateAfterSave(projectId);
+  scheduleComparisonSync(projectId, documentId, { answeredReopened: reopenedFields.length > 0 });
   return { success: true, missingRequiredFields };
 }
 

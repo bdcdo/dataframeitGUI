@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireCoordinator } from "@/lib/auth";
 import { countOutdated, planReopening, type OutdatedCount, type ReopenRequest } from "@/lib/reopened-questions";
 import { loadCodingTasks } from "@/lib/server/coding-tasks";
+import { refreshComparisons } from "@/lib/server/compare-assignment-sync";
 import { retryStaleWrite } from "@/lib/server/retry-stale-write";
 import { caughtErrorCopy } from "@/lib/server-error";
 import { rowOrThrow } from "@/lib/supabase/fetch-all-paged";
@@ -68,7 +69,7 @@ export async function requestOutdatedQuestions(
   if (!gate.ok) return { error: gate.error };
   try {
     const supabase = await createSupabaseServer();
-    const codings = await retryStaleWrite("[reopened-questions]", async () => {
+    const { codings, settled } = await retryStaleWrite("[reopened-questions]", async () => {
       const { fields, revision, tasks } = await loadProjectCodings(supabase, projectId);
       const plan = planReopening(fields, tasks, request);
       const { error } = await supabase.rpc("request_reopened_questions", {
@@ -77,13 +78,17 @@ export async function requestOutdatedQuestions(
         p_plan: plan,
       });
       if (error) throw new PostgrestWriteError(error);
-      // A mesma conta do diálogo: documento arquivado e marca que só saiu não entram.
-      const marks = new Map(tasks.flatMap(({ task, isArchived }) => (isArchived ? [] : [[task.id, new Set(task.reopened_fields)]])));
-      return plan.updates.filter(({ id, reopened_fields }) => {
-        const before = marks.get(id);
-        return before && reopened_fields.some((name) => !before.has(name));
-      }).length;
+      const updates = new Map(plan.updates.map(({ id, reopened_fields }) => [id, reopened_fields]));
+      return {
+        // A mesma conta do diálogo: documento arquivado e marca que só saiu não entram.
+        codings: tasks.filter(({ task, isArchived }) =>
+          !isArchived && updates.get(task.id)?.some((name) => !task.reopened_fields.includes(name))).length,
+        settled: tasks.flatMap(({ task }) => (updates.get(task.id)?.length === 0 ? [task.document_id] : [])),
+      };
     });
+    // Retirar o pedido conclui a codificação sem envio nenhum, e a comparação que a
+    // esperava pode já não ter o que resolver.
+    await refreshComparisons(supabase, projectId, [...new Set(settled)]);
     revalidatePath(`/projects/${projectId}/analyze/code`);
     revalidatePath(`/projects/${projectId}/analyze/compare`);
     revalidatePath(`/projects/${projectId}/config`, "layout");
