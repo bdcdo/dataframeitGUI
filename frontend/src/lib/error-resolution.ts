@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "./zod";
 import { computeFieldHash, stableStringify } from "@/lib/schema-utils";
 import { OTHER_PREFIX, isOtherValue } from "@/lib/other-option";
 import { resolveAllowOther, stripLikePython } from "@/lib/pydantic-field";

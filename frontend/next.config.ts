@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { SECURITY_HEADERS } from "./src/lib/security-headers";
 import { SERVER_ACTION_BODY_LIMIT } from "./src/lib/server-action-body-limit";
 
 // Abas que saíram da raiz do projeto para "Analisar". Os links antigos
@@ -11,6 +12,10 @@ const nextConfig: NextConfig = {
   // Build standalone para rodar em container (Fly.io). O Dockerfile copia
   // .next/standalone; sem este output, esse COPY falha. A Vercel ignora.
   output: "standalone",
+  poweredByHeader: false,
+  async headers() {
+    return [{ source: "/:path*", headers: SECURITY_HEADERS }];
+  },
   // O exceljs só roda no navegador, mas o build também empacota o SSR dos cards
   // de export, e ali resolvia a versão Node, que carrega o unzipper. A 0.12.5
   // dele (override no package.json) faz require de @aws-sdk/client-s3, que não
