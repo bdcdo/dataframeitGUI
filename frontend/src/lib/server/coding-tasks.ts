@@ -7,6 +7,7 @@ import {
   type ReopenPlan,
   type ReopenRequest,
 } from "@/lib/reopened-questions";
+import { fetchMemberIds } from "@/lib/server/project-members";
 import { fetchAllAfterId, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import type { PydanticField } from "@/lib/types";
@@ -26,7 +27,7 @@ export async function loadCodingTasks(
   roundId: string | null,
 ): Promise<LoadedCodingTask[]> {
   if (!roundId) return [];
-  const [tasks, responses, members] = await Promise.all([
+  const [tasks, responses, memberIds] = await Promise.all([
     fetchAllAfterId<TaskRow>(() =>
       client
         .from("assignments")
@@ -44,14 +45,11 @@ export async function loadCodingTasks(
         .eq("round_id", roundId)
         .eq("is_latest", true),
     ),
-    fetchAllAfterId<{ id: string; user_id: string | null }>(() =>
-      client.from("project_members").select("id, user_id").eq("project_id", projectId),
-    ),
+    fetchMemberIds(client, projectId),
   ]);
   const responseByCoder = new Map(
     rowsOrThrow("responses", responses).map((row) => [coderKey(row.document_id, row.respondent_id), row]),
   );
-  const memberIds = new Set(rowsOrThrow("project_members", members).map((member) => member.user_id));
   return rowsOrThrow("assignments", tasks).map((task) => ({
     task,
     response: responseByCoder.get(coderKey(task.document_id, task.user_id)) ?? null,

@@ -115,6 +115,13 @@ async function newDocument() {
   return id;
 }
 
+async function createMember() {
+  const userId = await createUser();
+  const { data } = await db.from("project_members")
+    .insert({ project_id: projectId, user_id: userId, role: "pesquisador" }).select("id").single().throwOnError();
+  return { userId, memberId: data.id as string };
+}
+
 async function assign(documentId: string, userId: string, type: string, extra: object = {}) {
   const { data } = await db.from("assignments").insert({
     project_id: projectId, document_id: documentId, user_id: userId, type, status: "pendente", round_id: roundId, ...extra,
@@ -659,9 +666,7 @@ describe("comparação sem divergência", () => {
   });
 
   it("remover quem ainda ia codificar conclui a comparação que só esperava por isso", async () => {
-    const leaver = await createUser();
-    const { data: member } = await db.from("project_members")
-      .insert({ project_id: projectId, user_id: leaver, role: "pesquisador" }).select("id").single().throwOnError();
+    const { userId: leaver, memberId } = await createMember();
     const { documentId } = await comparison();
     await assign(documentId, leaver, "codificacao");
     deferred.length = 0;
@@ -671,20 +676,18 @@ describe("comparação sem divergência", () => {
     expect(await status(documentId, coordinator, "comparacao")).toBe("pendente");
 
     signIn(coordinator);
-    expect(await removeMember(member.id)).toBeUndefined();
+    expect(await removeMember(memberId)).toBeUndefined();
     expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
   });
 
   it("vale também para a codificação que quem saiu tinha começado", async () => {
-    const leaver = await createUser();
-    const { data: member } = await db.from("project_members")
-      .insert({ project_id: projectId, user_id: leaver, role: "pesquisador" }).select("id").single().throwOnError();
+    const { userId: leaver, memberId } = await createMember();
     const { documentId } = await comparison();
     await assign(documentId, leaver, "codificacao", { status: "em_andamento" });
     signIn(colleague);
     await save(documentId, FULL);
     signIn(coordinator);
-    expect(await removeMember(member.id)).toBeUndefined();
+    expect(await removeMember(memberId)).toBeUndefined();
     expect(await status(documentId, leaver)).toBe("em_andamento");
     expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
   });

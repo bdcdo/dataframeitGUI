@@ -1,36 +1,22 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   deferred: [] as Array<() => unknown>,
-  resync: vi.fn(async () => ({ checked: 0, changes: [] })),
+  refresh: vi.fn(async () => {}),
 }));
 vi.mock("next/server", () => ({ after: (callback: () => unknown) => void mocks.deferred.push(callback) }));
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdmin: () => "admin" }));
-vi.mock("@/lib/server/compare-assignment-sync", () => ({
-  resyncProjectCompareAssignments: mocks.resync,
-}));
+vi.mock("@/lib/server/compare-assignment-sync", () => ({ refreshComparisons: mocks.refresh }));
 
 import { scheduleComparisonSync } from "@/lib/server/coding-effects";
 
-const run = async (answeredReopened: boolean) => {
+it.each([
+  ["envio comum não mexe na comparação votada", false, true],
+  ["resposta à pergunta reaberta também reabre a votada", true, false],
+])("%s, e só roda depois da resposta", async (_name, answeredReopened, keepVoted) => {
+  mocks.refresh.mockClear();
   scheduleComparisonSync("p1", "d1", { answeredReopened });
+  expect(mocks.refresh).not.toHaveBeenCalled();
   await Promise.all(mocks.deferred.splice(0).map((callback) => callback()));
-};
-
-beforeEach(() => vi.clearAllMocks());
-
-it("envio comum não mexe na comparação que concluiu com voto", async () => {
-  await run(false);
-  expect(mocks.resync.mock.calls).toEqual([["admin", "p1", { documentIds: ["d1"], keepVoted: true }]]);
-});
-
-it("resposta à pergunta reaberta também reabre a votada, e a falha só vai ao log", async () => {
-  await run(true);
-  expect(mocks.resync.mock.calls).toEqual([["admin", "p1", { documentIds: ["d1"], keepVoted: false }]]);
-
-  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-  mocks.resync.mockRejectedValueOnce(new Error("caiu"));
-  await expect(run(true)).resolves.toBeUndefined();
-  expect(consoleError).toHaveBeenCalledWith(expect.stringContaining("caiu"));
-  consoleError.mockRestore();
+  expect(mocks.refresh.mock.calls).toEqual([["admin", "p1", ["d1"], { keepVoted }]]);
 });

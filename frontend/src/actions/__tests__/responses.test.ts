@@ -8,7 +8,6 @@ import type { VersionedResponse } from "@/lib/compare-version";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import type { SaveResponseOpts } from "@/actions/responses";
 
-
 // Mocks precisam ser declarados antes do import dinamico do modulo sob teste.
 vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
@@ -59,7 +58,6 @@ interface State {
   /** `assignments.reopened_fields` da tarefa de quem grava. */
   reopenedFields: string[];
 }
-
 
 let state: State;
 

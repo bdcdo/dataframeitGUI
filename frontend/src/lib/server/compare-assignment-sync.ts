@@ -48,6 +48,7 @@ import {
 import { fetchLatestResponses } from "@/lib/supabase/fetch-latest-responses";
 import { STALE_STATE_SQLSTATE } from "@/lib/pg-errors";
 import { PostgrestWriteError } from "@/lib/supabase/rls-guard";
+import { fetchMemberIds } from "@/lib/server/project-members";
 import { errorMessage, groupBy } from "@/lib/utils";
 
 const PG_UNIQUE_VIOLATION = "23505";
@@ -232,7 +233,7 @@ interface ReviewRow extends ValidatableReview {
 interface ProjectCompareState {
   project: CompareProjectRow;
   assignments: AssignmentRow[];
-  /** Documentos com codificação aberta na rodada. */
+  /** Documentos com codificação aberta na rodada, de quem ainda é membro. */
   beingCoded: ReadonlySet<string>;
   responses: CompareResponseRow[];
   reviews: ReviewRow[];
@@ -282,23 +283,19 @@ async function loadRoundComparisons(
 ): Promise<Pick<ProjectCompareState, "assignments" | "beingCoded">> {
   const assignmentColumns = "id, document_id, user_id, type, status, completed_at";
   const types = ["comparacao", "codificacao"];
-  const [assignmentsRead, membersRead] = await Promise.all([onlyDocumentIds === null
+  const assignmentsRead = onlyDocumentIds === null
     ? fetchAllAfterId<AssignmentRow>(() => supabase
         .from("assignments").select(assignmentColumns).match(inRound).in("type", types))
     : fetchAllIn<AssignmentRow>(onlyDocumentIds, (ids) => supabase
-        .from("assignments").select(assignmentColumns).match(inRound).in("type", types).in("document_id", ids)),
-    fetchAllAfterId<{ id: string; user_id: string | null }>(() => supabase
-      .from("project_members").select("id, user_id").eq("project_id", inRound.project_id)),
-  ]);
-  const rows = rowsOrThrow("assignments", assignmentsRead);
-  // Quem saiu do projeto deixa a codificação começada, que ninguém vai terminar.
-  const members = new Set(rowsOrThrow("project_members", membersRead).map((member) => member.user_id));
+        .from("assignments").select(assignmentColumns).match(inRound).in("type", types).in("document_id", ids));
+  const [assignments, members] = await Promise.all([assignmentsRead, fetchMemberIds(supabase, inRound.project_id)]);
+  const rows = rowsOrThrow("assignments", assignments);
   const beingCoded = new Set(rows.flatMap((row) =>
     row.type === "codificacao" && row.status !== "concluido" && members.has(row.user_id) ? [row.document_id] : []));
   return { assignments: rows.filter((row) => row.type === "comparacao"), beingCoded };
 }
 
-// Quatro leituras paginadas do projeto em vez de quatro por assignment, para
+// Leituras paginadas do projeto em vez de leituras por assignment, para
 // caber no save do schema. `null`: nada a ressincronizar.
 //
 // Só a rodada corrente. Comparação de rodada antiga é histórico, e o veredito
@@ -312,19 +309,26 @@ async function loadProjectCompareState(
   supabase: SupabaseServerClient,
   projectId: string,
   onlyDocumentIds: readonly string[] | null,
+  keepVoted: boolean,
 ): Promise<ProjectCompareState | null> {
   const { data: project, error } = await supabase
     .from("projects").select(COMPARE_PROJECT_SELECT).eq("id", projectId).single();
   if (error) throw new Error(`projects: ${error.message}`, { cause: error });
   if (!project?.current_round_id) return null;
 
-  const { assignments, beingCoded } = await loadRoundComparisons(
+  const { assignments: comparisons, beingCoded } = await loadRoundComparisons(
     supabase, { project_id: projectId, round_id: project.current_round_id }, onlyDocumentIds,
   );
+  // Sem documento apontado, nenhuma resposta mudou: só a aberta pode ter o que
+  // concluir, e as respostas das outras nem são lidas.
+  const openOnly = keepVoted && onlyDocumentIds === null;
+  const assignments = openOnly
+    ? comparisons.filter((row) => row.status !== "concluido" && !beingCoded.has(row.document_id))
+    : comparisons;
   if (assignments.length === 0) return null;
 
   // Com recorte, só os documentos que têm comparação a recalcular.
-  const documentIds = onlyDocumentIds === null ? null : [...new Set(assignments.map((row) => row.document_id))];
+  const documentIds = onlyDocumentIds === null && !openOnly ? null : [...new Set(assignments.map((row) => row.document_id))];
   const reviewColumns = "id, document_id, reviewer_id, field_name, verdict, field_hash, chosen_response_id";
   const [responses, reviews, equivalences] = await Promise.all([
     documentIds === null
@@ -421,7 +425,7 @@ interface ResyncOptions {
  * conserta uma execução que falhou no meio. Com `dryRun`, só lê e devolve o que
  * mudaria. Com `documentIds`, só esses documentos (a propagação de uma
  * equivalência de valor sabe quais mudaram). Com `keepVoted`, a
- * concluída de documento em que alguém já votou fica como está.
+ * concluída de documento em que alguém já votou, em qualquer rodada, fica como está.
  *
  * O documento que muda entre a leitura e a gravação é relido e refeito uma vez.
  */
@@ -451,7 +455,7 @@ async function resyncOnce(
 ): Promise<{ report: CompareResyncReport; staleDocumentIds: string[] }> {
   const state = documentIds?.length === 0
     ? null
-    : await loadProjectCompareState(supabase, projectId, documentIds ?? null);
+    : await loadProjectCompareState(supabase, projectId, documentIds ?? null, keepVoted);
   if (!state) return { report: { checked: 0, changes: [] }, staleDocumentIds: [] };
   const plan = planCompareResync(state, keepVoted);
   const checked = state.assignments.length;
@@ -465,21 +469,21 @@ async function resyncOnce(
 }
 
 /**
- * Conclui as comparações destes documentos em que já não há nada a resolver: as
- * respostas concordam, ou o revisor já tem veredito válido para tudo. Sem isto a
- * tarefa ficaria pendente para sempre, porque o documento não entra na fila e o voto
- * nunca chega. A que concluiu assim, sem voto, reabre se o documento voltar a
- * divergir; a de documento já votado não. Sem `documentIds`, o projeto todo. Roda depois de uma gravação já feita, então a falha vai ao log, e o próximo
- * recálculo do documento a corrige.
+ * Recalcula a comparação depois de uma gravação já feita: a falha vai ao log, e o
+ * próximo recálculo do documento a corrige. Conclui a que já não tem nada a resolver,
+ * que ficaria pendente para sempre, porque o documento não entra na fila e o voto
+ * nunca chega. Reabre a que concluiu assim, sem voto, se o documento voltou a divergir.
+ * Sem `documentIds`, as abertas do projeto todo: serve a quem não mudou resposta.
  */
 export async function refreshComparisons(
   supabase: SupabaseServerClient,
   projectId: string,
   documentIds?: readonly string[],
+  { keepVoted = true }: { keepVoted?: boolean } = {},
 ): Promise<void> {
   try {
-    await resyncProjectCompareAssignments(supabase, projectId, { documentIds, keepVoted: true });
+    await resyncProjectCompareAssignments(supabase, projectId, { documentIds, keepVoted });
   } catch (e) {
-    console.error(`[compare-sync] falha ao recalcular comparações: ${errorMessage(e)}`);
+    console.error(`[compare-sync] falha ao recalcular comparações (${documentIds?.join(", ") ?? projectId}): ${errorMessage(e)}`);
   }
 }
