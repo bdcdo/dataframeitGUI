@@ -69,6 +69,21 @@ beforeEach(() => {
 });
 
 describe("decisão individual em Insights", () => {
+  // O bloqueio visual dos cards é adiado para não segurar o diálogo; o segundo
+  // clique não pode aproveitar o intervalo para preparar outra decisão.
+  it("ignora o segundo clique dado antes de o primeiro voltar do servidor", async () => {
+    let finish: (result: object) => void = () => {};
+    mocks.prepare.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    show();
+    const first = screen.getByRole("button", { name: "Erro humano" });
+    const second = screen.getByRole("button", { name: "Erro do LLM" });
+    // No mesmo `act`, os dois cliques chegam antes de qualquer render.
+    act(() => { first.click(); second.click(); });
+    expect(mocks.prepare).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ context: row.context }));
+    expect(await findConfirmButton()).toHaveProperty("disabled", false);
+  });
+
   // O diálogo abre quando a preparação já terminou, e nada está sendo salvo.
   // Quando confirmar e preparar dividiam a mesma transição, o diálogo nascia
   // com "Salvando…" desabilitado e só liberava a confirmação no render que

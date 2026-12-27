@@ -1,6 +1,6 @@
 "use client";
 
-import { useOptimistic, useState, useTransition } from "react";
+import { memo, useCallback, useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
 import { cycleAssignment } from "@/actions/assignments";
 import { planAssignmentCycle } from "@/lib/assignment-cycle";
 import { cn } from "@/lib/utils";
@@ -22,15 +22,10 @@ interface AssignmentTableProps {
   readOnly?: boolean;
 }
 
-type CellState = {
-  cod?: Assignment;
-  comp?: Assignment;
-};
-
 type OptimisticAction = { docId: string; userId: string };
 
 /**
- * As linhas são sempre as do servidor; `savingKey` marca a célula cujo passo
+ * As linhas são sempre as do servidor; `saving` marca a célula cujo passo
  * do ciclo só o servidor decide. A codificação criada nasce `concluido` se o
  * pesquisador já codificou o documento (#538), e a promoção a comparação de
  * quem codificou pede a confirmação do coordenador sem gravar nada (#880). A
@@ -38,9 +33,24 @@ type OptimisticAction = { docId: string; userId: string };
  * afirmar "pendente" nem "R", até o `revalidatePath` trazer a linha real
  * (#551), e o rodapé segue contando só linhas reais.
  */
-type OptimisticState = { rows: Assignment[]; savingKey: string | null };
+type OptimisticState = {
+  /** Por documento, para o clique numa célula só trocar a lista da linha dela:
+   *  as demais mantêm a identidade e não se redesenham. */
+  byDoc: ReadonlyMap<string, readonly Assignment[]>;
+  saving: OptimisticAction | null;
+};
 
-const cellKey = (docId: string, userId: string) => `${docId}:${userId}`;
+const NO_ASSIGNMENTS: readonly Assignment[] = [];
+
+function groupByDoc(assignments: Assignment[]): OptimisticState["byDoc"] {
+  const byDoc = new Map<string, Assignment[]>();
+  for (const a of assignments) {
+    const rows = byDoc.get(a.document_id);
+    if (rows) rows.push(a);
+    else byDoc.set(a.document_id, [a]);
+  }
+  return byDoc;
+}
 
 /**
  * Próximo estado após um ciclo na célula, pelo mesmo planner da action. Só a
@@ -51,12 +61,16 @@ function cycleOptimistic(
   current: OptimisticState,
   { docId, userId }: OptimisticAction,
 ): OptimisticState {
-  const inCell = (a: Assignment) => a.document_id === docId && a.user_id === userId;
-  const step = planAssignmentCycle(current.rows.filter(inCell));
+  const rows = current.byDoc.get(docId) ?? NO_ASSIGNMENTS;
+  const step = planAssignmentCycle(rows.filter((a) => a.user_id === userId));
   if (step.kind === "insertCoding" || step.kind === "promote") {
-    return { ...current, savingKey: cellKey(docId, userId) };
+    return { ...current, saving: { docId, userId } };
   }
-  if (step.kind === "delete") return { ...current, rows: current.rows.filter((a) => !inCell(a)) };
+  if (step.kind === "delete") {
+    const byDoc = new Map(current.byDoc);
+    byDoc.set(docId, rows.filter((a) => a.user_id !== userId));
+    return { ...current, byDoc };
+  }
   return current;
 }
 
@@ -65,35 +79,189 @@ const docLabel = (doc: AssignmentTableProps["documents"][number]) =>
 const researcherName = (r: AssignmentTableProps["researchers"][number]) =>
   r.profiles?.first_name || r.profiles?.email?.split("@")[0] || "";
 
+/**
+ * Memoizada: com centenas de documentos e a equipe inteira nas colunas, a tabela
+ * tem milhares de células, e o clique numa delas redesenhava todas. As props têm
+ * de manter a identidade entre renders para isso valer.
+ */
+const AssignmentRow = memo(function AssignmentRow({
+  doc,
+  researchers,
+  assignments,
+  savingUserId,
+  readOnly,
+  onCycle,
+}: Pick<AssignmentTableProps, "researchers"> & {
+  doc: AssignmentTableProps["documents"][number];
+  assignments: readonly Assignment[];
+  savingUserId: string | null;
+  readOnly: boolean;
+  onCycle: (request: SelfComparisonRequest) => void;
+}) {
+  // Um revisor ativo por documento (assignments_one_active_comparacao_per_doc):
+  // documento já em comparação não oferece a autocomparação.
+  const inComparison = assignments.some(
+    (a) => a.type === "comparacao" && a.status !== "concluido",
+  );
+
+  return (
+    <tr className="border-b">
+      <td className="px-3 py-1.5 font-mono text-xs">{docLabel(doc)}</td>
+      {researchers.map((r) => {
+        const own = assignments.filter((a) => a.user_id === r.user_id);
+        const cod = own.findLast((a) => a.type === "codificacao");
+        const comp = own.findLast((a) => a.type !== "codificacao");
+        const hasAny = !!(cod || comp);
+
+        // Prioridade para status visual: concluído > em_andamento > pendente
+        const statusOrder = { concluido: 3, em_andamento: 2, pendente: 1 } as const;
+        const cellRows = [cod, comp].filter((a): a is Assignment => !!a);
+        const dominant = cellRows
+          .reduce<Assignment | undefined>(
+            (best, a) =>
+              !best ||
+              (statusOrder[a.status] || 0) > (statusOrder[best.status] || 0)
+                ? a
+                : best,
+            undefined,
+          );
+        const status = dominant?.status;
+        // Criação ou promoção em curso: o desfecho ainda é do servidor.
+        const saving = savingUserId === r.user_id;
+
+        const isNonRemovable = status === "concluido" || status === "em_andamento";
+        // Codificação entregue ainda aceita a comparação da própria
+        // codificação, mediante confirmação — o mesmo planner da action.
+        const canAddSelfComparison =
+          planAssignmentCycle(cellRows).kind ===
+            "selfComparisonBesideDone" && !inComparison;
+        const isLocked = readOnly || (isNonRemovable && !canAddSelfComparison);
+
+        // Cor base pelo status
+        const baseColor = saving
+          ? "border-dashed border-brand text-foreground"
+          : status === "concluido"
+          ? "bg-green-500 border-green-600 text-white"
+          : status === "em_andamento"
+          ? "bg-yellow-400 border-yellow-500 text-white"
+          : cod && !comp
+          ? "bg-brand border-brand text-brand-foreground"
+          : comp && !cod
+          ? "bg-amber-500 border-amber-600 text-white"
+          : cod && comp
+          ? "bg-brand border-brand text-brand-foreground"
+          : "border-muted-foreground/30 hover:border-brand/50";
+
+        // Badge de tipo (C / R / C·R)
+        const badgeText =
+          cod && comp ? "C·R" : cod || saving ? "C" : comp ? "R" : null;
+
+        const statusIcon =
+          status === "concluido" ? "✓" : status === "em_andamento" ? "…" : null;
+
+        const cell = (
+          <button
+            type="button"
+            onClick={() =>
+              onCycle({
+                docId: doc.id,
+                userId: r.user_id,
+                docLabel: docLabel(doc),
+                researcherName: researcherName(r),
+              })
+            }
+            disabled={isLocked}
+            aria-busy={saving || undefined}
+            className={cn(
+              "relative size-6 rounded border transition-colors",
+              baseColor,
+              isLocked && "cursor-default",
+            )}
+            aria-label={
+              saving
+                ? "Salvando a atribuição…"
+                : !hasAny
+                ? "Atribuir codificação"
+                : canAddSelfComparison
+                ? "Codificação concluída (clique para atribuir a comparação da própria codificação)"
+                : cod && !comp
+                ? "Atribuição de codificação (clique para trocar por comparação)"
+                : comp && !cod
+                ? "Atribuição de comparação (clique para remover)"
+                : "Atribuição de codificação e comparação"
+            }
+          >
+            {statusIcon && (
+              <span className="text-xs leading-none">{statusIcon}</span>
+            )}
+            {badgeText && !statusIcon && (
+              <span className="text-[9px] font-semibold leading-none">
+                {badgeText}
+              </span>
+            )}
+            {badgeText && statusIcon && (
+              <span className="absolute -right-1 -top-1 rounded-sm bg-foreground/80 px-0.5 text-[8px] font-semibold leading-tight text-background">
+                {badgeText}
+              </span>
+            )}
+          </button>
+        );
+
+        const tooltipParts: string[] = [];
+        if (saving) tooltipParts.push("Codificação (salvando…)");
+        else if (cod) tooltipParts.push(`Codificação (${cod.status})`);
+        if (comp) tooltipParts.push(`Comparação (${comp.status})`);
+        if (comp?.self_comparison_approved_by) tooltipParts.push("Autocomparação liberada pelo coordenador");
+
+        return (
+          <td key={r.user_id} className="px-3 py-1.5 text-center">
+            {tooltipParts.length > 0 ? (
+              <Tooltip>
+                <TooltipTrigger asChild>{cell}</TooltipTrigger>
+                <TooltipContent side="top" className="text-xs">
+                  {tooltipParts.map((p, i) => (
+                    <div key={i}>{p}</div>
+                  ))}
+                </TooltipContent>
+              </Tooltip>
+            ) : (
+              cell
+            )}
+          </td>
+        );
+      })}
+    </tr>
+  );
+});
+
 export function AssignmentTable({ projectId, documents, researchers, assignments, readOnly = false }: AssignmentTableProps) {
   const [isPending, startTransition] = useTransition();
 
-  const [{ rows: optimisticAssignments, savingKey }, applyOptimistic] = useOptimistic<
+  const fromServer = useMemo<OptimisticState>(
+    () => ({ byDoc: groupByDoc(assignments), saving: null }),
+    [assignments],
+  );
+  const [{ byDoc, saving }, applyOptimistic] = useOptimistic<
     OptimisticState,
     OptimisticAction
-  >({ rows: assignments, savingKey: null }, cycleOptimistic);
-
-  const cellMap = new Map<string, CellState>();
-  for (const a of optimisticAssignments) {
-    const key = cellKey(a.document_id, a.user_id);
-    const entry = cellMap.get(key) || {};
-    if (a.type === "codificacao") entry.cod = a;
-    else entry.comp = a;
-    cellMap.set(key, entry);
-  }
-  // Um revisor ativo por documento (assignments_one_active_comparacao_per_doc):
-  // documento já em comparação não oferece a autocomparação.
-  const docsInComparison = new Set(
-    optimisticAssignments
-      .filter((a) => a.type === "comparacao" && a.status !== "concluido")
-      .map((a) => a.document_id),
-  );
+  >(fromServer, cycleOptimistic);
+  const shownAssignments = [...byDoc.values()].flat();
 
   // Par em que o passo seguinte daria a comparação a quem codificou o
   // documento: a action não grava e pede a confirmação do coordenador.
   const [selfComparison, setSelfComparison] = useState<SelfComparisonRequest | null>(null);
 
-  const handleCycle = (request: SelfComparisonRequest) => {
+  // Um passo por vez: o clique em qualquer célula é ignorado até a anterior
+  // voltar do servidor. É uma ref, e não `disabled` nos botões, porque desabilitar
+  // e reabilitar milhares deles a cada clique era boa parte da espera.
+  const cycling = useRef(false);
+  useEffect(() => {
+    if (!isPending) cycling.current = false;
+  }, [isPending]);
+
+  const handleCycle = useCallback((request: SelfComparisonRequest) => {
+    if (cycling.current) return;
+    cycling.current = true;
     startTransition(async () => {
       applyOptimistic({ docId: request.docId, userId: request.userId });
       const result = await cycleAssignment(projectId, request.docId, request.userId);
@@ -101,7 +269,7 @@ export function AssignmentTable({ projectId, documents, researchers, assignments
       else if (result.error) toast.error(result.error);
       else if (result.notice) toast.info(result.notice);
     });
-  };
+  }, [projectId, applyOptimistic, startTransition, setSelfComparison]);
 
   return (
     <TooltipProvider delayDuration={200}>
@@ -119,139 +287,22 @@ export function AssignmentTable({ projectId, documents, researchers, assignments
           </thead>
           <tbody>
             {documents.map((doc) => (
-              <tr key={doc.id} className="border-b">
-                <td className="px-3 py-1.5 font-mono text-xs">{docLabel(doc)}</td>
-                {researchers.map((r) => {
-                  const key = cellKey(doc.id, r.user_id);
-                  const state = cellMap.get(key) || {};
-                  const { cod, comp } = state;
-                  const hasAny = !!(cod || comp);
-
-                  // Prioridade para status visual: concluído > em_andamento > pendente
-                  const statusOrder = { concluido: 3, em_andamento: 2, pendente: 1 } as const;
-                  const cellRows = [cod, comp].filter((a): a is Assignment => !!a);
-                  const dominant = cellRows
-                    .reduce<Assignment | undefined>(
-                      (best, a) =>
-                        !best ||
-                        (statusOrder[a.status] || 0) > (statusOrder[best.status] || 0)
-                          ? a
-                          : best,
-                      undefined,
-                    );
-                  const status = dominant?.status;
-                  // Criação ou promoção em curso: o desfecho ainda é do servidor.
-                  const saving = savingKey === key;
-
-                  const isNonRemovable = status === "concluido" || status === "em_andamento";
-                  // Codificação entregue ainda aceita a comparação da própria
-                  // codificação, mediante confirmação — o mesmo planner da action.
-                  const canAddSelfComparison =
-                    planAssignmentCycle(cellRows).kind ===
-                      "selfComparisonBesideDone" && !docsInComparison.has(doc.id);
-                  const isLocked = readOnly || isPending || (isNonRemovable && !canAddSelfComparison);
-
-                  // Cor base pelo status
-                  const baseColor = saving
-                    ? "border-dashed border-brand text-foreground"
-                    : status === "concluido"
-                    ? "bg-green-500 border-green-600 text-white"
-                    : status === "em_andamento"
-                    ? "bg-yellow-400 border-yellow-500 text-white"
-                    : cod && !comp
-                    ? "bg-brand border-brand text-brand-foreground"
-                    : comp && !cod
-                    ? "bg-amber-500 border-amber-600 text-white"
-                    : cod && comp
-                    ? "bg-brand border-brand text-brand-foreground"
-                    : "border-muted-foreground/30 hover:border-brand/50";
-
-                  // Badge de tipo (C / R / C·R)
-                  const badgeText =
-                    cod && comp ? "C·R" : cod || saving ? "C" : comp ? "R" : null;
-
-                  const statusIcon =
-                    status === "concluido" ? "✓" : status === "em_andamento" ? "…" : null;
-
-                  const cell = (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleCycle({
-                          docId: doc.id,
-                          userId: r.user_id,
-                          docLabel: docLabel(doc),
-                          researcherName: researcherName(r),
-                        })
-                      }
-                      disabled={isLocked}
-                      aria-busy={saving || undefined}
-                      className={cn(
-                        "relative size-6 rounded border transition-colors",
-                        baseColor,
-                        isLocked && "cursor-default",
-                      )}
-                      aria-label={
-                        saving
-                          ? "Salvando a atribuição…"
-                          : !hasAny
-                          ? "Atribuir codificação"
-                          : canAddSelfComparison
-                          ? "Codificação concluída (clique para atribuir a comparação da própria codificação)"
-                          : cod && !comp
-                          ? "Atribuição de codificação (clique para trocar por comparação)"
-                          : comp && !cod
-                          ? "Atribuição de comparação (clique para remover)"
-                          : "Atribuição de codificação e comparação"
-                      }
-                    >
-                      {statusIcon && (
-                        <span className="text-xs leading-none">{statusIcon}</span>
-                      )}
-                      {badgeText && !statusIcon && (
-                        <span className="text-[9px] font-semibold leading-none">
-                          {badgeText}
-                        </span>
-                      )}
-                      {badgeText && statusIcon && (
-                        <span className="absolute -right-1 -top-1 rounded-sm bg-foreground/80 px-0.5 text-[8px] font-semibold leading-tight text-background">
-                          {badgeText}
-                        </span>
-                      )}
-                    </button>
-                  );
-
-                  const tooltipParts: string[] = [];
-                  if (saving) tooltipParts.push("Codificação (salvando…)");
-                  else if (cod) tooltipParts.push(`Codificação (${cod.status})`);
-                  if (comp) tooltipParts.push(`Comparação (${comp.status})`);
-                  if (comp?.self_comparison_approved_by) tooltipParts.push("Autocomparação liberada pelo coordenador");
-
-                  return (
-                    <td key={r.user_id} className="px-3 py-1.5 text-center">
-                      {tooltipParts.length > 0 ? (
-                        <Tooltip>
-                          <TooltipTrigger asChild>{cell}</TooltipTrigger>
-                          <TooltipContent side="top" className="text-xs">
-                            {tooltipParts.map((p, i) => (
-                              <div key={i}>{p}</div>
-                            ))}
-                          </TooltipContent>
-                        </Tooltip>
-                      ) : (
-                        cell
-                      )}
-                    </td>
-                  );
-                })}
-              </tr>
+              <AssignmentRow
+                key={doc.id}
+                doc={doc}
+                researchers={researchers}
+                assignments={byDoc.get(doc.id) ?? NO_ASSIGNMENTS}
+                savingUserId={saving?.docId === doc.id ? saving.userId : null}
+                readOnly={readOnly}
+                onCycle={handleCycle}
+              />
             ))}
           </tbody>
           <tfoot>
             <tr className="bg-muted/30">
               <td className="px-3 py-1.5 font-medium">Total</td>
               {researchers.map((r) => {
-                const forUser = optimisticAssignments.filter((a) => a.user_id === r.user_id);
+                const forUser = shownAssignments.filter((a) => a.user_id === r.user_id);
                 const codTotal = forUser.filter((a) => a.type === "codificacao").length;
                 const codDone = forUser.filter(
                   (a) => a.type === "codificacao" && a.status === "concluido",
