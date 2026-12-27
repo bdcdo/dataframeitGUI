@@ -68,7 +68,7 @@ describe("perguntas que já tinham mudado", () => {
         p_project_id: "p1", p_expected_revision: 4,
         p_plan: {
           read: { a1: ["em-r1", []], a2: ["em-r2", []], a3: ["em-r3", []] },
-          updates: ["a1", "a3"].map((id) => ({ id, reopened_fields: ["q3"], status: "em_andamento", completed_at: null })),
+          updates: ["a1", "a3"].map((id) => ({ id, reopened_fields: ["q3"] })),
         },
       },
     }]);

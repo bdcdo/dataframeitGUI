@@ -2,8 +2,9 @@ import { useMemo, useState } from "react";
 import { isFieldAnswered, missingRequiredHumanFields } from "@/lib/coding-completeness";
 import { isFieldVisible } from "@/lib/conditional";
 import { formatAnswerDisplay } from "@/lib/format-answer";
-import { resolveRequired } from "@/lib/pydantic-field";
+import { canConfirmAnswer } from "@/lib/reopened-questions";
 import { stableStringify } from "@/lib/schema-utils";
+import { isSubfieldRecord } from "@/lib/subfield-value";
 import type { PydanticField } from "@/lib/types";
 
 /** A codificação enviada em que perguntas alteradas voltaram a ficar em aberto. */
@@ -16,12 +17,15 @@ export interface ReopenedCoding {
   onConfirm: (fieldName: string, confirmed: boolean) => void;
 }
 
-const sameAnswer = (a: unknown, b: unknown) => stableStringify(a ?? null) === stableStringify(b ?? null);
+const isReopened = ({ previousAnswers }: ReopenedCoding, { name }: PydanticField) =>
+  Object.hasOwn(previousAnswers, name);
+
+const isChanged = ({ savedAnswers }: ReopenedCoding, { name }: PydanticField, answers: Record<string, unknown>) =>
+  stableStringify(answers[name] ?? null) !== stableStringify(savedAnswers[name] ?? null);
 
 function previousAnswerText({ subfields }: PydanticField, answer: unknown): string {
-  if (!subfields || typeof answer !== "object" || answer === null) return formatAnswerDisplay(answer);
-  const byKey = answer as Record<string, unknown>;
-  return subfields.map(({ key, label }) => `${label}: ${formatAnswerDisplay(byKey[key])}`).join("; ");
+  if (!subfields || !isSubfieldRecord(answer)) return formatAnswerDisplay(answer);
+  return subfields.map(({ key, label }) => `${label}: ${formatAnswerDisplay(answer[key])}`).join("; ");
 }
 
 /**
@@ -38,47 +42,40 @@ export function useReopenedQuestions(
 
   const openFields = useMemo(() => {
     if (!reopened) return visibleFields;
-    const { previousAnswers, savedAnswers } = reopened;
+    const { savedAnswers } = reopened;
     const missing = new Set(missingRequiredHumanFields(visibleFields, savedAnswers).map((f) => f.name));
     return visibleFields.filter(
       (field) =>
-        Object.hasOwn(previousAnswers, field.name) ||
+        isReopened(reopened, field) ||
         missing.has(field.name) ||
         !isFieldVisible(field, savedAnswers) ||
-        !sameAnswer(answers[field.name], savedAnswers[field.name]),
+        isChanged(reopened, field, answers),
     );
   }, [visibleFields, answers, reopened]);
 
-  const isChanged = (field: PydanticField) =>
-    !!reopened && !sameAnswer(answers[field.name], reopened.savedAnswers[field.name]);
-  const canConfirm = (field: PydanticField) =>
-    !resolveRequired(field.required) || isFieldAnswered(field, answers[field.name]);
-
   // Trocar a resposta ou confirmá-la resolve; a em branco cai na régua das
   // obrigatórias.
-  const toReview = reopened
-    ? visibleFields
-        .filter(
-          (field) =>
-            Object.hasOwn(reopened.previousAnswers, field.name) &&
-            !isChanged(field) &&
-            !(reopened.confirmed.has(field.name) && canConfirm(field)),
-        )
-        .map((field) => field.name)
-    : NOTHING;
-  // A lista entra em dependências de callback: a identidade sai do conteúdo.
-  const toReviewKey = JSON.stringify(toReview);
-  const stableToReview = useMemo(() => JSON.parse(toReviewKey) as string[], [toReviewKey]);
+  const toReview = useMemo(() => {
+    if (!reopened) return [];
+    return visibleFields
+      .filter(
+        (field) =>
+          isReopened(reopened, field) &&
+          !isChanged(reopened, field, answers) &&
+          !(reopened.confirmed.has(field.name) && canConfirmAnswer(field, answers[field.name])),
+      )
+      .map((field) => field.name);
+  }, [visibleFields, answers, reopened]);
 
   /** O que muda no card da pergunta em aberto; nada nas outras. */
   const reopenedCardProps = (field: PydanticField) =>
-    reopened && Object.hasOwn(reopened.previousAnswers, field.name)
+    reopened && isReopened(reopened, field)
       ? {
-          isAnswered: !stableToReview.includes(field.name) && isFieldAnswered(field, answers[field.name]),
+          isAnswered: !toReview.includes(field.name) && isFieldAnswered(field, answers[field.name]),
           previousAnswer: previousAnswerText(field, reopened.previousAnswers[field.name]),
-          isChanged: isChanged(field),
+          isChanged: isChanged(reopened, field, answers),
           isConfirmed: reopened.confirmed.has(field.name),
-          canConfirm: !readOnly && canConfirm(field),
+          canConfirm: !readOnly && canConfirmAnswer(field, answers[field.name]),
           onConfirm: reopened.onConfirm,
         }
       : undefined;
@@ -92,8 +89,6 @@ export function useReopenedQuestions(
     showsAll,
     setShowsAll,
     reopenedCardProps,
-    toReview: stableToReview,
+    toReview,
   };
 }
-
-const NOTHING: string[] = [];

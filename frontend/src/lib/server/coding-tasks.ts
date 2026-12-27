@@ -18,19 +18,22 @@ export interface LoadedCodingTask extends CodingTaskState {
   isArchived: boolean;
 }
 
-async function readTasks(client: SupabaseServerClient, projectId: string, roundId: string): Promise<TaskRow[]> {
-  return rowsOrThrow("assignments", await fetchAllAfterId<TaskRow>(() =>
-    client
-      .from("assignments")
-      .select("id, document_id, user_id, reopened_fields, documents!inner(excluded_at)")
-      .eq("project_id", projectId)
-      .eq("type", "codificacao")
-      .eq("round_id", roundId) as never,
-  ));
-}
-
-async function readCodings(client: SupabaseServerClient, projectId: string, roundId: string) {
-  const [responses, members] = await Promise.all([
+/** As tarefas de codificação da rodada corrente, com a resposta de cada uma. */
+export async function loadCodingTasks(
+  client: SupabaseServerClient,
+  projectId: string,
+  roundId: string | null,
+): Promise<LoadedCodingTask[]> {
+  if (!roundId) return [];
+  const [tasks, responses, members] = await Promise.all([
+    fetchAllAfterId<TaskRow>(() =>
+      client
+        .from("assignments")
+        .select("id, document_id, user_id, reopened_fields, documents!inner(excluded_at)")
+        .eq("project_id", projectId)
+        .eq("type", "codificacao")
+        .eq("round_id", roundId) as never,
+    ),
     fetchAllAfterId<ResponseRow>(() =>
       client
         .from("responses")
@@ -48,14 +51,7 @@ async function readCodings(client: SupabaseServerClient, projectId: string, roun
     rowsOrThrow("responses", responses).map((row) => [coderKey(row.document_id, row.respondent_id), row]),
   );
   const memberIds = new Set(rowsOrThrow("project_members", members).map((member) => member.user_id));
-  return { responseByCoder, memberIds };
-}
-
-function joinCodings(
-  tasks: readonly TaskRow[],
-  { responseByCoder, memberIds }: Awaited<ReturnType<typeof readCodings>>,
-): LoadedCodingTask[] {
-  return tasks.map((task) => ({
+  return rowsOrThrow("assignments", tasks).map((task) => ({
     task,
     response: responseByCoder.get(coderKey(task.document_id, task.user_id)) ?? null,
     isMember: memberIds.has(task.user_id),
@@ -63,23 +59,21 @@ function joinCodings(
   }));
 }
 
-/** As tarefas de codificação da rodada corrente, com a resposta de cada uma. */
-export async function loadCodingTasks(
-  client: SupabaseServerClient,
-  projectId: string,
-  roundId: string | null,
-): Promise<LoadedCodingTask[]> {
-  if (!roundId) return [];
-  const [tasks, codings] = await Promise.all([
-    readTasks(client, projectId, roundId),
-    readCodings(client, projectId, roundId),
-  ]);
-  return joinCodings(tasks, codings);
+async function hasReopenedTask(client: SupabaseServerClient, projectId: string, roundId: string) {
+  const tasks = rowsOrThrow("assignments", await client
+    .from("assignments")
+    .select("id")
+    .eq("project_id", projectId)
+    .eq("type", "codificacao")
+    .eq("round_id", roundId)
+    .neq("reopened_fields", "{}")
+    .limit(1));
+  return tasks.length > 0;
 }
 
 /**
  * O que o save do formulário muda nas perguntas em aberto. `null`: nenhuma foi
- * pedida e nenhuma está em aberto, e as respostas nem são lidas.
+ * pedida e nenhuma está em aberto, e as codificações nem são lidas.
  */
 export async function loadReopenPlan(
   client: SupabaseServerClient,
@@ -89,7 +83,6 @@ export async function loadReopenPlan(
   asked: readonly string[],
 ): Promise<ReopenPlan | null> {
   if (!roundId) return null;
-  const tasks = await readTasks(client, projectId, roundId);
-  if (asked.length === 0 && tasks.every((task) => task.reopened_fields.length === 0)) return null;
-  return planReopening(fields, joinCodings(tasks, await readCodings(client, projectId, roundId)), asked);
+  if (asked.length === 0 && !(await hasReopenedTask(client, projectId, roundId))) return null;
+  return planReopening(fields, await loadCodingTasks(client, projectId, roundId), asked);
 }

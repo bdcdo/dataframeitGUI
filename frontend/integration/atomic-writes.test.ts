@@ -904,7 +904,7 @@ describe("pergunta alterada volta a ficar em aberto só nela", () => {
     const { data: target } = await db.from("assignments").select("id").eq("document_id", documentId)
       .eq("user_id", colleague).single().throwOnError();
     const p_plan: ReopenPlan = {
-      read, updates: [{ id: target.id, reopened_fields: ["resumo"], status: "em_andamento", completed_at: null }],
+      read, updates: [{ id: target.id, reopened_fields: ["resumo"] }],
     };
     for (const userId of [researcher, outsider]) {
       signIn(userId);
@@ -916,6 +916,22 @@ describe("pergunta alterada volta a ficar em aberto só nela", () => {
     expect(await task(documentId, colleague)).toMatchObject({ status: "concluido", reopened_fields: [] });
     const { error } = await db.from("assignments").update({ reopened_fields: ["resumo"] }).eq("id", target.id);
     expect(error?.code).toBe("23514");
+  });
+
+  // Quem decide o status é o banco, pela resposta: obrigatória criada depois do
+  // envio não desfaz a conclusão, e a parcial continua aberta.
+  it("pergunta que volta à versão respondida solta a tarefa com o status da resposta", async () => {
+    const [whole, partial] = [await coded(researcher), await coded(researcher)];
+    const before = (await project()).pydantic_fields;
+    const [concluded] = await rows("responses", whole, "updated_at");
+    await db.from("responses").update({ is_partial: true }).eq("document_id", partial).throwOnError();
+    await change(["resumo"]);
+    for (const id of [whole, partial]) expect((await task(id)).reopened_fields).toEqual(["resumo"]);
+
+    signIn(coordinator);
+    expect(await saveSchemaFromGUI(projectId, before, { revision: (await project()).schema_revision })).toMatchObject({ status: "saved" });
+    expect(await task(whole)).toEqual({ status: "concluido", completed_at: concluded.updated_at, reopened_fields: [] });
+    expect(await task(partial)).toEqual({ status: "em_andamento", completed_at: null, reopened_fields: [] });
   });
 
   it("quem sai do projeto deixa a tarefa concluída, com a resposta anterior", async () => {

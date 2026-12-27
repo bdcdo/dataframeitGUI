@@ -16,7 +16,7 @@ import {
   formatType,
   propertyLabel,
 } from "@/lib/schema-change-format";
-import { isProjectScopedLogEntry, keptAnswers } from "@/lib/schema-utils";
+import { isProjectScopedLogEntry, KEPT_ANSWERS_NOTE, keptAnswers } from "@/lib/schema-utils";
 import {
   resolveAllowOther,
   resolveRequired,
@@ -133,7 +133,7 @@ export function FieldChangeDiff({ entry, defaultExpanded = true }: FieldChangeDi
           )}
           {keptAnswers(entry.changeSummary) && (
             <span className="text-[11px] text-muted-foreground">
-              respostas anteriores mantidas, sem pedir de novo
+              {KEPT_ANSWERS_NOTE}
             </span>
           )}
         </div>

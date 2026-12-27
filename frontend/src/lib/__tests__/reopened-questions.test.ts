@@ -112,7 +112,7 @@ describe("planReopening", () => {
   it("abre só o que foi pedido e a pessoa vê, e registra o que leu", () => {
     expect(planReopening(FIELDS, [state()], ["outra", "detalhe"])).toEqual({
       read: { t1: ["2026-12-01T00:00:00+00:00", []] },
-      updates: [{ id: "t1", reopened_fields: ["outra"], status: "em_andamento", completed_at: null }],
+      updates: [{ id: "t1", reopened_fields: ["outra"] }],
     });
   });
 
@@ -126,20 +126,12 @@ describe("planReopening", () => {
     expect(planReopening(FIELDS, [given], label === "sem nada pedido" ? [] : ["outra"]).updates).toEqual([]);
   });
 
-  it("pergunta que voltou à versão respondida solta a tarefa, com a conclusão que ela tinha", () => {
+  it("pergunta que voltou à versão respondida solta a tarefa", () => {
     const reverted = [FIELDS[0], detail, field("outra", { hash: "velho" })];
     expect(planReopening(reverted, [state({}, ["outra"])], []).updates).toEqual([
-      { id: "t1", reopened_fields: [], status: "concluido", completed_at: "2026-12-01T00:00:00+00:00" },
+      { id: "t1", reopened_fields: [] },
     ]);
   });
-});
-
-// A tarefa concluída não pode voltar em aberto sem nada a fazer: a fila esconde o
-// documento de resposta completa, e ela ficaria presa.
-it("obrigatória criada depois do envio não prende a tarefa que perdeu a marca", () => {
-  const fields = [FIELDS[0], detail, field("outra", { hash: "velho" }), field("nova")];
-  const given = state({ response: response({ answer_field_hashes: { gatilho: "gatilho-novo", outra: "velho", nova: "nova-novo" } }) }, ["outra"]);
-  expect(planReopening(fields, [given], []).updates).toMatchObject([{ reopened_fields: [], status: "concluido" }]);
 });
 
 describe("countReopenable", () => {
@@ -149,17 +141,18 @@ describe("countReopenable", () => {
 });
 
 describe("awaitingByDocument", () => {
-  it("junta as perguntas em aberto de quem codificou o documento, e ignora o LLM", () => {
+  it("junta as perguntas em aberto de quem codificou o documento, e ignora o LLM e a rodada anterior", () => {
     const row = (respondent_id: string | null, hashes: AnswerFieldHashes) => ({
       document_id: "d1", respondent_type: respondent_id ? "humano" : "llm", respondent_id,
       answers: { gatilho: "sim", outra: "sim" }, answer_field_hashes: hashes,
     });
-    const task = (user_id: string, reopened_fields: string[]) => ({ document_id: "d1", user_id, reopened_fields });
-    const awaiting = awaitingByDocument(
-      FIELDS,
-      [task("ana", ["outra"]), task("bia", ["gatilho", "outra"])],
-      [row("ana", { outra: "velho" }), row("bia", { gatilho: "velho", outra: "outra-novo" }), row(null, { outra: "velho" })],
-    );
+    const task = (user_id: string, reopened_fields: string[], round_id = "r2") => ({ document_id: "d1", user_id, round_id, reopened_fields });
+    const awaiting = awaitingByDocument({
+      fields: FIELDS,
+      currentRoundId: "r2",
+      tasks: [task("ana", ["outra"]), task("bia", ["gatilho", "outra"]), task("caio", ["detalhe"], "r1")],
+      responses: [row("caio", { gatilho: "gatilho-novo", detalhe: "velho" }), row("ana", { outra: "velho" }), row("bia", { gatilho: "velho", outra: "outra-novo" }), row(null, { outra: "velho" })],
+    });
     expect([...(awaiting.get("d1") ?? [])].toSorted()).toEqual(["gatilho", "outra"]);
   });
 });

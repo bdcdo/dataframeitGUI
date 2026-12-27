@@ -500,7 +500,8 @@ export interface SchemaLogEntry {
 
 // Marca do histórico: a coordenação alterou a pergunta e escolheu não pedir nova
 // resposta a quem já tinha codificado (#1128).
-const KEPT_ANSWERS_SUFFIX = "; respostas anteriores mantidas, sem pedir de novo";
+export const KEPT_ANSWERS_NOTE = "respostas anteriores mantidas, sem pedir de novo";
+const KEPT_ANSWERS_SUFFIX = `; ${KEPT_ANSWERS_NOTE}`;
 
 export function withKeptAnswersNote(entry: SchemaLogEntry): SchemaLogEntry {
   return { ...entry, change_summary: entry.change_summary + KEPT_ANSWERS_SUFFIX };

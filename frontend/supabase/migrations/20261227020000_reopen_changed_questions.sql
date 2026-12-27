@@ -31,7 +31,7 @@ COMMENT ON COLUMN public.assignments.reopened_fields IS
 -- ── Marcar ───────────────────────────────────────────────────────────────────
 -- `p_plan` (`planReopening`):
 --   {"read": {assignment_id: [responses.updated_at | null, reopened_fields]},
---    "updates": [{"id", "reopened_fields", "status", "completed_at"}]}
+--    "updates": [{"id", "reopened_fields"}]}
 -- `read` tem TODAS as tarefas de codificação da rodada corrente: tarefa ou
 -- resposta que apareça ou mude depois da leitura também recusa.
 --
@@ -78,13 +78,26 @@ BEGIN
     RAISE EXCEPTION 'as codificacoes mudaram depois da leitura' USING ERRCODE = 'P0R02';
   END IF;
 
+  -- Sem nenhuma em aberto, a tarefa volta ao status da resposta. `is_partial`, e
+  -- não a régua de hoje: obrigatória criada depois do envio não desfaz a
+  -- conclusão que ele teve. O gatilho de saída de membro, abaixo, faz igual.
   UPDATE public.assignments AS assignment
-  SET reopened_fields = ARRAY(
-        SELECT pg_catalog.jsonb_array_elements_text(entry.value -> 'reopened_fields')),
-      status = entry.value ->> 'status',
-      completed_at = (entry.value ->> 'completed_at')::timestamptz
-  FROM pg_catalog.jsonb_array_elements(p_plan -> 'updates') AS entry(value)
-  WHERE assignment.id = (entry.value ->> 'id')::uuid
+  SET reopened_fields = entry.fields,
+      status = CASE WHEN entry.is_open OR response.is_partial THEN 'em_andamento' ELSE 'concluido' END,
+      completed_at = CASE WHEN entry.is_open OR response.is_partial THEN NULL ELSE response.updated_at END
+  FROM (
+    SELECT (value ->> 'id')::uuid AS id,
+           ARRAY(SELECT pg_catalog.jsonb_array_elements_text(value -> 'reopened_fields')) AS fields,
+           pg_catalog.jsonb_array_length(value -> 'reopened_fields') > 0 AS is_open
+    FROM pg_catalog.jsonb_array_elements(p_plan -> 'updates')
+  ) AS entry, public.responses AS response
+  WHERE assignment.id = entry.id
+    AND response.project_id = assignment.project_id
+    AND response.document_id = assignment.document_id
+    AND response.respondent_id = assignment.user_id
+    AND response.respondent_type = 'humano'
+    AND response.round_id = assignment.round_id
+    AND response.is_latest
     AND assignment.project_id = p_project_id
     AND assignment.type = 'codificacao'
     AND assignment.round_id = v_round_id;
@@ -355,8 +368,8 @@ BEGIN
 
   UPDATE public.assignments AS a
   SET reopened_fields = '{}',
-      status = CASE WHEN r.is_partial THEN a.status ELSE 'concluido' END,
-      completed_at = CASE WHEN r.is_partial THEN a.completed_at ELSE r.updated_at END
+      status = CASE WHEN r.is_partial THEN 'em_andamento' ELSE 'concluido' END,
+      completed_at = CASE WHEN r.is_partial THEN NULL ELSE r.updated_at END
   FROM public.responses AS r
   WHERE a.project_id = OLD.project_id
     AND a.user_id = OLD.user_id

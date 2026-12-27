@@ -1,5 +1,5 @@
 import { Checkbox } from "@/components/ui/checkbox";
-import { plural } from "@/lib/utils";
+import { plural, toggleInSet } from "@/lib/utils";
 
 interface AskAgainListProps {
   legend: string;
@@ -21,9 +21,7 @@ export function AskAgainList({ legend, hint, questions, asked, onAskedChange }: 
             <Checkbox
               className="mt-0.5"
               checked={asked.has(name)}
-              onCheckedChange={(checked) =>
-                onAskedChange(checked === true ? asked.union(new Set([name])) : asked.difference(new Set([name])))
-              }
+              onCheckedChange={(checked) => onAskedChange(toggleInSet(asked, name, checked === true))}
             />
             <span className="min-w-0 break-words">
               <span className="font-mono text-xs">{name}</span>

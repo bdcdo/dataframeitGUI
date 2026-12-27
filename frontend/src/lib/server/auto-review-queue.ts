@@ -128,11 +128,9 @@ export async function loadAutoReviewQueue(
     decisions,
   });
   // Pergunta reaberta: a pessoa responde de novo antes de rever a resposta antiga.
-  const awaiting = awaitingByCoder(
-    fields,
-    reopenedRead.filter((task) => task.round_id === project?.current_round_id),
-    active,
-  );
+  const awaiting = awaitingByCoder({
+    fields, tasks: reopenedRead, currentRoundId: project?.current_round_id ?? null, responses: active,
+  });
   return {
     fields,
     cells,

@@ -432,7 +432,7 @@ describe("salvar o formulário pede de novo a pergunta alterada (#1128)", () => 
     expect(state.rpcs).toHaveLength(1);
     expect(reopenOf()).toEqual({
       read: { a1: ["em-r1", []] },
-      updates: [{ id: "a1", reopened_fields: ["q1"], status: "em_andamento", completed_at: null }],
+      updates: [{ id: "a1", reopened_fields: ["q1"] }],
     });
   });
 

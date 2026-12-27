@@ -12,6 +12,7 @@ import { sortByAssignmentStatus } from "@/lib/coding-sort";
 import { byUploadOrder } from "@/lib/document-order";
 import { fetchAllAfterId, rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import { awaitingQuestions, storedCoding } from "@/lib/reopened-questions";
+import { isHumanField } from "@/lib/pydantic-field";
 import type {
   AnswerFieldHashes,
   Document,
@@ -279,9 +280,7 @@ export default async function CodePage({
     return true;
   });
 
-  const fields = allFields.filter(
-    (f) => f.target !== "llm_only" && f.target !== "none",
-  );
+  const fields = allFields.filter(isHumanField);
   const existingAnswers: Record<string, Record<string, unknown>> = {};
   const existingJustifications: Record<string, Record<string, unknown>> = {};
   for (const d of filteredDocuments) {

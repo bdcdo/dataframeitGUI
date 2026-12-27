@@ -5,7 +5,7 @@
 // O que prova que a resposta é de outra versão da pergunta é o hash gravado nela
 // (`answer_field_hashes`). Resposta sem hash por campo (legado) não prova qual
 // pergunta mudou e nunca reabre.
-import { parseAnswerProvenance, type AnswerProvenance } from "@/lib/answer-staleness";
+import { answersCurrentQuestion, parseAnswerProvenance, type AnswerProvenance } from "@/lib/answer-staleness";
 import type { CodingResponseRow } from "@/lib/coding-initial-status";
 import { isFieldAnswered } from "@/lib/coding-completeness";
 import { isFieldVisible } from "@/lib/conditional";
@@ -26,11 +26,12 @@ interface StoredCoding {
 export function outdatedQuestions(fields: PydanticField[], { answers, provenance }: StoredCoding): string[] {
   if (provenance.kind === "legacy_unknown") return [];
   const shown = sanitizeStoredAnswers(fields, answers);
-  return fields.flatMap((field) => {
-    const answered = Object.hasOwn(provenance.hashes, field.name) ? provenance.hashes[field.name] : null;
-    const outdated = answered !== null && answered !== field.hash;
-    return outdated && isHumanField(field) && isFieldVisible(field, shown) ? [field.name] : [];
-  });
+  return fields
+    .filter(
+      (field) =>
+        !answersCurrentQuestion(provenance, field) && isHumanField(field) && isFieldVisible(field, shown),
+    )
+    .map((field) => field.name);
 }
 
 /** Das perguntas marcadas na tarefa, as que ainda esperam resposta. */
@@ -44,9 +45,13 @@ export function awaitingQuestions(
   return outdatedQuestions(fields, coding).filter((name) => reopened.has(name));
 }
 
+/** Só se confirma resposta que existe, ou o branco da pergunta opcional. */
+export const canConfirmAnswer = (field: PydanticField, answer: unknown) =>
+  !resolveRequired(field.required) || isFieldAnswered(field, answer);
+
 /**
  * Confirmações que valem: a pergunta está em aberto para a pessoa, aparece com as
- * respostas enviadas e tem resposta, ou é opcional.
+ * respostas enviadas e pode ser confirmada.
  */
 export function acceptedConfirmations(
   fields: PydanticField[],
@@ -60,7 +65,7 @@ export function acceptedConfirmations(
       (field) =>
         confirmable.has(field.name) &&
         isFieldVisible(field, submittedAnswers) &&
-        (!resolveRequired(field.required) || isFieldAnswered(field, submittedAnswers[field.name])),
+        canConfirmAnswer(field, submittedAnswers[field.name]),
     )
     .map((field) => field.name);
 }
@@ -119,13 +124,13 @@ export interface CodingTaskState {
 export interface ReopenPlan {
   /** O que o banco confere: por tarefa, `updated_at` da resposta e as marcas lidas. */
   read: Record<string, [string | null, string[]]>;
-  updates: { id: string; reopened_fields: string[]; status: string; completed_at: string | null }[];
+  updates: { id: string; reopened_fields: string[] }[];
 }
 
 /**
  * As marcas de cada tarefa sob `fields`, com as perguntas `asked` pedidas de novo.
  * A marca que perdeu o objeto (pergunta removida, escondida ou de volta à versão
- * respondida) sai, e a tarefa que ficou sem nenhuma volta ao status da resposta.
+ * respondida) sai. O status da tarefa decorre das marcas, e quem o grava é o banco.
  */
 export function planReopening(
   fields: PydanticField[],
@@ -142,23 +147,9 @@ export function planReopening(
       const next = awaitingQuestions(fields, storedCoding(response), wanted);
       const current = new Set(task.reopened_fields);
       if (next.length === current.size && next.every((name) => current.has(name))) return [];
-      const status =
-        next.length > 0
-          ? { status: "em_andamento", completed_at: null }
-          : statusBeforeReopening(response);
-      return [{ id: task.id, reopened_fields: next, ...status }];
+      return [{ id: task.id, reopened_fields: next }];
     }),
   };
-}
-
-/**
- * O status da tarefa sem perguntas em aberto. `is_partial`, e não a régua de hoje:
- * obrigatória criada depois do envio não desfaz a conclusão que ele teve.
- */
-function statusBeforeReopening({ is_partial, updated_at }: CodedResponse) {
-  return is_partial
-    ? { status: "em_andamento", completed_at: null }
-    : { status: "concluido", completed_at: updated_at };
 }
 
 /** Quantas codificações voltariam a ficar em aberto em cada pergunta. */
@@ -199,41 +190,43 @@ export interface ReopenableResponse {
 /** Chave de (documento, pessoa). */
 export const coderKey = (documentId: string, userId: string | null) => `${documentId}|${userId}`;
 
-/**
- * Por (documento, pessoa), as perguntas à espera de nova resposta. `tasks` são as
- * de codificação da rodada corrente, e `responses`, as vigentes.
- */
-export function awaitingByCoder(
-  fields: PydanticField[],
-  tasks: readonly Omit<CodingTask, "id">[],
-  responses: readonly ReopenableResponse[],
-): Map<string, ReadonlySet<string>> {
+interface AwaitingInput {
+  fields: PydanticField[];
+  /** Tarefas de codificação; a marca de rodada anterior ficou no histórico e não conta. */
+  tasks: readonly (Omit<CodingTask, "id"> & { round_id: string | null })[];
+  currentRoundId: string | null;
+  /** As vigentes. */
+  responses: readonly ReopenableResponse[];
+}
+
+/** Quem ainda deve nova resposta a quais perguntas. */
+function awaitingAnswers({ fields, tasks, currentRoundId, responses }: AwaitingInput) {
   const reopened = new Map(
     tasks.flatMap((task) =>
-      task.reopened_fields.length > 0
+      task.round_id === currentRoundId && task.reopened_fields.length > 0
         ? [[coderKey(task.document_id, task.user_id), task.reopened_fields] as const]
         : [],
     ),
   );
-  const awaiting = new Map<string, ReadonlySet<string>>();
-  if (reopened.size === 0) return awaiting;
-  for (const response of responses) {
-    if (response.respondent_type !== "humano") continue;
+  if (reopened.size === 0) return [];
+  return responses.flatMap((response) => {
+    if (response.respondent_type !== "humano") return [];
     const key = coderKey(response.document_id, response.respondent_id ?? null);
     const names = awaitingQuestions(fields, storedCoding(response), reopened.get(key) ?? []);
-    if (names.length > 0) awaiting.set(key, new Set(names));
-  }
-  return awaiting;
+    return names.length > 0 ? [{ key, documentId: response.document_id, names: new Set(names) }] : [];
+  });
+}
+
+/** Por (documento, pessoa), as perguntas à espera de nova resposta. */
+export function awaitingByCoder(input: AwaitingInput): Map<string, ReadonlySet<string>> {
+  return new Map(awaitingAnswers(input).map(({ key, names }) => [key, names]));
 }
 
 /** Como `awaitingByCoder`, com as perguntas de todos os codificadores do documento. */
-export function awaitingByDocument(
-  ...args: Parameters<typeof awaitingByCoder>
-): Map<string, ReadonlySet<string>> {
+export function awaitingByDocument(input: AwaitingInput): Map<string, ReadonlySet<string>> {
   const byDocument = new Map<string, ReadonlySet<string>>();
-  for (const [key, names] of awaitingByCoder(...args)) {
-    const documentId = key.split("|", 1)[0];
-    byDocument.set(documentId, (byDocument.get(documentId) ?? new Set()).union(names));
+  for (const { documentId, names } of awaitingAnswers(input)) {
+    byDocument.set(documentId, names.union(byDocument.get(documentId) ?? new Set()));
   }
   return byDocument;
 }

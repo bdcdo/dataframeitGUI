@@ -24,7 +24,7 @@ import { STALE_STATE_SQLSTATE } from "@/lib/pg-errors";
 import { resyncProjectCompareAssignments } from "@/lib/server/compare-assignment-sync";
 import { errorMessage } from "@/lib/utils";
 import { caughtErrorCopy, serverErrorCopy, type ServerError, type ServerErrorCopy } from "@/lib/server-error";
-import { generateFieldId } from "@/lib/pydantic-field";
+import { generateFieldId, isHumanField } from "@/lib/pydantic-field";
 import { parsePydanticFields, parseSaveablePydanticFields } from "@/lib/pydantic-field-schema";
 import {
   projectSchemaVersion,
@@ -387,7 +387,7 @@ interface SchemaSaveOptions {
    * Perguntas alteradas que a coordenação escolheu não pedir de novo. As demais
    * voltam a ficar em aberto para quem já as respondeu.
    */
-  keepAnswers?: readonly string[];
+  keepAnswers: readonly string[];
 }
 
 function schemaCommitArgs(
@@ -395,10 +395,10 @@ function schemaCommitArgs(
   expectedRevision: number,
   userId: string,
   prepared: PreparedSchemaCommit,
-  { suggestionId, keepAnswers = [] }: SchemaSaveOptions,
+  suggestionId: string | undefined,
+  kept: ReadonlySet<string>,
 ) {
   const { plan, targetVersion } = prepared;
-  const kept = new Set(keepAnswers);
   return {
     p_suggestion_id: suggestionId ?? null,
     p_project_id: projectId,
@@ -447,9 +447,8 @@ async function persistSchema(
   fields: PydanticField[],
   expectedBaseline: SchemaBaselineIdentity,
   loaded: Exclude<AuthenticatedSchemaContextLoad, { result: SchemaSaveResult }>,
-  options: SchemaSaveOptions = {},
+  { suggestionId, keepAnswers }: SchemaSaveOptions,
 ): Promise<SchemaSaveResult> {
-  const { suggestionId, keepAnswers = [] } = options;
   const { supabase, userId, context } = loaded;
   const prepared = prepareSchemaCommit(fields, context);
   if ("result" in prepared) return prepared.result;
@@ -475,7 +474,10 @@ async function persistSchema(
     : "commit_project_schema";
   const { fieldsWithHash } = prepared.plan;
   const kept = new Set(keepAnswers);
-  const asked = changedQuestions(context.oldFields, fieldsWithHash).filter((name) => !kept.has(name));
+  const changed = new Set(changedQuestions(context.oldFields, fieldsWithHash));
+  const asked = fieldsWithHash
+    .filter((field) => isHumanField(field) && changed.has(field.name) && !kept.has(field.name))
+    .map((field) => field.name);
   // O formulário e as perguntas reabertas gravam juntos. Envio de codificação no
   // meio recusa com P0R02, e a leitura é refeita.
   const commit = async () => {
@@ -484,7 +486,7 @@ async function persistSchema(
     );
     const written = await supabase
       .rpc("commit_schema_and_reopen", {
-        ...schemaCommitArgs(projectId, expectedBaseline.revision, userId, prepared, options),
+        ...schemaCommitArgs(projectId, expectedBaseline.revision, userId, prepared, suggestionId, kept),
         p_reopen: reopen,
       })
       .single();
@@ -609,7 +611,7 @@ export async function toggleLlmField(
         fields = fields.filter((f) => f.name !== fieldDef.name);
       }
       // react-doctor-disable-next-line react-doctor/async-await-in-loop
-      result = await persistSchema(projectId, fields, baseline, loaded);
+      result = await persistSchema(projectId, fields, baseline, loaded, { keepAnswers: [] });
     }
     if (result.status !== "conflict" || attempt === 1) return result;
     baseline = { revision: result.current.revision };

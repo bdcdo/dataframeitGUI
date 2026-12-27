@@ -202,15 +202,14 @@ function buildCodingAssignedByDoc(
   return codingAssignedByDoc;
 }
 
-// Só a rodada corrente: a marca de rodada anterior ficou no histórico.
 function buildAwaitingByDoc(
   fields: PydanticField[],
   allAssignments: readonly AssignmentRow[],
   responses: readonly RawResponseRow[],
   currentRoundId: string | null,
 ): Map<string, ReadonlySet<string>> {
-  const tasks = allAssignments.filter((a) => a.type === "codificacao" && a.round_id === currentRoundId);
-  return awaitingByDocument(fields, tasks, responses);
+  const tasks = allAssignments.filter((a) => a.type === "codificacao");
+  return awaitingByDocument({ fields, tasks, currentRoundId, responses });
 }
 
 // Status per user-doc for compare assignment (used in list and panel).

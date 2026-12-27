@@ -167,7 +167,7 @@ describe("aba Comentários", () => {
 describe("Codificar", () => {
   const view = async () => propsOf(await CodeRoute({ params, searchParams }), CodingPage);
   const assignment = (n: string) => ({
-    id: `a${n}`, project_id: PROJECT, user_id: MEMBER, type: "codificacao", round_id: ROUND, status: "pendente",
+    id: `a${n}`, project_id: PROJECT, user_id: MEMBER, type: "codificacao", round_id: ROUND, status: "pendente", reopened_fields: [],
     document_id: `d${n}`, "documents.excluded_at": null, documents: { id: `d${n}`, external_id: `EXT-${n}`, title: null, created_at: at(0) },
   });
 
