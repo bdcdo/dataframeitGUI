@@ -8,9 +8,12 @@ import { createSupabaseServer } from "@/lib/supabase/server";
 import { saveResponse } from "@/actions/responses";
 import { submitVerdict } from "@/actions/reviews";
 import { confirmEquivalentVerdict, unmarkEquivalencePair } from "@/actions/equivalences";
+import { cycleAssignment, smartRandomize } from "@/actions/assignments";
 import { reopenReviewComment, resolveReviewComment } from "@/actions/stats";
+import { resyncProjectCompareAssignments } from "@/lib/server/compare-assignment-sync";
 import { resolveCompareStatus } from "@/lib/compare-assignment-status";
 import { reviewIsValid } from "@/lib/review-validity";
+import type { SupabaseServerClient } from "@/lib/supabase/server";
 import type { PydanticField } from "@/lib/types";
 
 // Resposta e status da tarefa gravam juntos, ou nada grava. A segunda escrita é
@@ -31,6 +34,7 @@ const FIELDS = [
   { id: randomUUID(), hash: HASH.observacao, name: "observacao", type: "text", description: "Observação livre" },
   { id: randomUUID(), hash: HASH.grau, name: "grau", type: "single", options: ["Alto", "Baixo"], description: "Grau", required: false },
 ] as PydanticField[];
+const COMPLETE = { resumo: "Primeiro", observacao: "Segundo" };
 const users = new Map<string, string>();
 let db: ReturnType<typeof createSupabaseAdmin>;
 let researcher: string;
@@ -108,6 +112,10 @@ async function assign(documentId: string, userId: string, type: string, extra: o
   return data.id as string;
 }
 
+const otherRound = async () =>
+  (await db.from("rounds").insert({ project_id: projectId, label: randomUUID() }).select("id").single().throwOnError())
+    .data.id as string;
+
 async function seedResponse(documentId: string, userId: string, answers: Record<string, string>) {
   const { data } = await db.from("responses").insert({
     project_id: projectId, document_id: documentId, respondent_id: userId, respondent_type: "humano",
@@ -141,10 +149,30 @@ const comparisonRead = async (documentId: string, fields: string[]) => ({
 const vote = (documentId: string, fieldName: string, verdict: string) =>
   submitVerdict({ projectId, documentId, fieldName, verdict });
 
-// O voto direto na função, com a sessão presa a quem está logado agora.
-async function rpcVote(documentId: string, verdict: string, comparisonArg: object | null = null) {
+const later = <T>(run: () => PromiseLike<T>) => new Promise((resolve) => setTimeout(resolve, 200)).then(run);
+const concluded = (at = new Date().toISOString()) => ({ status: "concluido", completed_at: at });
+
+// Um cliente com a sessão presa a quem está logado agora: as chamadas simultâneas
+// de duas pessoas não trocam de sessão no meio.
+async function sessionClient() {
   const token = await session.getToken();
-  const client = createClient(apiUrl, anonKey, { accessToken: async () => token });
+  return createClient(apiUrl, anonKey, { accessToken: async () => token });
+}
+
+// O envio completo de quem está logado agora, direto na função.
+async function rpcSave(documentId: string) {
+  const client = await sessionClient();
+  return async () => client.rpc("save_coding_response", {
+    p_project_id: projectId, p_document_id: documentId, p_round_id: roundId,
+    p_expected_response_id: null, p_expected_updated_at: null, p_expected_schema_revision: 0,
+    p_answers: COMPLETE, p_justifications: null, p_answer_field_hashes: HASH, p_stamps_schema_version: false,
+    p_is_partial: false, p_completes_assignment: true, p_respondent_name: null, p_fallback_name: "x@example.test",
+  }).throwOnError();
+}
+
+// O voto direto na função.
+async function rpcVote(documentId: string, verdict: string, comparisonArg: object | null = null) {
+  const client = await sessionClient();
   return async () => client.rpc("submit_compare_verdict", {
     p_project_id: projectId, p_document_id: documentId, p_field_name: "resumo", p_verdict: verdict, p_chosen_response_id: null,
     p_comment: null, p_response_snapshot: null, p_ambiguity_body: "Ambíguo", p_equivalences: null, p_comparison: comparisonArg,
@@ -187,12 +215,18 @@ beforeAll(async () => {
       IF COALESCE(NEW.document_id, OLD.document_id)::text = TG_ARGV[0] THEN PERFORM pg_catalog.pg_sleep(0.5); END IF;
       RETURN COALESCE(NEW, OLD);
     END $$;
-    REVOKE ALL ON FUNCTION public.test_forced_failure(), public.test_slow_write() FROM PUBLIC, anon, authenticated;`);
+    CREATE FUNCTION public.test_unnamed_check() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
+    BEGIN
+      IF NEW.document_id::text = TG_ARGV[0] THEN RAISE EXCEPTION 'outra regra' USING ERRCODE = '23514'; END IF;
+      RETURN NEW;
+    END $$;
+    REVOKE ALL ON FUNCTION public.test_forced_failure(), public.test_slow_write(), public.test_unnamed_check()
+      FROM PUBLIC, anon, authenticated;`);
 });
 
 afterAll(async () => {
   if (users.size) {
-    sql("DROP FUNCTION IF EXISTS public.test_forced_failure(), public.test_slow_write() CASCADE;");
+    sql("DROP FUNCTION IF EXISTS public.test_forced_failure(), public.test_slow_write(), public.test_unnamed_check() CASCADE;");
     const ids = [...users.keys()];
     await db.from("projects").delete().eq("id", projectId).throwOnError();
     await db.from("clerk_user_mapping").delete().in("supabase_user_id", ids).throwOnError();
@@ -200,8 +234,6 @@ afterAll(async () => {
   }
   vi.unstubAllEnvs();
 });
-
-const COMPLETE = { resumo: "Primeiro", observacao: "Segundo" };
 
 describe("a segunda gravação falha", () => {
   it("codificação nova: nem a resposta fica, e repetir grava as duas", async () => {
@@ -499,6 +531,129 @@ describe("comparação: comentário de ambiguidade e status", () => {
       expect([reviews, fields, await status(documentId, coordinator, "comparacao")])
         .toEqual([reviews, fields, resolveCompareStatus(fields, new Set(valid.map((review) => review.field_name)))]);
     }
+  });
+});
+
+describe("ressincronização da comparação", () => {
+  const resync = (client: SupabaseServerClient, documentId: string) =>
+    resyncProjectCompareAssignments(client, projectId, { documentIds: [documentId] });
+
+  // Os vereditos que concluíram as duas já não valem, como depois de mudar a
+  // pergunta. A mais recente é a primeira a reabrir, e o banco a recusa.
+  it.each([
+    ["com a sessão da coordenação (schema salvo)", () => createSupabaseServer()],
+    ["com a service key (equivalência propagada e script)", async () => db as unknown as SupabaseServerClient],
+  ])("quem codificou depois de concluir não impede os revisores seguintes, %s", async (_label, makeClient) => {
+    signIn(coordinator);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { documentId, assignmentId } = await comparison();
+    await db.from("assignments").update(concluded()).eq("id", assignmentId).throwOnError();
+    const next = await assign(documentId, outsider, "comparacao", concluded("2026-01-01T00:00:00Z"));
+    await seedResponse(documentId, coordinator, { resumo: "C", observacao: "Z" });
+
+    const { changes } = await resync(await makeClient(), documentId);
+
+    expect(changes).toEqual([{ assignmentId: next, documentId, userId: outsider, from: "concluido", to: "pendente" }]);
+    expect(await status(documentId, outsider, "comparacao")).toBe("pendente");
+    expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
+    expect(warn.mock.calls[0][0]).toContain("regression_blocked_by_own_coding");
+    warn.mockRestore();
+  });
+
+  it("o voto que chega durante a ressincronização não é desfeito", async () => {
+    signIn(coordinator);
+    const { documentId, assignmentId } = await comparison();
+    await vote(documentId, "resumo", "A");
+    // Status atrasado: a ressincronização tem o que gravar.
+    await db.from("assignments").update({ status: "pendente" }).eq("id", assignmentId).throwOnError();
+    await withTrigger("test_slow_write", "BEFORE UPDATE", "assignments", documentId, () =>
+      Promise.all([vote(documentId, "observacao", "X"), later(() => resync(db as never, documentId))]));
+    expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
+  });
+
+  it("tarefa de rodada que já fechou não é gravada", async () => {
+    const documentId = await newDocument();
+    const id = await assign(documentId, outsider, "comparacao", { round_id: await otherRound(), ...concluded() });
+    await db.rpc("sync_compare_assignment", {
+      p_assignment_id: id, p_comparison: await comparisonRead(documentId, ["resumo"]),
+    }).throwOnError();
+    expect(await status(documentId, outsider, "comparacao")).toBe("concluido");
+  });
+
+  it("23514 de outra regra não passa por recusa esperada", async () => {
+    signIn(coordinator);
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { documentId } = await comparison();
+    await withTrigger("test_unnamed_check", "BEFORE UPDATE", "assignments", documentId, async () => {
+      expect(await vote(documentId, "resumo", "A")).toMatchObject({ error: expect.any(String) });
+    });
+    expect(await rows("reviews", documentId)).toEqual([]);
+    consoleError.mockRestore();
+  });
+});
+
+describe("atribuição enquanto o pesquisador codifica", () => {
+  const lottery = (documentId: string) => smartRandomize({
+    projectId, type: "codificacao", mode: "append", balancing: "round", researchersPerDoc: 1,
+    participantIds: [researcher], filters: { manualDocIds: [documentId] },
+  });
+  const manual = (documentId: string) => cycleAssignment(projectId, documentId, researcher);
+  const setup = async () => {
+    const documentId = await newDocument();
+    signIn(researcher);
+    const send = await rpcSave(documentId);
+    signIn(coordinator);
+    return { documentId, send };
+  };
+
+  it.each([["manual", manual], ["sorteio", lottery]])("%s: envio gravado depois da leitura nasce concluído", async (_label, run) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { documentId, send } = await setup();
+    // A resposta está gravada e ainda invisível quando a atribuição a lê.
+    const [, result] = await withTrigger("test_slow_write", "AFTER INSERT", "responses", documentId, () =>
+      Promise.all([send(), later(() => run(documentId))]));
+    expect((result as { error?: string }).error).toBeUndefined();
+    const [{ updated_at }] = await rows("responses", documentId, "updated_at");
+    expect(await rows("assignments", documentId, "status, completed_at")).toEqual([concluded(updated_at as string)]);
+    warn.mockRestore();
+  });
+
+  it.each([["manual", manual], ["sorteio", lottery]])("%s: envio que chega durante a inserção conclui a tarefa", async (_label, run) => {
+    const { documentId, send } = await setup();
+    await withTrigger("test_slow_write", "BEFORE INSERT", "assignments", documentId, () =>
+      Promise.all([run(documentId), later(send)]));
+    expect(await status(documentId, researcher)).toBe("concluido");
+  });
+
+  it("promover a comparação não leva junto a conclusão que acabou de chegar", async () => {
+    const { documentId, send } = await setup();
+    await assign(documentId, researcher, "codificacao");
+    const [, result] = await withTrigger("test_slow_write", "BEFORE UPDATE", "assignments", documentId, () =>
+      Promise.all([send(), later(() => manual(documentId))]));
+    expect(result).toEqual({ error: "Não foi possível alterar a atribuição. Tente novamente." });
+    expect(await rows("assignments", documentId, "type, status")).toEqual([{ type: "codificacao", status: "concluido" }]);
+  });
+
+  it("remover a atribuição não apaga a conclusão que acabou de chegar", async () => {
+    const { documentId, send } = await setup();
+    await assign(documentId, researcher, "codificacao");
+    await assign(documentId, researcher, "comparacao", { self_comparison_approved_by: coordinator });
+    await withTrigger("test_slow_write", "BEFORE UPDATE", "assignments", documentId, () =>
+      Promise.all([send(), later(() => manual(documentId))]));
+    expect(await status(documentId, researcher)).toBe("concluido");
+  });
+
+  it("só a coordenação cria a atribuição pela função, e só na rodada corrente", async () => {
+    const { documentId } = await setup();
+    const create = async (round: string) => (await (await sessionClient()).rpc("create_coding_assignment", {
+      p_project_id: projectId, p_round_id: round, p_assignment: {
+        document_id: documentId, user_id: researcher, ...concluded(), response_id: null, response_updated_at: null,
+      },
+    })).error;
+    expect((await create(await otherRound()))?.code).toBe("P0R02");
+    signIn(researcher);
+    expect(await create(roundId)).not.toBeNull();
+    expect(await rows("assignments", documentId)).toEqual([]);
   });
 });
 

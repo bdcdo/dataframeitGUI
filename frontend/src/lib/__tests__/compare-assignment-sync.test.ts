@@ -2,12 +2,13 @@
 // depois de gravar o schema e pelo script de pós-deploy. O caso que a motivou:
 // a pergunta muda, o veredito perde a validade, e o assignment ficava
 // "concluido" com o campo pendente até alguém votar de novo no documento.
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { PydanticField } from "@/lib/types";
 import {
-  callsOf,
   makeFilterAwareSupabaseMock,
   type QueryError,
+  type RpcCall,
+  type RpcResult,
   type WriteCall,
 } from "@/test-utils/supabase-mock";
 import { resyncProjectCompareAssignments } from "@/lib/server/compare-assignment-sync";
@@ -23,42 +24,19 @@ let writeCalls: WriteCall[];
 let tableData: Record<string, unknown[]>;
 let queryErrors: Record<string, QueryError | null>;
 
-const client = () => makeFilterAwareSupabaseMock({ tableData, writeCalls, queryErrors }) as never;
+let rpcCalls: RpcCall[];
+let syncResults: RpcResult | RpcResult[];
 
-// O mock com o índice parcial do banco nas atualizações de `assignments`:
-// grava o status na linha, e recusa com 23505 a que tornaria ativa uma segunda
-// comparação no mesmo documento.
-function activeIndexClient() {
-  const base = makeFilterAwareSupabaseMock({ tableData, writeCalls, queryErrors });
-  return {
-    ...base,
-    from: (table: string) => {
-      const builder = base.from(table) as Record<string, unknown>;
-      if (table !== "assignments") return builder;
-      builder.update = (payload: { status: string; completed_at: string | null }) => ({
-        eq: async (_column: string, id: string) => {
-          const rows = tableData.assignments as Array<{ id: string; document_id: string; status: string; completed_at: string | null }>;
-          const row = rows.find((r) => r.id === id)!;
-          const otherActive = rows.some((r) => r.document_id === row.document_id && r.id !== id && r.status !== "concluido");
-          if (payload.status !== "concluido" && otherActive) {
-            return { error: { code: "23505", message: 'duplicate key value violates unique constraint "assignments_one_active_comparacao_per_doc"' } };
-          }
-          row.status = payload.status;
-          row.completed_at = payload.completed_at;
-          return { error: null };
-        },
-      });
-      return builder;
-    },
-  } as never;
-}
-const updates = () => callsOf(writeCalls, "update", "assignments");
+const client = () => makeFilterAwareSupabaseMock({
+  tableData, writeCalls, queryErrors, rpcCalls, rpcResults: { sync_compare_assignment: syncResults },
+}) as never;
+const synced = () => rpcCalls.map((call) => (call.args as { p_assignment_id: string }).p_assignment_id);
 
 const resp = (id: string, documentId: string, decisao: string) => ({
   id, project_id: "p1", document_id: documentId, respondent_type: "humano", respondent_id: id,
   is_latest: true, is_partial: false,
   schema_version_major: 2, schema_version_minor: 0, schema_version_patch: 0,
-  answers: { decisao }, answer_field_hashes: null,
+  answers: { decisao }, answer_field_hashes: null, updated_at: "2026-09-01T00:00:00Z",
 });
 
 const review = (id: string, documentId: string, fieldHash: string, reviewer = "rev1") => ({
@@ -75,12 +53,14 @@ const assignment = (id: string, documentId: string, status: string, userId = "re
 
 beforeEach(() => {
   writeCalls = [];
+  rpcCalls = [];
+  syncResults = { data: null };
   queryErrors = {};
   tableData = {
     projects: [{
       id: "p1", name: "Projeto", pydantic_fields: FIELDS,
       schema_version_major: 2, schema_version_minor: 0, schema_version_patch: 0,
-      current_round_id: RODADA_ATUAL,
+      current_round_id: RODADA_ATUAL, schema_revision: 7,
     }],
     assignments: [assignment("a-doc1", "doc1", "concluido"), assignment("a-doc2", "doc2", "concluido")],
     // Os dois documentos divergem em `decisao`.
@@ -99,14 +79,22 @@ describe("resyncProjectCompareAssignments", () => {
       checked: 2,
       changes: [{ assignmentId: "a-doc2", documentId: "doc2", userId: "rev1", from: "concluido", to: "pendente" }],
     });
-    expect(updates()).toEqual([expect.objectContaining({ payload: { status: "pendente", completed_at: null } })]);
+    // O banco recebe a leitura, e é ele que decide o status.
+    expect(rpcCalls).toEqual([{ fn: "sync_compare_assignment", args: {
+      p_assignment_id: "a-doc2",
+      p_comparison: {
+        fields_to_resolve: ["decisao"], schema_revision: 7,
+        responses: { "doc2-a": "2026-09-01T00:00:00Z", "doc2-b": "2026-09-01T00:00:00Z" },
+      },
+    } }]);
+    expect(writeCalls).toEqual([]);
   });
 
   it("dryRun lista o que mudaria sem gravar", async () => {
     const report = await resyncProjectCompareAssignments(client(), "p1", { dryRun: true });
 
     expect(report.changes.map((c) => c.assignmentId)).toEqual(["a-doc2"]);
-    expect(updates()).toHaveLength(0);
+    expect(rpcCalls).toEqual([]);
   });
 
   it("é idempotente: com os status já certos, não grava nada", async () => {
@@ -115,7 +103,7 @@ describe("resyncProjectCompareAssignments", () => {
     const report = await resyncProjectCompareAssignments(client(), "p1");
 
     expect(report.changes).toEqual([]);
-    expect(updates()).toHaveLength(0);
+    expect(rpcCalls).toEqual([]);
   });
 
   it("conclui o assignment cujo veredito válido nunca tinha fechado o documento", async () => {
@@ -124,7 +112,6 @@ describe("resyncProjectCompareAssignments", () => {
     const report = await resyncProjectCompareAssignments(client(), "p1");
 
     expect(report.changes).toEqual([expect.objectContaining({ assignmentId: "a-doc1", to: "concluido" })]);
-    expect(updates()[0]?.payload).toMatchObject({ status: "concluido" });
   });
 
   it("lê além da primeira página do PostgREST", async () => {
@@ -142,21 +129,53 @@ describe("resyncProjectCompareAssignments", () => {
   });
 
   // Só uma comparação pode estar ativa por documento e rodada (índice parcial
-  // assignments_one_active_comparacao_per_doc_round). Com duas concluídas de
-  // revisores diferentes que regridem, reabre a concluída mais recentemente; a
-  // outra bate no índice e fica concluída.
-  it("com duas concluídas no mesmo documento e nenhuma ativa, reabre a mais recente", async () => {
+  // assignments_one_active_comparacao_per_doc_round): a ordem decide quem reabre,
+  // e a recusa da seguinte só vai ao log.
+  it("com duas concluídas no mesmo documento, reabre a mais recente primeiro e não conta a recusada", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     tableData.assignments = [
       { ...assignment("a-antiga", "doc2", "concluido", "rev1"), completed_at: "2026-08-01T00:00:00Z" },
       { ...assignment("a-recente", "doc2", "concluido", "rev2"), completed_at: "2026-09-10T00:00:00Z" },
     ];
+    syncResults = [{ data: null }, { data: {
+      assignmentId: "a-antiga", previousStatus: "concluido", intendedStatus: "pendente", errorCode: "23505",
+    } }];
 
-    await resyncProjectCompareAssignments(activeIndexClient(), "p1");
+    const report = await resyncProjectCompareAssignments(client(), "p1");
 
-    const statusOf = (id: string) =>
-      (tableData.assignments as Array<{ id: string; status: string }>).find((a) => a.id === id)?.status;
-    expect(statusOf("a-recente")).toBe("pendente");
-    expect(statusOf("a-antiga")).toBe("concluido");
+    expect(synced()).toEqual(["a-recente", "a-antiga"]);
+    expect(report.changes.map((change) => change.assignmentId)).toEqual(["a-recente"]);
+    expect(warn.mock.calls).toEqual([[expect.stringContaining("regression_blocked_by_active_assignment")]]);
+    warn.mockRestore();
+  });
+
+  describe("documento que muda entre a leitura e a gravação", () => {
+    const stale = { error: { code: "P0R02", message: "o documento mudou depois da leitura" } };
+    beforeEach(() => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      return () => warn.mockRestore();
+    });
+
+    it("é relido e refeito uma vez, sem repetir os outros", async () => {
+      tableData.reviews = [];
+      syncResults = [stale, { data: null }, { data: null }];
+
+      const report = await resyncProjectCompareAssignments(client(), "p1");
+
+      expect(synced()).toEqual(["a-doc1", "a-doc2", "a-doc1"]);
+      expect(report.checked).toBe(2);
+      expect(report.changes.map((change) => change.assignmentId).sort()).toEqual(["a-doc1", "a-doc2"]);
+    });
+
+    it("se muda de novo, a ressincronização falha", async () => {
+      syncResults = [stale, stale];
+      await expect(resyncProjectCompareAssignments(client(), "p1")).rejects.toThrow(/mudaram de novo.*doc2/);
+    });
+  });
+
+  it("falha do banco que não é recusa esperada lança", async () => {
+    syncResults = { error: { code: "XX000", message: "caiu" } };
+    await expect(resyncProjectCompareAssignments(client(), "p1")).rejects.toThrow("caiu");
   });
 
   // Comparação de rodada antiga é histórico. Reabri-la chamaria um segundo
@@ -173,7 +192,7 @@ describe("resyncProjectCompareAssignments", () => {
       checked: 2,
       changes: [{ assignmentId: "a-doc2", documentId: "doc2", userId: "rev1", from: "concluido", to: "pendente" }],
     });
-    expect(updates()).toEqual([expect.objectContaining({ payload: { status: "pendente", completed_at: null } })]);
+    expect(synced()).toEqual(["a-doc2"]);
   });
 
   it("projeto sem rodada corrente não tem o que ressincronizar", async () => {
@@ -183,7 +202,7 @@ describe("resyncProjectCompareAssignments", () => {
     const report = await resyncProjectCompareAssignments(client(), "p1");
 
     expect(report).toEqual({ checked: 0, changes: [] });
-    expect(updates()).toHaveLength(0);
+    expect(rpcCalls).toEqual([]);
   });
 
   it("não mexe em assignment de outro tipo", async () => {
@@ -192,7 +211,7 @@ describe("resyncProjectCompareAssignments", () => {
     const report = await resyncProjectCompareAssignments(client(), "p1");
 
     expect(report).toEqual({ checked: 0, changes: [] });
-    expect(updates()).toHaveLength(0);
+    expect(rpcCalls).toEqual([]);
   });
 });
 

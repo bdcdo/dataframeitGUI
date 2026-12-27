@@ -10,24 +10,12 @@ import { fetchProjectValueEquivalences } from "@/lib/server/value-equivalence-qu
 import {
   COMPARE_PROJECT_SELECT,
   COMPARE_RESPONSE_SELECT,
-  compareFieldsToResolve,
+  readComparisonOf,
   type CompareCell,
   type CompareProjectRow,
+  type CompareResponseRow,
+  type ComparisonRead,
 } from "@/lib/server/compare-assignment-sync";
-
-type SyncProjectRow = CompareProjectRow & { current_round_id: string | null; schema_revision: number };
-
-/**
- * O `p_comparison` das RPCs da Comparação: os campos que o revisor precisa
- * resolver para concluir o documento, e a leitura de que saíram, que o banco
- * confere. `null`: não há tarefa dele na rodada corrente, ou não há par a
- * comparar, e o status fica como está.
- */
-export type ComparisonRead = {
-  fields_to_resolve: string[];
-  schema_revision: number;
-  responses: Record<string, string>;
-} | null;
 
 /** As equivalências como ficam depois da ação que está para ser gravada. */
 export type EquivalencesAfterWrite = (
@@ -37,7 +25,7 @@ export type EquivalencesAfterWrite = (
 
 /** O schema do projeto e se o revisor tem comparação do documento na rodada corrente. */
 export interface CompareState {
-  project: SyncProjectRow | null;
+  project: CompareProjectRow | null;
   hasAssignment: boolean;
 }
 
@@ -48,7 +36,7 @@ export async function loadCompareState(
   const [projectRead, assignmentsRead] = await Promise.all([
     supabase
       .from("projects")
-      .select(`${COMPARE_PROJECT_SELECT}, current_round_id, schema_revision`)
+      .select(COMPARE_PROJECT_SELECT)
       .eq("id", projectId)
       .maybeSingle(),
     // Uma linha por rodada em que o revisor comparou o documento.
@@ -61,7 +49,7 @@ export async function loadCompareState(
       .eq("type", "comparacao")
       .limit(1000),
   ]);
-  const project = rowOrThrow("projects", projectRead) as SyncProjectRow | null;
+  const project = rowOrThrow("projects", projectRead) as CompareProjectRow | null;
   const roundId = project?.current_round_id;
   return {
     project,
@@ -71,8 +59,10 @@ export async function loadCompareState(
 }
 
 /**
- * Lê o documento e calcula os campos a resolver. Os vereditos ficam com o banco:
- * `sync_own_compare_assignment` os confere na transação que grava o novo.
+ * Lê o documento e calcula os campos a resolver. `null`: não há tarefa dele na
+ * rodada corrente, ou não há par a comparar, e o status fica como está. Os
+ * vereditos ficam com o banco: `sync_own_compare_assignment` os confere na
+ * transação que grava o novo.
  *
  * Só a rodada corrente (`projects.current_round_id`) conta, a mesma regra da
  * ressincronização do projeto. Comparação de rodada antiga é histórico:
@@ -85,33 +75,26 @@ export async function readComparison(
   { project, hasAssignment }: CompareState,
   { projectId, documentId }: CompareCell,
   equivalencesAfterWrite: EquivalencesAfterWrite = (current) => current,
-): Promise<ComparisonRead> {
+): Promise<ComparisonRead | null> {
   if (!project || !hasAssignment) return null;
 
   const [responsesRead, equivalences] = await Promise.all([
     supabase
       .from("responses")
-      .select(`${COMPARE_RESPONSE_SELECT}, updated_at`)
+      .select(COMPARE_RESPONSE_SELECT)
       .eq("project_id", projectId)
       .eq("document_id", documentId),
     // Equivalência de valor vale no projeto inteiro.
     fetchProjectValueEquivalences(supabase, projectId),
   ]);
-  const responses = rowsOrThrow("responses", responsesRead) as unknown as Array<
-    ComparisonCandidate & { updated_at: string }
-  >;
-  const fields = compareFieldsToResolve({
+  const responses = rowsOrThrow("responses", responsesRead) as unknown as CompareResponseRow[];
+  return readComparisonOf({
     project,
     responses,
     equivalencesByField: groupValueEquivalencesByField(
       equivalencesAfterWrite(rowsOrThrow("value_equivalences", equivalences), responses),
     ),
   });
-  return fields && {
-    fields_to_resolve: fields,
-    schema_revision: project.schema_revision,
-    responses: Object.fromEntries(responses.map((response) => [response.id, response.updated_at])),
-  };
 }
 
 /**
