@@ -37,7 +37,6 @@ describe("requirePageAuthUser", () => {
   it("devolve a identidade pronta sem redirecionar", async () => {
     const user = {
       id: "supabase-user",
-      email: "user@example.com",
       isMaster: false,
     };
     state.resolution = { status: "authenticated", user };

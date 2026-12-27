@@ -19,7 +19,7 @@ function makeSupabaseMock() {
         builder[method] = () => builder;
       }
       builder.single = async () => ({
-        data: table === "profiles" ? { first_name: "Ana Souza" } : null,
+        data: table === "profiles" ? { first_name: "Ana Souza", email: "ana@example.com" } : null,
         error: null,
       });
       builder.then = (resolve: (value: unknown) => unknown) =>
@@ -52,7 +52,6 @@ function makeSupabaseMock() {
 vi.mock("@/lib/auth/page-auth", () => ({
   requirePageAuthUser: async () => ({
     id: "member-1",
-    email: "ana@example.com",
     isMaster: false,
   }),
 }));

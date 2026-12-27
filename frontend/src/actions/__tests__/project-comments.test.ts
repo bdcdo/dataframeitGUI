@@ -14,7 +14,7 @@ import {
 // actions.
 
 const hoisted = vi.hoisted(() => ({
-  user: { id: "user-1", email: "u@test.com" } as { id: string } | null,
+  user: { id: "user-1" } as { id: string } | null,
   isCoord: vi.fn(async () => true),
   excludeDocuments: vi.fn(async () => ({ count: 1 })),
   revalidateProjectDocumentsCache: vi.fn(async () => {}),

@@ -136,9 +136,6 @@ export function makeFakeSession(opts: FakeSessionOptions = {}): FakeSession {
             error: opts.masterError ? { message: opts.masterError } : null,
           };
         }
-        if (table === "profiles") {
-          return { data: email ? { email } : null, error: null };
-        }
         return { data: null, error: null };
       };
       builder.maybeSingle = async () => resolveData();

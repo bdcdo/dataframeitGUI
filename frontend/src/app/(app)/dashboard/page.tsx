@@ -15,7 +15,7 @@ export default async function DashboardPage() {
 
   const profilePromise = supabase
     .from("profiles")
-    .select("first_name")
+    .select("first_name, email")
     .eq("id", user.id)
     .single();
 
@@ -81,7 +81,7 @@ export default async function DashboardPage() {
     <div className="min-h-screen">
       <Header
         user={{
-          email: user.email,
+          email: profile?.email ?? "",
           firstName: profile?.first_name,
         }}
       />

@@ -154,7 +154,6 @@ beforeEach(() => {
   createSupabaseServer.mockImplementation(async () => makeClient());
   authMocks.getAuthUser.mockResolvedValue({
     id: "member-1",
-    email: "ana@example.com",
     isMaster: false,
   });
   authMocks.getProjectAccessContext.mockResolvedValue({

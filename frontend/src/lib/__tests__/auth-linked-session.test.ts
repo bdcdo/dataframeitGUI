@@ -44,9 +44,11 @@ describe("conta vinculada, com supabase_uid no token", () => {
   it.each([false, true])("resolve sem chamar o Clerk (master: %s)", async (isMaster) => {
     await expect(resolveWith({ isMaster })).resolves.toEqual({
       status: "authenticated",
-      user: { id: "sb_user_1", email: "user@exemplo.com", isMaster },
+      user: { id: "sb_user_1", isMaster },
     });
     expect(currentUser).not.toHaveBeenCalled();
+    // clerk_user_mapping e master_users, uma vez cada: roda em toda página e gravação.
+    expect(session.lookupCount()).toBe(2);
   });
 
   it.each<[string, FakeSessionOptions, object]>([
@@ -68,7 +70,6 @@ describe("conta vinculada, com supabase_uid no token", () => {
     ],
     ["mapping ilegível", { mappingError: "timeout" }, { status: "technical-sync-failure" }],
     ["master ilegível", { masterError: "timeout" }, { status: "technical-sync-failure" }],
-    ["sem e-mail", { email: null }, { status: "technical-sync-failure" }],
   ])("%s: não aprova, e o caminho completo diz o motivo", async (_, options, expected) => {
     await expect(resolveWith(options)).resolves.toMatchObject(expected);
     expect(currentUser).toHaveBeenCalledTimes(1);

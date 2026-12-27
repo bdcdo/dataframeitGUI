@@ -38,7 +38,7 @@ beforeAll(async () => {
 }, 30_000);
 
 describe("sem lookup remoto por leitura no caminho preparado", () => {
-  it("caminho preparado resolve com um número pequeno e fixo de lookups", async () => {
+  it("sem o vínculo no token, resolve com um número pequeno e fixo de lookups", async () => {
     session = makeFakeSession({ scenario: "prepared" });
     const { getAuthUser } = await loadAuth();
 

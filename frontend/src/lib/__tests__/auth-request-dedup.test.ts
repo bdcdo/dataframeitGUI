@@ -43,7 +43,7 @@ beforeAll(async () => {
 }, 30_000);
 
 describe("resolução única sem redundância interna", () => {
-  it("uma resolução do caminho preparado faz currentUser + mapping + master uma vez cada", async () => {
+  it("sem o vínculo no token, a resolução faz currentUser + mapping + master uma vez cada", async () => {
     session = makeFakeSession({ scenario: "prepared" });
     const { resolveAuth } = await loadAuth();
 

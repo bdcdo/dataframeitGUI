@@ -2,7 +2,6 @@ import type { Project, ProjectMember } from "@/lib/types";
 
 export interface AuthUser {
   id: string; // Supabase UUID
-  email: string;
   isMaster: boolean;
 }
 

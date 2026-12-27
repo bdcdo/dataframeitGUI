@@ -21,7 +21,7 @@ vi.mock("@/lib/server/coding-effects", () => ({ scheduleComparisonSync }));
 vi.mock("@/lib/auth", () => ({
   resolveActor: vi.fn(async () => ({
     ok: true,
-    user: { id: "user-1", email: "u@test.com" },
+    user: { id: "user-1" },
   })),
 }));
 
@@ -604,7 +604,7 @@ describe("saveResponse — autoria acompanha o perfil (#622)", () => {
   }
 
   it("quem grava antes de preencher o perfil troca o e-mail pelo nome ao gravar de novo", async () => {
-    state.profile = { first_name: null, last_name: null };
+    state.profile = { first_name: null, last_name: null, email: "u@test.com" };
     const saveResponse = await loadSaveResponse();
     await saveResponse("proj-1", "doc-1", { q1: "a" });
     expect(displayedAuthorship()).toBe("u@test.com");
@@ -617,8 +617,7 @@ describe("saveResponse — autoria acompanha o perfil (#622)", () => {
     expect(displayedAuthorship()).toBe("Ana Lima");
   });
 
-  // O e-mail do perfil pode diferir do e-mail da sessão do Clerk.
-  it("sem nome no perfil, a autoria é o e-mail do perfil, e não o da sessão", async () => {
+  it("sem nome no perfil, a autoria é o e-mail do perfil", async () => {
     state.profile = { first_name: null, last_name: null, email: "membro@test.com" };
     const saveResponse = await loadSaveResponse();
     const r = await saveResponse("proj-1", "doc-1", { q1: "a" });

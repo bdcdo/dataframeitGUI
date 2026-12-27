@@ -94,15 +94,12 @@ async function readLinkedUser(): Promise<AuthUser | null> {
   if (!userId || typeof uid !== "string") return null;
 
   const admin = createSupabaseAdmin();
-  const [identity, master, profile] = await Promise.all([
+  const [identity, master] = await Promise.all([
     readSupabaseUid(admin, userId, uid),
     readMasterRow(admin, uid),
-    admin.from("profiles").select("email").eq("id", uid).maybeSingle(),
   ]);
-  if (identity.status !== "resolved" || identity.mappingUid !== uid) return null;
-  if (profile.error) console.error("[auth] leitura de profiles falhou", { uid, error: profile.error });
-  if (master.error || !profile.data?.email) return null;
-  return { id: uid, email: profile.data.email, isMaster: !!master.data };
+  if (identity.status !== "resolved" || identity.mappingUid !== uid || master.error) return null;
+  return { id: uid, isMaster: !!master.data };
 }
 
 /**
@@ -124,7 +121,7 @@ async function resolveAuthUncached(): Promise<AuthResolution> {
   const metadataUid = readSupabaseUidFromMetadata(user);
   const email = getVerifiedPrimaryEmail(user);
 
-  // AuthUser exige o e-mail primário verificado em qualquer estado do vínculo.
+  // Este caminho exige o e-mail primário verificado em qualquer estado do vínculo.
   // Um secundário não pode substituir silenciosamente a identidade canônica.
   if (!email) {
     return technicalSyncFailure();
@@ -187,7 +184,6 @@ async function resolveAuthUncached(): Promise<AuthResolution> {
     status: "authenticated",
     user: {
       id: uid,
-      email,
       isMaster: !!masterRow,
     },
   };
