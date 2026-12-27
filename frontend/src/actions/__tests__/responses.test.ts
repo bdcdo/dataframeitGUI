@@ -893,4 +893,14 @@ describe("saveResponse — pergunta alterada em aberto (#1128)", () => {
       p_answer_field_hashes: { q1: "q1-novo", q2: "do-meio" }, p_reopened: ["q2"], p_completes_assignment: false,
     });
   });
+
+  // Aba aberta antes do deploy que passou a mandar os hashes.
+  it("envio sem os hashes apresentados grava com os atuais", async () => {
+    state.reopenedFields = [];
+    state.existingResponse = null;
+    const save = await loadSaveResponse();
+    expect(await save("p1", "d1", { q1: "a", q2: "a" }, { presentedHashes: undefined }))
+      .toEqual({ success: true, missingRequiredFields: [] });
+    expect(state.saved).toMatchObject({ p_answer_field_hashes: { q1: "q1-novo", q2: "q2-novo" }, p_reopened: [] });
+  });
 });

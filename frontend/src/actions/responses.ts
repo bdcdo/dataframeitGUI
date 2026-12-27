@@ -16,8 +16,11 @@ export interface SaveResponseOpts {
   notes?: string;
   /** Rodada exibida quando o formulário foi aberto; evita salvar aba obsoleta. */
   expectedRoundId: string;
-  /** `field.hash` de cada pergunta como a tela a mostrava. */
-  presentedHashes: Record<string, string>;
+  /**
+   * `field.hash` de cada pergunta como a tela a mostrava. Ausente na aba aberta
+   * antes de a tela passar a mandá-lo: vale o hash atual, como era.
+   */
+  presentedHashes?: Record<string, string>;
   /** Perguntas alteradas cuja resposta anterior a pessoa confirmou, uma a uma. */
   confirmedFields?: string[];
 }
@@ -176,7 +179,7 @@ function buildSaveWrite({
   fields,
   existing,
   answers,
-  opts: { notes, presentedHashes, confirmedFields = [] },
+  opts: { notes, presentedHashes = {}, confirmedFields = [] },
   reopenedFields,
 }: BuildSaveWriteParams) {
   const before = existing && storedCoding(existing);

@@ -29,12 +29,7 @@ async function readTasks(client: SupabaseServerClient, projectId: string, roundI
   ));
 }
 
-async function withResponses(
-  client: SupabaseServerClient,
-  projectId: string,
-  roundId: string,
-  tasks: readonly TaskRow[],
-): Promise<LoadedCodingTask[]> {
+async function readCodings(client: SupabaseServerClient, projectId: string, roundId: string) {
   const [responses, members] = await Promise.all([
     fetchAllAfterId<ResponseRow>(() =>
       client
@@ -53,6 +48,13 @@ async function withResponses(
     rowsOrThrow("responses", responses).map((row) => [coderKey(row.document_id, row.respondent_id), row]),
   );
   const memberIds = new Set(rowsOrThrow("project_members", members).map((member) => member.user_id));
+  return { responseByCoder, memberIds };
+}
+
+function joinCodings(
+  tasks: readonly TaskRow[],
+  { responseByCoder, memberIds }: Awaited<ReturnType<typeof readCodings>>,
+): LoadedCodingTask[] {
   return tasks.map((task) => ({
     task,
     response: responseByCoder.get(coderKey(task.document_id, task.user_id)) ?? null,
@@ -68,7 +70,11 @@ export async function loadCodingTasks(
   roundId: string | null,
 ): Promise<LoadedCodingTask[]> {
   if (!roundId) return [];
-  return withResponses(client, projectId, roundId, await readTasks(client, projectId, roundId));
+  const [tasks, codings] = await Promise.all([
+    readTasks(client, projectId, roundId),
+    readCodings(client, projectId, roundId),
+  ]);
+  return joinCodings(tasks, codings);
 }
 
 /**
@@ -85,5 +91,5 @@ export async function loadReopenPlan(
   if (!roundId) return null;
   const tasks = await readTasks(client, projectId, roundId);
   if (asked.length === 0 && tasks.every((task) => task.reopened_fields.length === 0)) return null;
-  return planReopening(fields, await withResponses(client, projectId, roundId, tasks), asked);
+  return planReopening(fields, joinCodings(tasks, await readCodings(client, projectId, roundId)), asked);
 }

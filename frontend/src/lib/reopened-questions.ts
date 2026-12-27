@@ -6,7 +6,7 @@
 // (`answer_field_hashes`). Resposta sem hash por campo (legado) não prova qual
 // pergunta mudou e nunca reabre.
 import { parseAnswerProvenance, type AnswerProvenance } from "@/lib/answer-staleness";
-import { resolveInitialCodingStatus, type CodingResponseRow } from "@/lib/coding-initial-status";
+import type { CodingResponseRow } from "@/lib/coding-initial-status";
 import { isFieldAnswered } from "@/lib/coding-completeness";
 import { isFieldVisible } from "@/lib/conditional";
 import { isHumanField, resolveRequired } from "@/lib/pydantic-field";
@@ -145,10 +145,20 @@ export function planReopening(
       const status =
         next.length > 0
           ? { status: "em_andamento", completed_at: null }
-          : resolveInitialCodingStatus(response, fields);
+          : statusBeforeReopening(response);
       return [{ id: task.id, reopened_fields: next, ...status }];
     }),
   };
+}
+
+/**
+ * O status da tarefa sem perguntas em aberto. `is_partial`, e não a régua de hoje:
+ * obrigatória criada depois do envio não desfaz a conclusão que ele teve.
+ */
+function statusBeforeReopening({ is_partial, updated_at }: CodedResponse) {
+  return is_partial
+    ? { status: "em_andamento", completed_at: null }
+    : { status: "concluido", completed_at: updated_at };
 }
 
 /** Quantas codificações voltariam a ficar em aberto em cada pergunta. */

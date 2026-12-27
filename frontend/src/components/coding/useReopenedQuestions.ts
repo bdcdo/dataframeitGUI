@@ -18,6 +18,12 @@ export interface ReopenedCoding {
 
 const sameAnswer = (a: unknown, b: unknown) => stableStringify(a ?? null) === stableStringify(b ?? null);
 
+function previousAnswerText({ subfields }: PydanticField, answer: unknown): string {
+  if (!subfields || typeof answer !== "object" || answer === null) return formatAnswerDisplay(answer);
+  const byKey = answer as Record<string, unknown>;
+  return subfields.map(({ key, label }) => `${label}: ${formatAnswerDisplay(byKey[key])}`).join("; ");
+}
+
 /**
  * O recorte da tela quando só as perguntas alteradas estão em aberto: elas, as
  * que faltavam, as que a nova resposta fez aparecer e as que a pessoa mexeu. As outras ficam a um clique.
@@ -69,7 +75,7 @@ export function useReopenedQuestions(
     reopened && Object.hasOwn(reopened.previousAnswers, field.name)
       ? {
           isAnswered: !stableToReview.includes(field.name) && isFieldAnswered(field, answers[field.name]),
-          previousAnswer: formatAnswerDisplay(reopened.previousAnswers[field.name]),
+          previousAnswer: previousAnswerText(field, reopened.previousAnswers[field.name]),
           isChanged: isChanged(field),
           isConfirmed: reopened.confirmed.has(field.name),
           canConfirm: !readOnly && canConfirm(field),

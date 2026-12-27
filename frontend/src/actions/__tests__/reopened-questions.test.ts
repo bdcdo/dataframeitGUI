@@ -61,7 +61,7 @@ describe("perguntas que já tinham mudado", () => {
   });
 
   it("reabre só as escolhidas, sobre a revisão lida", async () => {
-    expect(await requestOutdatedQuestions("p1", ["q3"])).toEqual({ codings: 2 });
+    expect(await requestOutdatedQuestions("p1", ["q3"])).toEqual({ codings: 1 });
     expect(state.rpcs).toEqual([{
       fn: "request_reopened_questions",
       args: {
@@ -76,7 +76,7 @@ describe("perguntas que já tinham mudado", () => {
 
   it("codificação enviada no meio: relê e tenta de novo", async () => {
     state.rpcResults = { request_reopened_questions: [{ error: { code: "P0R02", message: "mudou" } }, { data: null }] };
-    expect(await requestOutdatedQuestions("p1", ["q2"])).toEqual({ codings: 3 });
+    expect(await requestOutdatedQuestions("p1", ["q2"])).toEqual({ codings: 2 });
     expect(state.rpcs).toHaveLength(2);
   });
 

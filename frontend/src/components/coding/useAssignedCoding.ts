@@ -295,7 +295,9 @@ export function useAssignedCoding({
   }, [currentDoc?.id, restoreDraft, markDirty]);
 
   const handleSubmit = useCallback(async () => {
-    if (!currentDoc || Object.keys(docAnswers).length === 0) return;
+    if (!currentDoc) return;
+    // Confirmar uma opcional em branco já é um envio.
+    if (Object.keys(docAnswers).length === 0 && confirmedFields.length === 0) return;
     if (!currentRoundId) {
       toast.error("O projeto não possui uma rodada atual.");
       return;

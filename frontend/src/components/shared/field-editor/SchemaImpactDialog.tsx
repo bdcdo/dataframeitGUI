@@ -40,7 +40,8 @@ function ImpactList({ impact }: { impact: SchemaImpact }) {
       {comparisons > 0 && (
         <li>
           {plural(comparisons, "comparação atribuída usa", "comparações atribuídas usam")} essas
-          respostas, que continuam contando, com uma marca na pergunta alterada.
+          respostas. A pergunta pedida de novo só volta a ser decidida depois das respostas novas; na
+          que não for, a resposta anterior continua contando, com uma marca.
         </li>
       )}
     </ul>

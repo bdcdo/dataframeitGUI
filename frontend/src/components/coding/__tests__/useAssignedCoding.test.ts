@@ -135,6 +135,19 @@ describe("useAssignedCoding", () => {
     expect(view.result.current.confirmedFields).toEqual([]);
   });
 
+  it("confirmar uma opcional em branco envia, mesmo sem nenhuma resposta", async () => {
+    const { view } = setup({ fields: [{ name: "q1", type: "text", options: null, description: "", hash: "h1" }] as never });
+    await act(async () => {
+      await view.result.current.handleSubmit();
+    });
+    expect(mockSave).not.toHaveBeenCalled();
+    act(() => view.result.current.handleConfirm("q1", true));
+    await act(async () => {
+      await view.result.current.handleSubmit();
+    });
+    expect(mockSave).toHaveBeenCalledTimes(1);
+  });
+
   it("save com obrigatórias em aberto NÃO avança de documento", async () => {
     // Avançar tiraria a tela de baixo do aviso que acabou de pedir para
     // completar o documento — e ele reapareceria na fila depois, o sintoma

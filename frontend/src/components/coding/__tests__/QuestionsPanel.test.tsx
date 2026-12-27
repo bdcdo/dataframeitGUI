@@ -361,6 +361,17 @@ describe("QuestionsPanel — só a pergunta alterada em aberto (#1128)", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
+  it("resposta de grupo aparece com os rótulos dos subcampos", () => {
+    const group: PydanticField = { ...q3, subfields: [{ key: "cid", label: "CID" }, { key: "nome", label: "Doença" }] };
+    render(
+      <QuestionsPanel
+        fields={[group]} answers={{}} onAnswer={vi.fn()} onSubmit={vi.fn()}
+        reopened={{ previousAnswers: { q3: { cid: "G12" } }, savedAnswers: {}, confirmed: new Set(), onConfirm: vi.fn() }}
+      />,
+    );
+    expect(screen.getByText("Sua resposta anterior: CID: G12; Doença: (vazio)")).toBeTruthy();
+  });
+
   it("trocar a resposta dispensa confirmar", async () => {
     render(<Reopened previous={{ q2: "a" }} />);
     await userEvent.click(screen.getByRole("radio", { name: "b" }));

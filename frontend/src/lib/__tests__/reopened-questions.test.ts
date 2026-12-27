@@ -134,6 +134,14 @@ describe("planReopening", () => {
   });
 });
 
+// A tarefa concluída não pode voltar em aberto sem nada a fazer: a fila esconde o
+// documento de resposta completa, e ela ficaria presa.
+it("obrigatória criada depois do envio não prende a tarefa que perdeu a marca", () => {
+  const fields = [FIELDS[0], detail, field("outra", { hash: "velho" }), field("nova")];
+  const given = state({ response: response({ answer_field_hashes: { gatilho: "gatilho-novo", outra: "velho", nova: "nova-novo" } }) }, ["outra"]);
+  expect(planReopening(fields, [given], []).updates).toMatchObject([{ reopened_fields: [], status: "concluido" }]);
+});
+
 describe("countReopenable", () => {
   it("conta por pergunta, sem quem já a tem em aberto nem quem saiu", () => {
     expect(countReopenable(FIELDS, [state(), state(), state({}, ["outra"]), state({ isMember: false })])).toEqual({ outra: 2 });

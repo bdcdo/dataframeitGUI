@@ -76,7 +76,12 @@ export async function requestOutdatedQuestions(
         p_plan: plan,
       });
       if (error) throw new PostgrestWriteError(error);
-      return plan.updates.length;
+      // A mesma conta do diálogo: documento arquivado e marca que só saiu não entram.
+      const marks = new Map(tasks.flatMap(({ task, isArchived }) => (isArchived ? [] : [[task.id, new Set(task.reopened_fields)]])));
+      return plan.updates.filter(({ id, reopened_fields }) => {
+        const before = marks.get(id);
+        return before && reopened_fields.some((name) => !before.has(name));
+      }).length;
     });
     revalidatePath(`/projects/${projectId}/analyze/code`);
     revalidatePath(`/projects/${projectId}/analyze/compare`);
