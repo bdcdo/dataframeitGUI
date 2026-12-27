@@ -134,7 +134,7 @@ async function fetchSaveContext(
     readErrors: [
       ["leitura do projeto", projErr],
       ["leitura da resposta corrente", existingErr],
-      // Sem o perfil, a autoria sairia com o e-mail da conta logada; sem o
+      // Sem o perfil, a resposta ficaria sem autoria; sem o
       // documento, a resposta entraria num documento já excluído.
       ["leitura do perfil", profileErr],
       ["leitura do documento", docErr],
@@ -310,7 +310,6 @@ interface SaveAttemptParams {
   projectId: string;
   documentId: string;
   userId: string;
-  userEmail: string;
   answers: Record<string, unknown>;
   opts: SaveResponseOpts;
 }
@@ -326,7 +325,6 @@ async function runSaveAttempt({
   projectId,
   documentId,
   userId,
-  userEmail,
   answers,
   opts,
 }: SaveAttemptParams): Promise<SaveResponseResult | { conflict: true }> {
@@ -372,7 +370,7 @@ async function runSaveAttempt({
     // O nome acompanha o perfil preenchido depois da primeira gravação (#622);
     // sem nome no perfil, a função não toca a autoria já gravada.
     p_respondent_name: profileFullName(profile),
-    p_fallback_name: profile?.email || userEmail,
+    p_fallback_name: profile?.email ?? null,
     ...args,
   });
   if (error?.code === STALE_STATE_SQLSTATE) return { conflict: true };
@@ -413,7 +411,7 @@ export async function saveResponse(
   try {
     const actor = await resolveActor();
     if (!actor.ok) return { success: false, error: actor.error };
-    const { id: userId, email: userEmail } = actor.user;
+    const { id: userId } = actor.user;
 
     const supabase = await createSupabaseServer();
 
@@ -423,7 +421,6 @@ export async function saveResponse(
         projectId,
         documentId,
         userId,
-        userEmail,
         answers,
         opts,
       });

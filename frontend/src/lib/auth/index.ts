@@ -1,4 +1,4 @@
-import { currentUser } from "@clerk/nextjs/server";
+import { auth, currentUser } from "@clerk/nextjs/server";
 import { unstable_rethrow } from "next/navigation";
 import { cache } from "react";
 import { getVerifiedPrimaryEmail } from "@/lib/auth/clerk-primary-email";
@@ -34,11 +34,13 @@ type SupabaseIdentityRead =
   | { status: "pending" }
   | { status: "unavailable" };
 
+type SupabaseAdmin = ReturnType<typeof createSupabaseAdmin>;
+
 async function readSupabaseUid(
+  admin: SupabaseAdmin,
   clerkUserId: string,
   metadataUid: string | undefined,
 ): Promise<SupabaseIdentityRead> {
-  const admin = createSupabaseAdmin();
   const { data: mapping, error: mappingError } = await admin
     .from("clerk_user_mapping")
     .select("supabase_user_id, access_sync_version")
@@ -68,8 +70,8 @@ async function readSupabaseUid(
   return { status: "resolved", uid: metadataUid, mappingUid };
 }
 
-function readMasterRow(supabaseUid: string) {
-  return createSupabaseAdmin()
+function readMasterRow(admin: SupabaseAdmin, supabaseUid: string) {
+  return admin
     .from("master_users")
     .select("user_id")
     .eq("user_id", supabaseUid)
@@ -77,23 +79,49 @@ function readMasterRow(supabaseUid: string) {
 }
 
 /**
+ * O caminho de toda conta já vinculada, só com o banco. O `supabase_uid` do token,
+ * que o Clerk assina e `auth()` confere, é a identidade que a RLS usa. O mapping
+ * guarda o resto do que `currentUser()` responderia: o webhook do Clerk zera
+ * `access_sync_version` quando a conta é excluída ou perde o e-mail primário
+ * verificado. A ida à API do Clerk custa ~170 ms, contra ~10 ms de uma consulta.
+ *
+ * `null` é "não deu para confirmar", nunca uma recusa: quem chama decide pelo
+ * caminho completo, que sabe dizer o motivo.
+ */
+async function readLinkedUser(): Promise<AuthUser | null> {
+  const { userId, sessionClaims } = await auth();
+  const uid = sessionClaims?.supabase_uid;
+  if (!userId || typeof uid !== "string") return null;
+
+  const admin = createSupabaseAdmin();
+  const [identity, master] = await Promise.all([
+    readSupabaseUid(admin, userId, uid),
+    readMasterRow(admin, uid),
+  ]);
+  if (identity.status !== "resolved" || identity.mappingUid !== uid || master.error) return null;
+  return { id: uid, isMaster: !!master.data };
+}
+
+/**
  * Resolução de identidade autenticada, request-scoped e read-only.
  *
- * `cache()` deduplica a resolução Clerk + lookups em `clerk_user_mapping` e
- * `master_users` quando vários layouts, pages e helpers da mesma request pedem
- * a identidade. Não faz nenhuma escrita: quando
+ * `cache()` deduplica a resolução quando vários layouts, pages e helpers da mesma
+ * request pedem a identidade. Não faz nenhuma escrita: quando
  * o vínculo interno está ausente, pendente ou divergente, retorna
  * `access-completion-required` para que a página protegida falhe fechada e
  * redirecione à conclusão de acesso, em vez de reparar no render.
  */
 async function resolveAuthUncached(): Promise<AuthResolution> {
+  const linked = await readLinkedUser();
+  if (linked) return { status: "authenticated", user: linked };
+
   const user = await currentUser();
   if (!user) return { status: "signed-out" };
 
   const metadataUid = readSupabaseUidFromMetadata(user);
   const email = getVerifiedPrimaryEmail(user);
 
-  // AuthUser exige o e-mail primário verificado em qualquer estado do vínculo.
+  // Este caminho exige o e-mail primário verificado em qualquer estado do vínculo.
   // Um secundário não pode substituir silenciosamente a identidade canônica.
   if (!email) {
     return technicalSyncFailure();
@@ -102,9 +130,10 @@ async function resolveAuthUncached(): Promise<AuthResolution> {
   // Em paralelo: `master_users` se lê pelo uid da metadata, que só passa daqui
   // quando o mapping o confirma. Sem metadata não há o que ler, e a resolução
   // para em "pending".
+  const admin = createSupabaseAdmin();
   const [identity, masterRead] = await Promise.all([
-    readSupabaseUid(user.id, metadataUid),
-    metadataUid ? readMasterRow(metadataUid) : { data: null, error: null },
+    readSupabaseUid(admin, user.id, metadataUid),
+    metadataUid ? readMasterRow(admin, metadataUid) : { data: null, error: null },
   ]);
 
   if (identity.status === "unavailable") {
@@ -155,10 +184,6 @@ async function resolveAuthUncached(): Promise<AuthResolution> {
     status: "authenticated",
     user: {
       id: uid,
-      email,
-      firstName: user.firstName,
-      lastName: user.lastName,
-      clerkId: user.id,
       isMaster: !!masterRow,
     },
   };
