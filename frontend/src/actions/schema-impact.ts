@@ -24,12 +24,16 @@ type ImpactProjectRow = ProjectVersionRow & {
 };
 
 /**
- * O que salvar `draftFields` mudaria nas respostas do projeto. Só lê, com o
- * client de quem edita: a RLS decide o que ele vê, e nada daqui autoriza o save.
+ * O que salvar as `questions` alteradas em `draftFields` mudaria nas respostas do
+ * projeto. As outras perguntas ficam como estão gravadas: o rascunho pode ter
+ * partido de um formulário que outra sessão já mudou, e o save faz o merge. Só lê,
+ * com o client de quem edita: a RLS decide o que ele vê, e nada daqui autoriza o
+ * save.
  */
 export async function previewSchemaImpact(
   projectId: string,
   draftFields: PydanticField[],
+  questions: string[],
 ): Promise<{ impact: SchemaImpact } | { error: string }> {
   const [supabase, user] = await Promise.all([createSupabaseServer(), getAuthUser()]);
   if (!user) return { error: "Não autenticado" };
@@ -48,30 +52,38 @@ export async function previewSchemaImpact(
     if (!project) return { error: IMPACT_FAILED };
     const saved = project.pydantic_fields ?? [];
     const version = projectSchemaVersion(project);
-    const plan = planSchemaPersistence(saved, draft, version);
+    const draftByName = new Map(draft.map((field) => [field.name, field]));
+    const editedNames = new Set(questions);
+    const edited = saved.flatMap((field) =>
+      editedNames.has(field.name) ? (draftByName.get(field.name) ?? []) : field,
+    );
+    const plan = planSchemaPersistence(saved, edited, version);
 
     const [responses, reviews, comparisons] = await Promise.all([
       fetchAllAfterId<ImpactResponse & { id: string }>(() =>
         supabase
           .from("responses")
-          .select("id, document_id, respondent_type, is_latest, is_partial, answer_field_hashes, schema_version_major, schema_version_minor, schema_version_patch")
+          .select("id, document_id, respondent_type, is_latest, is_partial, answer_field_hashes, schema_version_major, schema_version_minor, schema_version_patch, documents!inner(id)")
           .eq("project_id", projectId)
-          .eq("is_latest", true),
+          .eq("is_latest", true)
+          .is("documents.excluded_at", null),
       ),
       fetchAllAfterId<ImpactReview & { id: string }>(() =>
         supabase
           .from("reviews")
-          .select("id, document_id, field_name, verdict, field_hash, chosen_response_id")
-          .eq("project_id", projectId),
+          .select("id, document_id, field_name, verdict, field_hash, chosen_response_id, documents!inner(id)")
+          .eq("project_id", projectId)
+          .is("documents.excluded_at", null),
       ),
       project.current_round_id
         ? fetchAllAfterId<{ id: string; document_id: string }>(() =>
             supabase
               .from("assignments")
-              .select("id, document_id")
+              .select("id, document_id, documents!inner(id)")
               .eq("project_id", projectId)
               .eq("type", "comparacao")
-              .eq("round_id", project.current_round_id),
+              .eq("round_id", project.current_round_id)
+              .is("documents.excluded_at", null),
           )
         : { data: [], error: null },
     ]);

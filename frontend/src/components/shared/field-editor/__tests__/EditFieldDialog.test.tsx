@@ -354,6 +354,22 @@ describe("EditFieldDialog: aviso do que a mudança alcança", () => {
     expect(descriptionInput().value).toBe("Descrição editada");
   });
 
+  it("não fecha durante a contagem, que seguiria até gravar o que foi cancelado", async () => {
+    let finish = (_: unknown) => {};
+    hoisted.previewSchemaImpact.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const onOpenChange = vi.fn();
+    render(<EditFieldDialog {...dialogAt([fieldA], 1).props} onOpenChange={onOpenChange} />);
+    await typeDescription("Descrição editada");
+    await userEvent.click(screen.getByRole("button", { name: "Salvar" }));
+
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Cancelar" }).disabled).toBe(true));
+    await userEvent.keyboard("{Escape}");
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    finish({ impact });
+    expect(await screen.findByRole("alertdialog")).toBeTruthy();
+  });
+
   it("contagem que falha avisa sem números, em vez de gravar calada", async () => {
     hoisted.previewSchemaImpact.mockRejectedValue(new Error("rede"));
     const dialog = await saveEdited();

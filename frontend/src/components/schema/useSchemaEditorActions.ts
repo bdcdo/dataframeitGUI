@@ -154,6 +154,7 @@ export function useSchemaEditorActions({
 
   return {
     isPending: isPending || isCheckingImpact,
+    isCheckingImpact,
     handlePublishMajor,
     handleSave,
     guardDialogs,

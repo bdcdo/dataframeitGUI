@@ -42,7 +42,7 @@ export function useSchemaImpactGuard(projectId: string): {
     const questions = changedQuestions(saved, draft);
     if (questions.length === 0) return true;
     setIsCheckingImpact(true);
-    const preview: ImpactPreview = await previewSchemaImpact(projectId, draft).catch((e: unknown) => ({
+    const preview: ImpactPreview = await previewSchemaImpact(projectId, draft, questions).catch((e: unknown) => ({
       error: actionErrorMessage(e, "Não foi possível contar as respostas afetadas."),
     }));
     setIsCheckingImpact(false);

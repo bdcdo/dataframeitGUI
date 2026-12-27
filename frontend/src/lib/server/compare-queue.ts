@@ -27,6 +27,7 @@ import {
   type SchemaVersion,
   formatVersion,
   compareVersions,
+  isSubmittedResponse,
   latestMajorAnchor,
   projectSchemaVersion,
   resolveMinVersion,
@@ -374,25 +375,28 @@ function qualifyDocument(
   };
 }
 
-// Por que o documento não entrou. Mede de novo sem os filtros da tela e, depois,
-// sem o piso de versão: o motivo é o primeiro corte que, retirado, muda o
-// desfecho.
+// Por que o documento não entrou. Mede de novo sem os filtros da tela, depois só
+// com a versão escolhida nela (que pode alcançar mais que o padrão) e, por fim,
+// sem piso de versão: o primeiro desfecho com par a comparar dá o motivo.
 function absenceReason(
   docId: string,
   docResponses: CompareQueueResponse[],
   ctx: QualifyDocumentsContext,
 ): QueueAbsenceReason {
-  const unfiltered = qualifyDocument(docId, docResponses, ctx, ctx.defaultLens).status;
-  if (unfiltered === "na_fila") return "filtro";
-  if (unfiltered === "concordam") return "concordam";
-  const anyVersion = qualifyDocument(docId, docResponses, ctx, { ...ctx.defaultLens, minVersion: null });
-  return anyVersion.status === "sem_par" ? "faltam_respostas" : "versao";
+  const statusFrom = (minVersion: SchemaVersion | null) =>
+    qualifyDocument(docId, docResponses, ctx, { ...ctx.defaultLens, minVersion }).status;
+  for (const minVersion of [ctx.defaultLens.minVersion, ctx.lens.minVersion]) {
+    const status = statusFrom(minVersion);
+    if (status === "na_fila") return "filtro";
+    if (status === "concordam") return "concordam";
+  }
+  return statusFrom(null) === "sem_par" ? "faltam_respostas" : "versao";
 }
 
 // Versões, da mais nova à mais antiga, das respostas que o piso padrão corta.
 function versionsBelowFloor(responses: CompareQueueResponse[], floor: SchemaVersion | null): string[] {
   const labels = responses
-    .filter((r) => !responseQualifiesForVersion(r, floor))
+    .filter((r) => isSubmittedResponse(r) && !responseQualifiesForVersion(r, floor))
     .map(responseVersionLabel)
     .filter((label) => label !== null);
   return [...new Set(labels)].toSorted((a, b) => compareVersions(b, a));
@@ -612,7 +616,7 @@ const CURRENT_RESPONSE_SELECT =
   "id, document_id, respondent_type, respondent_name, respondent_id, answers, justifications, is_latest, is_partial, answer_field_hashes, schema_version_major, schema_version_minor, schema_version_patch, created_at, documents!inner(id, title, external_id)";
 const RESPONSE_LABEL_SELECT =
   "id, respondent_type, respondent_id, respondent_name, schema_version_major, schema_version_minor, schema_version_patch, documents!inner(id)";
-const ASSIGNMENT_SELECT = "id, document_id, user_id, type, status";
+const ASSIGNMENT_SELECT = "id, document_id, user_id, type, status, documents!inner(id)";
 
 // As respostas dos documentos ativos do projeto, de todas as rodadas.
 // `documents!inner` + filtro excluded_at: documentos arquivados não entram na
@@ -653,7 +657,13 @@ async function loadQueueSources(
   const currentQuery = () =>
     activeDocumentResponsesQuery(supabase, projectId, CURRENT_RESPONSE_SELECT).eq("is_latest", true);
   const labelsQuery = () => activeDocumentResponsesQuery(supabase, projectId, RESPONSE_LABEL_SELECT);
-  const assignmentsQuery = () => supabase.from("assignments").select(ASSIGNMENT_SELECT).eq("project_id", projectId);
+  // Arquivar o documento não apaga a atribuição, que deixa de valer para a fila.
+  const assignmentsQuery = () =>
+    supabase
+      .from("assignments")
+      .select(ASSIGNMENT_SELECT)
+      .eq("project_id", projectId)
+      .is("documents.excluded_at", null);
 
   if (assignedTo === null) {
     const [responses, labels, assignments] = await Promise.all([
@@ -959,7 +969,8 @@ export async function loadCompareQueue(
       commentCountsByKey,
       suggestionCountsByField,
       availableVersions: buildAvailableVersions(versionLog, responseLabels),
-      latestMajorLabel: formatVersion(latestMajorAnchor(projectVersion)),
+      // Em 0.x nenhuma MAJOR foi publicada: "0.0.0" seria uma versão que não existiu.
+      latestMajorLabel: projectVersion.major > 0 ? formatVersion(latestMajorAnchor(projectVersion)) : null,
       currentProjectVersion: formatVersion(projectVersion),
       // Maps don't cross the RSC boundary.
       equivalencesByField: serializeEquivalencesForClient(equivalencesByField, fields),

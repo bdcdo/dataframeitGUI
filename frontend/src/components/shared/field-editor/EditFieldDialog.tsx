@@ -250,7 +250,8 @@ export function EditFieldDialog({
 
   return (
     <>
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    {/* Fechar durante a contagem não a interromperia: o save seguiria depois. */}
+    <Dialog open={open} onOpenChange={isCheckingImpact ? undefined : onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -322,6 +323,7 @@ export function EditFieldDialog({
           <Button
             variant="outline"
             size="sm"
+            disabled={isCheckingImpact}
             onClick={() => onOpenChange(false)}
           >
             Cancelar
