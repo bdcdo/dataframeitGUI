@@ -41,6 +41,12 @@ export default clerkMiddleware(async (auth, request) => {
   headers.set("x-pathname", request.nextUrl.pathname + request.nextUrl.search);
   return NextResponse.next({ request: { headers } });
 }, {
+  // Com a chave pública aqui, o Clerk confere o token sem baixar o JWKS da API
+  // dele (ao ligar o servidor e a cada 5 min). `@clerk/nextjs` não lê esta
+  // variável sozinho. Vazia, vale o JWKS. Preenchida, só ela vale: antes de
+  // trocar a chave ou a instância no Clerk, ponha a atual e a nova separadas por
+  // vírgula, senão todo mundo é deslogado.
+  jwtKey: process.env.CLERK_JWT_KEY,
   // `strict` gera um nonce por requisição e o põe também na requisição: o Next
   // o aplica aos scripts dele, e o layout raiz o repassa ao do Clerk.
   // Sem `reportTo`, a violação só aparece no console de quem visita.
