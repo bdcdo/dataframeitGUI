@@ -24,7 +24,7 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 - Persistência das Server Actions com Supabase local e RLS, sem conta do Clerk nem `.env.local`, com Docker ligado
 
 ```bash
-npx supabase start
+npm run db:start
 npm run test:db -- frontend_integration
 ```
 

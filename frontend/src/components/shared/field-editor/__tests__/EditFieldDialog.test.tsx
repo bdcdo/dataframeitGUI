@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi, beforeAll } from "vitest";
 import { warmUpJsdom } from "@/test-utils/jsdom-warm-up";
@@ -8,6 +8,7 @@ import type { PydanticField } from "@/lib/types";
 
 const hoisted = vi.hoisted(() => ({
   saveSchemaFromGUI: vi.fn(),
+  previewSchemaImpact: vi.fn(),
   approveSchemaSuggestionWithEdits: vi.fn(),
   refresh: vi.fn(),
   toast: {
@@ -21,6 +22,7 @@ const hoisted = vi.hoisted(() => ({
 vi.mock("@/actions/schema", () => ({
   saveSchemaFromGUI: hoisted.saveSchemaFromGUI,
 }));
+vi.mock("@/actions/schema-impact", () => ({ previewSchemaImpact: hoisted.previewSchemaImpact }));
 vi.mock("@/actions/suggestions", () => ({
   approveSchemaSuggestionWithEdits: hoisted.approveSchemaSuggestionWithEdits,
 }));
@@ -40,6 +42,7 @@ const fieldA: PydanticField = {
 
 beforeEach(() => {
   hoisted.saveSchemaFromGUI.mockReset();
+  hoisted.previewSchemaImpact.mockReset().mockResolvedValue({ impact: { llmResponses: 0, humanResponses: 0, verdicts: 0, comparisons: 0, reopenable: {} } });
   hoisted.approveSchemaSuggestionWithEdits.mockReset();
   Object.values(hoisted.toast).forEach((mock) => mock.mockClear());
 });
@@ -108,6 +111,7 @@ describe("EditFieldDialog — remoto avança com o diálogo aberto", () => {
       "project-1",
       expect.anything(),
       { revision: 2 },
+      [],
     );
     expect(savedFieldsArg()[0]).toMatchObject({
       description: "Descrição editada",
@@ -153,6 +157,7 @@ describe("EditFieldDialog — remoto avança com o diálogo aberto", () => {
       "project-1",
       expect.anything(),
       { revision: 5 },
+      [],
     );
     expect(savedFieldsArg(1)[0]).toMatchObject({
       description: "Descrição editada",
@@ -311,5 +316,79 @@ describe("EditFieldDialog: instrução alterada", () => {
       description: "Descrição editada",
       question_revision: 1,
     });
+  });
+});
+
+// Acrescentar uma opção escondeu 199 comparações sem que nada avisasse.
+describe("EditFieldDialog: aviso do que a mudança alcança", () => {
+  const impact = { llmResponses: 200, humanResponses: 1, verdicts: 14, comparisons: 199, reopenable: {} };
+
+  async function saveEdited() {
+    render(dialogAt([fieldA], 1));
+    await typeDescription("Descrição editada");
+    await userEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    return screen.findByRole("alertdialog");
+  }
+
+  it("mostra os números antes de gravar, e só grava depois da confirmação", async () => {
+    hoisted.previewSchemaImpact.mockResolvedValue({ impact });
+    hoisted.saveSchemaFromGUI.mockResolvedValue({ status: "saved", snapshot: { fields: [], version: "0.1.1", revision: 2 } });
+    const dialog = await saveEdited();
+
+    const items = within(dialog).getAllByRole("listitem").map((item) => item.textContent);
+    expect(items[0]).toContain("200 respostas do LLM ficam");
+    expect(items[1]).toContain("1 codificação foi feita antes da mudança");
+    expect(items[2]).toContain("14 vereditos deixam de valer");
+    expect(items[3]).toContain("199 comparações atribuídas usam");
+    expect(hoisted.saveSchemaFromGUI).not.toHaveBeenCalled();
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Salvar mesmo assim" }));
+    await waitFor(() => expect(hoisted.saveSchemaFromGUI).toHaveBeenCalledTimes(1));
+  });
+
+  // #1128: pedir de novo é o padrão; a coordenação pode desmarcar.
+  it.each<[string, boolean, string[]]>([
+    ["marcada por padrão, a pergunta é pedida de novo", false, []],
+    ["desmarcada, as respostas ficam como estão", true, ["a"]],
+  ])("%s", async (_label, uncheck, keepAnswers) => {
+    hoisted.previewSchemaImpact.mockResolvedValue({ impact: { ...impact, reopenable: { [fieldA.name]: 3 } } });
+    hoisted.saveSchemaFromGUI.mockResolvedValue({ status: "saved", snapshot: { fields: [], version: "0.1.1", revision: 2 } });
+    const dialog = await saveEdited();
+    const checkbox = within(dialog).getByRole("checkbox", { name: /3 codificações/ });
+    expect(checkbox.getAttribute("aria-checked")).toBe("true");
+    if (uncheck) await userEvent.click(checkbox);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Salvar mesmo assim" }));
+    await waitFor(() => expect(hoisted.saveSchemaFromGUI).toHaveBeenCalledTimes(1));
+    expect(hoisted.saveSchemaFromGUI.mock.calls[0][3]).toEqual(keepAnswers.map(() => fieldA.name));
+  });
+
+  it("cancelar não grava e mantém a digitação", async () => {
+    hoisted.previewSchemaImpact.mockResolvedValue({ impact });
+    const dialog = await saveEdited();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(hoisted.saveSchemaFromGUI).not.toHaveBeenCalled();
+    expect(descriptionInput().value).toBe("Descrição editada");
+  });
+
+  it("desistir durante a contagem não grava, nem quando ela termina sem nada a avisar", async () => {
+    let finish = (_: unknown) => {};
+    hoisted.previewSchemaImpact.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const dialog = await saveEdited();
+    expect(within(dialog).getByRole("status").textContent).toContain("Contando");
+    expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Salvar mesmo assim" }).disabled).toBe(true);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+
+    await act(async () => finish({ impact: { llmResponses: 0, humanResponses: 0, verdicts: 0, comparisons: 0, reopenable: {} } }));
+    expect(hoisted.saveSchemaFromGUI).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("contagem que falha avisa sem números, em vez de gravar calada", async () => {
+    hoisted.previewSchemaImpact.mockRejectedValue(new Error("rede"));
+    const dialog = await saveEdited();
+    expect(within(dialog).getByText(/podem ficar desatualizados/)).toBeTruthy();
+    expect(hoisted.saveSchemaFromGUI).not.toHaveBeenCalled();
   });
 });

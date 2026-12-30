@@ -3,8 +3,8 @@
 // auth-project-access.test.ts) e nunca chega às Server Actions de escrita — elas nem aceitam um
 // parâmetro de identidade: resolvem o ator via
 // resolveActor a partir da sessão autenticada. Este arquivo
-// exercita uma action de escrita real (saveResponse) e prova que o valor
-// persistido é a própria conta mesmo quando o chamador tenta injetar um
+// exercita uma action de escrita real (saveResponse) e prova que nenhuma
+// identidade injetada chega à gravação mesmo quando o chamador tenta injetar um
 // viewAsUser como argumento extra.
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFilterAwareProjectIdentityActionHarness } from "@/actions/__tests__/project-identity-harness";
@@ -19,6 +19,8 @@ vi.mock("next/cache", () => ({
 }));
 vi.mock("@/lib/supabase/server", () => harness.supabaseServerModule);
 vi.mock("@/lib/auth", () => harness.authModule);
+// Roda depois da resposta, com `after`, que só existe dentro de uma requisição.
+vi.mock("@/lib/server/coding-effects", () => ({ scheduleComparisonSync: vi.fn() }));
 
 // Carga a frio fora do primeiro teste (eslint-rules/test-cold-imports.mjs).
 beforeAll(async () => {
@@ -85,23 +87,16 @@ describe("saveResponse — escrita persiste o ator real, nunca o viewAs", () => 
     // A identidade veio do ator autenticado, não de input do caller.
     expect(resolveUserId).toHaveBeenCalledOnce();
 
-    const insert = harness.supabase.writeCalls.find(
-      (w) => w.table === "responses" && w.op === "insert",
-    );
-    expect(insert).toBeDefined();
-    const payload = insert!.payload as { respondent_id: string; project_id: string };
-    expect(payload.respondent_id).toBe("member-1");
-    expect(payload.respondent_id).not.toBe("member-viewed");
-    expect(payload.project_id).toBe("project-1");
-    expect(harness.supabase.writeCalls.filter((w) => w.table === "responses" && w.op === "update")).toEqual([
-      expect.objectContaining({
-        filters: expect.arrayContaining([
-          ["eq", "project_id", "project-1"],
-          ["eq", "document_id", "doc-1"],
-          ["eq", "respondent_id", "member-1"],
-        ]),
+    // Quem grava é o banco, com a pessoa do JWT (clerk_uid()): a função não recebe
+    // identidade, e nada do injetado chega até ela.
+    expect(harness.supabase.rpcCalls).toEqual([{
+      fn: "save_coding_response",
+      args: expect.objectContaining({
+        p_project_id: "project-1", p_document_id: "doc-1", p_respondent_name: "Ana Souza",
       }),
-    ]);
+    }]);
+    expect(JSON.stringify(harness.supabase.rpcCalls)).not.toContain("member-viewed");
+    expect(harness.supabase.writeCalls).toEqual([]);
     expect(harness.supabase.readCalls).toContainEqual(expect.objectContaining({
       table: "responses",
       filters: expect.arrayContaining([
@@ -118,13 +113,14 @@ describe("saveResponse — escrita persiste o ator real, nunca o viewAs", () => 
     const { saveResponse } = await import("@/actions/responses");
 
     const result = await saveResponse("project-1", "doc-1", {}, {
-      expectedRoundId: "round-1",
+      expectedRoundId: "round-1", presentedHashes: {},
     });
 
     expect(result).toEqual({
       success: false,
       error: "Não foi possível verificar sua identidade no projeto.",
     });
+    expect(harness.supabase.rpcCalls).toEqual([]);
     expect(harness.supabase.writeCalls).toEqual([]);
   });
 });

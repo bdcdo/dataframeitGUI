@@ -15,7 +15,7 @@ export function errorMessage(e: unknown): string {
 // recebido). `on` explícito serve para uso controlado (ex: checkbox que já
 // emite o novo estado); omitido, alterna com base na presença atual.
 export function toggleInSet<T>(
-  set: Set<T>,
+  set: ReadonlySet<T>,
   id: T,
   on: boolean = !set.has(id),
 ): Set<T> {
@@ -84,4 +84,9 @@ export function normalizeForComparison(answer: unknown): string {
       answer.map((v) => (typeof v === "string" ? normalizeText(v) : v)),
     );
   return JSON.stringify(answer);
+}
+
+/** "1 resposta", "3 respostas". */
+export function plural(count: number, singular: string, pluralForm: string): string {
+  return `${count} ${count === 1 ? singular : pluralForm}`;
 }

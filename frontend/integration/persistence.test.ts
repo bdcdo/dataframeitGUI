@@ -19,6 +19,8 @@ vi.mock("@clerk/nextjs/server", () => ({
   currentUser: session.currentUser,
   auth: async () => ({ getToken: session.getToken }),
 }));
+// O que roda depois da resposta precisa de uma requisição: fora deste teste.
+vi.mock("next/server", async (original) => ({ ...(await original<object>()), after: vi.fn() }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 const PDF_TEST_BUCKET = "teste-pdfs";
@@ -67,7 +69,7 @@ beforeAll(async () => {
   const env = parseEnv(execFileSync("supabase", ["status", "-o", "env"], { encoding: "utf8" }));
   if (!env.API_URL || !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(env.API_URL) ||
       !env.ANON_KEY || !env.SERVICE_ROLE_KEY || !env.JWT_SECRET) {
-    throw new Error("É preciso subir o Supabase local com npx supabase start.");
+    throw new Error("É preciso subir o Supabase local com npm run db:start.");
   }
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", env.API_URL);
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", env.ANON_KEY);
@@ -120,7 +122,7 @@ afterAll(async () => {
 it("enviar persiste os valores que o pesquisador relê e conclui a atribuição", async () => {
   signIn(researcher);
   const answers = { resumo: "Primeiro", observacao: "Segundo" };
-  expect(await saveResponse(projectId, documentId, answers, { expectedRoundId: roundId }))
+  expect(await saveResponse(projectId, documentId, answers, { expectedRoundId: roundId, presentedHashes: {} }))
     .toEqual({ success: true, missingRequiredFields: [] });
 
   const reader = await createSupabaseServer();
@@ -295,4 +297,13 @@ it("PDF com o nome do ID externo entra no documento só de texto, sem mudar o te
     status: "error", error: expect.stringContaining("outro documento"),
   });
   expect(await hardDeleteDocuments(projectId, [id, other])).toEqual({ count: 2 });
+});
+
+it("equivalência sem autor é recusada para quem não coordena o projeto", async () => {
+  signIn(researcher);
+  const session = await createSupabaseServer();
+  const { error } = await session.rpc("record_value_equivalences", {
+    p_rows: [{ project_id: projectId, document_id: documentId, field_name: "resumo", reviewer_id: null, source: "comparacao" }],
+  });
+  expect(error?.message).toBe("not allowed to record equivalences for this reviewer/project");
 });

@@ -111,6 +111,11 @@ async function withdrawSettledContests(
  * afetados. Admin client porque a RLS de quem clicou não alcança as tarefas dos
  * outros; a autorização da mudança já foi provada pela RPC que a gravou. Falha
  * só é registrada: a equivalência já está gravada.
+ *
+ * Limite conhecido: sem tudo ou nada entre documentos. Cada tarefa grava sozinha e
+ * certa, e a que uma falha deixar para trás é refeita pela próxima ressincronização
+ * que a alcance (save do schema, `resync:compare`) ou pelo voto. A contestação que
+ * não saiu continua na fila do árbitro, que julga dois valores já equivalentes.
  */
 export async function propagateValueEquivalenceChange(input: {
   projectId: string;

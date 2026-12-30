@@ -106,6 +106,7 @@ export async function approveSchemaSuggestionWithEdits(
   projectId: string,
   editedFields: PydanticField[],
   expectedBaseline: SchemaBaselineIdentity,
+  keepAnswers: string[] = [],
 ): Promise<{ error?: string; conflict?: SchemaSnapshot }> {
   const gate = await requireCoordinator(
     projectId,
@@ -117,6 +118,7 @@ export async function approveSchemaSuggestionWithEdits(
     suggestionId,
     editedFields,
     expectedBaseline,
+    keepAnswers,
   );
   // O conflito de CAS volta tipado, com o snapshot atual: o EditFieldDialog
   // re-mescla a edição sobre ele e reenvia, em vez de descartar o trabalho do

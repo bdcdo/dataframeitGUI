@@ -47,7 +47,9 @@ primary_region = "gru"
 
   [[http_service.checks]]
     grace_period = "10s"
-    interval = "30s"
+    # A troca bluegreen espera o proximo check: com 30 s, uma Machine que ainda
+    # subia no primeiro segurava o deploy por mais 30.
+    interval = "5s"
     method = "GET"
     timeout = "5s"
     path = "/api/health"

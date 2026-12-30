@@ -7,7 +7,8 @@ import { AssignmentTable } from "../AssignmentTable";
 
 const { cycleAssignment } = vi.hoisted(() => ({ cycleAssignment: vi.fn() }));
 vi.mock("@/actions/assignments", () => ({ cycleAssignment }));
-vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
+const { toastInfo } = vi.hoisted(() => ({ toastInfo: vi.fn() }));
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), info: toastInfo } }));
 
 // Exigido pela regra test-jsdom-warm-up (eslint-rules/test-jsdom-warm-up.mjs).
 beforeAll(() => warmUpJsdom(), 30_000);
@@ -60,6 +61,15 @@ function table(assignments: Assignment[]) {
 }
 
 describe("AssignmentTable — estado otimista", () => {
+  it("mostra o aviso do servidor quando o ciclo pula a comparação", async () => {
+    cycleAssignment.mockResolvedValue({ notice: "As respostas concordam." });
+    render(table([]));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Atribuir codificação" }));
+    });
+    expect(toastInfo).toHaveBeenCalledWith("As respostas concordam.");
+  });
+
   // #551: a criação pode gravar a codificação já como `concluido` (documento
   // codificado pelo Explorar antes da atribuição), e só o servidor sabe disso.
   it("não afirma um status na célula enquanto a criação não volta do servidor", async () => {

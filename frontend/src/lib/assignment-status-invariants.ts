@@ -52,7 +52,8 @@ export function concludedCodingWithoutResponseViolations({
 /**
  * Responses humanas submetidas cuja atribuição de codificação da mesma rodada
  * existe e não está concluída, com o status dela. Só a fase 1 da invariante: a
- * régua de completude roda depois, sobre os candidatos.
+ * régua de completude roda depois, sobre os candidatos. Tarefa reaberta por
+ * pergunta alterada fica de fora: ela está em aberto com a resposta completa.
  */
 export function pendingCodingCandidates<R extends HumanResponseRow>({
   submitted,
@@ -60,10 +61,20 @@ export function pendingCodingCandidates<R extends HumanResponseRow>({
   activeDocIds,
 }: {
   submitted: readonly R[];
-  codingAssignments: readonly { document_id: string; user_id: string; round_id: string; status: string | null }[];
+  codingAssignments: readonly {
+    document_id: string;
+    user_id: string;
+    round_id: string;
+    status: string | null;
+    reopened_fields: string[];
+  }[];
   activeDocIds: ReadonlySet<string>;
 }): (R & { assignmentStatus: string | null })[] {
-  const statusOf = new Map(codingAssignments.map((a) => [roundKey(a.document_id, a.user_id, a.round_id), a.status]));
+  const statusOf = new Map(
+    codingAssignments
+      .filter((a) => a.reopened_fields.length === 0)
+      .map((a) => [roundKey(a.document_id, a.user_id, a.round_id), a.status]),
+  );
   return submitted.flatMap((r) => {
     if (!activeDocIds.has(r.document_id)) return [];
     const assignmentStatus = statusOf.get(roundKey(r.document_id, r.respondent_id, r.round_id));

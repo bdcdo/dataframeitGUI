@@ -70,9 +70,11 @@ uv run --env-file .env python -m cli prompt --project <id>               # promp
 
 ```bash
 cd frontend
-npx supabase start
+npm run db:start
 npx supabase db push
 ```
+
+O `db:start` sobe o Postgres, o PostgREST e o Auth nas versões da produção (`scripts/pin-supabase-versions.sh`). Um banco local criado no Postgres 15 não abre no 17: rode `npx supabase stop --no-backup`, que apaga os dados locais, e suba de novo.
 
 ## Secret scanning
 

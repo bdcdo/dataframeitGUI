@@ -18,7 +18,8 @@ let queryErrors: Record<string, QueryError>;
 let fromCalls: string[];
 let writeCalls: WriteCall[];
 let rpcCalls: RpcCall[];
-let rpcResults: Record<string, RpcResult>;
+let rpcResults: Record<string, RpcResult | RpcResult[]>;
+let afterRead: (() => void) | undefined;
 
 vi.mock("next/cache", () => ({
   revalidatePath: () => {},
@@ -36,6 +37,7 @@ vi.mock("@/lib/supabase/server", () => ({
       rpcCalls,
       rpcResults,
       projectColumns: true,
+      afterRead: () => afterRead?.(),
     });
     return {
       ...mock,
@@ -56,11 +58,18 @@ import {
   type LotteryParams,
 } from "../assignments";
 import { LOTTERY_EMPTY_MESSAGES } from "@/lib/lottery-utils";
+import { makeHumanResponse, makeProjectRow } from "@/test-utils/comparison-fixtures";
 
 const ROUND_RESULTS: Record<string, unknown[]> = {
   rounds: [{ id: "round-1", project_id: "p1", label: "Rodada inicial" }],
   lottery_round_work_counts: [],
 };
+
+// Resposta do pesquisador, na rodada: `answer` diz se o par diverge.
+const coding = (documentId: string, userId: string, answer: string, extra: object = {}) =>
+  makeHumanResponse(userId, answer, {
+    id: `${documentId}-${userId}`, document_id: documentId, round_id: "round-1", updated_at: "2026-01-01T00:00:00Z", ...extra,
+  });
 
 beforeEach(() => {
   tableData = {};
@@ -69,6 +78,7 @@ beforeEach(() => {
   writeCalls = [];
   rpcCalls = [];
   rpcResults = {};
+  afterRead = undefined;
 });
 
 describe("getLotteryDocStats", () => {
@@ -392,9 +402,9 @@ describe("sorteio de comparação: um revisor por documento (#490)", () => {
           },
         ],
       assignment_batches: [],
-      projects: [{ id: "p1", min_responses_for_comparison: 2, automation_mode: null, current_round_id: "round-1" }],
+      projects: [makeProjectRow({ automation_mode: null, current_round_id: "round-1", schema_revision: 3 })],
       assignments,
-      responses: [],
+      responses: [coding("d1", "x1", "sim"), coding("d1", "x2", "não")],
     };
   }
 
@@ -424,8 +434,8 @@ describe("sorteio de comparação: um revisor por documento (#490)", () => {
     tableData = {
       ...comparisonFixture(),
       responses: [
-          { document_id: "d1", project_id: "p1", respondent_type: "humano", is_latest: true, respondent_id: "u1" },
-          { document_id: "d1", project_id: "p1", respondent_type: "humano", is_latest: true, respondent_id: "u2" },
+          coding("d1", "u1", "sim"),
+          coding("d1", "u2", "não"),
         ],
     };
 
@@ -525,7 +535,7 @@ describe("sorteio de comparação: um revisor por documento (#490)", () => {
     tableData = {
       ...comparisonFixture(),
       project_members: [{ project_id: "p1", user_id: "u1" }],
-      responses: [{ document_id: "d1", project_id: "p1", respondent_type: "humano", is_latest: true, respondent_id: "u1", round_id: "round-1" }],
+      responses: [coding("d1", "u1", "sim"), coding("d1", "x2", "não")],
     };
 
     const result = await previewLottery({
@@ -564,6 +574,83 @@ describe("sorteio de comparação: um revisor por documento (#490)", () => {
     expect((rpc?.args as { p_assignments: unknown[] }).p_assignments).toHaveLength(1);
 
     expect((rpc?.args as { p_batch: unknown }).p_batch).toMatchObject({ researchers_per_doc: 1 });
+  });
+
+  // 98 das 100 comparações paradas do projeto que motivou a regra nasceram assim: o
+  // sorteio só contava respostas, e tarefa sem divergência não tem voto que a feche.
+  describe("documento sem divergência", () => {
+    const lottery: LotteryParams = {
+      projectId: "p1", type: "comparacao", mode: "append", balancing: "round", participantIds: ["u1", "u2", "u3"],
+    };
+    // d1 diverge, d2 concorda, d3 só tem uma resposta entregue.
+    const mixed = () => {
+      const base = comparisonFixture();
+      const [stats] = base.lottery_doc_stats as object[];
+      return {
+        ...base,
+        lottery_doc_stats: ["d1", "d2", "d3"].map((id) => ({ ...stats, id })),
+        responses: [
+          ...base.responses,
+          coding("d2", "x1", "sim"), coding("d2", "x2", "sim"),
+          coding("d3", "x1", "sim"), coding("d3", "x2", "não", { is_partial: true }),
+        ],
+      };
+    };
+
+    it("fica fora do sorteio, e a prévia diz quantos", async () => {
+      tableData = mixed();
+      rpcResults = { apply_lottery_assignments: { data: { inserted: 1 } } };
+
+      const { preview } = await previewLottery(lottery);
+      const result = await smartRandomize(lottery);
+
+      expect(preview).toMatchObject({ totalNew: 1, eligibleDocs: 1, nothingToCompare: 2 });
+      expect(result).toMatchObject({ count: 1, nothingToCompare: 2 });
+      const written = rpcCalls.find((c) => c.fn === "apply_lottery_assignments")?.args as { p_assignments: object[] };
+      expect(written.p_assignments).toEqual([expect.objectContaining({ document_id: "d1" })]);
+    });
+
+    it("se nenhum diverge, o sorteio diz por quê e não grava", async () => {
+      tableData = { ...comparisonFixture(), responses: [coding("d1", "x1", "sim"), coding("d1", "x2", "sim")] };
+
+      expect((await previewLottery(lottery)).preview?.emptyReason).toBe("nothing_to_compare");
+      expect((await smartRandomize(lottery)).error).toBe(LOTTERY_EMPTY_MESSAGES.nothing_to_compare);
+      expect(rpcCalls).toEqual([]);
+    });
+
+    it("equivalência que funde os valores conta como acordo", async () => {
+      tableData = {
+        ...comparisonFixture(),
+        value_equivalences: [{
+          id: "e1", project_id: "p1", field_name: "q1", field_hash: "q1-hash", value_a: "sim", value_b: "não", reviewer_id: null,
+        }],
+      };
+      expect((await previewLottery(lottery)).preview?.emptyReason).toBe("nothing_to_compare");
+    });
+
+    it("sorteio de codificação não lê as respostas para isso", async () => {
+      tableData = mixed();
+      const { preview } = await previewLottery({ ...lottery, type: "codificacao", researchersPerDoc: 1 });
+      expect(preview).toMatchObject({ totalNew: 3, nothingToCompare: 0 });
+      expect(fromCalls).not.toContain("responses");
+    });
+  });
+
+  it("quem já tem veredito válido, de outra rodada, recebe a tarefa e ela conclui", async () => {
+    tableData = comparisonFixture([
+      // A linha que o sorteio acabou de gravar; "u1" é o único participante.
+      { id: "a1", document_id: "d1", project_id: "p1", user_id: "u1", status: "pendente", type: "comparacao", round_id: "round-1", completed_at: null },
+    ]);
+    tableData.reviews = [{
+      id: "v1", project_id: "p1", document_id: "d1", reviewer_id: "u1", field_name: "q1", verdict: "sim", field_hash: "q1-hash", chosen_response_id: null,
+    }];
+    rpcResults = { apply_lottery_assignments: { data: { inserted: 1 } }, sync_compare_assignment: { data: null } };
+
+    // `replace`: a pendente não ocupa a vaga.
+    await smartRandomize({ projectId: "p1", type: "comparacao", mode: "replace", balancing: "round", participantIds: ["u1"] });
+
+    expect(rpcCalls.map((c) => c.fn)).toEqual(["apply_lottery_assignments", "sync_compare_assignment"]);
+    expect(rpcCalls[1].args).toMatchObject({ p_assignment_id: "a1", p_comparison: { fields_to_resolve: ["q1"] } });
   });
 
   // P0R02: a RPC recusa o lote porque o sorteio mudou desde a prévia. A
@@ -685,8 +772,8 @@ describe("sorteio de comparação: um revisor por documento (#490)", () => {
 
 // Regressão da issue #521: o assignment de codificação criado DEPOIS da response
 // (documento codificado pelo Explorar, antes de existir atribuição) nascia
-// 'pendente' e ficava eternamente pendente na fila — syncCodingAssignmentStatus
-// só roda no save, que já tinha acontecido.
+// 'pendente' e ficava eternamente pendente na fila: só o save atualiza o
+// status, e ele já tinha acontecido.
 // O PostgREST corta em 1000 linhas sem erro, e o mock também: o sorteio tem de
 // enxergar a linha que passa do corte.
 describe("sorteio em projeto com mais de 1000 linhas", () => {
@@ -697,7 +784,7 @@ describe("sorteio em projeto com mais de 1000 linhas", () => {
   });
   const fixture = (docIds: string[]): Record<string, unknown[]> => ({
     ...ROUND_RESULTS,
-    projects: [{ id: "p1", min_responses_for_comparison: 2, automation_mode: null, current_round_id: "round-1" }],
+    projects: [makeProjectRow({ automation_mode: null, current_round_id: "round-1", schema_revision: 3 })],
     project_members: [{ project_id: "p1", user_id: "u1" }],
     lottery_doc_stats: docIds.map(docStats),
     assignment_batches: [],
@@ -725,9 +812,10 @@ describe("sorteio em projeto com mais de 1000 linhas", () => {
 
   it("não dá a comparação ao codificador cuja resposta passa da linha 1000", async () => {
     tableData = fixture(["alvo"]);
-    tableData.responses = afterThousand((n, document_id) => ({
-      id: `r${n}`, project_id: "p1", document_id, respondent_type: "humano", is_latest: true, respondent_id: "u1", round_id: "round-1",
-    }));
+    tableData.responses = [
+      ...afterThousand((n, document_id) => coding(document_id, "u1", "sim", { id: `r${n}` })),
+      coding("alvo", "x2", "não"),
+    ];
 
     const { error, preview } = await previewLottery({
       projectId: "p1", type: "comparacao", mode: "append", balancing: "round", participantIds: ["u1"],
@@ -822,7 +910,7 @@ describe("status inicial do assignment de codificação (#521)", () => {
   }
 
   beforeEach(() => {
-    rpcResults = { apply_lottery_assignments: { data: { inserted: 1 } } };
+    rpcResults = { apply_lottery_assignments: { data: { inserted: 1 } }, create_coding_assignment: { data: null } };
   });
 
   it("sorteio manda 'concluido' + completed_at quando o sorteado já codificou o documento", async () => {
@@ -833,7 +921,7 @@ describe("status inicial do assignment de codificação (#521)", () => {
           document_id: "d1", project_id: "p1",
           respondent_id: "u1",
           updated_at: CODED_AT,
-          round_id: null,
+          round_id: "round-1",
           is_partial: false,
           ...CURRENT_VERSION,
           answers: { q1: "a", q2: "b" }, answer_field_hashes: {},
@@ -845,7 +933,7 @@ describe("status inicial do assignment de codificação (#521)", () => {
 
     expect(result.error).toBeUndefined();
     expect(rpcRows()).toEqual([
-      { document_id: "d1", user_id: "u1", status: "concluido", completed_at: CODED_AT },
+      { document_id: "d1", user_id: "u1", status: "concluido", completed_at: CODED_AT, response_id: "r1", response_updated_at: CODED_AT },
     ]);
   });
 
@@ -857,7 +945,7 @@ describe("status inicial do assignment de codificação (#521)", () => {
           document_id: "d1", project_id: "p1",
           respondent_id: "u1",
           updated_at: CODED_AT,
-          round_id: null,
+          round_id: "round-1",
           is_partial: true,
           ...CURRENT_VERSION,
           answers: { q1: "a" }, answer_field_hashes: {},
@@ -868,11 +956,11 @@ describe("status inicial do assignment de codificação (#521)", () => {
     await smartRandomize(lotteryParams);
 
     expect(rpcRows()).toEqual([
-      { document_id: "d1", user_id: "u1", status: "em_andamento", completed_at: null },
+      { document_id: "d1", user_id: "u1", status: "em_andamento", completed_at: null, response_id: "r1", response_updated_at: CODED_AT },
     ]);
   });
 
-  it("documento sem response do sorteado vai para a RPC sem status (default 'pendente')", async () => {
+  it("documento sem response do sorteado vai para a RPC pendente, sem resposta lida", async () => {
     // Response de OUTRO pesquisador não promove o par sorteado.
     tableData = codingFixture(
       [
@@ -881,7 +969,7 @@ describe("status inicial do assignment de codificação (#521)", () => {
           document_id: "d1", project_id: "p1",
           respondent_id: "u9",
           updated_at: CODED_AT,
-          round_id: null,
+          round_id: "round-1",
           is_partial: false,
           ...CURRENT_VERSION,
         },
@@ -890,7 +978,9 @@ describe("status inicial do assignment de codificação (#521)", () => {
 
     await smartRandomize(lotteryParams);
 
-    expect(rpcRows()).toEqual([{ document_id: "d1", user_id: "u1" }]);
+    expect(rpcRows()).toEqual([
+      { document_id: "d1", user_id: "u1", status: "pendente", completed_at: null, response_id: null, response_updated_at: null },
+    ]);
   });
 
   it("falha ao ler o schema aborta o sorteio antes de registrar o lote", async () => {
@@ -904,7 +994,7 @@ describe("status inicial do assignment de codificação (#521)", () => {
             document_id: "d1", project_id: "p1",
             respondent_id: "u1",
             updated_at: CODED_AT,
-            round_id: null,
+            round_id: "round-1",
             is_partial: false,
             ...CURRENT_VERSION,
             answers: { q1: "a", q2: "b" }, answer_field_hashes: {},
@@ -912,7 +1002,7 @@ describe("status inicial do assignment de codificação (#521)", () => {
         ],
       );
     // A segunda leitura de projects pede o schema; a primeira já foi feita.
-    queryErrors["projects:select:pydantic_fields, current_round_id"] = { message: "boom" };
+    queryErrors["projects:select:pydantic_fields"] = { message: "boom" };
 
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const result = await smartRandomize(lotteryParams);
@@ -937,7 +1027,7 @@ describe("status inicial do assignment de codificação (#521)", () => {
       responses: [{
         id: "r1", project_id: "p1", document_id: "d1", respondent_type: "humano", is_latest: true, respondent_id: "u1",
         updated_at: CODED_AT,
-        round_id: null, is_partial: false, ...CURRENT_VERSION,
+        round_id: "round-1", is_partial: false, ...CURRENT_VERSION,
         answers: { q1: "a", q2: "b" }, answer_field_hashes: {},
       }],
     };
@@ -945,14 +1035,12 @@ describe("status inicial do assignment de codificação (#521)", () => {
     const result = await cycleAssignment("p1", "d1", "u1");
 
     expect(result.error).toBeUndefined();
-    const insert = writeCalls.find((c) => c.table === "assignments" && c.op === "insert");
-    expect(insert?.payload).toMatchObject({
-      document_id: "d1", project_id: "p1",
-      user_id: "u1",
-      type: "codificacao",
-      status: "concluido",
-      completed_at: CODED_AT,
-    });
+    expect(rpcCalls).toEqual([{ fn: "create_coding_assignment", args: {
+      p_project_id: "p1", p_round_id: "round-1", p_assignment: {
+        document_id: "d1", user_id: "u1", status: "concluido", completed_at: CODED_AT,
+        response_id: "r1", response_updated_at: CODED_AT,
+      },
+    } }]);
   });
 
   it("atribuição manual sobre documento nunca codificado nasce pendente", async () => {
@@ -964,8 +1052,27 @@ describe("status inicial do assignment de codificação (#521)", () => {
 
     await cycleAssignment("p1", "d1", "u1");
 
-    const insert = writeCalls.find((c) => c.table === "assignments" && c.op === "insert");
-    expect(insert?.payload).toMatchObject({ status: "pendente", completed_at: null });
+    expect(rpcCalls[0].args).toMatchObject({ p_assignment: { status: "pendente", completed_at: null, response_id: null } });
+  });
+
+  // P0R02: o pesquisador enviou entre a leitura e a escrita.
+  it("codificação que mudou depois da leitura: relê e grava uma vez, e a segunda recusa vira erro", async () => {
+    const stale = { error: { code: "P0R02", message: "a codificacao mudou depois da leitura" } };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    tableData = codingFixture([]);
+
+    rpcResults = { create_coding_assignment: [stale, { data: null }], apply_lottery_assignments: [stale, { data: { inserted: 1 } }] };
+    expect(await cycleAssignment("p1", "d1", "u1")).toEqual({});
+    expect((await smartRandomize(lotteryParams)).count).toBe(1);
+    expect(rpcCalls).toHaveLength(4);
+
+    rpcResults = { create_coding_assignment: [stale, stale], apply_lottery_assignments: [stale, stale] };
+    expect((await cycleAssignment("p1", "d1", "u1")).error)
+      .toEqual(copyWithRef("Não foi possível alterar a atribuição. Tente novamente."));
+    expect((await smartRandomize(lotteryParams)).error).toMatch(/^O sorteio mudou/);
+    warn.mockRestore();
+    consoleError.mockRestore();
   });
 });
 
@@ -973,6 +1080,73 @@ describe("status inicial do assignment de codificação (#521)", () => {
 // quem codificou o documento, salvo com a liberação do coordenador. Antes, o
 // ciclo manual promovia a codificação pendente sem olhar a autoria e o 23514
 // do gatilho chegava cru ao toast — sem caminho para liberar a exceção.
+describe("cycleAssignment — documento em que as respostas concordam", () => {
+  const coded = (status: string) => ({
+    projects: [makeProjectRow({ current_round_id: "round-1", schema_revision: 3 })],
+    assignments: [{ id: "a1", project_id: "p1", document_id: "d1", user_id: "u1", round_id: "round-1", status, type: "codificacao" }],
+  });
+  const agreed = [coding("d1", "x1", "sim"), coding("d1", "x2", "sim")];
+  const assignmentWrites = () => writeCalls.filter((c) => c.table === "assignments").map((c) => c.op);
+
+  it("pula a comparação: a codificação pendente sai, com aviso", async () => {
+    tableData = { ...coded("pendente"), responses: agreed };
+    expect(await cycleAssignment("p1", "d1", "u1")).toEqual({ notice: expect.stringMatching(/concordam.*removida/) });
+    expect(assignmentWrites()).toEqual(["delete"]);
+  });
+
+  it("não oferece a autocomparação", async () => {
+    tableData = { ...coded("concluido"), responses: [coding("d1", "u1", "sim"), coding("d1", "x2", "sim")] };
+    expect(await cycleAssignment("p1", "d1", "u1")).toEqual({ error: expect.stringMatching(/concordam/) });
+    expect(assignmentWrites()).toEqual([]);
+  });
+
+  // A comparação do documento esperava a codificação que saiu.
+  it.each([
+    ["remover a codificação pela tabela", () => cycleAssignment("p1", "d1", "u1")],
+    ["limpar as pendentes", () => clearPendingAssignments("p1")],
+    // A remoção é da RPC, que aqui não é o ponto: basta a linha ter saído.
+    ["sortear a codificação substituindo as pendentes", () => {
+      tableData = {
+        ...tableData, ...ROUND_RESULTS, assignment_batches: [],
+        assignments: tableData.assignments.slice(1),
+        project_members: [{ project_id: "p1", user_id: "u1" }],
+        lottery_doc_stats: [{
+          id: "d9", project_id: "p1", external_id: null, title: null, human_coding_count: 0, has_llm_response: false,
+          active_codificacao: 0, active_comparacao: 0, has_assignment_in_current_round: false, batch_ids: [],
+        }],
+      };
+      return smartRandomize({
+        projectId: "p1", type: "codificacao", mode: "replace", balancing: "round", researchersPerDoc: 1, participantIds: ["u1"],
+      });
+    }],
+  ])("%s conclui a comparação de outra pessoa", async (_label, run) => {
+    const base = coded("pendente");
+    tableData = {
+      ...base, reviews: [], responses: agreed,
+      assignments: [...base.assignments, { ...base.assignments[0], id: "a2", user_id: "u2", type: "comparacao", completed_at: null }],
+    };
+    // O mock não apaga: a linha sai depois que o DELETE responde, com a contagem.
+    const [, comparison] = tableData.assignments;
+    afterRead = () => {
+      if (writeCalls.some((w) => w.op === "delete")) queueMicrotask(() => { tableData.assignments = [comparison]; });
+    };
+    rpcResults = { sync_compare_assignment: { data: null }, apply_lottery_assignments: { data: { inserted: 1 } } };
+
+    await run();
+
+    expect(rpcCalls.filter((c) => c.fn === "sync_compare_assignment").map((c) => c.args)).toEqual([expect.objectContaining({ p_assignment_id: "a2" })]);
+  });
+
+  it("com divergência, ou antes de haver duas respostas, promove", async () => {
+    for (const responses of [[coding("d1", "x1", "sim"), coding("d1", "x2", "não")], [coding("d1", "x1", "sim")]]) {
+      writeCalls = [];
+      tableData = { ...coded("pendente"), responses };
+      expect(await cycleAssignment("p1", "d1", "u1")).toEqual({});
+      expect(assignmentWrites()).toEqual(["update"]);
+    }
+  });
+});
+
 describe("cycleAssignment — autocomparação", () => {
   const PROJECT = [{ id: "p1", current_round_id: "round-1" }];
   const pendingCoding = [{ id: "a1", project_id: "p1", document_id: "d1", user_id: "u1", round_id: "round-1", status: "pendente", type: "codificacao" }];
@@ -997,7 +1171,7 @@ describe("cycleAssignment — autocomparação", () => {
 
     expect(result.error).toBeUndefined();
     expect(assignmentWrites()).toEqual([
-      { table: "assignments", op: "update", payload: { type: "comparacao", self_comparison_approved_by: "user-1" }, filters: [["eq", "id", "a1"]] },
+      { table: "assignments", op: "update", payload: { type: "comparacao", self_comparison_approved_by: "user-1" }, filters: [["eq", "id", "a1"], ["eq", "status", "pendente"]] },
     ]);
   });
 
@@ -1008,7 +1182,7 @@ describe("cycleAssignment — autocomparação", () => {
 
     expect(result).toEqual({});
     expect(assignmentWrites()).toEqual([
-      { table: "assignments", op: "update", payload: { type: "comparacao" }, filters: [["eq", "id", "a1"]] },
+      { table: "assignments", op: "update", payload: { type: "comparacao" }, filters: [["eq", "id", "a1"], ["eq", "status", "pendente"]] },
     ]);
   });
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { memo, useCallback, useLayoutEffect, useOptimistic, useRef, useState, useTransition, type ComponentProps } from "react";
 import { useRouter } from "next/navigation";
 import { LlmErrorCard } from "./LlmErrorCard";
 import { EditFieldDialog } from "@/components/shared/field-editor/EditFieldDialog";
@@ -70,37 +70,62 @@ async function persistDecision(projectId: string, pending: PendingErrorDecision,
   return { success: false, error: "Confira a resposta antes de confirmar." };
 }
 
-export function LlmInsightsView({
-  projectId,
-  errors,
-  reviewedEntries,
-  lapsedDecisions,
-  fields,
-  schemaEditor,
-  isCoordinator,
-  canResolve,
-  summary,
-}: LlmInsightsViewProps) {
-  const { refresh } = useRouter();
-  // Duas transições: o diálogo de decisão só enxerga a de salvar. Se dividisse
-  // a de preparar, abriria de dentro dela com "Salvando…" desabilitado até o
-  // render que encerra a preparação, sem nada sendo salvo. Os cards bloqueiam
-  // durante qualquer uma das duas.
-  const [isPending, startTransition] = useTransition();
-  const [isSaving, startSaving] = useTransition();
-  const [editingField, setEditingField] = useState<string | null>(null);
-  const [pendingDecision, setPendingDecision] = useState<PendingErrorDecision | null>(null);
+/**
+ * O card de um erro, memoizado: a fila tem centenas deles, e cada tecla da busca
+ * redesenhava todos. Por isso os callbacks recebem o erro em vez de fechar sobre
+ * ele, e precisam manter a identidade entre renders.
+ */
+const ErrorRow = memo(function ErrorRow({
+  error,
+  onDecide,
+  onReopen,
+  onEditField,
+  onMarkEquivalent,
+  ...card
+}: Pick<ComponentProps<typeof LlmErrorCard>, "error" | "projectId" | "isPending" | "isCoordinator" | "canResolve"> & {
+  onDecide: (error: LlmError, decision: ErrorDecision) => void;
+  onReopen: (error: LlmError) => void;
+  onEditField: (fieldName: string) => void;
+  onMarkEquivalent: (error: LlmError) => void;
+}) {
+  return (
+    <LlmErrorCard
+      {...card}
+      error={error}
+      onDecide={(decision) => onDecide(error, decision)}
+      onReopen={() => onReopen(error)}
+      onEditField={() => onEditField(error.fieldName)}
+      onMarkEquivalent={() => onMarkEquivalent(error)}
+    />
+  );
+});
 
-  // Error filters + derivation (filtered population, rate, sorting, counts)
-  const filtering = useLlmErrorFiltering(errors, reviewedEntries);
-  const { measuredErrorCount, filteredErrorRate, sortedErrors } = filtering;
-  const emptyMessage = errors.length === 0 ? "Nenhum erro do LLM encontrado." : "Nenhum erro corresponde aos filtros.";
+/** As ações sobre um erro (decidir, reabrir, marcar equivalente), uma por vez. */
+function useErrorDecisions(projectId: string, canResolve: boolean | undefined) {
+  const { refresh } = useRouter();
+  // O diálogo só enxerga a transição de salvar. Se dividisse a de preparar,
+  // abriria de dentro dela com "Salvando…" desabilitado até o render que encerra
+  // a preparação, sem nada sendo salvo.
+  const [, startTransition] = useTransition();
+  const [isSaving, startSaving] = useTransition();
+  // O erro cuja ação está em curso, até ela terminar. Só o card dele fica
+  // desabilitado: redesenhar as centenas da fila segurava a abertura do diálogo.
+  // Nos demais, a ref ignora o clique.
+  const [activeError, setActiveError] = useOptimistic<LlmError | null>(null);
+  const busy = useRef(false);
+  // De layout, para o clique já valer no quadro em que o card volta.
+  useLayoutEffect(() => {
+    busy.current = activeError !== null;
+  }, [activeError]);
+  const [pendingDecision, setPendingDecision] = useState<PendingErrorDecision | null>(null);
 
   // A resposta humana do contexto é escolhida no servidor (#733): a UI só
   // passa a que a arbitragem escolheu, como dica.
-  const prepareDecision = (error: LlmError, decision: ErrorDecision) => {
-    if (!canResolve || !error.sourceId) return;
+  const prepareDecision = useCallback((error: LlmError, decision: ErrorDecision) => {
+    if (!canResolve || !error.sourceId || busy.current) return;
+    busy.current = true;
     startTransition(async () => {
+      setActiveError(error);
       try {
         const result = await prepareErrorResolution({ projectId, documentId: error.documentId,
           fieldName: error.fieldName, llmResponseId: error.llmResponseId,
@@ -112,11 +137,12 @@ export function LlmInsightsView({
         toast.error(withErrorCode(e, "Não foi possível conferir as respostas."));
       }
     });
-  };
+  }, [projectId, canResolve, setActiveError]);
 
   const confirmDecision = (note: string, value?: unknown) => {
     if (!canResolve || !pendingDecision) return;
     startSaving(async () => {
+      setActiveError(pendingDecision.error);
       try {
         const result = await persistDecision(projectId, pendingDecision, note, value);
         if (!result.success) { toast.error(result.error ?? "Falha ao salvar."); return; }
@@ -129,13 +155,15 @@ export function LlmInsightsView({
     });
   };
 
-  const handleMarkEquivalent = (e: LlmError) => {
+  const handleMarkEquivalent = useCallback((e: LlmError) => {
     // Mesma fronteira do affordance no card, aqui como fail-closed: gravar
     // `value_equivalences` para um erro de auto-revisão não muda a
     // classificação dele (bdcdo/dataframeitGUI#705).
     if (e.source !== "comparacao") return;
-    if (!e.chosenResponseId) return;
+    if (!e.chosenResponseId || busy.current) return;
+    busy.current = true;
     startTransition(async () => {
+      setActiveError(e);
       const result = await markLlmEquivalent(
         projectId,
         e.documentId,
@@ -150,7 +178,39 @@ export function LlmInsightsView({
         refresh();
       }
     });
+  }, [projectId, refresh, setActiveError]);
+
+  const handleReopen = useCallback((error: LlmError) => {
+    if (!busy.current) setPendingDecision({ error, decision: null, context: null });
+  }, []);
+
+  return {
+    pendingDecision, isSaving, activeError, prepareDecision, confirmDecision, handleMarkEquivalent, handleReopen,
+    closeDecision: () => setPendingDecision(null),
   };
+}
+
+export function LlmInsightsView({
+  projectId,
+  errors,
+  reviewedEntries,
+  lapsedDecisions,
+  fields,
+  schemaEditor,
+  isCoordinator,
+  canResolve,
+  summary,
+}: LlmInsightsViewProps) {
+  const {
+    pendingDecision, isSaving, activeError, prepareDecision, confirmDecision, handleMarkEquivalent, handleReopen,
+    closeDecision,
+  } = useErrorDecisions(projectId, canResolve);
+  const [editingField, setEditingField] = useState<string | null>(null);
+
+  // Error filters + derivation (filtered population, rate, sorting, counts)
+  const filtering = useLlmErrorFiltering(errors, reviewedEntries);
+  const { measuredErrorCount, filteredErrorRate, sortedErrors } = filtering;
+  const emptyMessage = errors.length === 0 ? "Nenhum erro do LLM encontrado." : "Nenhum erro corresponde aos filtros.";
 
   return (
     <>
@@ -174,20 +234,20 @@ export function LlmInsightsView({
       ) : (
         <div className="space-y-3">
           {sortedErrors.map((e) => (
-            <LlmErrorCard
+            <ErrorRow
               // (documentId, fieldName) é a identidade do erro — é por esse par
               // que resolveError/reopenError o localizam. O índice no fim da
               // chave só mascarava o reorder dos filtros.
               key={`${e.documentId}-${e.fieldName}`}
               error={e}
               projectId={projectId}
-              isPending={isPending || isSaving}
+              isPending={e === activeError}
               isCoordinator={isCoordinator}
               canResolve={canResolve}
-              onDecide={(decision) => prepareDecision(e, decision)}
-              onReopen={() => setPendingDecision({ error: e, decision: null, context: null })}
-              onEditField={() => setEditingField(e.fieldName)}
-              onMarkEquivalent={() => handleMarkEquivalent(e)}
+              onDecide={prepareDecision}
+              onReopen={handleReopen}
+              onEditField={setEditingField}
+              onMarkEquivalent={handleMarkEquivalent}
             />
           ))}
         </div>
@@ -196,7 +256,7 @@ export function LlmInsightsView({
 
     <ErrorDecisionDialog
       pending={pendingDecision} isPending={isSaving}
-      onClose={() => setPendingDecision(null)}
+      onClose={closeDecision}
       onConfirm={confirmDecision}
     />
     {isCoordinator && editingField && schemaEditor && (

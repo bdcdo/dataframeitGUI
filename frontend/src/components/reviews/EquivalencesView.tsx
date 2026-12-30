@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { formatDate } from "@/lib/date-format";
+import { plural } from "@/lib/utils";
 import { ChevronRight, Link2, Undo2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -73,10 +74,6 @@ export function EquivalencesView({
 
 function fieldSignature(field: EquivalenceFieldView): string {
   return `${field.name}:${field.classes.flatMap((cls) => cls.equivalences.map((e) => e.id)).join(",")}`;
-}
-
-function plural(count: number, singular: string, pluralForm: string): string {
-  return `${count} ${count === 1 ? singular : pluralForm}`;
 }
 
 function EquivalencesSummary({ fields }: { fields: EquivalenceFieldView[] }) {

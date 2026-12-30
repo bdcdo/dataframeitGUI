@@ -9,6 +9,7 @@ import {
   type WriteCall,
 } from "@/test-utils/supabase-mock";
 import { EMPTY_BASELINE, FIELD, projectRow } from "./schema-test-fixtures";
+import { planSchemaPersistence } from "@/lib/schema-utils";
 import type { PydanticField } from "@/lib/types";
 import { LLM_AMBIGUITIES_FIELD } from "@/lib/standard-questions";
 import { revalidatePath } from "next/cache";
@@ -20,7 +21,7 @@ const state = vi.hoisted(() => ({
   tableData: {} as Record<string, unknown[]>,
   queryErrors: {} as Record<string, QueryError>,
   afterRead: undefined as ((source: string) => void) | undefined,
-  rpcResults: {} as Record<string, RpcResult>,
+  rpcResults: {} as Record<string, RpcResult | RpcResult[]>,
 }));
 // Espião na fronteira: a regra da ressincronização tem teste próprio
 // (compare-assignment-sync.test.ts); aqui só interessa QUE o save a dispara.
@@ -78,23 +79,23 @@ beforeEach(() => {
 describe("toggleLlmField — retry CAS no servidor", () => {
   it("recalcula sobre a revisão atual após conflito inicial e faz um único commit", async () => {
     state.tableData = { projects: [projectRow({ schema_revision: 3 })] };
-    state.rpcResults = { commit_project_schema: { data: commitRow({ schema_revision: 4 }) } };
+    state.rpcResults = { commit_schema_and_reopen: { data: commitRow({ schema_revision: 4 }) } };
 
     const result = await toggleLlmField("p1", LLM_AMBIGUITIES_FIELD, true, EMPTY_BASELINE);
 
     expect(result.status).toBe("saved");
-    expect(state.rpcs.filter((rpc) => rpc.fn === "commit_project_schema")).toHaveLength(1);
-    expect(state.rpcs.find((rpc) => rpc.fn === "commit_project_schema")?.args).toMatchObject({ p_expected_revision: 3 });
+    expect(state.rpcs.filter((rpc) => rpc.fn === "commit_schema_and_reopen")).toHaveLength(1);
+    expect(state.rpcs.find((rpc) => rpc.fn === "commit_schema_and_reopen")?.args).toMatchObject({ p_expected_revision: 3 });
   });
 
   it("segunda colisão devolve conflito sem repetir UPDATE", async () => {
     state.tableData = { projects: [projectRow({ schema_revision: 3 })] };
-    state.rpcResults = { commit_project_schema: { data: commitRow({ status: "conflict", schema_revision: 4 }) } };
+    state.rpcResults = { commit_schema_and_reopen: { data: commitRow({ status: "conflict", schema_revision: 4 }) } };
 
     const result = await toggleLlmField("p1", LLM_AMBIGUITIES_FIELD, true, EMPTY_BASELINE);
 
     expect(result.status).toBe("conflict");
-    expect(state.rpcs.filter((rpc) => rpc.fn === "commit_project_schema")).toHaveLength(1);
+    expect(state.rpcs.filter((rpc) => rpc.fn === "commit_schema_and_reopen")).toHaveLength(1);
   });
 
   it("toggle já aplicado volta saved sem RPC e revalida as props", async () => {
@@ -103,7 +104,7 @@ describe("toggleLlmField — retry CAS no servidor", () => {
     const result = await toggleLlmField("p1", LLM_AMBIGUITIES_FIELD, true, EMPTY_BASELINE);
 
     expect(result.status).toBe("saved");
-    expect(state.rpcs.filter((rpc) => rpc.fn === "commit_project_schema")).toHaveLength(0);
+    expect(state.rpcs.filter((rpc) => rpc.fn === "commit_schema_and_reopen")).toHaveLength(0);
     expect(revalidatePath).toHaveBeenCalledWith("/projects/p1/llm/configure");
   });
 });
@@ -115,7 +116,7 @@ describe("toggleLlmField — retry CAS no servidor", () => {
 describe("gravar o schema ressincroniza os assignments de comparação", () => {
   it("save gravado dispara a ressincronização do projeto", async () => {
     state.tableData = { projects: [projectRow()] };
-    state.rpcResults = { commit_project_schema: { data: commitRow() } };
+    state.rpcResults = { commit_schema_and_reopen: { data: commitRow() } };
 
     const result = await saveSchemaFromGUI("p1", [FIELD], EMPTY_BASELINE);
 
@@ -128,7 +129,7 @@ describe("gravar o schema ressincroniza os assignments de comparação", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     resyncMock.mockRejectedValueOnce(new Error("rede"));
     state.tableData = { projects: [projectRow()] };
-    state.rpcResults = { commit_project_schema: { data: commitRow() } };
+    state.rpcResults = { commit_schema_and_reopen: { data: commitRow() } };
 
     const result = await saveSchemaFromGUI("p1", [FIELD], EMPTY_BASELINE);
 
@@ -142,7 +143,7 @@ describe("gravar o schema ressincroniza os assignments de comparação", () => {
     ["erro", { error: { message: "histórico indisponível" } }],
   ])("save com %s não ressincroniza", async (_label, rpcResult) => {
     state.tableData = { projects: [projectRow()] };
-    state.rpcResults = { commit_project_schema: rpcResult };
+    state.rpcResults = { commit_schema_and_reopen: rpcResult };
 
     await saveSchemaFromGUI("p1", [FIELD], EMPTY_BASELINE);
 
@@ -170,7 +171,7 @@ describe("gravar o schema ressincroniza os assignments de comparação", () => {
 describe("saveSchemaFromGUI", () => {
   it("persiste schema e histórico numa única RPC e devolve snapshot canônico", async () => {
     state.tableData = { projects: [projectRow()] };
-    state.rpcResults = { commit_project_schema: { data: commitRow() } };
+    state.rpcResults = { commit_schema_and_reopen: { data: commitRow() } };
 
     const result = await saveSchemaFromGUI("p1", [FIELD], EMPTY_BASELINE);
 
@@ -184,7 +185,7 @@ describe("saveSchemaFromGUI", () => {
     });
     expect(state.rpcs).toHaveLength(1);
     expect(state.rpcs[0]).toMatchObject({
-      fn: "commit_project_schema",
+      fn: "commit_schema_and_reopen",
       args: {
         p_project_id: "p1",
         p_expected_revision: 0,
@@ -203,7 +204,7 @@ describe("saveSchemaFromGUI", () => {
     state.tableData = {
       projects: [projectRow({ pydantic_fields: [] })],
     };
-    state.rpcResults = { commit_project_schema: { data: commitRow() } };
+    state.rpcResults = { commit_schema_and_reopen: { data: commitRow() } };
 
     const result = await saveSchemaFromGUI("p1", [FIELD], EMPTY_BASELINE);
 
@@ -233,7 +234,7 @@ describe("saveSchemaFromGUI", () => {
     const remote = { ...FIELD, description: "Mudança remota" };
     state.tableData = { projects: [projectRow()] };
     state.rpcResults = {
-      commit_project_schema: {
+      commit_schema_and_reopen: {
         data: commitRow({
           status: "conflict",
           schema_revision: 4,
@@ -254,7 +255,7 @@ describe("saveSchemaFromGUI", () => {
   it("falha transacional só pode retornar error, nunca saved + error", async () => {
     state.tableData = { projects: [projectRow()] };
     state.rpcResults = {
-      commit_project_schema: { error: { message: "histórico indisponível" } },
+      commit_schema_and_reopen: { error: { message: "histórico indisponível" } },
     };
 
     const result = await saveSchemaFromGUI("p1", [FIELD], EMPTY_BASELINE);
@@ -270,7 +271,7 @@ describe("saveSchemaFromGUI", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     state.tableData = { projects: [projectRow()] };
     state.rpcResults = {
-      commit_project_schema: {
+      commit_schema_and_reopen: {
         error: {
           code: "22023",
           message: "p_log_entries must be a non-empty JSON array",
@@ -399,6 +400,67 @@ describe("saveSchemaFromGUI", () => {
       message: expect.stringMatching(/persistido.*inválido/i),
     });
     expect(state.rpcs).toHaveLength(0);
+  });
+});
+
+describe("salvar o formulário pede de novo a pergunta alterada (#1128)", () => {
+  const saved = planSchemaPersistence([], [FIELD], { major: 0, minor: 1, patch: 0 }).fieldsWithHash;
+  const edited = [{ ...FIELD, description: "Pergunta reescrita" }];
+  const TASK = { id: "a1", project_id: "p1", document_id: "d1", user_id: "ana", type: "codificacao" };
+
+  beforeEach(() => {
+    state.tableData = {
+      projects: [projectRow({ pydantic_fields: saved, current_round_id: "atual" })],
+      assignments: [
+        { ...TASK, round_id: "atual", reopened_fields: [], documents: { excluded_at: null } },
+        { ...TASK, id: "a0", round_id: "antiga", reopened_fields: [], documents: { excluded_at: null } },
+      ],
+      responses: [{
+        id: "r1", project_id: "p1", document_id: "d1", respondent_type: "humano", respondent_id: "ana", round_id: "atual",
+        is_latest: true, is_partial: false, answers: { q1: "resposta" }, answer_field_hashes: { q1: saved[0].hash },
+        updated_at: "em-r1",
+      }],
+      project_members: [{ id: "m1", project_id: "p1", user_id: "ana" }],
+    };
+    state.rpcResults = { commit_schema_and_reopen: { data: commitRow() } };
+  });
+
+  const reopenOf = (index = 0) => (state.rpcs[index].args as { p_reopen: unknown }).p_reopen;
+
+  it("por padrão, só na rodada corrente, na mesma RPC do save", async () => {
+    expect((await saveSchemaFromGUI("p1", edited, EMPTY_BASELINE)).status).toBe("saved");
+    expect(state.rpcs).toHaveLength(1);
+    expect(reopenOf()).toEqual({
+      read: { a1: ["em-r1", []] },
+      updates: [{ id: "a1", reopened_fields: ["q1"] }],
+    });
+  });
+
+  it("desmarcada no aviso, não reabre, e o histórico registra a escolha", async () => {
+    await saveSchemaFromGUI("p1", edited, EMPTY_BASELINE, ["q1"]);
+    expect(reopenOf()).toBeNull();
+    expect(state.rpcs[0].args).toMatchObject({
+      p_log_entries: [expect.objectContaining({ change_summary: expect.stringContaining("respostas anteriores mantidas") })],
+    });
+  });
+
+  it("desmarcada depois de já pedida, o pedido é retirado", async () => {
+    state.tableData.assignments = [{ ...TASK, round_id: "atual", reopened_fields: ["q1"], documents: { excluded_at: null } }];
+    await saveSchemaFromGUI("p1", edited, EMPTY_BASELINE, ["q1"]);
+    expect(reopenOf()).toEqual({ read: { a1: ["em-r1", ["q1"]] }, updates: [{ id: "a1", reopened_fields: [] }] });
+  });
+
+  it("mudança que não altera a pergunta não reabre", async () => {
+    await saveSchemaFromGUI("p1", [{ ...FIELD, help_text: "Só esclarece" }], EMPTY_BASELINE);
+    expect(reopenOf()).toBeNull();
+  });
+
+  it("codificação enviada no meio do save: relê e tenta de novo", async () => {
+    state.rpcResults = {
+      commit_schema_and_reopen: [{ error: { code: "P0R02", message: "mudou" } }, { data: commitRow() }],
+    };
+    expect((await saveSchemaFromGUI("p1", edited, EMPTY_BASELINE)).status).toBe("saved");
+    expect(state.rpcs).toHaveLength(2);
   });
 });
 

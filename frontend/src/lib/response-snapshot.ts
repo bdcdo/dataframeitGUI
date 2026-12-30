@@ -6,17 +6,11 @@ import {
 import { isCodingComplete } from "@/lib/coding-completeness";
 import { dropHiddenConditionals, isFieldVisible } from "@/lib/conditional";
 import { isOtherValue } from "@/lib/other-option";
-import { resolveAllowOther, resolveTarget } from "@/lib/pydantic-field";
+import { isHumanField, resolveAllowOther } from "@/lib/pydantic-field";
 import { stableStringify } from "@/lib/schema-utils";
 import type { PydanticField } from "@/lib/types";
 
 const hasOwn = (value: object, key: string): boolean => Object.hasOwn(value, key);
-
-function humanFields(fields: PydanticField[]): PydanticField[] {
-  return fields.filter(
-    (field) => resolveTarget(field.target) !== "llm_only" && resolveTarget(field.target) !== "none",
-  );
-}
 
 function isAllowedOption(field: PydanticField, value: unknown): value is string {
   return (
@@ -49,7 +43,7 @@ export function sanitizeStoredAnswers(
   if (allFields.length === 0) return answers;
 
   const entries: Array<[string, unknown]> = [];
-  for (const field of humanFields(allFields)) {
+  for (const field of allFields.filter(isHumanField)) {
     if (!hasOwn(answers, field.name)) continue;
     const kept = keepIfStillPresentable(field, answers[field.name]);
     if (kept !== undefined) entries.push([field.name, kept]);
@@ -64,7 +58,7 @@ export interface PersistedResponseSnapshot {
   provenance: AnswerProvenance;
   // True quando ESTE save gravou proveniência do schema de HOJE no mapa
   // per-campo — o sinal único que autoriza promover as colunas de versão da
-  // response (`schema_version_*`, ver `buildResponsePayload`).
+  // response (`schema_version_*`, ver `buildSaveWrite`).
   // É simétrico ao mapa por construção: vem do MESMO ponto que decide quais
   // hashes ficam com a época de hoje (`reconcileProvenance`), cobrindo os
   // três ramos em que isso acontece:
@@ -96,6 +90,18 @@ interface BuildPersistedResponseSnapshotParams {
   fields: PydanticField[];
   existing: ExistingResponseSnapshot | null;
   rawSubmittedAnswers: Record<string, unknown>;
+  /**
+   * `field.hash` de cada pergunta que a tela mostrava. É ele que carimba a
+   * resposta, e não o atual, quando o formulário mudou com a tela aberta (a
+   * definição da #216: o hash da pergunta como foi apresentada).
+   */
+  presentedHashes: Readonly<Record<string, string>>;
+  /**
+   * Perguntas alteradas cuja resposta anterior a pessoa confirmou, uma a uma.
+   * Quem chama já conferiu que estavam em aberto para ela. Vale o que a tela
+   * mostrava: opção que saiu da pergunta sai também da resposta.
+   */
+  confirmedFields?: readonly string[];
 }
 
 function samePresentedValue(
@@ -114,16 +120,22 @@ function reconcileAnswers(
   storedAnswers: Record<string, unknown> | null | undefined,
   presentedAnswers: Record<string, unknown>,
   submittedAnswers: Record<string, unknown>,
+  confirmedFields: readonly string[],
 ): { persistedAnswers: Record<string, unknown>; changedFieldNames: Set<string> } {
   const persistedAnswers: Record<string, unknown> = storedAnswers ? { ...storedAnswers } : {};
   const changedFieldNames = new Set<string>();
   const comparedFieldNames = new Set([
     ...Object.keys(presentedAnswers),
     ...Object.keys(submittedAnswers),
+    ...confirmedFields,
   ]);
+  const confirmed = new Set(confirmedFields);
 
   for (const fieldName of comparedFieldNames) {
-    if (samePresentedValue(presentedAnswers, submittedAnswers, fieldName)) continue;
+    if (
+      !confirmed.has(fieldName) &&
+      samePresentedValue(presentedAnswers, submittedAnswers, fieldName)
+    ) continue;
     changedFieldNames.add(fieldName);
     if (hasOwn(submittedAnswers, fieldName)) {
       persistedAnswers[fieldName] = submittedAnswers[fieldName];
@@ -222,7 +234,7 @@ function revisedPersistedFieldNames(
 // consumir o sinal separado do mapa poderia divergir dele (foi o que quase
 // aconteceu ao fundir #529 com #548 — o sinal derivado de `changedFieldNames`
 // não enxergava a via de saída legacy). `stampsCurrentSchema` é o que autoriza
-// promover as colunas de versão em `buildResponsePayload`.
+// promover as colunas de versão em `save_coding_response`.
 interface ReconciledProvenance {
   provenance: AnswerProvenance;
   stampsCurrentSchema: boolean;
@@ -233,14 +245,21 @@ function reconcileProvenance(
   existing: ExistingResponseSnapshot | null,
   persistedAnswers: Record<string, unknown>,
   changedFieldNames: Set<string>,
+  { presentedHashes, confirmedFields = [] }: Pick<BuildPersistedResponseSnapshotParams, "presentedHashes" | "confirmedFields">,
 ): ReconciledProvenance {
   const currentHashes = buildFieldHashMap(fields);
+  const answeredHashes = Object.fromEntries(
+    Object.entries(currentHashes).map(([name, hash]) => [
+      name,
+      hasOwn(presentedHashes, name) ? presentedHashes[name] : hash,
+    ]),
+  );
 
   // Codificação nova: o schema de hoje É o schema da codificação, então todo
   // campo dele existia e nenhum obrigatório em branco deve ser perdoado.
   if (!existing) {
     return {
-      provenance: withAnswerProvenanceFallback(currentHashes, persistedAnswers),
+      provenance: withAnswerProvenanceFallback(answeredHashes, persistedAnswers),
       stampsCurrentSchema: true,
     };
   }
@@ -254,7 +273,7 @@ function reconcileProvenance(
   // único momento em que dá para afirmar que todos os campos de hoje existiam.
   // Aí estampamos o schema inteiro como uma codificação nova, saindo do
   // legado e marcando `stampsCurrentSchema` — o que libera
-  // `buildResponsePayload` a promover `schema_version_*`, e a
+  // `save_coding_response` a promover `schema_version_*`, e a
   // response volta à fila `latest_major`. Uma gravação parcial conserva o
   // legado, mantendo o fallback de staleness conservador.
   //
@@ -265,7 +284,7 @@ function reconcileProvenance(
   if (existing.provenance.kind === "legacy_unknown") {
     if (isCodingComplete(fields, persistedAnswers)) {
       return {
-        provenance: withAnswerProvenanceFallback(currentHashes, persistedAnswers),
+        provenance: withAnswerProvenanceFallback(answeredHashes, persistedAnswers),
         stampsCurrentSchema: true,
       };
     }
@@ -276,13 +295,16 @@ function reconcileProvenance(
   // Só o que o pesquisador revisou neste save ganha a proveniência de hoje;
   // o resto conserva a versão contra a qual foi respondido. Se algum campo foi
   // de fato revisado (#529), este save estampou proveniência corrente.
-  const revised = revisedPersistedFieldNames(persistedAnswers, changedFieldNames);
+  // A confirmação de uma opcional em branco também é revisão, sem valor a gravar.
+  const revised = [
+    ...new Set([...revisedPersistedFieldNames(persistedAnswers, changedFieldNames), ...confirmedFields]),
+  ];
   for (const fieldName of revised) {
-    hashes[fieldName] = hasOwn(currentHashes, fieldName) ? currentHashes[fieldName] : null;
+    hashes[fieldName] = answeredHashes[fieldName] ?? null;
   }
   return {
     provenance: withAnswerProvenanceFallback(hashes, persistedAnswers),
-    stampsCurrentSchema: revised.length > 0,
+    stampsCurrentSchema: revised.some((name) => hashes[name] === (currentHashes[name] ?? null)),
   };
 }
 
@@ -293,6 +315,8 @@ export function buildPersistedResponseSnapshot({
   fields,
   existing,
   rawSubmittedAnswers,
+  presentedHashes,
+  confirmedFields = [],
 }: BuildPersistedResponseSnapshotParams): PersistedResponseSnapshot {
   const storedAnswers = existing?.answers;
   // A leitura sem schema expõe o JSON bruto por compatibilidade, mas não há
@@ -304,6 +328,7 @@ export function buildPersistedResponseSnapshot({
     storedAnswers,
     presentedAnswers,
     submittedAnswers,
+    confirmedFields,
   );
   const persistedAnswers = dropConditionalsAffectedByChanges(
     fields,
@@ -316,6 +341,7 @@ export function buildPersistedResponseSnapshot({
     existing,
     persistedAnswers,
     reconciled.changedFieldNames,
+    { presentedHashes, confirmedFields },
   );
 
   return { submittedAnswers, persistedAnswers, provenance, stampsCurrentSchema };

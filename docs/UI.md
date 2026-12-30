@@ -58,6 +58,30 @@ Por padrão quem codificou um documento não recebe a comparação dele, e o ban
 
 A alternativa descartada foi uma opção do projeto em Configurações > Regras que deixasse os sorteios usarem o codificador quando não houvesse revisor neutro. A exceção por atribuição venceu porque o caso de uso é pontual (pesquisador comparando a própria codificação com a do LLM muito tempo depois, ou equipe pequena demais), porque cada liberação fica registrada com quem a deu e quando, e porque não muda o comportamento dos sorteios. Os vereditos de autocomparação contam no gabarito e nas métricas como os demais. O export apenas os marca na coluna `autocomparacao`.
 
+## Mudar o formulário não tira documento da Comparação
+
+Salvar o formulário nunca esvazia a fila. O que envelhece é a resposta à pergunta que mudou, e ela continua na comparação com a marca "respondida antes da mudança da pergunta". Só publicar uma versão MAJOR, gesto explícito do coordenador, tira da fila as respostas anteriores, e o diálogo de publicação diz isso.
+
+Até dezembro de 2026, num projeto 0.x, a fila só contava respostas da MINOR corrente, e todo save que mexe em opção sobe a MINOR. A regra veio da [#247](https://github.com/bdcdo/dataframeitGUI/issues/247), para não misturar versões. No projeto do pembrolizumabe, acrescentar uma opção a duas perguntas tirou da fila as 200 respostas do LLM e, com elas, as 199 comparações atribuídas, e a tela só dizia que nada atendia aos filtros. O custo da regra atual é conhecido: opção que não existia quando o LLM respondeu aparece como divergência, e a marca é o que permite ao revisor distinguir isso de erro.
+
+Pelo mesmo motivo, documento atribuído que não está na fila é contado na tela com a razão, e salvar uma pergunta alterada avisa antes quantas respostas, vereditos e comparações ela alcança.
+
+## Pergunta alterada volta a ficar em aberto só ela
+
+Salvar uma pergunta alterada pede nova resposta a quem já codificou, só naquela pergunta. O documento volta à fila da pessoa com a resposta anterior à vista, e as outras respostas ficam a um clique, sem refazer o formulário ([#1128](https://github.com/bdcdo/dataframeitGUI/issues/1128)). Pedir é o padrão porque a resposta dada a outra versão da pergunta não prova nada sobre a atual. A coordenação pode desmarcar no aviso do save, para a correção de texto que não muda o que se pergunta, e o histórico do schema registra a escolha.
+
+Manter a resposta exige um gesto por pergunta: "Confirmar resposta". Reenviar o formulário com o mesmo valor não conta como revisar ([#529](https://github.com/bdcdo/dataframeitGUI/issues/529)), senão um envio feito por outro motivo daria por revista uma pergunta que a pessoa nem notou. Trocar a resposta dispensa a confirmação.
+
+Na Comparação, a pergunta reaberta sai da fila até que todos os codificadores a tenham respondido de novo, porque o voto cairia sobre respostas que vão mudar. As outras perguntas do documento seguem na fila, e o documento que só tem perguntas nessa espera é contado com o motivo.
+
+Mudança anterior a essa regra não reabre sozinha. Em Schema, "Perguntas alteradas" lista o que mudou depois de respondido. Só vem marcado o que já foi pedido, porque a equipe já conviveu com as outras respostas, e desmarcar retira o pedido. O pedido alcança o documento atribuído: codificação feita pelo Explorar não tem tarefa a reabrir, e a resposta segue marcada como anterior à mudança.
+
+## Documento em que todos concordam não vira comparação
+
+O sorteio de comparação deixa de fora o documento sem o que comparar (as respostas concordam, ou faltam duas na versão atual) e diz na prévia quantos ficaram. Na tabela de atribuições, o clique que promoveria a codificação pendente a comparação a remove, com aviso. Se a divergência acaba depois, por um envio ou uma equivalência, a tarefa aberta conclui sozinha, desde que ninguém ainda esteja codificando o documento: a resposta que falta pode divergir. A que concluiu assim, sem voto, reabre se um envio trouxer divergência, porque ninguém chegou a decidir nada. A que concluiu com voto não reabre com resposta nova, salvo a resposta a uma pergunta alterada que a coordenação pediu de novo.
+
+Até dezembro de 2026 o sorteio só contava respostas. Num projeto de uma pergunta só, 100 das 144 comparações nasceram sem nada a resolver: o documento não entra na fila, o voto que a fecharia nunca chega, e o progresso mostrava trabalho que não existia. A alternativa descartada foi criar a tarefa já concluída, que registraria como conferido um documento que ninguém abriu.
+
 ## A plataforma não dispara o LLM
 
 A aba "Configurar LLM" guarda o prompt complementar e o modelo do projeto, mas não tem botão de executar, e os botões "Rodar LLM" da Codificação e da Comparação saíram. A execução roda fora da plataforma, pelo CLI local do backend, que lê a mesma configuração e publica as respostas pelas mesmas RPCs. As telas que leem respostas do LLM (Comparação, Auto-revisão, Gabarito, LLM Insights, Execuções e Respostas) não mudaram.

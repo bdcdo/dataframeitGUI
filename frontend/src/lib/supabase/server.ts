@@ -38,8 +38,8 @@ function decodeClaims(token: string): TokenClaims {
  * ausência denuncia config quebrada, não um vínculo ainda pendente.
  *
  * O modo de falha que isto pega: numa troca de instância Clerk os custom claims
- * não são replicados, então `resolveAuth` aprova (lê o `supabase_uid` da
- * metadata do usuário, não do token), a RLS nega tudo, e a aplicação renderiza
+ * não são replicados, então `resolveAuth` aprova (sem o claim, lê o `supabase_uid`
+ * da metadata do usuário), a RLS nega tudo, e a aplicação renderiza
  * com todas as listas vazias — sem erro em lugar nenhum. Um SELECT que volta com
  * zero linhas é indistinguível de "este usuário não tem projeto", e este é o
  * único ponto do read path onde dá para pegá-lo.
@@ -56,7 +56,7 @@ function decodeClaims(token: string): TokenClaims {
  * carrega como claim (ver `readSupabaseUidFromMetadata`): no cutover a metadata
  * TEM o uid (só o token não replicou), no pending ainda NÃO tem. `currentUser()`
  * é deduplicado por request pelo Clerk — na página protegida `resolveAuth` já o
- * buscou, custo ~zero — e só é consultado no caminho degradado (token sem
+ * buscou quando falta o `supabase_uid` no token, custo ~zero — e só é consultado no caminho degradado (token sem
  * claim). Ler a metadata em vez de importar `resolveAuth` evita o ciclo de
  * import (`lib/auth` importa este módulo de volta).
  *

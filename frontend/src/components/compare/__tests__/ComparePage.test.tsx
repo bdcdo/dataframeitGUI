@@ -244,6 +244,7 @@ vi.mock("@/components/shared/FullscreenNav", () => ({
 import { toast } from "sonner";
 import { ComparePage } from "@/components/compare/ComparePage";
 import { ACTION_TIMEOUT_MESSAGE, ACTION_TIMEOUT_MS } from "@/lib/action-timeout";
+import type { QueueAbsence } from "@/lib/compare-types";
 import type { PydanticField } from "@/lib/types";
 import type { ReviewsByDoc } from "@/lib/compare-reviews";
 import { pendingVerdictLabel, type CompareResponse, type PendingVerdict } from "@/components/compare/compare-types";
@@ -347,6 +348,7 @@ function makeProps(existingReviews: ReviewsByDoc = {}) {
       hasAssignedDocs: false,
       isImpersonating: false,
     },
+    absence: { total: 2, reasons: {}, olderVersions: [] } as QueueAbsence,
     savedSplit: null,
   };
 }
@@ -1106,7 +1108,7 @@ describe("ComparePage — toggle de fila (só coordenador)", () => {
     ).not.toBeNull();
   });
 
-  it("com documentos atribuídos filtrados por cobertura: mensagem não sugere trocar de aba", () => {
+  it("com documentos atribuídos fora da fila: diz o motivo e deixa mexer nos filtros", () => {
     render(
       <ComparePage
         {...emptyProps({
@@ -1116,12 +1118,18 @@ describe("ComparePage — toggle de fila (só coordenador)", () => {
             hasAssignedDocs: true,
             isImpersonating: false,
           },
+          absence: { total: 199, reasons: { versao: 199 }, olderVersions: ["0.5.0"] },
         })}
       />,
     );
     expect(
-      screen.getByText(/não atendem aos filtros atuais/),
+      screen.getByText(/Nenhum dos seus documentos atribuídos está na fila/),
     ).not.toBeNull();
+    expect(screen.getByRole("listitem").textContent).toBe(
+      "199 só com respostas anteriores à última versão MAJOR (0.5.0)",
+    );
+    // Sem o botão aqui, um filtro que esvazia a fila não teria como ser desfeito.
+    expect(screen.getByRole("button", { name: "Filtros" })).not.toBeNull();
     expect(
       screen.queryByText(/Você não tem documentos atribuídos/),
     ).toBeNull();
@@ -1148,7 +1156,7 @@ describe("ComparePage — toggle de fila (só coordenador)", () => {
     ).toBeNull();
   });
 
-  it("impersonando com atribuídos filtrados por cobertura: copy em 3ª pessoa", () => {
+  it("impersonando com atribuídos fora da fila: copy em 3ª pessoa", () => {
     render(
       <ComparePage
         {...emptyProps({
@@ -1162,9 +1170,9 @@ describe("ComparePage — toggle de fila (só coordenador)", () => {
       />,
     );
     expect(
-      screen.getByText(/atribuídos a este membro não atendem aos filtros atuais/),
+      screen.getByText(/atribuídos a este membro está na fila/),
     ).not.toBeNull();
-    expect(screen.queryByText(/Seus documentos atribuídos/)).toBeNull();
+    expect(screen.queryByText(/seus documentos atribuídos/)).toBeNull();
   });
 
   it("na aba 'Todos', a mensagem genérica não menciona assignment", () => {
@@ -1181,7 +1189,7 @@ describe("ComparePage — toggle de fila (só coordenador)", () => {
       />,
     );
     expect(
-      screen.getByText("Nenhum documento na fila com os filtros atuais."),
+      screen.getByText("Nenhum documento na fila de comparação."),
     ).not.toBeNull();
   });
 });

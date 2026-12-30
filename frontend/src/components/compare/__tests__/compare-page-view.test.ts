@@ -102,15 +102,15 @@ describe("resolveEmptyMessage", () => {
   it.each<[string, Partial<EmptyQueueContext>, string]>([
     ["doc sem divergência", { hasDocuments: true }, "Nenhuma divergência neste documento."],
     ["coordenador sem atribuídos", {}, "Você não tem documentos atribuídos"],
-    ["coordenador com atribuídos filtrados", { hasAssignedDocs: true }, "Seus documentos atribuídos não atendem"],
+    ["coordenador com atribuídos filtrados", { hasAssignedDocs: true }, "Nenhum dos seus documentos atribuídos"],
     ["impersonando sem atribuídos", { isImpersonating: true }, "Este membro não tem documentos atribuídos"],
     [
       "impersonando com atribuídos filtrados",
       { isImpersonating: true, hasAssignedDocs: true },
-      "Os documentos atribuídos a este membro não atendem",
+      "Nenhum dos documentos atribuídos a este membro",
     ],
-    ["aba Todos", { showingAll: true }, "Nenhum documento na fila com os filtros atuais."],
-    ["pesquisador", { isCoordinator: false, hasAssignedDocs: true }, "Nenhum documento na fila com os filtros atuais."],
+    ["aba Todos", { showingAll: true }, "Nenhum documento na fila de comparação."],
+    ["pesquisador", { isCoordinator: false, hasAssignedDocs: true }, "Nenhum documento na fila de comparação."],
   ])("%s", (_name, over, expected) => {
     expect(resolveEmptyMessage({ ...base, ...over })).toContain(expected);
   });

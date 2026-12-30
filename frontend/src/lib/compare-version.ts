@@ -128,19 +128,16 @@ export function compareVersions(a: string, b: string): number {
   return va.patch - vb.patch;
 }
 
-// Piso de versão para o filtro "última grande versão".
+// Piso de versão para o filtro "última grande versão": o MAJOR corrente.
 //
-// Em projetos major ≥ 1 a fronteira de rodada é o MAJOR corrente
-// (`{major,0,0}`). Mas projetos costumam viver inteiros em `0.x`: MINOR é
-// bumpado automaticamente a cada save de schema e MAJOR é um gesto manual raro
-// do coordenador. Em `0.x` nunca houve quebra MAJOR, então ancorar em
-// `{0,0,0}` aceitaria TODAS as minors e o filtro não separaria rodada nenhuma
-// (bug: respostas de schemas antigos misturadas com as atuais). Para major 0,
-// a fronteira significativa é o MINOR corrente (`{0,minor,0}`); patch é
-// cosmético e não invalida respostas, então o piso mantém todos os patches da
-// minor corrente.
+// Só publicar uma MAJOR, gesto explícito do coordenador, tira respostas da
+// fila. Salvar o formulário sobe a MINOR, e isso nunca pode esvaziar a fila: a
+// resposta envelhece por pergunta (`isFieldStale`), e a tela a marca. Até
+// dezembro de 2026 o piso de um projeto 0.x era a MINOR corrente, e
+// acrescentar uma opção a duas perguntas tirou da fila as 200 respostas do LLM
+// e as 199 comparações do projeto. Em 0.x não houve MAJOR, então toda resposta
+// versionada conta.
 export function latestMajorAnchor(v: SchemaVersion): SchemaVersion {
-  if (v.major === 0) return { major: 0, minor: v.minor, patch: 0 };
   return { major: v.major, minor: 0, patch: 0 };
 }
 
@@ -166,11 +163,10 @@ export interface ProjectVersionRow {
 
 // A versão corrente do schema do projeto, com os fallbacks canônicos
 // {major 0, minor 1, patch 0}. FONTE ÚNICA dessa derivação: o fallback
-// `minor: 1` é load-bearing (`latestMajorAnchor` ancora em {0,minor,0} para
-// projetos 0.x), e uma cópia "corrigida" para `minor: 0` num só lugar
-// dessincronizaria gatilho, fila e fecho (#247). Cada caller resolve o próprio
-// piso: a página a partir da URL (`filters.version`), o fecho e o gatilho por
-// `defaultMinVersion`.
+// `minor: 1` é o que a tela mostra e o que o próximo save incrementa, e uma
+// cópia "corrigida" para `minor: 0` num só lugar dessincronizaria os dois.
+// Cada caller resolve o próprio piso: a página a partir da URL
+// (`filters.version`), o fecho por `defaultMinVersion`.
 export function projectSchemaVersion(project: ProjectVersionRow): SchemaVersion {
   return {
     major: project.schema_version_major ?? 0,

@@ -24,7 +24,7 @@ app = "exemplo"
 EOF
 
 check() {
-  python3 "$repo_root/.github/scripts/fly-toml-contract.py" "$1" \
+  uv run --quiet "$repo_root/.github/scripts/fly-toml-contract.py" "$1" \
     '[http_service] auto_stop_machines = "off"' \
     '[http_service] min_machines_running = 1' \
     '[[vm]] size = "shared-cpu-1x"'

@@ -73,6 +73,7 @@ export function AssignedCodingView({
   readOnly,
   onReorder,
   outOfScope,
+  reopened,
   allDone,
   onExploreMore,
   hasAssignments,
@@ -150,6 +151,7 @@ export function AssignedCodingView({
             readOnly={readOnly}
             onReorder={onReorder}
             outOfScope={outOfScope}
+            reopened={reopened}
           />
         </ResizablePanel>
       </ResizablePanelGroup>

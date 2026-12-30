@@ -3,6 +3,8 @@
 import { useCallback, useMemo } from "react";
 import { FullscreenNav } from "@/components/shared/FullscreenNav";
 import { CompareNav } from "./CompareNav";
+import { CompareFilters } from "./CompareFilters";
+import { CompareEmptyQueue } from "./CompareEmptyQueue";
 import type { CompareQueueScope } from "./CompareQueueTabs";
 import { CompareDocList } from "./CompareDocList";
 import { CompareDocumentReader } from "./CompareDocumentReader";
@@ -33,6 +35,7 @@ import type { SchemaVersion } from "@/lib/compare-version";
 import type { PydanticField } from "@/lib/types";
 import type { ValueEquivalence } from "@/lib/equivalence";
 import type { SplitLayout } from "@/lib/compare-split-layout";
+import type { QueueAbsence } from "@/lib/compare-types";
 import type { CompareDocument, CompareDocumentText, CompareResponse, DocCoverage } from "./compare-types";
 
 interface ComparePageProps {
@@ -75,6 +78,8 @@ interface ComparePageProps {
   // e são consumidas juntas na copy do estado vazio; soltas, contavam como
   // quatro props booleanas e disparavam `no-many-boolean-props`.
   queueContext: QueueContext;
+  /** Quantos documentos do escopo ficaram fora da fila, e por quê. */
+  absence: QueueAbsence;
   /** Divisão leitor/revisão salva, lida do cookie no servidor (#610). */
   savedSplit: SplitLayout | null;
 }
@@ -120,6 +125,7 @@ export function ComparePage({
   canManageAnyPair,
   isCoordinator,
   queueContext,
+  absence,
   savedSplit,
 }: ComparePageProps) {
   // Impersonação master torna a Comparação somente-leitura (issue #428). Mesma
@@ -276,6 +282,17 @@ export function ComparePage({
     readOnly,
   };
 
+  const filters = (
+    <CompareFilters
+      respondentNames={respondentNames}
+      defaultMinHumans={defaultMinHumans}
+      defaultVersion={defaultVersion}
+      availableVersions={availableVersions}
+      latestMajorLabel={latestMajorLabel}
+      guardNavigation={nav.guardNavigation}
+    />
+  );
+
   if (!currentDoc || docFields.length === 0) {
     return (
       <CompareFrame fullscreen={false} {...frame}>
@@ -287,13 +304,15 @@ export function ComparePage({
             collapsed={listCollapsed}
             onToggle={toggleList}
           />
-          <div className="flex flex-1 items-center justify-center text-muted-foreground">
-            {resolveEmptyMessage({
+          <CompareEmptyQueue
+            message={resolveEmptyMessage({
               ...queueContext,
               hasDocuments: documents.length > 0,
               isCoordinator,
             })}
-          </div>
+            absence={absence}
+            filters={filters}
+          />
         </div>
       </CompareFrame>
     );
@@ -324,13 +343,9 @@ export function ComparePage({
           reviewedDocsCount={reviewedDocsCount}
           onToggleFullscreen={toggleFullscreen}
           parecerUrl={parecerUrlOf(projectId, currentDoc.id)}
-          respondentNames={respondentNames}
-          defaultMinHumans={defaultMinHumans}
-          defaultVersion={defaultVersion}
-          availableVersions={availableVersions}
-          latestMajorLabel={latestMajorLabel}
           currentProjectVersion={currentProjectVersion}
-          guardNavigation={nav.guardNavigation}
+          absence={absence}
+          filters={filters}
         />
       )}
 

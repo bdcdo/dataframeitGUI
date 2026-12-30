@@ -53,6 +53,10 @@ const EXPECTED_RUNTIME_IMPORTERS = [
   // A RLS esconde de cada pessoa as decisões das outras, e a fila precisa de
   // todas para não devolver campo já decidido; elas ficam no servidor.
   "lib/server/auto-review-queue.ts",
+  // Pós-envio da codificação: recalcula a comparação de outra pessoa, que pode ter
+  // ficado sem divergência ou esperar a pergunta alterada (#1128); a RLS de quem
+  // codifica não alcança a tarefa dela.
+  "lib/server/coding-effects.ts",
   // Propagação pós-commit da equivalência de valor: ressincroniza os
   // documentos do projeto com os mesmos valores; a RLS de quem clicou não
   // alcança assignments nem contestações de peers, e a mudança já foi
@@ -428,7 +432,7 @@ describe("fronteira do Supabase admin client", () => {
     // assignments de peers, fora da RLS do chamador. A #648 tira 2: vincular
     // e-mail e unificar membros saíram do app. O fim do gatilho
     // automático de comparação tira 2.
-    expect(adminFactoryCalls).toBe(15);
+    expect(adminFactoryCalls).toBe(16);
   });
 
   it("varre o que o git enxerga e deixa de fora o ignorado", () => {
@@ -459,7 +463,9 @@ describe("fronteira do Supabase admin client", () => {
       fs.rmSync(root, { recursive: true, force: true });
       fs.rmSync(decoy, { recursive: true, force: true });
     }
-  });
+    // São vários processos `git` em sequência: numa máquina de CI lenta, a espera
+    // por eles passou dos 5 s padrão.
+  }, 30_000);
 
   it("não aceita nenhum nome público com marcador de secret", () => {
     const scannedFiles = securityTextFiles(REPO_ROOT);

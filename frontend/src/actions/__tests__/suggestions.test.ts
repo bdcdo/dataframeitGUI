@@ -146,7 +146,7 @@ describe("approveSchemaSuggestionWithEdits", () => {
   it("falha da RPC atômica não produz update paralelo", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     supabaseState.rpcResults = {
-      approve_schema_suggestion: { error: { code: "42501", message: "sem permissão" } },
+      commit_schema_and_reopen: { error: { code: "42501", message: "sem permissão" } },
     };
 
     const r = await approveSchemaSuggestionWithEdits(
@@ -170,7 +170,7 @@ describe("approveSchemaSuggestionWithEdits", () => {
   // copy pt-BR própria em vez da genérica.
   it("sugestão não pendente volta com copy pt-BR específica", async () => {
     supabaseState.rpcResults = {
-      approve_schema_suggestion: {
+      commit_schema_and_reopen: {
         error: {
           code: "P0001",
           message:
@@ -189,7 +189,7 @@ describe("approveSchemaSuggestionWithEdits", () => {
   });
 
   it("caminho feliz: schema aplicado e sugestão marcada como aprovada", async () => {
-    supabaseState.rpcResults = { approve_schema_suggestion: savedSchema };
+    supabaseState.rpcResults = { commit_schema_and_reopen: savedSchema };
 
     const r = await approveSchemaSuggestionWithEdits(
       "s1",
@@ -199,7 +199,7 @@ describe("approveSchemaSuggestionWithEdits", () => {
     );
     expect(r.error).toBeUndefined();
     expect(supabaseState.rpcCalls).toContainEqual({
-      fn: "approve_schema_suggestion",
+      fn: "commit_schema_and_reopen",
       args: expect.objectContaining({ p_suggestion_id: "s1", p_project_id: "p1" }),
     });
     expect(supabaseState.writeCalls).toHaveLength(0);
@@ -248,10 +248,7 @@ describe("approveSchemaSuggestionWithEdits", () => {
       // Nada a commitar: o schema não mudou, e bumpar a versão registraria no
       // histórico uma alteração que ninguém fez.
       expect(
-        supabaseState.rpcCalls.some((c) => c.fn === "commit_project_schema"),
-      ).toBe(false);
-      expect(
-        supabaseState.rpcCalls.some((c) => c.fn === "approve_schema_suggestion"),
+        supabaseState.rpcCalls.some((c) => c.fn === "commit_schema_and_reopen"),
       ).toBe(false);
     });
 

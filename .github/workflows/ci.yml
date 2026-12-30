@@ -148,7 +148,7 @@ jobs:
           path: ~/.cache/pre-commit
           key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml', '.github/ci-tools/uv.lock') }}
           restore-keys: pre-commit-${{ runner.os }}-
-      # ruby, jq, python3 e go (o actionlint) vêm na imagem ubuntu-latest. O
+      # ruby, jq e go (o actionlint) vêm na imagem ubuntu-latest. O
       # `--fix` e o format do ruff reprovam do mesmo jeito: o pre-commit falha
       # quando o hook altera arquivo.
       - name: Hooks de pre-commit

@@ -6,10 +6,10 @@ import {
   type AnswerProvenance,
 } from "@/lib/answer-staleness";
 import {
+  isHumanField,
   resolveRequired,
   resolveSubfieldRequired,
   resolveSubfieldRule,
-  resolveTarget,
 } from "@/lib/pydantic-field";
 import { isSubfieldRecord } from "@/lib/subfield-value";
 import type { PydanticField } from "@/lib/types";
@@ -19,10 +19,8 @@ function isRequiredHumanField(
   answers: Record<string, unknown>,
   provenance: AnswerProvenance,
 ): boolean {
-  const target = resolveTarget(field.target);
   return (
-    target !== "llm_only" &&
-    target !== "none" &&
+    isHumanField(field) &&
     resolveRequired(field.required) &&
     isFieldVisible(field, answers) &&
     fieldExistedWhenCoded(provenance, field.name)
@@ -155,7 +153,7 @@ export function missingRequiredHumanFields(
 //     deve rebaixar um doc concluído (#519/#520). Até o #608 o gatilho era o
 //     auto-save de navegação; hoje é reabrir o doc e clicar em Enviar.
 // Quem permanece staleness-BLIND de propósito é a promoção a `concluido` em
-// syncCodingAssignmentStatus (coding-sync): lá é o guard de não-rebaixar um
+// saveResponse (p_completes_assignment): lá é o guard de não-rebaixar um
 // assignment já concluído que sustenta a invariante, não o carimbo per-campo.
 // A comparação (fila, fecho, gatilho) não chama esta função: lê o veredito
 // gravado em `is_partial`, ver comparison-set.ts.

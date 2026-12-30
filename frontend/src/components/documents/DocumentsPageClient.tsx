@@ -1,6 +1,6 @@
 "use client";
 
-import type { ComponentProps } from "react";
+import { useCallback, type ComponentProps } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { DocumentList, type DocumentSummary } from "@/components/documents/DocumentList";
 import { DocumentPreview } from "@/components/documents/DocumentPreview";
@@ -57,6 +57,10 @@ export function DocumentsPageClient({
     confirmHardDelete,
   } = useDocumentActions(projectId, documents);
 
+  const openPreview = useCallback(
+    (doc: DocumentSummary) => setSelectedDocId(doc.id),
+    [setSelectedDocId],
+  );
   const selectedDoc = documents.find((d) => d.id === selectedDocId) ?? null;
 
   // Seleção e ações por documento só existem dentro de um projeto.
@@ -113,7 +117,7 @@ export function DocumentsPageClient({
 
       <DocumentList
         documents={documents}
-        onSelect={(doc) => setSelectedDocId(doc.id)}
+        onSelect={openPreview}
         projectId={projectId}
         {...projectListActions}
         showExcluded={showExcluded}

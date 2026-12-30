@@ -11,6 +11,8 @@ import { useScrollToRevealedField } from "./useScrollToRevealedField";
 import { useQuestionReorder } from "./useQuestionReorder";
 import { useQuestionValidation, type CodingSubmitHandler } from "./useQuestionValidation";
 import { MessageSquare } from "lucide-react";
+import { QuestionsPanelHeader } from "./QuestionsPanelHeader";
+import { useReopenedQuestions, type ReopenedCoding } from "./useReopenedQuestions";
 import { cn } from "@/lib/utils";
 import { isFieldVisible } from "@/lib/conditional";
 import type { PydanticField } from "@/lib/types";
@@ -32,9 +34,11 @@ export interface QuestionsPanelProps {
   onReorder?: (newOrder: string[]) => void;
   /** Presente = renderiza a pergunta "Documento fora do escopo?" primeiro. */
   outOfScope?: OutOfScopeConfig;
+  /** Presente quando só perguntas alteradas estão em aberto (#1128). */
+  reopened?: ReopenedCoding;
 }
 
-export function QuestionsPanel({ fields, answers, onAnswer, onSubmit, submitting = false, notes = "", onNotesChange, readOnly = false, onReorder, outOfScope }: QuestionsPanelProps) {
+export function QuestionsPanel({ fields, answers, onAnswer, onSubmit, submitting = false, notes = "", onNotesChange, readOnly = false, onReorder, outOfScope, reopened }: QuestionsPanelProps) {
   const questionRefs = useRef<(HTMLDivElement | null)[]>([]);
   // O `DndContext` sem `id` numera o `aria-describedby` dos itens arrastáveis
   // com um contador de módulo do @dnd-kit, que o servidor e o navegador avançam
@@ -51,19 +55,13 @@ export function QuestionsPanel({ fields, answers, onAnswer, onSubmit, submitting
       ),
     [fields, answers],
   );
-  const visibleNames = useMemo(
-    () => new Set(visibleFields.map((f) => f.name)),
-    [visibleFields],
-  );
-  const allNamesKey = useMemo(
-    () => fields.map((f) => f.name).sort().join(","),
-    [fields],
-  );
 
   // A limpeza de respostas órfãs de condicionais que ficaram invisíveis vive no
   // pai (`CodingPage`), aplicada no updater de `answers` ao mudar uma resposta
   // (ver #252) — não mais num effect que empurrava dado de volta via `onAnswer`.
-  useScrollToRevealedField(visibleFields, visibleNames, allNamesKey, readOnly, questionRefs);
+  const { shownFields, hiddenCount, showsAll, setShowsAll, isOrderLocked, reopenedCardProps, toReview } =
+    useReopenedQuestions(visibleFields, answers, reopened, readOnly);
+  useScrollToRevealedField(fields, visibleFields, shownFields, readOnly, questionRefs);
 
   const {
     highlightedFields,
@@ -74,34 +72,35 @@ export function QuestionsPanel({ fields, answers, onAnswer, onSubmit, submitting
     answeredRequiredCount,
     missingRequiredCount,
   } = useQuestionValidation(
-    visibleFields,
+    shownFields,
     answers,
     onAnswer,
     onSubmit,
     submitting,
     outOfScopeBlocked,
     questionRefs,
+    toReview,
   );
 
   const { dragEnabled, sensors, handleDragEnd } = useQuestionReorder(
     fields,
     visibleFields,
     onReorder,
-    readOnly,
+    isOrderLocked,
   );
 
   const setQuestionRef = useCallback((index: number, el: HTMLDivElement | null) => {
     questionRefs.current[index] = el;
   }, []);
-  // `visibleFields` é refeito a cada resposta, quase sempre com os mesmos nomes. Um
+  // `shownFields` é refeito a cada resposta, quase sempre com os mesmos nomes. Um
   // array novo trocaria o contexto do `SortableContext` e redesenharia todos os
   // cards, memoizados ou não: daí a identidade sair do conteúdo.
-  const sortableIdsKey = JSON.stringify(visibleFields.map((f) => f.name));
+  const sortableIdsKey = JSON.stringify(shownFields.map((f) => f.name));
   const sortableIds = useMemo(() => JSON.parse(sortableIdsKey) as string[], [sortableIdsKey]);
 
   const questionItems = (
     <>
-      {visibleFields.map((field, i) => (
+      {shownFields.map((field, i) => (
         <SortableQuestion
           key={field.name}
           field={field}
@@ -112,6 +111,7 @@ export function QuestionsPanel({ fields, answers, onAnswer, onSubmit, submitting
           onAnswer={handleAnswerWithClear}
           setRef={setQuestionRef}
           draggable={dragEnabled}
+          {...reopenedCardProps(field)}
         />
       ))}
     </>
@@ -120,9 +120,14 @@ export function QuestionsPanel({ fields, answers, onAnswer, onSubmit, submitting
   return (
     <div className="flex h-full flex-col bg-card">
       <div className="border-b px-4 py-2.5 shrink-0">
-        <p className="text-xs font-medium text-muted-foreground">
-          Perguntas ({answeredRequiredCount}/{requiredFields.length} obrigatórias respondidas)
-        </p>
+        <QuestionsPanelHeader
+          requiredCount={requiredFields.length}
+          answeredRequiredCount={answeredRequiredCount}
+          reopened={reopened}
+          hiddenCount={hiddenCount}
+          showsAll={showsAll}
+          onShowsAllChange={setShowsAll}
+        />
       </div>
 
       <div
@@ -201,6 +206,7 @@ export function QuestionsPanel({ fields, answers, onAnswer, onSubmit, submitting
         readOnly={readOnly}
         submitting={submitting}
         missingRequiredCount={missingRequiredCount}
+        toReviewCount={toReview.length}
         onClick={handleSubmitWithValidation}
       />
     </div>

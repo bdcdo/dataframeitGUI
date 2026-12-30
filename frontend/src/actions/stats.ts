@@ -41,72 +41,39 @@ async function withResolutionAction(
   }
 }
 
-const REVIEW_CELL_COLUMNS = "id, project_id, document_id, field_name, verdict, comment";
-
-type ResolutionPatch = { resolved_at: string | null; resolved_by: string | null };
-
-// O card da revisão "Ambíguo" esconde o comentário kind='ambiguity' da célula
-// que repete a nota dele (`mergeAmbiguityRepeats`, comments-mapper.ts), e o
-// leva junto ao ser resolvido ou reaberto. Pelo cliente do usuário: a RLS de
-// project_comments decide, e sem permissão nenhuma linha muda. Ao resolver, só
-// o comentário ainda aberto: um já resolvido mantém quem o resolveu.
-async function syncCoveredAmbiguityComment(
-  supabase: Awaited<ReturnType<typeof createSupabaseServer>>,
-  review: { project_id: string; document_id: string; field_name: string; verdict: string; comment: string | null },
-  patch: ResolutionPatch,
-): Promise<{ success: boolean; error?: string }> {
-  if (review.verdict !== "ambiguo") return { success: true };
-  let query = supabase
-    .from("project_comments")
-    .update(patch)
-    .eq("project_id", review.project_id)
-    .eq("document_id", review.document_id)
-    .eq("field_name", review.field_name)
-    .eq("kind", "ambiguity")
-    .eq("body", ambiguityCommentBody(review.comment));
-  if (patch.resolved_at !== null) query = query.is("resolved_at", null);
-  const { error } = await query;
-  if (error) {
-    return {
-      success: false,
-      error: statsServerError(
-        "comentário de ambiguidade da revisão",
-        error,
-        "O comentário da revisão foi atualizado, mas o de ambiguidade do campo não. Tente novamente.",
-      ),
-    };
-  }
-  return { success: true };
-}
-
-// Resolver e reabrir o comentário de uma revisão são o mesmo UPDATE com valores
-// opostos, e o mesmo patch vai ao comentário de ambiguidade que ele cobre.
+// Resolver e reabrir o comentário de uma revisão são a mesma RPC com o sinal
+// trocado. O card da revisão "Ambíguo" esconde o comentário kind='ambiguity' da
+// célula que repete a nota dele (`mergeAmbiguityRepeats`, comments-mapper.ts), e
+// a RPC o leva junto, na mesma transação. Pelo cliente do usuário: a RLS decide.
 async function setReviewCommentResolution(
   supabase: Awaited<ReturnType<typeof createSupabaseServer>>,
   reviewId: string,
-  patch: ResolutionPatch,
+  resolved: boolean,
   copy: { step: string; failed: string; forbidden: string },
 ): Promise<{ success: boolean; error?: string }> {
-  const { data, error } = await supabase
-    .from("reviews")
-    .update(patch)
-    .eq("id", reviewId)
-    .select(REVIEW_CELL_COLUMNS);
+  const { data: review, error: readError } = await supabase
+    .from("reviews").select("comment").eq("id", reviewId).maybeSingle();
+  if (readError) return { success: false, error: statsServerError(copy.step, readError, copy.failed) };
+  if (!review) return { success: false, error: copy.forbidden };
 
+  const { data: changed, error } = await supabase.rpc("set_review_comment_resolution", {
+    p_review_id: reviewId,
+    p_resolved: resolved,
+    p_ambiguity_body: ambiguityCommentBody(review.comment),
+  });
   if (error) return { success: false, error: statsServerError(copy.step, error, copy.failed) };
-  if (!data || data.length === 0) return { success: false, error: copy.forbidden };
-  return syncCoveredAmbiguityComment(supabase, data[0], patch);
+  return changed ? { success: true } : { success: false, error: copy.forbidden };
 }
 
 export async function resolveReviewComment(
   reviewId: string,
   projectId: string,
 ): Promise<{ success: boolean; error?: string }> {
-  return withResolutionAction(projectId, (user, supabase) =>
+  return withResolutionAction(projectId, (_user, supabase) =>
     setReviewCommentResolution(
       supabase,
       reviewId,
-      { resolved_at: new Date().toISOString(), resolved_by: user.id },
+      true,
       {
         step: "resolver comentário",
         failed: "Não foi possível resolver o comentário. Tente novamente.",
@@ -123,7 +90,7 @@ export async function reopenReviewComment(
     setReviewCommentResolution(
       supabase,
       reviewId,
-      { resolved_at: null, resolved_by: null },
+      false,
       {
         step: "reabrir comentário",
         failed: "Não foi possível reabrir o comentário. Tente novamente.",

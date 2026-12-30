@@ -6,6 +6,7 @@ import { useBrowseDocuments } from "@/hooks/useBrowseDocuments";
 import { useDocumentForCoding } from "@/hooks/useDocumentForCoding";
 import { saveCodingResponse } from "@/hooks/coding-save";
 import { notifyDraftRemains, notifySaved } from "@/lib/browser/coding-save-feedback";
+import { presentedHashes } from "@/lib/reopened-questions";
 import { type CodingDraft } from "./BrowseDocCoder";
 import type { CodingSnapshot } from "@/lib/coding-draft";
 import type { AssignedDoc, PydanticField } from "@/lib/types";
@@ -138,6 +139,7 @@ export function useBrowseCoding({
         const result = await saveCodingResponse(projectId, browseDocId, answers, {
           notes,
           expectedRoundId: currentRoundId,
+          presentedHashes: presentedHashes(fields),
         });
         if (result.success) {
           markClean(browseDocId);

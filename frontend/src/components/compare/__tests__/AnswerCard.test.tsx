@@ -168,3 +168,13 @@ describe("AnswerCard — slot de confirmação", () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 });
+
+describe("AnswerCard: resposta dada a uma versão anterior da pergunta", () => {
+  it("diz que veio antes da mudança, e quantas quando o grupo é misto", () => {
+    renderCard({ staleCount: 1 });
+    expect(screen.getByText("respondida antes da mudança da pergunta")).toBeTruthy();
+    cleanup();
+    renderCard({ staleCount: 1, respondentCount: 2, respondentNames: ["Ana", "Bia"] });
+    expect(screen.getByText("1 de 2 respondidas antes da mudança da pergunta")).toBeTruthy();
+  });
+});

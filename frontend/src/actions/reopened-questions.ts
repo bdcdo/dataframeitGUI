@@ -1,0 +1,99 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { requireCoordinator } from "@/lib/auth";
+import { countOutdated, planReopening, type OutdatedCount, type ReopenRequest } from "@/lib/reopened-questions";
+import { loadCodingTasks } from "@/lib/server/coding-tasks";
+import { refreshComparisons } from "@/lib/server/compare-assignment-sync";
+import { retryStaleWrite } from "@/lib/server/retry-stale-write";
+import { caughtErrorCopy } from "@/lib/server-error";
+import { rowOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { PostgrestWriteError } from "@/lib/supabase/rls-guard";
+import { createSupabaseServer, type SupabaseServerClient } from "@/lib/supabase/server";
+import type { PydanticField } from "@/lib/types";
+
+export interface OutdatedQuestion extends OutdatedCount {
+  name: string;
+  description: string;
+}
+
+const ONLY_COORDINATORS = "Apenas coordenadores podem pedir respostas de novo.";
+
+interface ProjectRow {
+  pydantic_fields: PydanticField[] | null;
+  schema_revision: number;
+  current_round_id: string | null;
+}
+
+async function loadProjectCodings(supabase: SupabaseServerClient, projectId: string) {
+  const project = rowOrThrow<ProjectRow>("projects", await supabase
+    .from("projects")
+    .select("pydantic_fields, schema_revision, current_round_id")
+    .eq("id", projectId)
+    .maybeSingle<ProjectRow>());
+  return {
+    fields: project?.pydantic_fields ?? [],
+    revision: project?.schema_revision,
+    tasks: await loadCodingTasks(supabase, projectId, project?.current_round_id ?? null),
+  };
+}
+
+/** As perguntas que mudaram depois de respondidas, já pedidas de novo ou não. */
+export async function previewOutdatedQuestions(
+  projectId: string,
+): Promise<{ questions: OutdatedQuestion[] } | { error: string }> {
+  const gate = await requireCoordinator(projectId, ONLY_COORDINATORS);
+  if (!gate.ok) return { error: gate.error };
+  try {
+    const { fields, tasks } = await loadProjectCodings(await createSupabaseServer(), projectId);
+    const counts = countOutdated(fields, tasks.filter((state) => !state.isArchived));
+    return {
+      questions: fields.flatMap(({ name, description }) =>
+        counts[name] ? [{ name, description, ...counts[name] }] : [],
+      ),
+    };
+  } catch (e) {
+    return { error: caughtErrorCopy("[reopened-questions] contagem falhou", e, "Não foi possível contar as respostas desatualizadas.") };
+  }
+}
+
+/**
+ * Reabre as perguntas `asked` para quem as respondeu numa versão anterior e retira
+ * o pedido das `kept`. Devolve quantas codificações ganharam pergunta em aberto.
+ */
+export async function requestOutdatedQuestions(
+  projectId: string,
+  request: ReopenRequest,
+): Promise<{ codings: number } | { error: string }> {
+  const gate = await requireCoordinator(projectId, ONLY_COORDINATORS);
+  if (!gate.ok) return { error: gate.error };
+  try {
+    const supabase = await createSupabaseServer();
+    const { codings, settled } = await retryStaleWrite("[reopened-questions]", async () => {
+      const { fields, revision, tasks } = await loadProjectCodings(supabase, projectId);
+      const plan = planReopening(fields, tasks, request);
+      const { error } = await supabase.rpc("request_reopened_questions", {
+        p_project_id: projectId,
+        p_expected_revision: revision,
+        p_plan: plan,
+      });
+      if (error) throw new PostgrestWriteError(error);
+      const updates = new Map(plan.updates.map(({ id, reopened_fields }) => [id, reopened_fields]));
+      return {
+        // A mesma conta do diálogo: documento arquivado e marca que só saiu não entram.
+        codings: tasks.filter(({ task, isArchived }) =>
+          !isArchived && updates.get(task.id)?.some((name) => !task.reopened_fields.includes(name))).length,
+        settled: tasks.flatMap(({ task }) => (updates.get(task.id)?.length === 0 ? [task.document_id] : [])),
+      };
+    });
+    // Retirar o pedido conclui a codificação sem envio nenhum, e a comparação que a
+    // esperava pode já não ter o que resolver.
+    await refreshComparisons(supabase, projectId, [...new Set(settled)]);
+    revalidatePath(`/projects/${projectId}/analyze/code`);
+    revalidatePath(`/projects/${projectId}/analyze/compare`);
+    revalidatePath(`/projects/${projectId}/config`, "layout");
+    return { codings };
+  } catch (e) {
+    return { error: caughtErrorCopy("[reopened-questions] pedido falhou", e, "Não foi possível reabrir as perguntas. Tente novamente.") };
+  }
+}

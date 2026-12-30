@@ -1,5 +1,6 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
+import { contentSecurityPolicyDirectives } from "@/lib/security-headers";
 import { serverActionTooLarge } from "@/lib/server-action-body-limit";
 
 // Cutover de dominio (#194): redirect 308 (preserva metodo + corpo) do dominio
@@ -39,6 +40,18 @@ export default clerkMiddleware(async (auth, request) => {
   const headers = new Headers(request.headers);
   headers.set("x-pathname", request.nextUrl.pathname + request.nextUrl.search);
   return NextResponse.next({ request: { headers } });
+}, {
+  // `strict` gera um nonce por requisição e o põe também na requisição: o Next
+  // o aplica aos scripts dele, e o layout raiz o repassa ao do Clerk.
+  // Sem `reportTo`, a violação só aparece no console de quem visita.
+  contentSecurityPolicy: {
+    strict: true,
+    reportOnly: true,
+    directives: contentSecurityPolicyDirectives([
+      process.env.NEXT_PUBLIC_SUPABASE_URL,
+      process.env.R2_BUCKET_URL,
+    ]),
+  },
 });
 
 export const config = {

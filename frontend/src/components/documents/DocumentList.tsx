@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useDeferredValue } from "react";
+import { memo, useMemo, useState, useDeferredValue } from "react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -235,7 +235,8 @@ function RowActions({
   );
 }
 
-function DocumentRow({
+/** Memoizada: marcar um documento redesenha a linha dele, e não a lista toda. */
+const DocumentRow = memo(function DocumentRow({
   doc,
   columns,
   projectId,
@@ -295,7 +296,7 @@ function DocumentRow({
       />
     </tr>
   );
-}
+});
 
 interface DocumentListProps {
   documents: DocumentSummary[];
@@ -333,14 +334,15 @@ export function DocumentList({
       d.external_id?.toLowerCase().includes(deferredSearch.toLowerCase()),
   );
 
-  const columns: ColumnFlags = {
-    select: !!onToggleSelect,
-    copyLink: !!projectId && !showExcluded,
-    delete: !!onRequestDelete && !showExcluded,
-    restore: !!onRequestRestore && showExcluded,
-    hardDelete: !!onRequestHardDelete && showExcluded,
-    excludedDetails: showExcluded,
-  };
+  const select = !!onToggleSelect;
+  const copyLink = !!projectId && !showExcluded;
+  const canDelete = !!onRequestDelete && !showExcluded;
+  const restore = !!onRequestRestore && showExcluded;
+  const hardDelete = !!onRequestHardDelete && showExcluded;
+  const columns = useMemo<ColumnFlags>(
+    () => ({ select, copyLink, delete: canDelete, restore, hardDelete, excludedDetails: showExcluded }),
+    [select, copyLink, canDelete, restore, hardDelete, showExcluded],
+  );
 
   const allFilteredSelected =
     filtered.length > 0 && filtered.every((d) => selectedIds?.has(d.id));

@@ -32,7 +32,7 @@ describe("pendingCodingCandidates", () => {
   const response = { id: "r1", document_id: "d1", respondent_id: "u1", round_id: "R3" };
 
   it("assignment não concluído da rodada da response é candidato", () => {
-    const assignments = [{ document_id: "d1", user_id: "u1", round_id: "R3", status: "pendente" }];
+    const assignments = [{ document_id: "d1", user_id: "u1", round_id: "R3", status: "pendente", reopened_fields: [] }];
     expect(pendingCodingCandidates({ submitted: [response], codingAssignments: assignments, activeDocIds: ACTIVE })).toEqual([
       { ...response, assignmentStatus: "pendente" },
     ]);
@@ -42,21 +42,26 @@ describe("pendingCodingCandidates", () => {
   // anterior 'pendente', e a pesquisadora concluiu a da rodada corrente. Em
   // qualquer ordem de leitura, a rodada anterior não pode decidir.
   it("atribuição aberta de rodada anterior não esconde a concluída da rodada corrente", () => {
-    const old = { document_id: "d1", user_id: "u1", round_id: "R2", status: "pendente" };
-    const current = { document_id: "d1", user_id: "u1", round_id: "R3", status: "concluido" };
+    const old = { document_id: "d1", user_id: "u1", round_id: "R2", status: "pendente", reopened_fields: [] };
+    const current = { document_id: "d1", user_id: "u1", round_id: "R3", status: "concluido", reopened_fields: [] };
     expect(pendingCodingCandidates({ submitted: [response], codingAssignments: [current, old], activeDocIds: ACTIVE })).toEqual([]);
     expect(pendingCodingCandidates({ submitted: [response], codingAssignments: [old, current], activeDocIds: ACTIVE })).toEqual([]);
   });
 
   it("sem assignment na rodada da response, ou doc excluído, não é candidato", () => {
-    const old = { document_id: "d1", user_id: "u1", round_id: "R2", status: "pendente" };
+    const old = { document_id: "d1", user_id: "u1", round_id: "R2", status: "pendente", reopened_fields: [] };
     expect(pendingCodingCandidates({ submitted: [response], codingAssignments: [old], activeDocIds: ACTIVE })).toEqual([]);
     const current = { ...old, round_id: "R3" };
     expect(pendingCodingCandidates({ submitted: [response], codingAssignments: [current], activeDocIds: new Set() })).toEqual([]);
   });
 
+  it("tarefa reaberta por pergunta alterada está em aberto de propósito", () => {
+    const reopened = { document_id: "d1", user_id: "u1", round_id: "R3", status: "em_andamento", reopened_fields: ["q1"] };
+    expect(pendingCodingCandidates({ submitted: [response], codingAssignments: [reopened], activeDocIds: ACTIVE })).toEqual([]);
+  });
+
   it("status NULL conta como não concluído", () => {
-    const assignments = [{ document_id: "d1", user_id: "u1", round_id: "R3", status: null }];
+    const assignments = [{ document_id: "d1", user_id: "u1", round_id: "R3", status: null, reopened_fields: [] }];
     expect(pendingCodingCandidates({ submitted: [response], codingAssignments: assignments, activeDocIds: ACTIVE })).toEqual([
       { ...response, assignmentStatus: null },
     ]);

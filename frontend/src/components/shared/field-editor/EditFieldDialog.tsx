@@ -21,8 +21,7 @@ import { JustificationPromptField } from "@/components/shared/field-editor/Justi
 import { OptionsAllowOtherEditor } from "@/components/shared/field-editor/OptionsAllowOtherEditor";
 import { DateSentinelEditor } from "@/components/shared/field-editor/DateSentinelEditor";
 import { useOptionRemovalGuard } from "@/components/shared/field-editor/useOptionRemovalGuard";
-import { useInstructionChangeGuard } from "@/components/shared/field-editor/useInstructionChangeGuard";
-import { InstructionChangeDialog } from "@/components/shared/field-editor/InstructionChangeDialog";
+import { useSchemaSaveGuards } from "@/components/shared/field-editor/useSchemaSaveGuards";
 import { applyInstructionChoices } from "@/lib/question-revision";
 import { TYPE_LABELS } from "@/lib/field-labels";
 import { saveSchemaFromGUI } from "@/actions/schema";
@@ -174,8 +173,7 @@ export function EditFieldDialog({
   );
   const handleBeforeRemoveOption = async (opt: string): Promise<boolean> =>
     (await confirmRemoval(opt)).confirmed;
-  const { confirmInstructionChanges, dialogProps: instructionDialogProps } =
-    useInstructionChangeGuard();
+  const { confirmSave, guardDialogs } = useSchemaSaveGuards(projectId);
 
   // O campo pode ter sido deletado remotamente com o diálogo aberto; o form
   // segue ancorado no base capturado e o merge do save expõe o edit-delete.
@@ -186,13 +184,15 @@ export function EditFieldDialog({
   const submit = async (
     fields: PydanticField[],
     baseline: SchemaBaselineIdentity,
+    keepAnswers: string[],
   ): Promise<SubmitOutcome> => {
-    if (!pendingSuggestion) return saveSchemaFromGUI(projectId, fields, baseline);
+    if (!pendingSuggestion) return saveSchemaFromGUI(projectId, fields, baseline, keepAnswers);
     const result = await approveSchemaSuggestionWithEdits(
       pendingSuggestion.id,
       projectId,
       fields,
       baseline,
+      keepAnswers,
     );
     if (result.conflict) return { status: "conflict", current: result.conflict };
     if (result.error) return { status: "error", message: result.error };
@@ -213,9 +213,9 @@ export function EditFieldDialog({
     // Fora da transição, como no SchemaEditor: ver `useInstructionChangeGuard`.
     // A base é a capturada na abertura, a mesma do merge de três vias abaixo,
     // então o contador sobe sobre o valor que o usuário viu.
-    const choices = await confirmInstructionChanges(baseFields, editedFields);
+    const choices = await confirmSave(baseFields, editedFields);
     if (!choices) return;
-    const localFields = applyInstructionChoices(baseFields, editedFields, choices);
+    const localFields = applyInstructionChoices(baseFields, editedFields, choices.instructions);
     startSave(async () => {
       try {
         const saved = await saveMergedEdit(
@@ -223,7 +223,7 @@ export function EditFieldDialog({
           localFields,
           allFields,
           schemaBaseline,
-          submit,
+          (fields, baseline) => submit(fields, baseline, choices.keepAnswers),
         );
         // Bloqueio e erro chegam pelo mesmo canal e param o save do mesmo jeito:
         // o diálogo fica aberto com a digitação intacta. O `catch` abaixo passa a
@@ -336,9 +336,7 @@ export function EditFieldDialog({
     </Dialog>
 
     {dialogProps && <RemoveOptionDialog open {...dialogProps} />}
-    {instructionDialogProps && (
-      <InstructionChangeDialog open {...instructionDialogProps} />
-    )}
+    {guardDialogs}
     </>
   );
 }

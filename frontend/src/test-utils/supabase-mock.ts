@@ -286,7 +286,8 @@ export function makeFilterAwareSupabaseMock(state: {
         if (kind === "not.is") return c in r && r[c] !== v;
         if (r[c] == null) return false;
         if (kind === "eq") return r[c] === v;
-        if (kind === "neq") return r[c] !== v;
+        // Coluna de lista compara com o literal do Postgres (`"{}"`).
+        if (kind === "neq") return (Array.isArray(r[c]) ? `{${r[c].join(",")}}` : r[c]) !== v;
         if (kind === "gt") return typeof r[c] === "string" && r[c] > (v as string);
         if (kind === "lte") return typeof r[c] === "string" && r[c] <= (v as string);
         return (v as unknown[]).includes(r[c]);

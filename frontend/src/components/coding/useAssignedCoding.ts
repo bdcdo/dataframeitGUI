@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { sortByRecent } from "@/lib/coding-sort";
 import { saveCodingResponse } from "@/hooks/coding-save";
+import { useConfirmedQuestions } from "./useConfirmedQuestions";
+import { presentedHashes } from "@/lib/reopened-questions";
 import { clearHiddenConditionalAnswers } from "@/lib/conditional";
 import { notifyDraftRemains, notifySaved } from "@/lib/browser/coding-save-feedback";
 import type { CodingSnapshot } from "@/lib/coding-draft";
@@ -211,6 +213,8 @@ export function useAssignedCoding({
   );
   const { answers: docAnswers, notes: docNotes } = shownSnapshot(edits, server, currentDoc?.id);
 
+  const { confirmedFields, setConfirmed } = useConfirmedQuestions(fields, currentDoc?.id);
+
   // Guarda de reentrância dos saves: liga antes do await e desliga no `finally`.
   // Espelha o `browseSavingRef` do modo Explorar, mas serve a dois
   // propósitos com um só ref síncrono: (1) impede que um duplo-clique em "Enviar"
@@ -268,6 +272,16 @@ export function useAssignedCoding({
     [currentDoc?.id, server, markDirty],
   );
 
+  const handleConfirm = useCallback(
+    (fieldName: string, confirmed: boolean) => {
+      const docId = currentDoc?.id;
+      if (savingRef.current || !docId) return;
+      setConfirmed(fieldName, confirmed);
+      markDirty(docId);
+    },
+    [currentDoc?.id, markDirty, setConfirmed],
+  );
+
   // Aplica o rascunho oferecido pela faixa. Marca sujo porque o conteúdo passa a
   // divergir do servidor — é justamente o que o indicador de "não enviado" e o
   // aviso de saída precisam enxergar.
@@ -281,7 +295,9 @@ export function useAssignedCoding({
   }, [currentDoc?.id, restoreDraft, markDirty]);
 
   const handleSubmit = useCallback(async () => {
-    if (!currentDoc || Object.keys(docAnswers).length === 0) return;
+    if (!currentDoc) return;
+    // Confirmar uma opcional em branco já é um envio.
+    if (Object.keys(docAnswers).length === 0 && confirmedFields.length === 0) return;
     if (!currentRoundId) {
       toast.error("O projeto não possui uma rodada atual.");
       return;
@@ -293,6 +309,8 @@ export function useAssignedCoding({
       const result = await saveCodingResponse(projectId, currentDoc.id, docAnswers, {
         notes: docNotes,
         expectedRoundId: currentRoundId,
+        presentedHashes: presentedHashes(fields),
+        confirmedFields,
       });
       if (!result.success) {
         toast.error(result.error);
@@ -353,6 +371,7 @@ export function useAssignedCoding({
     currentDoc,
     docAnswers,
     docNotes,
+    confirmedFields,
     fields,
     projectId,
     currentRoundId,
@@ -419,7 +438,9 @@ export function useAssignedCoding({
     docAnswers,
     docNotes,
     allDone,
+    confirmedFields,
     handleAnswer,
+    handleConfirm,
     handleNotesChange,
     handleSubmit,
     handleRestoreDraft,

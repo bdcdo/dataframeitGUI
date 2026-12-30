@@ -271,7 +271,7 @@ export function mapDuvidaComments(
 // registros com excluded_at != null do docMap principal).
 //
 // Ambiguidade (kind='ambiguity') e o comentario que o veredito "Ambiguo" da aba
-// Comparar cria para o campo (`syncAmbiguityComment` em actions/reviews.ts).
+// Comparar cria para o campo (RPC `submit_compare_verdict`).
 // Mora na mesma tabela das anotacoes e resolve/reabre pelo mesmo caminho (dai
 // `source: "anotacao"`), mas leva veredito proprio para ter rotulo e filtro
 // proprios na aba, em vez de se perder entre as notas (#680).
@@ -344,7 +344,7 @@ export function mapProjectComments(
 // O comentário de ambiguidade só sai quando algum card da revisão na célula
 // tem exatamente o texto dele e o mesmo estado (os dois abertos ou os dois
 // resolvidos); senão, segue como card próprio. Resolver ou reabrir o card
-// leva o comentário junto (`syncCoveredAmbiguityComment`, actions/stats.ts),
+// leva o comentário junto (RPC `set_review_comment_resolution`),
 // mas pelas permissões de quem clica, que podem não alcançar `project_comments`;
 // e o comentário também se resolve à parte. Como a Comparação conta o
 // comentário aberto da célula, escondido sob um card já resolvido ele ficaria

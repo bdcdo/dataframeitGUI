@@ -85,6 +85,7 @@ function computeInitialCodingState(
 const EMPTY_CODED_AT: Record<string, string> = {};
 const EMPTY_STATUS_BY_DOC: Record<string, DocRoundStatus> = {};
 const EMPTY_JUSTIFICATIONS: Record<string, Record<string, unknown>> = {};
+const NOTHING_REOPENED: Record<string, Record<string, unknown>> = {};
 const EMPTY_PENDING_EXCLUSIONS: Record<string, string> = {};
 
 /** Config da pergunta "fora do escopo?" (QuestionsPanel), compartilhada pelos
@@ -181,6 +182,8 @@ interface CodingPageProps {
   fields: PydanticField[];
   existingAnswers: Record<string, Record<string, unknown>>;
   existingJustifications?: Record<string, Record<string, unknown>>;
+  /** Por documento, a resposta anterior de cada pergunta alterada em aberto. */
+  reopenedByDoc?: Record<string, Record<string, unknown>>;
   hasAssignments?: boolean;
   readOnly?: boolean;
   roundFilter?: RoundFilterData;
@@ -224,6 +227,7 @@ function CodingPageInner({
   fields,
   existingAnswers,
   existingJustifications = EMPTY_JUSTIFICATIONS,
+  reopenedByDoc = NOTHING_REOPENED,
   hasAssignments = false,
   readOnly = false,
   roundFilter,
@@ -337,6 +341,7 @@ function CodingPageInner({
     projectId,
     mode === "assigned" ? (assigned.currentDoc?.id ?? null) : null,
     MAX_CACHED_ASSIGNED_TEXTS,
+    sortedDocuments[assigned.docIndex + 1]?.id,
   );
 
   const browse = useBrowseCoding({
@@ -422,6 +427,21 @@ function CodingPageInner({
     existingAnswers,
     existingJustifications,
   });
+
+  const assignedDocId = assigned.currentDoc?.id ?? "";
+  const { confirmedFields, handleConfirm } = assigned;
+  const assignedPrevious = reopenedByDoc[assignedDocId];
+  const assignedSaved = existingAnswers[assignedDocId];
+  const assignedReopened = useMemo(
+    () =>
+      assignedPrevious && {
+        previousAnswers: assignedPrevious,
+        savedAnswers: assignedSaved ?? {},
+        confirmed: new Set(confirmedFields),
+        onConfirm: handleConfirm,
+      },
+    [assignedPrevious, assignedSaved, confirmedFields, handleConfirm],
+  );
 
   if (fields.length === 0) {
     return <CodingEmptyStates kind="no-fields" />;
@@ -573,6 +593,7 @@ function CodingPageInner({
           readOnly={readOnly}
           onReorder={handleReorder}
           outOfScope={assignedOutOfScope}
+          reopened={assignedReopened}
           allDone={assigned.allDone}
           onExploreMore={handleExploreMore}
           hasAssignments={hasAssignments}

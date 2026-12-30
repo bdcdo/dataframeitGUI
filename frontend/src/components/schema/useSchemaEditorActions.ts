@@ -8,11 +8,8 @@ import {
   publishMajorVersion,
 } from "@/actions/schema";
 import { validatePydanticFields } from "@/lib/pydantic-field-schema";
-import {
-  applyInstructionChoices,
-  type InstructionChangeChoices,
-} from "@/lib/question-revision";
-import { useInstructionChangeGuard } from "@/components/shared/field-editor/useInstructionChangeGuard";
+import { applyInstructionChoices } from "@/lib/question-revision";
+import { useSchemaSaveGuards, type SchemaSaveChoices } from "@/components/shared/field-editor/useSchemaSaveGuards";
 import type {
   PydanticField,
   SchemaBaselineIdentity,
@@ -61,8 +58,7 @@ export function useSchemaEditorActions({
 }: SchemaEditorActionsDeps) {
   const { refresh } = useRouter();
   const [isPending, startTransition] = useTransition();
-  const { confirmInstructionChanges, dialogProps: instructionDialogProps } =
-    useInstructionChangeGuard();
+  const { confirmSave, guardDialogs } = useSchemaSaveGuards(projectId);
 
   const handlePublishMajor = () => {
     if (isDirty || conflict) {
@@ -91,19 +87,16 @@ export function useSchemaEditorActions({
     });
   };
 
-  // A pergunta sobre a instrução alterada vem antes da transição, e não dentro
-  // dela: ver `useInstructionChangeGuard`.
-  const confirmSaveChoices = async (): Promise<InstructionChangeChoices | null> => {
+  // As perguntas vêm antes da transição, e não dentro dela: ver
+  // `useSchemaSaveGuards`.
+  const confirmSaveChoices = async (): Promise<SchemaSaveChoices | null> => {
     try {
       const submission = prepareSubmission();
       setValidationAttempted(true);
       const errs = validatePydanticFields(submission.fields);
       if (errs.length > 0) return null;
       setValidationAttempted(false);
-      return await confirmInstructionChanges(
-        submission.baseFields,
-        submission.fields,
-      );
+      return await confirmSave(submission.baseFields, submission.fields);
     } catch (e: unknown) {
       toast.error(actionErrorMessage(e, "Erro ao salvar schema"));
       return null;
@@ -128,12 +121,13 @@ export function useSchemaEditorActions({
         const revised = applyInstructionChoices(
           current.baseFields,
           current.fields,
-          choices,
+          choices.instructions,
         );
         const r = await saveSchemaFromGUI(
           projectId,
           revised,
           current.expectedBaseline,
+          choices.keepAnswers,
         );
         if (r.status === "error") {
           toast.error(r.message);
@@ -160,6 +154,6 @@ export function useSchemaEditorActions({
     isPending,
     handlePublishMajor,
     handleSave,
-    instructionDialogProps,
+    guardDialogs,
   };
 }

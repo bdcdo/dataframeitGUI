@@ -1,6 +1,6 @@
-// O status do assignment de comparação a partir do estado do banco, por
-// documento (`syncCompareAssignment`, em compare-sync.ts) ou para a rodada
-// corrente do projeto inteiro (`resyncProjectCompareAssignments`).
+// O status do assignment de comparação a partir do estado do banco, para a
+// rodada corrente do projeto inteiro (`resyncProjectCompareAssignments`). O voto
+// do revisor atualiza o dele na própria transação (compare-sync.ts).
 //
 // O status só era recalculado quando o revisor gravava um veredito ou uma
 // equivalência. Uma mudança de schema que tira a validade de vereditos
@@ -8,6 +8,19 @@
 // assignment "concluido" com campos pendentes, até alguém votar de novo no
 // documento. A ressincronização do projeto roda depois de gravar o schema e,
 // uma vez, pelo script `scripts/compare-assignments/resync.ts`.
+//
+// Criar a comparação, enviar uma codificação e tirar do documento uma codificação
+// aberta também recalculam, sem mexer na que concluiu com voto (`refreshComparisons`).
+// A exceção é o envio de quem tinha pergunta alterada em aberto (#1128): ele também
+// reabre a votada (coding-effects.ts).
+//
+// Limites conhecidos: outra resposta nova ou refeita não reabre a comparação votada,
+// que fica assim até o próximo voto, equivalência ou save do schema. A publicação
+// do LLM não recalcula nada: ela sai do CLI em Python, e a regra de
+// divergência só existe aqui; `npm run resync:compare` cobre o caso. E o banco
+// confere o schema e as respostas da leitura, não as equivalências: a que for gravada
+// entre a leitura e a escrita de uma ressincronização pode deixar a comparação aberta
+// sem nada a resolver, até a próxima.
 //
 // Fica fora de compare-sync.ts porque aquele módulo é `server-only`, e o
 // script roda fora do Next. Nada aqui lê credencial: quem chama passa o
@@ -29,83 +42,75 @@ import { reviewIsValid, type ValidatableReview } from "@/lib/review-validity";
 import {
   fetchAllAfterId,
   fetchAllIn,
+  rowOrThrow,
   rowsOrThrow,
 } from "@/lib/supabase/fetch-all-paged";
-import { groupBy } from "@/lib/utils";
+import { fetchLatestResponses } from "@/lib/supabase/fetch-latest-responses";
+import { STALE_STATE_SQLSTATE } from "@/lib/pg-errors";
+import { PostgrestWriteError } from "@/lib/supabase/rls-guard";
+import { fetchMemberIds } from "@/lib/server/project-members";
+import { errorMessage, groupBy } from "@/lib/utils";
 
 const PG_UNIQUE_VIOLATION = "23505";
-// O índice parcial criado pelo #490 (uma comparação ATIVA por documento;
-// concluídas ficam fora do predicado). É o único unique de `assignments`
-// alcançável por um UPDATE que só toca status/completed_at — a outra,
-// UNIQUE(document_id, user_id, type), tem colunas que este UPDATE não mexe.
-// Casar pelo nome mantém o skip preso a ESTA regra: um índice futuro sobre
-// `status` propaga em vez de ser engolido junto.
-const ACTIVE_COMPARACAO_INDEX = "assignments_one_active_comparacao_per_doc";
 
 export const COMPARE_PROJECT_SELECT =
-  "pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch";
+  "pydantic_fields, schema_revision, current_round_id, schema_version_major, schema_version_minor, schema_version_patch";
 export const COMPARE_RESPONSE_SELECT =
-  "id, document_id, respondent_type, respondent_id, is_latest, is_partial, schema_version_major, schema_version_minor, schema_version_patch, answers, answer_field_hashes";
+  "id, document_id, respondent_type, respondent_id, is_latest, is_partial, schema_version_major, schema_version_minor, schema_version_patch, answers, answer_field_hashes, updated_at";
 
-export type CompareProjectRow = ProjectVersionRow & { pydantic_fields: PydanticField[] | null };
+// As que `fetchLatestResponses` não pede sozinha.
+const LATEST_RESPONSE_SELECT =
+  "is_latest, is_partial, schema_version_major, schema_version_minor, schema_version_patch, answers, answer_field_hashes, updated_at";
 
-interface UpdateCompareAssignmentStatusParams {
-  supabase: SupabaseServerClient;
+export type CompareProjectRow = ProjectVersionRow & {
+  pydantic_fields: PydanticField[] | null;
+  schema_revision: number;
+  current_round_id: string | null;
+};
+export type CompareResponseRow = ComparisonCandidate & { document_id: string; updated_at: string };
+
+/**
+ * O `p_comparison` das funções do banco: os campos que o revisor precisa resolver
+ * para concluir o documento, e a leitura de que saíram, que o banco confere.
+ */
+export interface ComparisonRead {
+  fields_to_resolve: string[];
+  schema_revision: number;
+  responses: Record<string, string>;
+}
+
+export interface CompareCell {
   projectId: string;
   documentId: string;
-  // Falso positivo: `userId` só entra no log abaixo; o UPDATE filtra por
-  // `assignments.id` e grava apenas `status` e `completed_at`.
-  // react-doctor-disable-next-line react-doctor/supabase-client-owned-authz-field
-  userId: string;
-  assignment: { id: string; status: string | null };
-  next: CompareAssignmentStatus;
+  reviewerId: string;
+}
+
+/** A recusa do banco a mudar o status, na forma de `sync_compare_assignment`. */
+export interface BlockedCompareStatus {
+  assignmentId: string;
+  previousStatus: string;
+  intendedStatus: string;
+  errorCode: string;
 }
 
 /**
- * Grava o status novo. A regressão de uma comparação concluída que bate no
- * índice parcial (já há outra ativa para o documento) é preservada de
- * propósito e só registrada (#497); qualquer outro erro propaga.
+ * A comparação ficou como estava, de propósito: já há outra ativa no documento
+ * (#497), ou quem compara o codificou depois de concluir. Só registra.
  */
-export async function updateCompareAssignmentStatus({
-  supabase,
-  projectId,
-  documentId,
-  userId,
-  assignment,
-  next,
-}: UpdateCompareAssignmentStatusParams): Promise<void> {
-  const { error } = await supabase
-    .from("assignments")
-    .update({
-      status: next,
-      completed_at: next === "concluido" ? new Date().toISOString() : null,
-    })
-    .eq("id", assignment.id);
-
-  if (!error) return;
-
-  if (
-    error.code === PG_UNIQUE_VIOLATION &&
-    error.message.includes(ACTIVE_COMPARACAO_INDEX) &&
-    assignment.status === "concluido" &&
-    next !== "concluido"
-  ) {
-    console.warn(
-      `[compare-sync] ${JSON.stringify({
-        event: "regression_blocked_by_active_assignment",
-        projectId,
-        documentId,
-        assignmentId: assignment.id,
-        userId,
-        previousStatus: assignment.status,
-        intendedStatus: next,
-        errorCode: error.code,
-      })}`,
-    );
-    return;
-  }
-
-  throw new Error(error.message, { cause: error });
+export function logBlockedCompareStatus(
+  { projectId, documentId, reviewerId }: CompareCell,
+  blocked: BlockedCompareStatus | null,
+): void {
+  if (!blocked) return;
+  console.warn(`[compare-sync] ${JSON.stringify({
+    event: blocked.errorCode === PG_UNIQUE_VIOLATION
+      ? "regression_blocked_by_active_assignment"
+      : "regression_blocked_by_own_coding",
+    projectId,
+    documentId,
+    userId: reviewerId,
+    ...blocked,
+  })}`);
 }
 
 interface ReopenCandidate {
@@ -135,50 +140,63 @@ function sortByReopenPriority<T extends ReopenCandidate>(rows: T[]): T[] {
 }
 
 /**
- * O status que o assignment de comparação de um revisor deve ter num
- * documento, ou `null` quando não há o que decidir (menos de 2 respostas que
- * contam) e o status atual fica como está.
- *
- * Só veredito que ainda vale resolve a divergência: o mesmo critério do
- * Gabarito e da fila da Comparação (`review-validity.ts`). Um veredito dado
- * sobre outra versão da pergunta fecharia o parecer com uma célula que o
- * Gabarito não tem, e ninguém seria chamado a rearbitrá-la.
+ * O que falta para fechar o parecer do documento, ou `null` quando não há o que
+ * decidir (menos de 2 respostas que contam) e o status atual fica como está.
  *
  * O fecho lê a divergência a resolver do conjunto de comparação
  * (comparison-set.ts), a mesma que a fila mostra no estado default: resolver
  * tudo o que a tela mostra fecha o parecer (#217/#218). O piso é o
  * `defaultMinVersion`, o mesmo do gatilho; lentes da URL não redefinem "concluído".
  */
-export function compareAssignmentStatusFor(input: {
+export function readComparisonOf(input: {
   project: CompareProjectRow;
-  documentId: string;
   /** Respostas do documento. */
-  responses: readonly ComparisonCandidate[];
-  /** Reviews do revisor no documento. */
-  reviews: readonly ValidatableReview[];
+  responses: readonly CompareResponseRow[];
   /** Equivalências de valor do projeto, por campo. */
   equivalencesByField: ValueEquivalencesByField;
-}): CompareAssignmentStatus | null {
-  const fields = input.project.pydantic_fields ?? [];
-  const fieldByName = new Map(fields.map((f) => [f.name, f]));
-  const reviewedFields = new Set(
-    input.reviews.flatMap((r) => (reviewIsValid(r, fieldByName.get(r.field_name)) ? [r.field_name] : [])),
-  );
-
+}): ComparisonRead | null {
   const set = comparisonSet({
-    fields,
+    fields: input.project.pydantic_fields ?? [],
     responses: input.responses,
     minVersion: defaultMinVersion(input.project),
     equivalencesByField: input.equivalencesByField,
   });
-
   // Sem ao menos 2 respostas que contam não há par a comparar, e a divergência
   // vazia viraria "concluido" num documento que ninguém comparou na versão
   // corrente (ex.: só codificações pré-versionamento, ou rodadas abaixo do piso
   // depois de um bump estrutural). "concluido" fica para o caso de >= 2
   // respostas com toda divergência resolvida ou fundida.
   if (set.counted.length < 2) return null;
-  return resolveCompareStatus(set.toResolve, reviewedFields);
+  return {
+    fields_to_resolve: set.toResolve,
+    schema_revision: input.project.schema_revision,
+    responses: Object.fromEntries(input.responses.map((response) => [response.id, response.updated_at])),
+  };
+}
+
+/**
+ * O status que o assignment de comparação de um revisor deve ter num documento.
+ *
+ * Só veredito que ainda vale resolve a divergência: o mesmo critério do
+ * Gabarito e da fila da Comparação (`review-validity.ts`). Um veredito dado
+ * sobre outra versão da pergunta fecharia o parecer com uma célula que o
+ * Gabarito não tem, e ninguém seria chamado a rearbitrá-la.
+ *
+ * Aqui serve para escolher quais tarefas recalcular, sem um pedido por tarefa, e
+ * para o `dryRun`. Quem decide o que é gravado é `sync_compare_assignment`, com os
+ * vereditos lidos na transação; a integração confere as duas.
+ */
+function compareAssignmentStatusFor(
+  project: CompareProjectRow,
+  comparison: ComparisonRead,
+  /** Reviews do revisor no documento. */
+  reviews: readonly ValidatableReview[],
+): CompareAssignmentStatus {
+  const fieldByName = new Map((project.pydantic_fields ?? []).map((f) => [f.name, f]));
+  const reviewedFields = new Set(
+    reviews.flatMap((r) => (reviewIsValid(r, fieldByName.get(r.field_name)) ? [r.field_name] : [])),
+  );
+  return resolveCompareStatus(comparison.fields_to_resolve, reviewedFields);
 }
 
 export interface CompareAssignmentChange {
@@ -192,13 +210,18 @@ export interface CompareAssignmentChange {
 export interface CompareResyncReport {
   /** Assignments de comparação lidos. */
   checked: number;
-  /** Os que mudam (ou mudariam, em `dryRun`) de status. */
+  /**
+   * Os que mudaram de status, sem os recusados. Se um voto chegou no meio, o
+   * gravado é o que ele deu, e não `to`. Em `dryRun`, os que mudariam, incluindo
+   * a reabertura que o banco viesse a recusar.
+   */
   changes: CompareAssignmentChange[];
 }
 
 interface AssignmentRow extends ReopenCandidate {
   id: string;
   document_id: string;
+  type: string;
 }
 
 interface ReviewRow extends ValidatableReview {
@@ -207,22 +230,72 @@ interface ReviewRow extends ValidatableReview {
   reviewer_id: string | null;
 }
 
-type ResponseRow = ComparisonCandidate & { document_id: string };
-
 interface ProjectCompareState {
   project: CompareProjectRow;
   assignments: AssignmentRow[];
-  responses: ResponseRow[];
+  /** Documentos com codificação aberta na rodada, de quem ainda é membro. */
+  beingCoded: ReadonlySet<string>;
+  responses: CompareResponseRow[];
   reviews: ReviewRow[];
   equivalencesByField: ValueEquivalencesByField;
 }
 
-interface PlannedChange {
-  change: CompareAssignmentChange;
-  row: AssignmentRow;
+/** Sem duas respostas que contem não há par; com elas, concordam ou divergem. */
+type ComparisonState = "sem_par" | "concordam" | "divergem";
+
+/**
+ * O que há para comparar em cada documento, pelas respostas gravadas agora. Para
+ * decidir se a comparação deve nascer.
+ */
+export async function readComparisonStates(
+  supabase: SupabaseServerClient,
+  projectId: string,
+  documentIds: readonly string[],
+): Promise<Map<string, ComparisonState>> {
+  if (documentIds.length === 0) return new Map();
+  const [projectRead, responsesRead, equivalencesRead] = await Promise.all([
+    supabase.from("projects").select(COMPARE_PROJECT_SELECT).eq("id", projectId).maybeSingle(),
+    fetchLatestResponses<CompareResponseRow>(supabase, projectId, LATEST_RESPONSE_SELECT, documentIds),
+    fetchProjectValueEquivalences(supabase, projectId),
+  ]);
+  const project = rowOrThrow("projects", projectRead) as CompareProjectRow | null;
+  if (!project) throw new Error("projects: projeto não encontrado");
+  const responsesByDoc = groupBy(rowsOrThrow("responses", responsesRead), (r) => r.document_id);
+  const equivalencesByField = groupValueEquivalencesByField(rowsOrThrow("value_equivalences", equivalencesRead));
+  return new Map(documentIds.map((id) => {
+    const comparison = readComparisonOf({ project, responses: responsesByDoc.get(id) ?? [], equivalencesByField });
+    if (!comparison) return [id, "sem_par"];
+    return [id, comparison.fields_to_resolve.length > 0 ? "divergem" : "concordam"];
+  }));
 }
 
-// Quatro leituras paginadas do projeto em vez de quatro por assignment, para
+interface DocumentPlan {
+  documentId: string;
+  comparison: ComparisonRead;
+  /** Na ordem de reabertura. */
+  changes: CompareAssignmentChange[];
+}
+
+async function loadRoundComparisons(
+  supabase: SupabaseServerClient,
+  inRound: { project_id: string; round_id: string },
+  onlyDocumentIds: readonly string[] | null,
+): Promise<Pick<ProjectCompareState, "assignments" | "beingCoded">> {
+  const assignmentColumns = "id, document_id, user_id, type, status, completed_at";
+  const types = ["comparacao", "codificacao"];
+  const assignmentsRead = onlyDocumentIds === null
+    ? fetchAllAfterId<AssignmentRow>(() => supabase
+        .from("assignments").select(assignmentColumns).match(inRound).in("type", types))
+    : fetchAllIn<AssignmentRow>(onlyDocumentIds, (ids) => supabase
+        .from("assignments").select(assignmentColumns).match(inRound).in("type", types).in("document_id", ids));
+  const [assignments, members] = await Promise.all([assignmentsRead, fetchMemberIds(supabase, inRound.project_id)]);
+  const rows = rowsOrThrow("assignments", assignments);
+  const beingCoded = new Set(rows.flatMap((row) =>
+    row.type === "codificacao" && row.status !== "concluido" && members.has(row.user_id) ? [row.document_id] : []));
+  return { assignments: rows.filter((row) => row.type === "comparacao"), beingCoded };
+}
+
+// Leituras paginadas do projeto em vez de leituras por assignment, para
 // caber no save do schema. `null`: nada a ressincronizar.
 //
 // Só a rodada corrente. Comparação de rodada antiga é histórico, e o veredito
@@ -236,27 +309,32 @@ async function loadProjectCompareState(
   supabase: SupabaseServerClient,
   projectId: string,
   onlyDocumentIds: readonly string[] | null,
+  keepVoted: boolean,
 ): Promise<ProjectCompareState | null> {
   const { data: project, error } = await supabase
-    .from("projects").select(`${COMPARE_PROJECT_SELECT}, current_round_id`).eq("id", projectId).single();
+    .from("projects").select(COMPARE_PROJECT_SELECT).eq("id", projectId).single();
   if (error) throw new Error(`projects: ${error.message}`, { cause: error });
   if (!project?.current_round_id) return null;
 
-  const onlyDocuments = onlyDocumentIds === null ? null : new Set(onlyDocumentIds);
-  const assignments = rowsOrThrow("assignments", await fetchAllAfterId<AssignmentRow>(() => supabase
-    .from("assignments").select("id, document_id, user_id, status, completed_at")
-    .eq("project_id", projectId).eq("type", "comparacao").eq("round_id", project.current_round_id)))
-    .filter((row) => onlyDocuments === null || onlyDocuments.has(row.document_id));
+  const { assignments: comparisons, beingCoded } = await loadRoundComparisons(
+    supabase, { project_id: projectId, round_id: project.current_round_id }, onlyDocumentIds,
+  );
+  // Sem documento apontado, nenhuma resposta mudou: só a aberta pode ter o que
+  // concluir, e as respostas das outras nem são lidas.
+  const openOnly = keepVoted && onlyDocumentIds === null;
+  const assignments = openOnly
+    ? comparisons.filter((row) => row.status !== "concluido" && !beingCoded.has(row.document_id))
+    : comparisons;
   if (assignments.length === 0) return null;
 
   // Com recorte, só os documentos que têm comparação a recalcular.
-  const documentIds = onlyDocumentIds === null ? null : [...new Set(assignments.map((row) => row.document_id))];
+  const documentIds = onlyDocumentIds === null && !openOnly ? null : [...new Set(assignments.map((row) => row.document_id))];
   const reviewColumns = "id, document_id, reviewer_id, field_name, verdict, field_hash, chosen_response_id";
   const [responses, reviews, equivalences] = await Promise.all([
     documentIds === null
-      ? fetchAllAfterId<ResponseRow>(() => supabase
+      ? fetchAllAfterId<CompareResponseRow>(() => supabase
           .from("responses").select(COMPARE_RESPONSE_SELECT).eq("project_id", projectId))
-      : fetchAllIn<ResponseRow>(documentIds, (ids) => supabase
+      : fetchAllIn<CompareResponseRow>(documentIds, (ids) => supabase
           .from("responses").select(COMPARE_RESPONSE_SELECT).eq("project_id", projectId).in("document_id", ids)),
     documentIds === null
       ? fetchAllAfterId<ReviewRow>(() => supabase
@@ -268,74 +346,144 @@ async function loadProjectCompareState(
   return {
     project: project as CompareProjectRow,
     assignments,
+    beingCoded,
     responses: rowsOrThrow("responses", responses),
     reviews: rowsOrThrow("reviews", reviews),
     equivalencesByField: groupValueEquivalencesByField(rowsOrThrow("value_equivalences", equivalences)),
   };
 }
 
-// As mudanças por documento, cada lista já na ordem de reabertura.
-function planCompareResync(state: ProjectCompareState): PlannedChange[][] {
+function planCompareResync(state: ProjectCompareState, keepVoted: boolean): DocumentPlan[] {
   const responsesByDoc = groupBy(state.responses, (r) => r.document_id);
+  const votedDocuments = new Set(state.reviews.map((review) => review.document_id));
   const reviewsByDocUser = groupBy(state.reviews, (r) => `${r.document_id}:${r.reviewer_id}`);
 
-  const plan: PlannedChange[][] = [];
+  const plan: DocumentPlan[] = [];
   for (const [documentId, docAssignments] of groupBy(state.assignments, (a) => a.document_id)) {
-    const docPlan: PlannedChange[] = [];
-    for (const row of sortByReopenPriority(docAssignments)) {
-      const next = compareAssignmentStatusFor({
-        project: state.project,
-        documentId,
-        responses: responsesByDoc.get(documentId) ?? [],
-        reviews: reviewsByDocUser.get(`${documentId}:${row.user_id}`) ?? [],
-        equivalencesByField: state.equivalencesByField,
-      });
-      if (next === null || next === row.status) continue;
-      docPlan.push({ change: { assignmentId: row.id, documentId, userId: row.user_id, from: row.status, to: next }, row });
-    }
-    if (docPlan.length > 0) plan.push(docPlan);
+    const comparison = readComparisonOf({
+      project: state.project,
+      responses: responsesByDoc.get(documentId) ?? [],
+      equivalencesByField: state.equivalencesByField,
+    });
+    if (!comparison) continue;
+    const changes = sortByReopenPriority(docAssignments).flatMap((row): CompareAssignmentChange[] => {
+      const reviews = reviewsByDocUser.get(`${documentId}:${row.user_id}`) ?? [];
+      const to = compareAssignmentStatusFor(state.project, comparison, reviews);
+      if (to === row.status) return [];
+      if (keepVoted && row.status === "concluido" && votedDocuments.has(documentId)) return [];
+      // Resposta que ainda vem pode divergir.
+      if (to === "concluido" && state.beingCoded.has(documentId)) return [];
+      return [{ assignmentId: row.id, documentId, userId: row.user_id, from: row.status, to }];
+    });
+    if (changes.length > 0) plan.push({ documentId, comparison, changes });
   }
   return plan;
 }
 
-// Documentos em paralelo; dentro de um documento, em série, na ordem de
-// reabertura: só uma comparação pode estar ativa por documento, e a ordem
-// decide qual revisor reabre.
-async function applyCompareResync(
+interface AppliedDocument {
+  documentId: string;
+  changes: CompareAssignmentChange[];
+  /** O documento mudou depois da leitura; o resto dele não foi gravado. */
+  stale: boolean;
+}
+
+// Em série, na ordem de reabertura: só uma comparação pode estar ativa por
+// documento, e a ordem decide qual revisor reabre. A recusa esperada do banco não
+// interrompe os revisores seguintes.
+async function applyDocumentPlan(
   supabase: SupabaseServerClient,
   projectId: string,
-  plan: PlannedChange[][],
-): Promise<void> {
-  await Promise.all(plan.map(async (docPlan) => {
-    for (const { change, row } of docPlan) {
-      // react-doctor-disable-next-line react-doctor/async-await-in-loop
-      await updateCompareAssignmentStatus({
-        supabase, projectId, documentId: change.documentId, userId: change.userId,
-        assignment: { id: row.id, status: row.status }, next: change.to,
-      });
-    }
-  }));
+  { documentId, comparison, changes }: DocumentPlan,
+): Promise<AppliedDocument> {
+  const applied: CompareAssignmentChange[] = [];
+  for (const change of changes) {
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop
+    const { data, error } = await supabase.rpc("sync_compare_assignment", {
+      p_assignment_id: change.assignmentId,
+      p_comparison: comparison,
+    });
+    if (error?.code === STALE_STATE_SQLSTATE) return { documentId, changes: applied, stale: true };
+    if (error) throw new PostgrestWriteError(error, `assignments ${change.assignmentId}`);
+    const blocked = data as BlockedCompareStatus | null;
+    logBlockedCompareStatus({ projectId, documentId, reviewerId: change.userId }, blocked);
+    if (!blocked) applied.push(change);
+  }
+  return { documentId, changes: applied, stale: false };
+}
+
+interface ResyncOptions {
+  dryRun?: boolean;
+  documentIds?: readonly string[];
+  keepVoted?: boolean;
 }
 
 /**
  * Recalcula o status dos assignments de comparação da rodada corrente do
- * projeto, com a mesma regra de `syncCompareAssignment`, e grava os que
+ * projeto, com a mesma regra do voto (compare-sync.ts), e grava os que
  * mudaram. Os de rodadas antigas não são lidos nem gravados. Idempotente:
- * rodar duas vezes seguidas não muda nada na segunda. Com `dryRun`, só lê e
- * devolve o que mudaria. Com `documentIds`, só esses documentos (a
- * propagação de uma equivalência de valor sabe quais mudaram).
+ * rodar duas vezes seguidas não muda nada na segunda, e por isso rodar de novo
+ * conserta uma execução que falhou no meio. Com `dryRun`, só lê e devolve o que
+ * mudaria. Com `documentIds`, só esses documentos (a propagação de uma
+ * equivalência de valor sabe quais mudaram). Com `keepVoted`, a
+ * concluída de documento em que alguém já votou, em qualquer rodada, fica como está.
+ *
+ * O documento que muda entre a leitura e a gravação é relido e refeito uma vez.
  */
 export async function resyncProjectCompareAssignments(
   supabase: SupabaseServerClient,
   projectId: string,
-  options: { dryRun?: boolean; documentIds?: readonly string[] } = {},
+  options: ResyncOptions = {},
 ): Promise<CompareResyncReport> {
-  if (options.documentIds?.length === 0) return { checked: 0, changes: [] };
-  const state = await loadProjectCompareState(supabase, projectId, options.documentIds ?? null);
-  if (!state) return { checked: 0, changes: [] };
-  const plan = planCompareResync(state);
-  const changes = plan.flat().map(({ change }) => change);
-  if (options.dryRun) return { checked: state.assignments.length, changes };
-  await applyCompareResync(supabase, projectId, plan);
-  return { checked: state.assignments.length, changes };
+  const first = await resyncOnce(supabase, projectId, options);
+  if (first.staleDocumentIds.length === 0) return first.report;
+
+  console.warn(`[compare-sync] ${first.staleDocumentIds.length} documento(s) mudaram durante a ressincronização; repetindo`);
+  const second = await resyncOnce(supabase, projectId, { ...options, documentIds: first.staleDocumentIds });
+  if (second.staleDocumentIds.length > 0) {
+    const saved = first.report.changes.length + second.report.changes.length;
+    throw new Error(
+      `documentos mudaram de novo durante a ressincronização: ${second.staleDocumentIds.join(", ")} (${saved} mudança(s) já gravada(s))`,
+    );
+  }
+  return { checked: first.report.checked, changes: [...first.report.changes, ...second.report.changes] };
+}
+
+async function resyncOnce(
+  supabase: SupabaseServerClient,
+  projectId: string,
+  { dryRun, documentIds, keepVoted = false }: ResyncOptions,
+): Promise<{ report: CompareResyncReport; staleDocumentIds: string[] }> {
+  const state = documentIds?.length === 0
+    ? null
+    : await loadProjectCompareState(supabase, projectId, documentIds ?? null, keepVoted);
+  if (!state) return { report: { checked: 0, changes: [] }, staleDocumentIds: [] };
+  const plan = planCompareResync(state, keepVoted);
+  const checked = state.assignments.length;
+  if (dryRun) return { report: { checked, changes: plan.flatMap((doc) => doc.changes) }, staleDocumentIds: [] };
+
+  const applied = await Promise.all(plan.map((doc) => applyDocumentPlan(supabase, projectId, doc)));
+  return {
+    report: { checked, changes: applied.flatMap((doc) => doc.changes) },
+    staleDocumentIds: applied.filter((doc) => doc.stale).map((doc) => doc.documentId),
+  };
+}
+
+/**
+ * Recalcula a comparação depois de uma gravação já feita: a falha vai ao log, e o
+ * próximo recálculo do documento a corrige. Conclui a que já não tem nada a resolver,
+ * que ficaria pendente para sempre, porque o documento não entra na fila e o voto
+ * nunca chega. Reabre a que concluiu assim, sem voto, se o documento voltou a divergir.
+ * Sem `documentIds`, as abertas do projeto todo: serve a quem não mudou resposta.
+ */
+export async function refreshComparisons(
+  supabase: SupabaseServerClient,
+  projectId: string,
+  documentIds?: readonly string[],
+  { keepVoted = true }: { keepVoted?: boolean } = {},
+): Promise<void> {
+  try {
+    await resyncProjectCompareAssignments(supabase, projectId, { documentIds, keepVoted });
+  } catch (e) {
+    console.error(`[compare-sync] falha ao recalcular comparações (${documentIds?.join(", ") ?? projectId}): ${errorMessage(e)}`);
+  }
 }

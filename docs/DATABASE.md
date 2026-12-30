@@ -6,7 +6,7 @@ A fonte viva é o banco com as migrations aplicadas:
 
 - **Migrations**: `frontend/supabase/migrations/`, em ordem. O comentário no topo de cada uma explica o porquê da mudança.
 - **Contratos**: as suítes de `frontend/supabase/tests/`, que rodam no `npm run test:db` e no CI. As de RLS são `rls_audit` (catálogo inteiro), `canonical_project_identity_rls` (o que cada papel alcança por projeto), `rls_fk_cost_guards` (custo) e `member_permission_rpcs` (flags).
-- **Schema de uma tabela, policies e helpers**: com o Supabase local de pé (`npx supabase start`), `docker exec -it supabase_db_frontend psql -U postgres` e então `\d public.<tabela>`, `SELECT * FROM pg_policies WHERE tablename = '<tabela>'` ou `\sf public.<função>`.
+- **Schema de uma tabela, policies e helpers**: com o Supabase local de pé (`npm run db:start`, nas versões da produção), `docker exec -it supabase_db_frontend psql -U postgres` e então `\d public.<tabela>`, `SELECT * FROM pg_policies WHERE tablename = '<tabela>'` ou `\sf public.<função>`.
 
 ## Identidade: do Clerk a `clerk_uid()`
 
@@ -51,9 +51,12 @@ Os helpers são funções `SECURITY DEFINER STABLE` com `search_path` vazio. O `
 ## Regras para tabela e policy novas
 
 - **RLS na mesma migration que cria a tabela**, com policies por papel e índice nas colunas que elas usam (regra do `CLAUDE.md`). A suíte `rls_audit` reprova, sem lista de nomes: tabela de `public` sem RLS, tabela sem policy que ainda dá privilégio a `anon`/`authenticated`, policy `USING (true)`, view sem `security_invoker`, função `SECURITY DEFINER` sem `search_path` vazio e função de trigger executável pelo cliente.
+- **`anon` não alcança nada em `public`**: função nova leva `REVOKE ALL ... FROM PUBLIC, anon` na mesma migration, porque o Postgres dá `EXECUTE` a `PUBLIC` por padrão. A `rls_audit` reprova função ou relação ao alcance de `anon`, e `TRUNCATE` para `authenticated`.
 - **Recusa por tela desatualizada ("mudou, recarregue") usa o SQLSTATE `P0R02`**, ou `P0R01` quando a rodada fechou, e nunca `40001`: o PostgREST 14 repete sem limite a transação que falha com ele. A `rls_audit` reprova função que o use.
 - **Coluna de membro e coluna de autoria pedem helpers diferentes.** Coluna que aponta um membro do projeto (`respondent_id`, `reviewer_id`, `user_id` de atribuição, `self_reviewer_id`, `arbitrator_id`) → tupla com `auth_user_project_memberships()`; coluna de autoria → `clerk_uid()`. Comparar a coluna de membro só com `clerk_uid()` deixaria passar quem já saiu do projeto; usar o helper de membro numa coluna de autoria esconderia de quem criou o projeto sem ser membro o que essa pessoa mesma escreveu.
-- **Escrita que depende de flag ou de invariante entre linhas vai por RPC `SECURITY DEFINER`**, que revalida sob lock e grava na mesma transação, em vez de policy. A policy cuida de quem vê e de quem mexe na própria linha.
+- **Escrita que depende de flag ou de invariante entre linhas vai por RPC**, que revalida sob lock e grava na mesma transação, em vez de policy. A policy cuida de quem vê e de quem mexe na própria linha.
+- **`SECURITY INVOKER` é o certo quando quem chama já pode fazer cada gravação pela RLS**, e a função existe só para juntar as gravações numa transação ou conferir uma leitura sob lock (`save_coding_response`, `submit_compare_verdict`, `create_coding_assignment`). `SECURITY DEFINER` fica para quando a escrita precisa de um poder que a policy não dá. Nesse caso a função justifica o motivo, confere a permissão por dentro e não é executável sem login.
+- **Resultado calculado no TypeScript vai junto com a leitura de que saiu** (`id` e `updated_at` da resposta e, quando a função a confere, revisão do schema). A função confere a leitura sob lock e recusa com `P0R02` se ela mudou; o app relê e tenta mais uma vez (`retryStaleWrite`). A regra não é copiada para SQL.
 - **Tabela sem nenhuma policy nega tudo ao cliente** e só é lida ou escrita por RPC ou pela service key. É o desenho deliberado das tabelas de infraestrutura, marcadas "sem policy" no mapa abaixo. O uso da service key segue a regra de segurança do `CLAUDE.md` e o inventário de `supabase-admin-boundary.test.ts`.
 - **FK entre tabelas com `project_id` leva o `project_id` junto**: `FOREIGN KEY (project_id, document_id) REFERENCES documents (project_id, id)`. Só com o id, uma linha poderia apontar para outro projeto. As colunas de escopo são `NOT NULL`, porque FK composta não confere nada quando uma delas é nula. Referência a `responses` presa ao documento, `(document_id, id)`, também vale, porque o documento já está preso ao projeto. Ao trocar uma FK, a antiga sai no mesmo `ALTER TABLE`: duas entre as mesmas tabelas fazem o PostgREST devolver `PGRST201` nos embeds. Quem cobra é a suíte `project_scoped_fks` (#603).
 - **Teste em par**: a suíte SQL da policy nova prova o que cada papel consegue e o que não consegue. Uma asserção só de acesso permitido passa por vácuo.
@@ -165,7 +168,7 @@ O formato de cada item de `projects.pydantic_fields` é o schema Zod `PydanticFi
 |---|---|
 | `documents` | documentos a codificar: o texto (`text`) e, quando há, o PDF original (`pdf_hash`; ver "PDFs no R2"); exclusão é lógica (`excluded_at`) |
 | `assignment_batches` | cada sorteio ou distribuição de atribuições, com os parâmetros usados |
-| `assignments` | tarefa de um membro num documento e numa rodada: codificação, comparação ou arbitragem. A fila da auto-revisão não é tarefa gravada: é calculada em `lib/server/auto-review-queue.ts` |
+| `assignments` | tarefa de um membro num documento e numa rodada: codificação, comparação ou arbitragem. A fila da auto-revisão não é tarefa gravada: é calculada em `lib/server/auto-review-queue.ts`. `reopened_fields` guarda as perguntas alteradas que a pessoa ainda tem de rever numa codificação já enviada; quem as calcula é `lib/reopened-questions.ts`, e `apply_reopened_questions` confere que o cálculo saiu do que está gravado |
 
 **Respostas e LLM**
 

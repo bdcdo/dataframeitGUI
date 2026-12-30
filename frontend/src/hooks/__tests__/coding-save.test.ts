@@ -22,6 +22,7 @@ describe("saveCodingResponse", () => {
 
     const result = await saveCodingResponse("p1", "d1", { q: "sim" }, {
       expectedRoundId: "round-1",
+      presentedHashes: {},
     });
 
     expect(result).toEqual({
@@ -41,6 +42,7 @@ describe("saveCodingResponse", () => {
 
     const result = await saveCodingResponse("p1", "d1", { q: "sim" }, {
       expectedRoundId: "round-1",
+      presentedHashes: {},
     });
 
     expect(result).toEqual({ success: false, error: CODING_SAVE_STALE_PAGE_ERROR });
@@ -54,6 +56,7 @@ describe("saveCodingResponse", () => {
 
     const result = await saveCodingResponse("p1", "d1", { q: "sim" }, {
       expectedRoundId: "round-1",
+      presentedHashes: {},
     });
 
     expect(result).toEqual({
@@ -70,6 +73,7 @@ describe("saveCodingResponse", () => {
 
     const result = await saveCodingResponse("p1", "d1", { q: "sim" }, {
       expectedRoundId: "round-1",
+      presentedHashes: {},
     });
 
     expect(result).toEqual({

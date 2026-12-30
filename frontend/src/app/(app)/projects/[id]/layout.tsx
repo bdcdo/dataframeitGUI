@@ -28,7 +28,7 @@ export default async function ProjectLayout({
       getProjectAccessContext(id, user),
       supabase
         .from("profiles")
-        .select("first_name")
+        .select("first_name, email")
         .eq("id", user.id)
         .single(),
       // Best-effort: o badge "LLM rodando" e cosmetico. Uma falha aqui (RLS,
@@ -78,7 +78,7 @@ export default async function ProjectLayout({
     <div className="flex min-h-screen flex-col">
       <Header
         projectName={project.name}
-        user={{ email: user.email, firstName: profile?.first_name }}
+        user={{ email: profile?.email ?? "", firstName: profile?.first_name }}
       />
       <Suspense fallback={<div className="h-12 border-b" />}>
         <ProjectTabs
