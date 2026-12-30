@@ -318,7 +318,7 @@ function refusedDate(
   if (!field) return null;
   return {
     success: false,
-    error: `A data em "${field.description || field.name}" é inválida. Corrija e envie de novo.`,
+    error: `A data em "${field.description?.trim() || field.name}" é inválida. Corrija e envie de novo.`,
   };
 }
 

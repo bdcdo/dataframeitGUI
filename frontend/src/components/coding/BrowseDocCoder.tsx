@@ -130,8 +130,8 @@ export function BrowseDocCoder({
   // Devolve o que o container devolveu: é este valor que faz o painel rolar até
   // a obrigatória que o servidor ainda vê em aberto (#608).
   const handleSubmit = useCallback(
-    () => onSubmit(visibleDraft()),
-    [onSubmit, visibleDraft],
+    () => onSubmit({ answers, notes }),
+    [onSubmit, answers, notes],
   );
 
   return (

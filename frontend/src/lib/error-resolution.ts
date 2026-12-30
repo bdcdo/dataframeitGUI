@@ -1,6 +1,6 @@
 import { z } from "./zod";
 import { computeFieldHash, stableStringify } from "@/lib/schema-utils";
-import { OTHER_PREFIX, isOtherValue } from "@/lib/other-option";
+import { isIncompleteOther, isOtherValue } from "@/lib/other-option";
 import { resolveAllowOther, stripLikePython } from "@/lib/pydantic-field";
 import { isBlankAnswer } from "@/lib/blank-answer";
 import { NOT_INFORMED } from "@/lib/sentinels";
@@ -461,11 +461,9 @@ export function startsBlank(field: PydanticField, decision: ValueChoosingDecisio
   return verdict.trim() === "";
 }
 
-// "Outro: " só com espaços é o prefixo sem complemento: o input de "Outro" do
-// FieldRenderer grava `OTHER_PREFIX + texto`, e a RPC exige complemento.
+// A RPC exige o complemento do "Outro".
 function isFilledText(value: unknown): boolean {
-  if (typeof value !== "string" || value.trim() === "") return false;
-  return !isOtherValue(value) || value.slice(OTHER_PREFIX.length).trim() !== "";
+  return typeof value === "string" && value.trim() !== "" && !isIncompleteOther(value);
 }
 
 // Uma opção da pergunta, ou "Outro: <texto>" quando ela permite: o mesmo

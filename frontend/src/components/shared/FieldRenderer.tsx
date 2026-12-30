@@ -62,6 +62,11 @@ function useSetAside<T>() {
       ref.current = typed;
     },
     bringBack: (blank: T): T => ref.current ?? blank,
+    /** O valor depois do clique numa resposta pronta: ela, ou o texto de antes se já valia. */
+    toggle: (value: T, ready: T, readyIsActive: boolean, blank: T): T => {
+      if (!readyIsActive) ref.current = value;
+      return value === ready ? (ref.current ?? blank) : ready;
+    },
   };
 }
 
@@ -87,7 +92,7 @@ function nextPartToFocus(part: DatePartName, value: string): "month" | "year" | 
 }
 
 function DateHint({ id, value, problem }: { id: string; value: string; problem: DateProblem | null }) {
-  const partialDate = describePartialDate(value);
+  const partialDate = problem ? null : describePartialDate(value);
   const hint = partialDate
     ? `Data parcial: ${partialDate}.`
     : "Deixe em branco partes que o documento não informa.";
@@ -118,11 +123,9 @@ function DateFieldRenderer({
   const activeSentinel = sentinels.find((o) => value === o);
   const isNotInformed = value === NOT_INFORMED;
   const isSentinelActive = Boolean(activeSentinel) || isNotInformed;
-  const { setAside, bringBack } = useSetAside<string>();
-  const toggleSentinel = (sentinel: string) => {
-    if (!isSentinelActive) setAside(value);
-    onChange(value === sentinel ? bringBack("") : sentinel);
-  };
+  const { toggle } = useSetAside<string>();
+  const toggleSentinel = (sentinel: string) =>
+    onChange(toggle(value, sentinel, isSentinelActive, ""));
 
   const externalForUI = isSentinelActive ? "" : value;
   const [parts, setParts] = useState<DateParts>(() =>
@@ -352,7 +355,7 @@ export function FieldRenderer({ field, value, onChange }: FieldRendererProps) {
   // mais de uma vez na página (comparação lado a lado), e id duplicado faz o
   // clique no rótulo focar o input errado.
   const subfieldIdPrefix = useId();
-  const { setAside, bringBack } = useSetAside<unknown>();
+  const { setAside, bringBack, toggle } = useSetAside<unknown>();
 
   if (field.type === "single" && field.options) {
     const otherChecked = isOtherValue(value);
@@ -520,10 +523,7 @@ export function FieldRenderer({ field, value, onChange }: FieldRendererProps) {
           "h-7 text-xs",
           isNotInformed && "bg-brand-muted text-brand border-brand",
         )}
-        onClick={() => {
-          if (!isNotInformed) setAside(value);
-          onChange(isNotInformed ? bringBack({}) : NOT_INFORMED);
-        }}
+        onClick={() => onChange(toggle(value, NOT_INFORMED, isNotInformed, {}))}
       >
         {isNotInformed && <Check className="mr-1 size-3" />}
         Não informada
@@ -710,10 +710,7 @@ export function FieldRenderer({ field, value, onChange }: FieldRendererProps) {
                   "h-7 text-xs",
                   active && "bg-brand-muted text-brand border-brand",
                 )}
-                onClick={() => {
-                  if (!isPresetActive) setAside(textValue);
-                  onChange(active ? bringBack("") : preset);
-                }}
+                onClick={() => onChange(toggle(textValue, preset, isPresetActive, ""))}
               >
                 {active && <Check className="mr-1 size-3" />}
                 {preset}

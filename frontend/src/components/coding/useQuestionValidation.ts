@@ -4,6 +4,12 @@ import { getScrollBehavior } from "@/lib/browser/scroll";
 import { hasInvalidDate, isFieldAnswered, requiredHumanFields } from "@/lib/coding-completeness";
 import type { PydanticField } from "@/lib/types";
 
+function blockedMessage(hasBlank: boolean, hasInvalidDates: boolean): string {
+  if (!hasInvalidDates) return "Preencha todas as perguntas obrigatórias";
+  if (!hasBlank) return "Corrija a data inválida antes de enviar";
+  return "Preencha as perguntas obrigatórias e corrija a data inválida";
+}
+
 /**
  * Veredito de um envio: os NOMES das obrigatórias que o servidor ainda considera
  * em aberto no conjunto gravado — vazio/`undefined` quando a codificação ficou
@@ -82,9 +88,8 @@ export function useQuestionValidation(
     () => new Set(visibleFields.filter((f) => hasInvalidDate(f, answers[f.name])).map((f) => f.name)),
     [visibleFields, answers],
   );
-  const invalidOptionalCount = invalidDates.difference(
-    new Set(requiredFields.map((f) => f.name)),
-  ).size;
+  const invalidOptionalCount =
+    invalidDates.size - requiredFields.filter((f) => invalidDates.has(f.name)).length;
 
   const isAnswered = useCallback(
     (field: PydanticField) => isFieldAnswered(field, answers[field.name]),
@@ -144,19 +149,13 @@ export function useQuestionValidation(
   const handleSubmitWithValidation = useCallback(() => {
     if (submitting || outOfScopeBlocked) return;
 
-    const unanswered = requiredFields
-      .filter((f) => !isAnswered(f))
+    const blank = requiredFields
+      .filter((f) => !isAnswered(f) && !invalidDates.has(f.name))
       .map((f) => f.name);
 
-    if (unanswered.length > 0 || invalidDates.size > 0) {
-      pointAtFields([...unanswered, ...invalidDates]);
-      toast.warning(
-        invalidDates.size > 0
-          ? unanswered.some((name) => !invalidDates.has(name))
-            ? "Preencha as perguntas obrigatórias e corrija a data inválida"
-            : "Corrija a data inválida antes de enviar"
-          : "Preencha todas as perguntas obrigatórias",
-      );
+    if (blank.length > 0 || invalidDates.size > 0) {
+      pointAtFields([...blank, ...invalidDates]);
+      toast.warning(blockedMessage(blank.length > 0, invalidDates.size > 0));
       return;
     }
     if (toReview.length > 0) {

@@ -48,32 +48,30 @@ const MONTHS = [
   "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
 ];
 
-const PART_PROBLEMS: Record<DatePartName, { outOfRange: string; incomplete: string }> = {
-  day: { outOfRange: "Dia inválido: use de 1 a 31.", incomplete: "Dia inválido: use de 1 a 31." },
-  month: { outOfRange: "Mês inválido: use de 1 a 12.", incomplete: "Mês inválido: use de 1 a 12." },
-  year: { outOfRange: "Ano inválido: use de 1000 a 9999.", incomplete: "Ano incompleto: use quatro dígitos." },
+const OUT_OF_RANGE: Record<DatePartName, string> = {
+  day: "Dia inválido: use de 1 a 31.",
+  month: "Mês inválido: use de 1 a 12.",
+  year: "Ano inválido: use de 1000 a 9999.",
 };
 
 function partProblem(value: string, part: DatePartName): DateProblem | null {
   if (!value) return null;
   const padded = padDatePart(value, part);
   if (!/^\d+$/.test(padded) || isPartOutOfRange(padded, part)) {
-    return { part, message: PART_PROBLEMS[part].outOfRange, incomplete: false };
+    return { part, message: OUT_OF_RANGE[part], incomplete: false };
   }
-  return padded.length === (part === "year" ? 4 : 2)
-    ? null
-    : { part, message: PART_PROBLEMS[part].incomplete, incomplete: true };
+  // Dia e mês já chegam com dois dígitos.
+  return part === "year" && padded.length < 4
+    ? { part, message: "Ano incompleto: use quatro dígitos.", incomplete: true }
+    : null;
 }
-
-const isLeapYear = (year: number) => (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
 
 // O dia que não existe no mês. Sem ano, 29/02 é possível.
 function dayOfMonthProblem([day, month, year]: DateParts): DateProblem | null {
   if (!day || !month) return null;
   const monthNumber = Number(month);
-  const leap = !year || isLeapYear(Number(year));
-  // O dia 0 do mês seguinte é o último deste; 2024 é bissexto e 2023 não.
-  const lastDay = new Date(Date.UTC(leap ? 2024 : 2023, monthNumber, 0)).getUTCDate();
+  // O dia 0 do mês seguinte é o último deste. 2024 é bissexto.
+  const lastDay = new Date(Date.UTC(Number(year || 2024), monthNumber, 0)).getUTCDate();
   if (Number(day) <= lastDay) return null;
   const where = monthNumber === 2 && year ? `fevereiro de ${year}` : MONTHS[monthNumber - 1];
   return { part: "day", message: `Data inválida: ${where} só vai até o dia ${lastDay}.`, incomplete: false };
