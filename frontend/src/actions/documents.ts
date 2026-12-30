@@ -210,6 +210,45 @@ async function filterActiveExternalIdConflicts<
   return { rows: safe, skippedExisting, skippedInBatch };
 }
 
+/**
+ * Linhas de `p_duplicate_updates`. O que o arquivo não traz fica como está no
+ * documento. A leitura fora da transação basta: título, ID externo e metadata só
+ * mudam pela própria substituição. Trocar o external_id de um doc casado por
+ * text_hash pode colidir com outro doc ativo (23505); dentro da transação isso
+ * faz ROLLBACK de tudo, em vez de deixar estado parcial.
+ */
+async function buildDuplicateUpdates(
+  supabase: SupabaseServerClient,
+  projectId: string,
+  documents: DocumentRow[],
+  duplicateMap: DuplicateMatch[],
+) {
+  const { data, error } = await fetchAllIn(duplicateMap.map((d) => d.existingDocId), (chunk) =>
+    supabase
+      .from("documents")
+      .select("id, title, external_id, metadata")
+      .eq("project_id", projectId)
+      .in("id", chunk),
+  );
+  const currentById = new Map(data.map((d) => [d.id, d]));
+  const updates = duplicateMap.map(({ csvIndex, existingDocId }) => {
+    const doc = documents[csvIndex];
+    const current = currentById.get(existingDocId);
+    return {
+      id: existingDocId,
+      text: doc.text,
+      title: (doc.title ?? current?.title) || null,
+      external_id: (doc.external_id ?? current?.external_id) || null,
+      text_hash: md5(doc.text),
+      metadata: mergeDocumentMetadata(
+        current?.metadata as DocumentMetadata | null | undefined,
+        doc.metadata,
+      ),
+    };
+  });
+  return { data: updates, error };
+}
+
 // Revalida o cache de documentos do projeto: os paths dinâmicos de config e de
 // Atribuições, mais a tag de progresso (contagens de docs) — o mesmo conjunto
 // que excludeDocuments/restoreDocuments/hardDeleteDocuments
@@ -316,44 +355,13 @@ export async function uploadDocuments(
       metadata: doc.metadata || null,
     }));
 
-    // O que o arquivo não traz fica como está no documento. A leitura fora da
-    // transação basta: título, ID externo e metadata só mudam por esta própria
-    // substituição.
-    const [{ rows, skippedExisting, skippedInBatch }, currentRead] = await Promise.all([
+    const [{ rows, skippedExisting, skippedInBatch }, updatesRead] = await Promise.all([
       filterActiveExternalIdConflicts(supabase, projectId, baseRows),
-      fetchAllIn(existingDocIds, (chunk) =>
-        supabase
-          .from("documents")
-          .select("id, title, external_id, metadata")
-          .eq("project_id", projectId)
-          .in("id", chunk),
-      ),
+      buildDuplicateUpdates(supabase, projectId, documents, duplicateMap),
     ]);
-    if (currentRead.error) {
-      return { error: documentsServerError("leitura dos documentos a substituir", currentRead.error, UPLOAD_FAILED) };
+    if (updatesRead.error) {
+      return { error: documentsServerError("leitura dos documentos a substituir", updatesRead.error, UPLOAD_FAILED) };
     }
-    const currentById = new Map(currentRead.data.map((d) => [d.id, d]));
-
-    // Payload de atualização dos duplicados (text_hash precomputado, igual ao
-    // INSERT abaixo). Setar external_id num doc casado por text_hash pode colidir
-    // com outro doc ativo e violar o indice unico parcial (23505) — dentro da
-    // transação isso faz ROLLBACK de tudo, em vez de deixar estado parcial.
-    const duplicateUpdates = duplicateMap.map((dup) => {
-      const doc = documents[dup.csvIndex];
-      const current = currentById.get(dup.existingDocId);
-      return {
-        id: dup.existingDocId,
-        text: doc.text,
-        title: (doc.title ?? current?.title) || null,
-        external_id: (doc.external_id ?? current?.external_id) || null,
-        text_hash: md5(doc.text),
-        metadata: mergeDocumentMetadata(
-          current?.metadata as DocumentMetadata | null | undefined,
-          doc.metadata,
-        ),
-      };
-    });
-
     const skipped = skippedExisting + skippedInBatch;
 
     // Transação única (issue #284): delete reviews/responses + reset assignments
@@ -365,7 +373,7 @@ export async function uploadDocuments(
       p_project_id: projectId,
       p_existing_doc_ids: existingDocIds,
       p_delete_responses: !!options?.deleteResponses,
-      p_duplicate_updates: duplicateUpdates,
+      p_duplicate_updates: updatesRead.data,
       p_new_documents: rows,
     });
     if (error) {
