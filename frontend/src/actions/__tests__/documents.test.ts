@@ -542,6 +542,63 @@ describe("uploadDocuments — persiste a linha original (metadata)", () => {
   });
 });
 
+describe("uploadDocuments — substituir mantém o que o arquivo não traz", () => {
+  const current = {
+    id: "id-1",
+    project_id: "proj-1",
+    title: "Apelação 1",
+    external_id: "PROC-001",
+    metadata: {
+      original_row: { texto: "T", relator: "Fulano", classe: "Apelação" },
+      original_columns: ["texto", "relator", "classe"],
+      text_column: "texto",
+    },
+  };
+  const replaceWith = async (doc: Parameters<Awaited<ReturnType<typeof loadUpload>>>[1][number]) => {
+    const uploadDocuments = await loadUpload();
+    const result = await uploadDocuments("proj-1", [doc], false, {
+      mode: "replace_and_add",
+      duplicateMap: [{ csvIndex: 0, existingDocId: "id-1", matchType: "text_hash" }],
+    });
+    const args = rpcCalls[0]?.args as { p_duplicate_updates: Record<string, unknown>[] } | undefined;
+    return { result, update: args?.p_duplicate_updates[0] };
+  };
+
+  it("título e ID não mapeados ficam, e as colunas novas se somam às antigas", async () => {
+    tableData.documents = [current];
+    const { update } = await replaceWith({
+      text: "T",
+      metadata: {
+        original_row: { texto: "T", classe: "Agravo", vara: "2ª" },
+        original_columns: ["texto", "classe", "vara"],
+        text_column: "texto",
+      },
+    });
+    expect(update).toMatchObject({
+      title: "Apelação 1",
+      external_id: "PROC-001",
+      metadata: {
+        original_row: { texto: "T", relator: "Fulano", classe: "Agravo", vara: "2ª" },
+        original_columns: ["texto", "relator", "classe", "vara"],
+        text_column: "texto",
+      },
+    });
+  });
+
+  it("coluna mapeada vence, inclusive vazia", async () => {
+    tableData.documents = [current];
+    const { update } = await replaceWith({ text: "T", title: "", external_id: "PROC-002" });
+    expect(update).toMatchObject({ title: null, external_id: "PROC-002" });
+  });
+
+  it("sem conseguir ler os valores atuais, não substitui nada", async () => {
+    queryErrors["documents:select"] = { message: "timeout" };
+    const { result } = await replaceWith({ text: "T" });
+    expect(result.error).toBeTruthy();
+    expect(rpcCalls).toHaveLength(0);
+  });
+});
+
 // Nota (merge da main / #287): o describe "replace_and_add fail-loud nos
 // deletes" testava o caminho antigo de DELETEs PostgREST separados, abortando
 // passo a passo. Esse caminho foi substituído pela RPC transacional

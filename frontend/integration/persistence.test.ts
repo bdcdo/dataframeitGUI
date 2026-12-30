@@ -9,7 +9,7 @@ import { submitVerdict } from "@/actions/reviews";
 import { attachPdf, preparePdfUpload, registerPdfDocument } from "@/actions/document-pdfs";
 import { sendPdf } from "@/lib/browser/pdf-file";
 import { pdfObjectPath } from "@/lib/document-pdf";
-import { excludeDocuments, hardDeleteDocuments, restoreDocuments } from "@/actions/documents";
+import { excludeDocuments, hardDeleteDocuments, restoreDocuments, uploadDocuments } from "@/actions/documents";
 import { GET as openPdf } from "@/app/api/projects/[id]/documents/[documentId]/pdf/route";
 
 // Só o emissor da sessão e o cache do Next ficam fora do teste. As actions
@@ -282,4 +282,37 @@ it("equivalência sem autor é recusada para quem não coordena o projeto", asyn
     p_rows: [{ project_id: projectId, document_id: documentId, field_name: "resumo", reviewer_id: null, source: "comparacao" }],
   });
   expect(error?.message).toBe("not allowed to record equivalences for this reviewer/project");
+});
+
+it("substituir mantém título, ID externo e colunas que o arquivo não traz", async () => {
+  signIn(coordinator);
+  const id = randomUUID();
+  await db.from("documents").insert({
+    id, project_id: projectId, title: "Apelação 1", external_id: "PROC-001", text: "Teor",
+    metadata: {
+      original_row: { texto: "Teor", relator: "Fulano" },
+      original_columns: ["texto", "relator"], text_column: "texto",
+    },
+  }).throwOnError();
+
+  expect(await uploadDocuments(projectId, [{
+    text: "Teor",
+    metadata: {
+      original_row: { texto: "Teor", vara: "2ª" },
+      original_columns: ["texto", "vara"], text_column: "texto",
+    },
+  }], true, {
+    mode: "replace_and_add",
+    duplicateMap: [{ csvIndex: 0, existingDocId: id, matchType: "text_hash" }],
+  })).toEqual({ count: 1, skipped: 0 });
+
+  const { data } = await db.from("documents").select("title, external_id, metadata")
+    .eq("id", id).single().throwOnError();
+  expect(data).toEqual({
+    title: "Apelação 1", external_id: "PROC-001",
+    metadata: {
+      original_row: { texto: "Teor", relator: "Fulano", vara: "2ª" },
+      original_columns: ["texto", "relator", "vara"], text_column: "texto",
+    },
+  });
 });

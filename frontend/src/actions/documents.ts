@@ -10,7 +10,8 @@ import {
 import { revalidatePath } from "next/cache";
 import { createHash } from "crypto";
 import { sanitizeStoredAnswers } from "@/lib/response-snapshot";
-import type { PydanticField } from "@/lib/types";
+import { mergeDocumentMetadata } from "@/lib/document-metadata";
+import type { DocumentMetadata, PydanticField } from "@/lib/types";
 import type {
   DocumentRow,
   DuplicateMatch,
@@ -303,19 +304,38 @@ export async function uploadDocuments(
     // Update existing duplicates + insert new ones
     const existingDocIds = duplicateMap.map((d) => d.existingDocId);
 
+    // O que o arquivo não traz fica como está no documento. A leitura fora da
+    // transação basta: título, ID externo e metadata só mudam por esta própria
+    // substituição.
+    const currentRead = await fetchAllIn(existingDocIds, (chunk) =>
+      supabase
+        .from("documents")
+        .select("id, title, external_id, metadata")
+        .eq("project_id", projectId)
+        .in("id", chunk),
+    );
+    if (currentRead.error) {
+      return { error: documentsServerError("leitura dos documentos a substituir", currentRead.error, UPLOAD_FAILED) };
+    }
+    const currentById = new Map(currentRead.data.map((d) => [d.id, d]));
+
     // Payload de atualização dos duplicados (text_hash precomputado, igual ao
     // INSERT abaixo). Setar external_id num doc casado por text_hash pode colidir
     // com outro doc ativo e violar o indice unico parcial (23505) — dentro da
     // transação isso faz ROLLBACK de tudo, em vez de deixar estado parcial.
     const duplicateUpdates = duplicateMap.map((dup) => {
       const doc = documents[dup.csvIndex];
+      const current = currentById.get(dup.existingDocId);
       return {
         id: dup.existingDocId,
         text: doc.text,
-        title: doc.title || null,
-        external_id: doc.external_id || null,
+        title: (doc.title ?? current?.title) || null,
+        external_id: (doc.external_id ?? current?.external_id) || null,
         text_hash: md5(doc.text),
-        metadata: doc.metadata || null,
+        metadata: mergeDocumentMetadata(
+          current?.metadata as DocumentMetadata | null | undefined,
+          doc.metadata,
+        ),
       };
     });
 

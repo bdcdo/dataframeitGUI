@@ -122,8 +122,10 @@ export function buildDocs(csv: Csv | null, mapping: ColumnMapping): UploadDoc[] 
     .filter((row) => row[mapping.text]?.trim())
     .map((row) => ({
       text: row[mapping.text],
-      title: mapping.title ? row[mapping.title] : undefined,
-      external_id: mapping.external_id ? row[mapping.external_id] : undefined,
+      // `undefined` é "coluna não escolhida", e "" é "escolhida e vazia": na
+      // substituição, só a primeira mantém o valor que o documento já tem.
+      title: mapping.title ? (row[mapping.title] ?? "") : undefined,
+      external_id: mapping.external_id ? (row[mapping.external_id] ?? "") : undefined,
       // Linha original completa preservada: TODA coluna do CSV,
       // inclusive as mapeadas para text/title/external_id. Célula
       // ausente numa linha curta normaliza para "" — a coluna existe sem valor.

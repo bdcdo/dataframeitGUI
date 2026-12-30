@@ -15,6 +15,9 @@ export function DocumentUpload({ projectId }: DocumentUploadProps) {
     csv,
     mapping,
     setMapping,
+    summary,
+    importRepeated,
+    setImportRepeated,
     loading,
     handleFile,
     handleCheckAndUpload,
@@ -43,6 +46,10 @@ export function DocumentUpload({ projectId }: DocumentUploadProps) {
           columns={csv.columns}
           mapping={mapping}
           onMappingChange={setMapping}
+          encoding={csv.encoding}
+          summary={summary}
+          importRepeated={importRepeated}
+          onImportRepeatedChange={setImportRepeated}
           disabled={!mapping.text}
           onSubmit={() => void handleCheckAndUpload()}
         />
@@ -58,10 +65,12 @@ export function DocumentUpload({ projectId }: DocumentUploadProps) {
       {phase.kind === "analysis" && (
         <DuplicateAnalysis
           totalCount={phase.analysis.docs.length}
-          newCount={phase.analysis.docs.length - phase.analysis.duplicates.length}
           duplicateCount={phase.analysis.duplicates.length}
+          sameIdCount={
+            phase.analysis.duplicates.filter((d) => d.matchType === "external_id").length
+          }
+          leftOutLines={phase.analysis.leftOutLines}
           duplicatesWithResponses={phase.analysis.duplicatesWithResponses}
-          matchType={phase.analysis.matchType}
           onImportNewOnly={handleImportNewOnly}
           onReplaceAndImport={handleReplaceAndImport}
           onImportAll={handleImportAll}

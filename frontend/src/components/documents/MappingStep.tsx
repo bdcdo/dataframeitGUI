@@ -3,6 +3,9 @@
 import { useId } from "react";
 import { Button } from "@/components/ui/button";
 import { CsvPreviewTable } from "./CsvPreviewTable";
+import { ImportSummaryPanel } from "./ImportSummaryPanel";
+import type { CsvEncoding } from "@/lib/csv-file";
+import type { ImportSummary } from "@/lib/import-summary";
 import type { ColumnMapping } from "@/hooks/useDocumentUpload";
 
 interface MappingStepProps {
@@ -10,6 +13,10 @@ interface MappingStepProps {
   columns: string[];
   mapping: ColumnMapping;
   onMappingChange: (mapping: ColumnMapping) => void;
+  encoding: CsvEncoding;
+  summary: ImportSummary | null;
+  importRepeated: boolean;
+  onImportRepeatedChange: (importRepeated: boolean) => void;
   disabled: boolean;
   onSubmit: () => void;
 }
@@ -19,6 +26,10 @@ export function MappingStep({
   columns,
   mapping,
   onMappingChange,
+  encoding,
+  summary,
+  importRepeated,
+  onImportRepeatedChange,
   disabled,
   onSubmit,
 }: MappingStepProps) {
@@ -69,7 +80,21 @@ export function MappingStep({
           </select>
         </div>
       </div>
-      <CsvPreviewTable rows={rows} columns={columns} />
+      <div className="space-y-1">
+        <p className="text-xs text-muted-foreground">
+          {encoding === "UTF-8"
+            ? "Arquivo lido como UTF-8."
+            : "O arquivo não está em UTF-8 e foi lido como Windows-1252, usado pelo Excel. Confira os acentos na prévia."}
+        </p>
+        <CsvPreviewTable rows={rows} columns={columns} />
+      </div>
+      {summary && (
+        <ImportSummaryPanel
+          summary={summary}
+          importRepeated={importRepeated}
+          onImportRepeatedChange={onImportRepeatedChange}
+        />
+      )}
       <Button
         onClick={onSubmit}
         disabled={disabled}
