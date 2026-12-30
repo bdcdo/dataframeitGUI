@@ -158,6 +158,27 @@ interface UseAssignedCodingParams extends ServerCoding {
   ) => void;
 }
 
+// O que o servidor entregou e o que a tela mostra do documento aberto.
+function useShownCoding({
+  edits,
+  existingAnswers,
+  existingJustifications,
+  docId,
+  fields,
+}: ServerCoding & {
+  edits: AssignedState["edits"];
+  docId: string | undefined;
+  fields: PydanticField[];
+}) {
+  const server = useMemo(
+    () => ({ existingAnswers, existingJustifications }),
+    [existingAnswers, existingJustifications],
+  );
+  const { answers, notes: docNotes } = shownSnapshot(edits, server, docId);
+  const docAnswers = useVisibleAnswers(fields, answers);
+  return { server, docAnswers, docNotes };
+}
+
 // O rascunho local é registrado a partir do estado já reduzido, não de dentro
 // dos handlers: `handleAnswer` despacha e não vê o resultado. O guard de sujeira é
 // o que impede que abrir um documento limpo registre o conteúdo do servidor
@@ -217,14 +238,16 @@ export function useAssignedCoding({
   const { open, edits, allDone } = state;
   const docIndex = positionOf(sortedDocuments, open);
   const currentDoc = sortedDocuments[docIndex];
-  const server = useMemo(
-    () => ({ existingAnswers, existingJustifications }),
-    [existingAnswers, existingJustifications],
-  );
-  const { answers: typedAnswers, notes: docNotes } = shownSnapshot(edits, server, currentDoc?.id);
-  const docAnswers = useVisibleAnswers(fields, typedAnswers);
+  const docId = currentDoc?.id;
+  const { server, docAnswers, docNotes } = useShownCoding({
+    edits,
+    existingAnswers,
+    existingJustifications,
+    docId,
+    fields,
+  });
 
-  const { confirmedFields, setConfirmed } = useConfirmedQuestions(fields, currentDoc?.id);
+  const { confirmedFields, setConfirmed } = useConfirmedQuestions(fields, docId);
 
   // Guarda de reentrância dos saves: liga antes do await e desliga no `finally`.
   // Espelha o `browseSavingRef` do modo Explorar, mas serve a dois
@@ -247,52 +270,45 @@ export function useAssignedCoding({
     dispatch({ type: "serverChanged", isDirty });
   }, [server, isDirty]);
 
-  const docId = currentDoc?.id;
   useRecordedDraft({ docId, answers: docAnswers, notes: docNotes, isDirty, recordDraft });
 
   const handleAnswer = useCallback(
     (fieldName: string, value: unknown) => {
-      if (savingRef.current) return;
-      const docId = currentDoc?.id;
-      if (!docId) return;
+      if (savingRef.current || !docId) return;
       dispatch({ type: "answer", docId, server, field: fieldName, value });
       markDirty(docId);
     },
-    [currentDoc?.id, server, markDirty],
+    [docId, server, markDirty],
   );
 
   const handleNotesChange = useCallback(
     (notes: string) => {
-      if (savingRef.current) return;
-      const docId = currentDoc?.id;
-      if (!docId) return;
+      if (savingRef.current || !docId) return;
       dispatch({ type: "notes", docId, server, notes });
       markDirty(docId);
     },
-    [currentDoc?.id, server, markDirty],
+    [docId, server, markDirty],
   );
 
   const handleConfirm = useCallback(
     (fieldName: string, confirmed: boolean) => {
-      const docId = currentDoc?.id;
       if (savingRef.current || !docId) return;
       setConfirmed(fieldName, confirmed);
       markDirty(docId);
     },
-    [currentDoc?.id, markDirty, setConfirmed],
+    [docId, markDirty, setConfirmed],
   );
 
   // Aplica o rascunho oferecido pela faixa. Marca sujo porque o conteúdo passa a
   // divergir do servidor — é justamente o que o indicador de "não enviado" e o
   // aviso de saída precisam enxergar.
   const handleRestoreDraft = useCallback(() => {
-    const id = currentDoc?.id;
-    if (!id) return;
-    const restored = restoreDraft(id);
+    if (!docId) return;
+    const restored = restoreDraft(docId);
     if (!restored) return;
-    dispatch({ type: "restoreDraft", docId: id, draft: restored });
-    markDirty(id);
-  }, [currentDoc?.id, restoreDraft, markDirty]);
+    dispatch({ type: "restoreDraft", docId, draft: restored });
+    markDirty(docId);
+  }, [docId, restoreDraft, markDirty]);
 
   const handleSubmit = useCallback(async () => {
     if (!currentDoc) return;
