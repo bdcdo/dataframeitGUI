@@ -79,8 +79,8 @@ function documentState(
  * `nextDocumentId` (opt-in) é o documento que a pessoa deve abrir em seguida. O
  * texto dele é buscado depois do aberto, e a troca deixa de esperar o servidor:
  * o Next enfileira a busca atrás da navegação do `?doc=`, então sem isto cada
- * troca esperava as duas. A falha dessa busca é silenciosa, porque abrir o
- * documento busca de novo.
+ * troca esperava as duas. A falha dessa busca é silenciosa enquanto
+ * ele não é aberto, e abri-lo depois dela busca de novo.
  */
 export function useDocumentText(
   projectId: string,
