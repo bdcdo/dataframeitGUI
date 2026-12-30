@@ -6,7 +6,7 @@ from typing import Any
 import pandas as pd
 import pytest
 
-from services.llm_runner import _expected_llm_fields, _prepare_llm_model
+from services.llm_runner import _prepare_llm_model
 from services.schema_model import build_model_from_fields
 
 
@@ -144,14 +144,15 @@ def test_prepara_so_as_perguntas_do_llm_com_condicoes_e_grupos():
 
 
 def test_justificativa_usa_o_prompt_da_pergunta():
-    model = _prepare_llm_model(FIELDS, True).model_class
+    prepared = _prepare_llm_model(FIELDS, True)
+    model = prepared.model_class
 
     assert (
         model.model_fields["has_doc_justification"].description
         == "Cite o trecho de has_doc."
     )
     assert "doc__part_a_justification" in model.model_fields
-    assert _expected_llm_fields(model) == {"has_doc", "quando", "doc"}
+    assert set(prepared.questions) == {"has_doc", "quando", "doc"}
 
 
 def test_dataframeit_real_entrega_ao_provider_so_o_json_schema(monkeypatch):

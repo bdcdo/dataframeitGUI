@@ -124,7 +124,7 @@ describe("getLlmRunStats", () => {
     });
     expect(filters.responses).toContainEqual([
       "or",
-      "is_partial.eq.true,llm_error.like.cobertura*",
+      'is_partial.eq.true,llm_error.not.like."dataframeit: Sucesso*"',
     ]);
   });
 });

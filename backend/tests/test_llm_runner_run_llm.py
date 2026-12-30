@@ -74,6 +74,9 @@ NESTED_FIELDS = [
     )
 ]
 
+_AUTOR = {"key": "autor", "label": "Autor", "required": True}
+_REU = {"key": "reu", "label": "Réu"}
+
 CONDITIONAL_NESTED_FIELDS = [
     _field("has_doc", "Tem documento?", type="single", options=["Sim", "Não"]),
     _field(
@@ -1744,9 +1747,38 @@ def test_run_llm_metade_respondida_nao_e_completa(monkeypatch):
     completion = _last_update_where(sb.table("llm_runs"), status="completed")
     assert completion is not None
     assert completion["error_message"] == (
-        "Cobertura: 5 de 7 respostas esperadas (perguntas aplicáveis, somando os "
-        "documentos). Sem resposta: motivo (1 documento), obs (1 documento)."
+        "Cobertura: 5 de 7 respostas esperadas, somando os documentos. Sem resposta: motivo (1 documento), obs (1 documento)."
     )
+
+
+@pytest.mark.parametrize(
+    ("over", "value", "answered"),
+    [
+        ({}, "", False),
+        ({"required": False}, "", None),
+        ({"required": False}, "x", True),
+        ({"subfields": [_AUTOR, _REU]}, {"autor": "a", "reu": " "}, True),
+        ({"subfields": [_AUTOR, _REU]}, {"autor": "", "reu": "r"}, False),
+        (
+            {"subfields": [_AUTOR, _REU], "subfield_rule": "at_least_one"},
+            {"autor": "", "reu": "r"},
+            True,
+        ),
+    ],
+)
+def test_run_llm_cobertura_segue_a_regua_da_codificacao(
+    monkeypatch, over, value, answered
+):
+    """`answered=None`: a opcional em branco não entra na conta."""
+    fields = [_field("fixo", "Fixo"), _field("q", "Q", **over)]
+    row = {f"q__{k}": v for k, v in value.items()} if over.get("subfields") else None
+    sb = _build_supabase(_project_row(pydantic_fields=fields), _docs(1))
+
+    _run_llm_sync(monkeypatch, sb, {"doc-0": {"fixo": "f", **(row or {"q": value})}})
+
+    state = _jobs[JOB_ID]
+    assert state["questions_expected"] == (1 if answered is None else 2)
+    assert dict(state["questions_missing"]) == ({"q": 1} if answered is False else {})
 
 
 def test_run_llm_compromised_run_raises_runtime_error(monkeypatch):

@@ -100,6 +100,11 @@ def _validate_run_args(parser: argparse.ArgumentParser, args) -> None:
         parser.error("--filter-mode random_sample exige --sample-size")
     if args.filter_mode == "max_responses" and args.max_response_count is None:
         parser.error("--filter-mode max_responses exige --max-response-count")
+    # Sem o modo, estas opções seriam ignoradas e a run cobriria tudo.
+    if args.filter_mode is None and args.sample_size is not None:
+        parser.error("--sample-size exige --filter-mode random_sample")
+    if args.filter_mode is None and args.max_response_count is not None:
+        parser.error("--max-response-count exige --filter-mode max_responses")
     if args.documents is not None:
         # Mantém a ordem e tira repetidos: o runner lê cada id uma vez.
         args.documents = list(dict.fromkeys(args.documents))
@@ -224,6 +229,10 @@ def _close_interrupted_run(job_id: str, error: BaseException) -> None:
 
 def run(args) -> int:
     sb = get_supabase()
+    # Antes da checagem de execução viva: a pergunta pode ficar minutos à espera,
+    # e outra execução começaria nesse intervalo.
+    if args.filter_mode is None and not _confirm_redo(sb, args):
+        return 1
     cleaned = llm_runner.mark_stale_runs_as_error(sb, args.project)
     if cleaned:
         print(f"{cleaned} execução(ões) abandonada(s) marcada(s) como erro.")
@@ -237,8 +246,6 @@ def run(args) -> int:
             "sem fechar sai daqui depois de 10 minutos sem heartbeat.",
             file=sys.stderr,
         )
-        return 1
-    if args.filter_mode is None and not _confirm_redo(sb, args):
         return 1
     filter_mode = args.filter_mode or "all"
 

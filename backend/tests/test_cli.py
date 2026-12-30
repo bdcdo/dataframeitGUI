@@ -289,6 +289,8 @@ def test_force_roda_mesmo_com_outra_execucao_viva(calls, monkeypatch):
         ["run", "--project", PROJECT, "--filter-mode", "random_sample"],
         ["run", "--project", PROJECT, "--filter-mode", "max_responses"],
         ["run", "--project", PROJECT, "--sample-size", "0"],
+        ["run", "--project", PROJECT, "--sample-size", "5"],
+        ["run", "--project", PROJECT, "--max-response-count", "1"],
         ["run", "--project", PROJECT, "--max-response-count", "-1"],
         ["run", "--project", PROJECT, "--documents", "nao-e-uuid"],
     ],

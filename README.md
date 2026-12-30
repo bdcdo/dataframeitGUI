@@ -67,7 +67,7 @@ uv run --env-file .env python -m cli prompt --project <id>               # promp
 
 Sem `--filter-mode`, o `run` cobre todos os documentos. Se algum já tem resposta do LLM, ele diz quantos serão refeitos e pede confirmação; sem terminal, falha antes de chamar o provedor. Escolher o modo na linha de comando dispensa a pergunta, porque a escolha já declara a intenção: um script escreve `--filter-mode all` ou `--filter-mode pending`.
 
-Ao terminar, o `run` mostra a cobertura: quantas respostas eram esperadas, quantas vieram e quais perguntas ficaram sem resposta. Documento com pergunta sem resposta conta como parcial, no CLI e nas abas Execuções e Respostas; condicional que não se aplica não conta como falta.
+Ao terminar, o `run` mostra a cobertura: quantas respostas eram esperadas, quantas vieram e quais perguntas ficaram sem resposta. Documento com pergunta sem resposta conta como parcial, no CLI e nas abas Execuções e Respostas; condicional que não se aplica e opcional em branco não contam como falta.
 
 `--env-file` põe no ambiente também as chaves dos provedores (`GOOGLE_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`), que o LangChain lê de lá. A service key dá acesso a todos os projetos e ignora a RLS: o `.env` fica só na máquina de quem roda o LLM. Durante a execução o CLI renova o heartbeat da run enquanto o processo estiver de pé. Ctrl+C, `kill` e fechar o terminal fecham a run como erro; uma run cujo processo morreu sem fechar (`kill -9`, queda da máquina) sai do badge "LLM em execução" depois de 10 minutos sem heartbeat e é marcada como abandonada na execução seguinte do mesmo projeto. O CLI recusa começar com outra execução viva no projeto, a menos que receba `--force`.
 

@@ -2,7 +2,7 @@
 
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { PostgrestWriteError } from "@/lib/supabase/rls-guard";
-import { COVERAGE_ERROR_PREFIX } from "@/lib/llm-coverage";
+import { MISSING_ANSWERS_FILTER } from "@/lib/llm-coverage";
 
 export interface LlmRunRecord {
   id: string;
@@ -73,7 +73,6 @@ export async function getLlmRunStats(
   // Usa is_partial (imutável) em vez de is_latest para distinguir complete vs
   // partial. is_latest muda quando uma run posterior roda nos mesmos docs, o
   // que inflaria artificialmente a contagem de parciais de runs antigas.
-  // Parcial aqui é o `hasMissingAnswers` da lib, escrito como filtro.
   const [
     { count: total, error: totalError },
     { count: partial, error: partialError },
@@ -86,7 +85,7 @@ export async function getLlmRunStats(
       .from("responses")
       .select("id", { count: "exact", head: true })
       .eq("llm_job_id", jobId)
-      .or(`is_partial.eq.true,llm_error.like.${COVERAGE_ERROR_PREFIX}*`),
+      .or(MISSING_ANSWERS_FILTER),
   ]);
   if (totalError) throw new PostgrestWriteError(totalError);
   if (partialError) throw new PostgrestWriteError(partialError);

@@ -224,15 +224,16 @@ def coverage_notice(state: dict) -> str | None:
     """Quantas perguntas a run respondeu e quais faltaram, somando os documentos.
 
     Vai ao resumo do CLI e, quando falta alguma, a `llm_runs.error_message`, que
-    a aba Execuções mostra. Condicional que não se aplica fica fora da conta.
+    a aba Execuções mostra. Ficam fora da conta a condicional que não se aplica
+    e a opcional em branco.
     """
     expected = state["questions_expected"]
     if not expected:
         return None
     missing: Counter[str] = state["questions_missing"]
     text = (
-        f"Cobertura: {expected - missing.total()} de {expected} respostas esperadas "
-        "(perguntas aplicáveis, somando os documentos)."
+        f"Cobertura: {expected - missing.total()} de {expected} respostas esperadas, "
+        "somando os documentos."
     )
     if missing:
         by_question = ", ".join(
@@ -327,12 +328,6 @@ def _persist_run_error(
         logger.exception("Failed to UPDATE llm_runs error for job %s", job_id)
 
 
-# Começo de todo `llm_error` de resposta com pergunta sem resposta. O app lê por
-# ele que a resposta é parcial (`frontend/src/lib/llm-coverage.ts`, amarrado por
-# teste), porque `is_partial` só marca a que ficou abaixo do limite de cobertura.
-_COVERAGE_ERROR_PREFIX = "cobertura"
-
-
 def _answers_have_content(answers: dict) -> bool:
     """True se algum field tem valor significativo. Espelha
     LlmResponseRow.classifyResponse no frontend para counters consistentes.
@@ -425,7 +420,8 @@ def _build_llm_error_message(
        zerou) ou LLM trouxe vazio direto
     3. Cobertura baixa (LLM já chega com poucos campos)
     4. Cobertura incompleta: acima do limite, mas com pergunta sem resposta
-    Retorna None quando a resposta está saudável.
+    Retorna None quando a resposta está saudável: o app lê qualquer mensagem
+    como resposta parcial (`hasMissingAnswers`, frontend/src/lib/llm-coverage.ts).
     """
     if dfi_error:
         return f"dataframeit: {dfi_error}"
@@ -437,15 +433,13 @@ def _build_llm_error_message(
     answered_count = active_expected_count - len(missing)
     if is_partial:
         return (
-            f"{_COVERAGE_ERROR_PREFIX} baixa "
-            f"({answered_count}/{active_expected_count}); "
+            f"cobertura baixa ({answered_count}/{active_expected_count}); "
             f"pre_prune_keys={pre_prune_keys}; "
             f"post_prune_keys={post_prune_keys}"
         )
     if missing:
         return (
-            f"{_COVERAGE_ERROR_PREFIX} incompleta "
-            f"({answered_count}/{active_expected_count}); "
+            f"cobertura incompleta ({answered_count}/{active_expected_count}); "
             f"sem resposta: {', '.join(missing)}"
         )
     return None
@@ -480,6 +474,8 @@ class _PreparedLlmModel:
     # Por pergunta, inclusive a composta, que no modelo só existe achatada: é
     # por ela que a resposta remontada é podada.
     field_conditions: dict
+    # As perguntas do schema, por nome: dizem o que conta como respondida.
+    questions: dict[str, dict]
 
 
 @dataclass(frozen=True)
@@ -905,6 +901,7 @@ def _prepare_llm_model(
         field_conditions={
             f["name"]: f["condition"] for f in llm_fields if f.get("condition")
         },
+        questions={f["name"]: f for f in llm_fields},
     )
 
 
@@ -1027,19 +1024,6 @@ def _load_documents_for_run(
     return [by_id[i] for i in chosen_ids if i in by_id]
 
 
-def _expected_llm_fields(model_class) -> set[str]:
-    expected_llm_fields = set()
-    generated_justification_fields = _generated_justification_fields(model_class)
-    for name in model_class.model_fields:
-        if name in generated_justification_fields:
-            continue
-        if SUBFIELD_SEPARATOR in name:
-            expected_llm_fields.add(name.split(SUBFIELD_SEPARATOR, 1)[0])
-        else:
-            expected_llm_fields.add(name)
-    return expected_llm_fields
-
-
 def _canary_provider_error(frame: pd.DataFrame) -> str | None:
     """A mensagem de erro do provider se TODAS as linhas do frame falharam.
 
@@ -1129,8 +1113,8 @@ def _submodel(model_class, names: list[str]):
     """Modelo com o subconjunto de campos, preservando cada `FieldInfo`.
 
     Devolve o próprio modelo quando o subconjunto é o total: além de evitar
-    reconstrução à toa, preserva os atributos que `_expected_llm_fields` e
-    `_extract_answers_from_row` leem do modelo completo.
+    reconstrução à toa, preserva os atributos que `_extract_answers_from_row`
+    lê do modelo completo.
     """
     if len(names) == len(model_class.model_fields):
         return model_class
@@ -1491,7 +1475,7 @@ class _ProcessedLlmRow:
     dfi_status: object
     dfi_error: str | None
     answers_pre_prune_keys: list[str]
-    active_expected: set[str]
+    expected_count: int
     missing: list[str]
     is_empty: bool
     is_partial: bool
@@ -1583,12 +1567,25 @@ def _active_expected_fields(
     }
 
 
+def _is_answered(question: dict, value) -> bool:
+    """Se o valor responde a pergunta, como `isFieldAnswered` no frontend."""
+    if not isinstance(value, dict):
+        return _answers_have_content({"": value})
+    filled = {key for key, v in value.items() if _answers_have_content({"": v})}
+    required = {
+        s["key"]
+        for s in question.get("subfields") or []
+        if s.get("required") and question.get("subfield_rule") != "at_least_one"
+    }
+    return bool(filled) and required <= filled
+
+
 def _build_processed_llm_row(
     row,
     model_class,
     nested_field_map: dict,
     field_conditions: dict,
-    expected_llm_fields: set[str],
+    questions: dict[str, dict],
     partial_coverage_threshold: float,
 ) -> _ProcessedLlmRow:
     doc_id = row["id"]
@@ -1599,7 +1596,7 @@ def _build_processed_llm_row(
     if field_conditions:
         _prune_inactive_conditionals(answers, justifications, field_conditions)
     active_expected = _active_expected_fields(
-        expected_llm_fields,
+        set(questions),
         field_conditions,
         answers,
     )
@@ -1607,13 +1604,17 @@ def _build_processed_llm_row(
     coverage = len(answered) / len(active_expected) if active_expected else 1.0
     is_partial = coverage < partial_coverage_threshold
     is_empty = not _answers_have_content(answers)
-    # Mais estrito que `answered`: texto em branco e lista vazia são chave
-    # presente, e contam no limite de `is_partial`, mas não são resposta.
-    missing = sorted(
+    # Outra régua que a de `is_partial`, que conta chave presente: aqui texto em
+    # branco e lista vazia não são resposta, e a pergunta opcional em branco sai
+    # da conta, como na codificação humana.
+    unanswered = {
         name
         for name in active_expected
-        if not _answers_have_content({name: answers.get(name)})
-    )
+        if not _is_answered(questions[name], answers.get(name))
+    }
+    optional = {n for n in unanswered if questions[n].get("required") is False}
+    missing = sorted(unanswered - optional)
+    expected_count = len(active_expected) - len(optional)
     llm_error_msg = _build_llm_error_message(
         dfi_error=dfi_error,
         is_empty=is_empty,
@@ -1622,7 +1623,7 @@ def _build_processed_llm_row(
         pre_prune_keys=answers_pre_prune_keys,
         post_prune_keys=sorted(answers.keys()),
         missing=missing,
-        active_expected_count=len(active_expected),
+        active_expected_count=expected_count,
     )
     return _ProcessedLlmRow(
         doc_id=doc_id,
@@ -1631,7 +1632,7 @@ def _build_processed_llm_row(
         dfi_status=dfi_status,
         dfi_error=dfi_error,
         answers_pre_prune_keys=answers_pre_prune_keys,
-        active_expected=active_expected,
+        expected_count=expected_count,
         missing=missing,
         is_empty=is_empty,
         is_partial=is_partial,
@@ -1663,11 +1664,11 @@ def _record_processed_row_outcome(
     # deles, em vez de deixar o leitor inferir a diferença.
     if processed_row.is_empty:
         jobs_state["processed_empty"] += 1
-    elif processed_row.missing:
+    elif processed_row.llm_error_msg:
         jobs_state["processed_partial"] += 1
     else:
         jobs_state["processed_complete"] += 1
-    jobs_state["questions_expected"] += len(processed_row.active_expected)
+    jobs_state["questions_expected"] += processed_row.expected_count
     jobs_state["questions_missing"].update(processed_row.missing)
 
     if processed_row.is_partial or processed_row.is_empty or processed_row.dfi_error:
@@ -1689,7 +1690,7 @@ def _record_processed_row_outcome(
 
     if processed_row.is_partial:
         missing = processed_row.missing
-        expected_count = len(processed_row.active_expected)
+        expected_count = processed_row.expected_count
         suffix = "..." if len(missing) > 8 else ""
         warning_msg = (
             f"doc={processed_row.doc_id}: cobertura baixa "
@@ -1768,7 +1769,6 @@ class _RowPublisher:
         self._prepared_model = prepared_model
         self._partial_coverage_threshold = partial_coverage_threshold
         self._run = run
-        self._expected_llm_fields = _expected_llm_fields(prepared_model.model_class)
         self._partial_warnings: list[str] = []
         self._dfi_error_samples: dict[str, str] = {}
         self._publish_failures: list[_PublishFailure] = []
@@ -1790,7 +1790,7 @@ class _RowPublisher:
                 self._prepared_model.model_class,
                 self._prepared_model.nested_field_map,
                 self._prepared_model.field_conditions,
-                self._expected_llm_fields,
+                self._prepared_model.questions,
                 self._partial_coverage_threshold,
             )
             _record_processed_row_outcome(
