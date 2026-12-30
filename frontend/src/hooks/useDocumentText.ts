@@ -1,12 +1,43 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getDocumentText } from "@/actions/documents";
 
 const NOT_FOUND = "(Documento não encontrado)";
 const LOAD_ERROR = "(Erro ao carregar o documento)";
 
 type LoadedDocument = { text: string; pdfUrl: string | null };
+type DocumentCache = { entries: Record<string, LoadedDocument>; order: string[] };
+
+/** O cache com o documento `id`, despejando os mais antigos acima do teto, menos o aberto. */
+function withDocument(
+  cache: DocumentCache,
+  id: string,
+  loaded: LoadedDocument,
+  openId: string,
+  maxEntries: number | undefined,
+): DocumentCache {
+  const entries = { ...cache.entries, [id]: loaded };
+  const order = cache.order.includes(id) ? cache.order : [...cache.order, id];
+  if (!maxEntries || order.length <= maxEntries) return { entries, order };
+  const evicted = new Set(
+    order.filter((k) => k !== openId && k !== id).slice(0, order.length - maxEntries),
+  );
+  for (const k of evicted) delete entries[k];
+  return { entries, order: order.filter((k) => !evicted.has(k)) };
+}
+
+/** O que a tela mostra do documento aberto, derivado do cache e das falhas. */
+function documentState(
+  documentId: string | null | undefined,
+  cache: DocumentCache,
+  failed: Record<string, true>,
+): { text: string | undefined; pdfUrl: string | null; loading: boolean; error: boolean } {
+  if (!documentId) return { text: undefined, pdfUrl: null, loading: false, error: false };
+  if (documentId in cache.entries) return { ...cache.entries[documentId], loading: false, error: false };
+  const error = documentId in failed;
+  return { text: error ? LOAD_ERROR : undefined, pdfUrl: null, loading: !error, error };
+}
 
 /**
  * Lazy-load do texto de um documento e do endereço do PDF, quando há, com cache por id e flag `loading`.
@@ -44,11 +75,18 @@ type LoadedDocument = { text: string; pdfUrl: string | null };
  * texto integral de todo doc visitado pelo tempo de vida do componente. Quem
  * abre um documento por vez (preview, veredito) não precisa; quem percorre uma
  * fila deve passar um teto.
+ *
+ * `nextDocumentId` (opt-in) é o documento que a pessoa deve abrir em seguida. O
+ * texto dele é buscado depois do aberto, e a troca deixa de esperar o servidor:
+ * o Next enfileira a busca atrás da navegação do `?doc=`, então sem isto cada
+ * troca esperava as duas. A falha dessa busca é silenciosa enquanto
+ * ele não é aberto, e abri-lo depois dela busca de novo.
  */
 export function useDocumentText(
   projectId: string,
   documentId: string | null | undefined,
   maxEntries?: number,
+  nextDocumentId?: string | null,
 ): {
   text: string | undefined;
   pdfUrl: string | null;
@@ -60,35 +98,34 @@ export function useDocumentText(
   // Reabrir uma chave já em cache NÃO renova sua posição — não é LRU por
   // acesso, que exigiria escrita em tempo de render. O custo é um eventual
   // refetch de chave reaberta após despejo; o ganho é o heap limitado.
-  const [cache, setCache] = useState<{
-    entries: Record<string, LoadedDocument>;
-    order: string[];
-  }>({ entries: {}, order: [] });
+  const [cache, setCache] = useState<DocumentCache>({ entries: {}, order: [] });
   const [failed, setFailed] = useState<Record<string, true>>({});
 
-  // Busca compartilhada pelo effect (carga inicial / auto-retry ao renavegar) e
-  // pelo `retry()` manual. O setState fica no `.then`/`.catch` (assíncrono), que
-  // a regra `set-state-in-effect` não sinaliza. Retorna o cleanup de cancelamento.
+  // Buscas em voo por id: abrir o documento que já está sendo adiantado
+  // aproveita a mesma busca.
+  const inFlight = useRef(new Map<string, ReturnType<typeof getDocumentText>>());
+
+  // Busca compartilhada pelos effects (documento aberto e seguinte) e pelo
+  // `retry()` manual. O setState fica no `.then`/`.catch` (assíncrono), que a
+  // regra `set-state-in-effect` não sinaliza. Retorna o cleanup de cancelamento.
+  // `openId` é o documento aberto, que o despejo não pode tirar da tela.
   const fetchText = useCallback(
-    (id: string) => {
+    (id: string, openId: string) => {
       let cancelled = false;
-      getDocumentText(projectId, id)
+      let request = inFlight.current.get(id);
+      if (!request) {
+        const started = getDocumentText(projectId, id).finally(() => inFlight.current.delete(id));
+        inFlight.current.set(id, started);
+        request = started;
+      }
+      request
         .then((result) => {
           if (cancelled) return;
-          setCache((prev) => {
-            const loaded = { text: result?.text ?? NOT_FOUND, pdfUrl: result?.pdfUrl ?? null };
-            const entries = { ...prev.entries, [id]: loaded };
-            let order = prev.order.includes(id) ? prev.order : [...prev.order, id];
-            if (maxEntries && order.length > maxEntries) {
-              const evicted = order.slice(0, order.length - maxEntries);
-              order = order.slice(order.length - maxEntries);
-              for (const k of evicted) delete entries[k];
-            }
-            return { entries, order };
-          });
+          const loaded = { text: result?.text ?? NOT_FOUND, pdfUrl: result?.pdfUrl ?? null };
+          setCache((prev) => withDocument(prev, id, loaded, openId, maxEntries));
         })
         .catch(() => {
-          if (cancelled) return;
+          if (cancelled || id !== openId) return;
           setFailed((prev) => ({ ...prev, [id]: true }));
         });
       return () => {
@@ -100,8 +137,17 @@ export function useDocumentText(
 
   useEffect(() => {
     if (!documentId || documentId in cache.entries) return;
-    return fetchText(documentId);
+    return fetchText(documentId, documentId);
   }, [documentId, cache, fetchText]);
+
+  const nextToFetch =
+    documentId && documentId in cache.entries && nextDocumentId && !(nextDocumentId in cache.entries)
+      ? nextDocumentId
+      : null;
+  useEffect(() => {
+    if (!documentId || !nextToFetch) return;
+    return fetchText(nextToFetch, documentId);
+  }, [documentId, nextToFetch, fetchText]);
 
   const retry = useCallback(() => {
     if (!documentId) return;
@@ -112,15 +158,8 @@ export function useDocumentText(
       delete rest[documentId];
       return rest;
     });
-    fetchText(documentId);
+    fetchText(documentId, documentId);
   }, [documentId, fetchText]);
 
-  const loaded = documentId ? cache.entries[documentId] : undefined;
-  const text =
-    loaded?.text ?? (documentId && documentId in failed ? LOAD_ERROR : undefined);
-  const loading =
-    !!documentId && !(documentId in cache.entries) && !(documentId in failed);
-  const error =
-    !!documentId && documentId in failed && !(documentId in cache.entries);
-  return { text, pdfUrl: loaded?.pdfUrl ?? null, loading, error, retry };
+  return { ...documentState(documentId, cache, failed), retry };
 }

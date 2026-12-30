@@ -341,6 +341,7 @@ function CodingPageInner({
     projectId,
     mode === "assigned" ? (assigned.currentDoc?.id ?? null) : null,
     MAX_CACHED_ASSIGNED_TEXTS,
+    sortedDocuments[assigned.docIndex + 1]?.id,
   );
 
   const browse = useBrowseCoding({

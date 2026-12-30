@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, beforeEach, beforeAll } from "vitest";
 import { warmUpJsdom } from "@/test-utils/jsdom-warm-up";
-import { render, screen, waitFor, cleanup } from "@testing-library/react";
+import { act, render, screen, waitFor, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import type { PydanticField, AssignedDoc } from "@/lib/types";
@@ -475,13 +475,15 @@ describe("texto do documento vem sob demanda, não na fila", () => {
       />,
     );
 
-  it("busca o texto apenas do documento aberto, não de toda a fila", async () => {
-    renderFila();
+  it("busca o texto do documento aberto e o do seguinte, não de toda a fila", async () => {
+    renderFila(["a1", "a2", "a3", "a4"].map((id) => assignedDoc(id)));
 
     expect((await screen.findByTestId("doc-reader")).textContent).toBe("texto-a1");
-    // O ponto do refactor: dois documentos na fila, uma única busca.
-    expect(getDocumentText).toHaveBeenCalledTimes(1);
-    expect(getDocumentText).toHaveBeenCalledWith("p1", "a1");
+    // O ponto do refactor: quatro documentos na fila, e só o aberto e o seguinte
+    // são buscados, nesta ordem.
+    await waitFor(() => expect(getDocumentText).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(getDocumentText.mock.calls).toEqual([["p1", "a1"], ["p1", "a2"]]);
   });
 
   it("enquanto o texto não chega, avisa que está carregando", async () => {
@@ -540,13 +542,14 @@ describe("cache do texto sobrevive à troca de aba", () => {
       />,
     );
 
+    const fetchesOfOpenDoc = () => getDocumentText.mock.calls.filter(([, id]) => id === "a1").length;
     expect((await screen.findByTestId("doc-reader")).textContent).toBe("texto-a1");
-    expect(getDocumentText).toHaveBeenCalledTimes(1);
+    expect(fetchesOfOpenDoc()).toBe(1);
 
     await user.click(screen.getByText("to-browse"));
     await user.click(screen.getByText("to-assigned"));
 
     expect((await screen.findByTestId("doc-reader")).textContent).toBe("texto-a1");
-    expect(getDocumentText).toHaveBeenCalledTimes(1);
+    expect(fetchesOfOpenDoc()).toBe(1);
   });
 });
