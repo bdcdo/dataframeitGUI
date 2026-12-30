@@ -581,19 +581,21 @@ export async function restoreAssignments(
   const pair = { document_id: documentId, user_id: userId };
   const comparison = parsed.data.find((task) => task.type === "comparacao");
   const coding = parsed.data.find((task) => task.type === "codificacao");
+  let error: string | undefined;
   try {
     // A comparação primeiro: é a que o banco pode recusar.
     if (comparison) await restoreComparison(supabase, projectId, pair, comparison, gate.user.id);
     if (coding) await restoreCoding(supabase, projectId, pair, coding);
     await refreshComparisons(supabase, projectId, [documentId]);
   } catch (e) {
-    return { error: caughtErrorCopy("[assignments] desfazer da remoção falhou", e, RESTORE_FAILED) };
+    error = caughtErrorCopy("[assignments] desfazer da remoção falhou", e, RESTORE_FAILED);
   }
 
+  // Também na falha: a comparação pode ter voltado antes de a codificação falhar.
   revalidatePath(`/projects/${projectId}/analyze/assignments`);
   revalidatePath(`/projects/${projectId}/analyze/code`);
   revalidatePath(`/projects/${projectId}/analyze/compare`);
-  return {};
+  return error ? { error } : {};
 }
 
 export async function clearPendingAssignments(
