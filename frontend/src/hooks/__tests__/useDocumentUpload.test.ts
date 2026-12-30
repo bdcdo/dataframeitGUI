@@ -8,10 +8,9 @@ const { checkDuplicates, uploadDocuments, revalidateProjectDocuments } =
     uploadDocuments: vi.fn(),
     revalidateProjectDocuments: vi.fn(async () => {}),
   }));
-const { toastSuccess, toastError, toastWarning } = vi.hoisted(() => ({
+const { toastSuccess, toastError } = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
-  toastWarning: vi.fn(),
 }));
 
 vi.mock("@/actions/documents", () => ({
@@ -20,7 +19,7 @@ vi.mock("@/actions/documents", () => ({
   revalidateProjectDocuments,
 }));
 vi.mock("sonner", () => ({
-  toast: { success: toastSuccess, error: toastError, warning: toastWarning },
+  toast: { success: toastSuccess, error: toastError },
 }));
 
 import Papa from "papaparse";
@@ -460,13 +459,13 @@ describe("useDocumentUpload — leitura do arquivo", () => {
 
   it("quebra de linha no fim não gera aviso (#24)", async () => {
     const result = await open("id,texto\r\n1,um\r\n2,dois\r\n");
-    expect(toastWarning).not.toHaveBeenCalled();
+    expect(result.current.csv?.warningLines).toEqual([]);
     expect(result.current.phase.kind).toBe("mapping");
   });
 
   it("aviso de verdade cita as linhas do arquivo e segue para 'mapping' (#24)", async () => {
     const result = await open("id,texto\n1,um\n2,dois,sobra\n3,três\n4\n");
-    expect(toastWarning.mock.calls[0][0]).toContain("linhas 3 e 5");
+    expect(result.current.csv?.warningLines).toEqual([3, 5]);
     expect(result.current.phase.kind).toBe("mapping");
   });
 });

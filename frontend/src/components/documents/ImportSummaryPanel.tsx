@@ -8,6 +8,7 @@ import {
   formatRepeated,
   type ImportSummary,
 } from "@/lib/import-summary";
+import { plural } from "@/lib/utils";
 
 interface ImportSummaryPanelProps {
   summary: ImportSummary;
@@ -29,7 +30,7 @@ export function ImportSummaryPanel({
     <div className="space-y-2 rounded-md border p-3 text-sm">
       <p role="status">
         <span className="font-medium">
-          {importCount} de {totalLines} {totalLines === 1 ? "linha" : "linhas"}
+          {importCount} de {plural(totalLines, "linha", "linhas")}
         </span>{" "}
         para importar.
       </p>

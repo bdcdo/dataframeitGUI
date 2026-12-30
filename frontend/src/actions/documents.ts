@@ -304,16 +304,31 @@ export async function uploadDocuments(
     // Update existing duplicates + insert new ones
     const existingDocIds = duplicateMap.map((d) => d.existingDocId);
 
+    // Novos (não-duplicados) + defesa read-only contra o indice unico parcial
+    // (duplicateMap stale / repeticao no lote). O filtro roda no TS por ser só
+    // leitura; o rollback atômico continua dentro da RPC.
+    const newDocs = documents.filter((_, i) => !duplicateIndices.has(i));
+    const baseRows = newDocs.map((doc) => ({
+      external_id: doc.external_id || null,
+      title: doc.title || null,
+      text: doc.text,
+      text_hash: md5(doc.text),
+      metadata: doc.metadata || null,
+    }));
+
     // O que o arquivo não traz fica como está no documento. A leitura fora da
     // transação basta: título, ID externo e metadata só mudam por esta própria
     // substituição.
-    const currentRead = await fetchAllIn(existingDocIds, (chunk) =>
-      supabase
-        .from("documents")
-        .select("id, title, external_id, metadata")
-        .eq("project_id", projectId)
-        .in("id", chunk),
-    );
+    const [{ rows, skippedExisting, skippedInBatch }, currentRead] = await Promise.all([
+      filterActiveExternalIdConflicts(supabase, projectId, baseRows),
+      fetchAllIn(existingDocIds, (chunk) =>
+        supabase
+          .from("documents")
+          .select("id, title, external_id, metadata")
+          .eq("project_id", projectId)
+          .in("id", chunk),
+      ),
+    ]);
     if (currentRead.error) {
       return { error: documentsServerError("leitura dos documentos a substituir", currentRead.error, UPLOAD_FAILED) };
     }
@@ -339,19 +354,6 @@ export async function uploadDocuments(
       };
     });
 
-    // Novos (não-duplicados) + defesa read-only contra o indice unico parcial
-    // (duplicateMap stale / repeticao no lote). O filtro roda no TS por ser só
-    // leitura; o rollback atômico continua dentro da RPC.
-    const newDocs = documents.filter((_, i) => !duplicateIndices.has(i));
-    const baseRows = newDocs.map((doc) => ({
-      external_id: doc.external_id || null,
-      title: doc.title || null,
-      text: doc.text,
-      text_hash: md5(doc.text),
-      metadata: doc.metadata || null,
-    }));
-    const { rows, skippedExisting, skippedInBatch } =
-      await filterActiveExternalIdConflicts(supabase, projectId, baseRows);
     const skipped = skippedExisting + skippedInBatch;
 
     // Transação única (issue #284): delete reviews/responses + reset assignments

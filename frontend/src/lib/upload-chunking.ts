@@ -116,10 +116,11 @@ export const MAX_HASH_CHECK_CONCURRENCY = 6;
 // once. Results are written by position, so the returned array mirrors `items`
 // order regardless of which calls settle first. Rejects on the first rejection
 // (matching Promise.all), leaving outstanding workers to settle unobserved.
-export function buildDocs(csv: Csv | null, mapping: ColumnMapping): UploadDoc[] {
-  if (!csv || !mapping.text) return [];
-  return csv.rows
-    .filter((row) => row[mapping.text]?.trim())
+// `rowIndexes` são as linhas que viram documento, na ordem dos documentos: quem
+// as escolhe é `summarizeImport`.
+export function buildDocs(csv: Csv, mapping: ColumnMapping, rowIndexes: number[]): UploadDoc[] {
+  return rowIndexes
+    .map((index) => csv.rows[index])
     .map((row) => ({
       text: row[mapping.text],
       // `undefined` é "coluna não escolhida", e "" é "escolhida e vazia": na

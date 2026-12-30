@@ -20,6 +20,7 @@ describe("MappingStep — antes de importar", () => {
     mapping,
     onMappingChange: vi.fn(),
     summary: summarizeImport({ rows, columns: ["id", "texto"] }, mapping, true),
+    warningLines: [],
     importRepeated: true,
     onImportRepeatedChange: vi.fn(),
     disabled: false,
@@ -31,6 +32,11 @@ describe("MappingStep — antes de importar", () => {
     expect(screen.getByText("Arquivo lido como UTF-8.")).toBeTruthy();
     rerender(<MappingStep {...props} encoding="Windows-1252" />);
     expect(screen.getByText(/foi lido como Windows-1252/)).toBeTruthy();
+  });
+
+  it("cita as linhas com defeito", () => {
+    render(<MappingStep {...props} encoding="UTF-8" warningLines={[3, 5]} />);
+    expect(screen.getByText(/linhas 3 e 5, com aspas sem par/)).toBeTruthy();
   });
 
   it("resume o que entra e o que não entra, e deixa decidir sobre as repetidas", () => {

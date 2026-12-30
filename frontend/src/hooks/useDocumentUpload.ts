@@ -23,7 +23,6 @@ import {
 } from "@/lib/upload-chunking";
 import { fileLine, parseCsv, type ParsedCsv } from "@/lib/csv-file";
 import {
-  formatLines,
   planReplacement,
   summarizeImport,
 } from "@/lib/import-summary";
@@ -40,7 +39,7 @@ interface AnalysisResult {
   duplicates: DuplicateMatch[];
   duplicatesWithResponses: number;
   respondedDuplicatesWithNewText: number;
-  replacement: ReturnType<typeof planReplacement>;
+  replacement: { docs: UploadDoc[]; duplicates: DuplicateMatch[] };
   /** Linhas do arquivo que a substituição deixa de fora (ver planReplacement). */
   leftOutLines: number[];
 }
@@ -76,12 +75,6 @@ export function useDocumentUpload(projectId: string) {
   const handleFile = useCallback(async (file: File) => {
     try {
       const parsed = await parseCsv(await file.arrayBuffer());
-      if (parsed.warningLines.length > 0) {
-        toast.warning(
-          `Confira no arquivo: ${formatLines(parsed.warningLines)}, com aspas sem par ou número de colunas diferente do cabeçalho.`,
-          { duration: Infinity, closeButton: true }
-        );
-      }
       setCsv(parsed);
       setMapping({ text: "", title: "", external_id: "" });
       setImportRepeated(true);
@@ -168,9 +161,7 @@ export function useDocumentUpload(projectId: string) {
 
   const handleCheckAndUpload = async () => {
     const rowIndexes = summary?.rowsToImport ?? [];
-    const docs = csv
-      ? buildDocs({ ...csv, rows: rowIndexes.map((i) => csv.rows[i]) }, mapping)
-      : [];
+    const docs = csv ? buildDocs(csv, mapping, rowIndexes) : [];
     if (docs.length === 0) {
       toast.error("Nenhum documento válido encontrado");
       return;
@@ -204,7 +195,7 @@ export function useDocumentUpload(projectId: string) {
         await doUpload(docs, { kind: "mapping" }, undefined, sizes);
       } else {
         // Has duplicates — show analysis panel.
-        const replacement = planReplacement(docs, duplicates);
+        const { leftOut, ...replacement } = planReplacement(docs, duplicates);
         setPhase({
           kind: "analysis",
           analysis: {
@@ -213,7 +204,7 @@ export function useDocumentUpload(projectId: string) {
             duplicatesWithResponses,
             respondedDuplicatesWithNewText,
             replacement,
-            leftOutLines: replacement.leftOut.map((i) => fileLine(rowIndexes[i])),
+            leftOutLines: leftOut.map((i) => fileLine(rowIndexes[i])),
           },
         });
       }

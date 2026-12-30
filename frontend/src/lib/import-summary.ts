@@ -140,5 +140,5 @@ export function formatRepeated(repeated: RepeatedLine[]): string {
   const items = repeated
     .slice(0, MAX_ITEMS)
     .map(({ line, sameAs }) => `${line} (igual à ${sameAs})`);
-  return `${repeated.length === 1 ? "linha" : "linhas"} ${joinItems(items, Math.max(0, repeated.length - MAX_ITEMS))}`;
+  return `${repeated.length === 1 ? "linha" : "linhas"} ${joinItems(items, repeated.length - MAX_ITEMS)}`;
 }

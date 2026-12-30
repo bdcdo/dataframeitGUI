@@ -47,6 +47,7 @@ export function DocumentUpload({ projectId }: DocumentUploadProps) {
           mapping={mapping}
           onMappingChange={setMapping}
           encoding={csv.encoding}
+          warningLines={csv.warningLines}
           summary={summary}
           importRepeated={importRepeated}
           onImportRepeatedChange={setImportRepeated}

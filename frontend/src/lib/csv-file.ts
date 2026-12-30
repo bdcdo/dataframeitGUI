@@ -47,7 +47,8 @@ export async function parseCsv(bytes: ArrayBuffer): Promise<ParsedCsv> {
   // O separador é escolhido à parte: `skipEmptyLines` tira as linhas vazias
   // dessa conta (uma no fim fazia o `;` perder para a vírgula), mas na leitura
   // de verdade faria a numeração das linhas se perder.
-  const { delimiter } = Papa.parse(text, { preview: 1, skipEmptyLines: true }).meta;
+  // O começo do arquivo basta, e evita percorrê-lo uma vez por separador.
+  const { delimiter } = Papa.parse(text.slice(0, 1_000_000), { preview: 1, skipEmptyLines: true }).meta;
   const { data, meta, errors } = Papa.parse<Record<string, string>>(text, {
     header: true,
     delimiter,
