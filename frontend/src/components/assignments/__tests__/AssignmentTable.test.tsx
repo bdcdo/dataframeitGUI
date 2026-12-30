@@ -5,10 +5,10 @@ import { warmUpJsdom } from "@/test-utils/jsdom-warm-up";
 import type { Assignment } from "@/lib/types";
 import { AssignmentTable } from "../AssignmentTable";
 
-const { cycleAssignment } = vi.hoisted(() => ({ cycleAssignment: vi.fn() }));
-vi.mock("@/actions/assignments", () => ({ cycleAssignment }));
-const { toastInfo } = vi.hoisted(() => ({ toastInfo: vi.fn() }));
-vi.mock("sonner", () => ({ toast: { error: vi.fn(), info: toastInfo } }));
+const { cycleAssignment, restoreAssignments } = vi.hoisted(() => ({ cycleAssignment: vi.fn(), restoreAssignments: vi.fn() }));
+vi.mock("@/actions/assignments", () => ({ cycleAssignment, restoreAssignments }));
+const { toastInfo, toastError } = vi.hoisted(() => ({ toastInfo: vi.fn(), toastError: vi.fn() }));
+vi.mock("sonner", () => ({ toast: { error: toastError, info: toastInfo } }));
 
 // Exigido pela regra test-jsdom-warm-up (eslint-rules/test-jsdom-warm-up.mjs).
 beforeAll(() => warmUpJsdom(), 30_000);
@@ -184,5 +184,42 @@ describe("AssignmentTable — estado otimista", () => {
     expect(cell.getAttribute("aria-busy")).toBeNull();
     expect(screen.getByText("C: 0/0")).toBeTruthy();
     expect(screen.getByText("R: 0/1")).toBeTruthy();
+  });
+});
+
+// Achado 22: um clique apagava a tarefa pendente sem aviso nenhum.
+describe("AssignmentTable — desfazer a remoção", () => {
+  const removed = [{ type: "comparacao", roundId: "r1", batchId: "b1", selfComparison: false }];
+
+  async function removeComparison(result: object = { removed }) {
+    toastInfo.mockClear();
+    toastError.mockClear();
+    cycleAssignment.mockResolvedValue(result);
+    render(table([{ ...pendingCoding, type: "comparacao" }]));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Atribuição de comparação (clique para remover)" }));
+    });
+    const [message, options] = toastInfo.mock.calls[0];
+    return { message, action: options.action as { label: string; onClick: () => void } };
+  }
+
+  it("diz o que saiu, e Desfazer devolve a tarefa apagada", async () => {
+    restoreAssignments.mockResolvedValue({});
+    const { message, action } = await removeComparison();
+    expect(message).toBe("Atribuição de Ana em DOC-1 removida.");
+    expect(action.label).toBe("Desfazer");
+
+    await act(async () => action.onClick());
+    expect(restoreAssignments).toHaveBeenCalledWith("p1", "d1", "u1", removed);
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it("mantém o motivo quando a comparação foi pulada, e mostra a recusa do desfazer", async () => {
+    restoreAssignments.mockResolvedValue({ error: "Já há revisor." });
+    const { message, action } = await removeComparison({ removed, notice: "As respostas concordam." });
+    expect(message).toBe("As respostas concordam.");
+
+    await act(async () => action.onClick());
+    expect(toastError).toHaveBeenCalledWith("Já há revisor.");
   });
 });

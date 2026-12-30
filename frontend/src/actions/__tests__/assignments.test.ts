@@ -54,6 +54,7 @@ import {
   cycleAssignment,
   getLotteryDocStats,
   previewLottery,
+  restoreAssignments,
   smartRandomize,
   type LotteryParams,
 } from "../assignments";
@@ -1090,7 +1091,10 @@ describe("cycleAssignment — documento em que as respostas concordam", () => {
 
   it("pula a comparação: a codificação pendente sai, com aviso", async () => {
     tableData = { ...coded("pendente"), responses: agreed };
-    expect(await cycleAssignment("p1", "d1", "u1")).toEqual({ notice: expect.stringMatching(/concordam.*removida/) });
+    expect(await cycleAssignment("p1", "d1", "u1")).toEqual({
+      notice: expect.stringMatching(/concordam.*removida/),
+      removed: [expect.objectContaining({ type: "codificacao", roundId: "round-1" })],
+    });
     expect(assignmentWrites()).toEqual(["delete"]);
   });
 
@@ -1288,6 +1292,62 @@ describe("cycleAssignment — autocomparação", () => {
 
 // O texto do Postgres ia cru, em inglês, ao toast pt-BR: vai ao log do
 // servidor, e a action devolve a copy do fluxo (#502).
+describe("desfazer a remoção de um clique", () => {
+  const comparisonRow = {
+    id: "a1", project_id: "p1", document_id: "d1", user_id: "u1", round_id: "round-1", type: "comparacao",
+    status: "pendente", batch_id: "b1", self_comparison_approved_by: null,
+  };
+  const removedComparison = { type: "comparacao" as const, roundId: "round-1", batchId: "b1", selfComparison: false };
+  const removedCoding = { ...removedComparison, type: "codificacao" as const };
+  const written = (op: string) => writeCalls.filter((c) => c.table === "assignments" && c.op === op).map((c) => c.payload);
+
+  beforeEach(() => {
+    tableData = {
+      projects: [makeProjectRow({ id: "p1", current_round_id: "round-1", schema_revision: 3 })],
+      assignments: [comparisonRow],
+      responses: [],
+    };
+    rpcResults = { create_coding_assignment: { data: null } };
+  });
+
+  it("o clique que apaga devolve o que apagou, e o desfazer regrava a comparação no mesmo lote", async () => {
+    const { removed } = await cycleAssignment("p1", "d1", "u1");
+    expect(removed).toEqual([removedComparison]);
+
+    expect(await restoreAssignments("p1", "d1", "u1", removed!)).toEqual({});
+    expect(written("insert")).toEqual([{
+      project_id: "p1", round_id: "round-1", document_id: "d1", user_id: "u1",
+      type: "comparacao", status: "pendente", batch_id: "b1",
+    }]);
+  });
+
+  it("a autocomparação volta liberada", async () => {
+    await restoreAssignments("p1", "d1", "u1", [{ ...removedComparison, selfComparison: true }]);
+    expect(written("insert")).toEqual([expect.objectContaining({ self_comparison_approved_by: "user-1" })]);
+  });
+
+  it("a codificação volta pela função que confere a resposta vigente, com o lote", async () => {
+    expect(await restoreAssignments("p1", "d1", "u1", [removedCoding])).toEqual({});
+    expect(rpcCalls).toEqual([expect.objectContaining({ fn: "create_coding_assignment" })]);
+    expect(written("update")).toEqual([{ batch_id: "b1" }]);
+  });
+
+  it("não grava nada se a rodada mudou", async () => {
+    expect((await restoreAssignments("p1", "d1", "u1", [{ ...removedCoding, roundId: "round-0" }])).error).toMatch(/rodada/);
+    expect(rpcCalls).toEqual([]);
+    expect(writeCalls).toEqual([]);
+  });
+
+  it("diz por que não desfaz quando a vaga já foi ocupada", async () => {
+    queryErrors = { "assignments:insert": { code: "23505", message: "duplicate key" } };
+    expect((await restoreAssignments("p1", "d1", "u1", [removedComparison])).error).toMatch(/já tem um revisor/);
+
+    queryErrors = {};
+    rpcResults = { create_coding_assignment: { error: { code: "23505", message: "duplicate key" } } };
+    expect((await restoreAssignments("p1", "d1", "u1", [removedCoding])).error).toMatch(/já tem a codificação/);
+  });
+});
+
 describe("clearPendingAssignments — erro do banco", () => {
   it("devolve copy pt-BR e loga o texto cru", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
