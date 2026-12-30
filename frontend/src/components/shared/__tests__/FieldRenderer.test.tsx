@@ -376,7 +376,7 @@ describe("FieldRenderer (date) — o valor é sempre o que está na tela", () =>
     const year = screen.getByLabelText("Ano");
     await userEvent.type(year, "20");
     expect(year.getAttribute("aria-invalid")).toBe("false");
-    await userEvent.tab();
+    await userEvent.click(document.body);
     expect(year.getAttribute("aria-invalid")).toBe("true");
     expect(screen.getByText(/quatro dígitos/)).toBeTruthy();
   });
