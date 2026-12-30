@@ -31,8 +31,9 @@ export function SchemaEditorBanners({
             Toda edição bumpa a versão automaticamente (MINOR para mudanças
             estruturais como adicionar/remover campo ou opção, PATCH para texto).
             Nenhuma edição apaga respostas do banco: elas ficam rotuladas com a
-            versão em que foram dadas. Mas excluir ou renomear uma pergunta tira
-            do arquivo exportado o que já foi respondido nela. Quando você quiser consolidar o codebook como{" "}
+            versão em que foram dadas. Mas excluir ou renomear uma pergunta, ou
+            deixar de fazê-la, tira do arquivo exportado o que já foi respondido
+            nela. Quando você quiser consolidar o codebook como{" "}
             <strong className="text-foreground">baseline oficial</strong>, clique em{" "}
             <strong className="text-foreground">Publicar MAJOR</strong>. A partir daí,
             o filtro padrão da aba Comparar passa a ignorar respostas de versões

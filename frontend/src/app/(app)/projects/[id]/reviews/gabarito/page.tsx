@@ -15,14 +15,12 @@ export default async function GabaritoPage({
     createSupabaseServer(),
   ]);
 
-  const ctx = await fetchReviewBaseData(supabase, id);
+  const ctx = await fetchReviewBaseData(supabase, id, access.isCoordinator);
   const reviewedDocuments = computeReviewedDocuments(ctx);
 
   return (
     <div className="mx-auto max-w-5xl p-6 space-y-4">
-      {/* Só para a coordenação: é ela que exporta, e a RLS esconde dos demais
-          as decisões de auto-revisão alheias, que a conta tomaria por consenso. */}
-      {access.isCoordinator && <ConsensusNote count={ctx.consensusCells} />}
+      <ConsensusNote count={ctx.consensusCells} />
       {reviewedDocuments.length === 0 ? (
         <p className="py-12 text-center text-sm text-muted-foreground">
           Nenhuma revisão encontrada. Comece revisando documentos na aba

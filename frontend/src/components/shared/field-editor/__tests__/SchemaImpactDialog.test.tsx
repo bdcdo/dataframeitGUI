@@ -13,7 +13,7 @@ const counted = { llmResponses: 0, humanResponses: 2, verdicts: 0, comparisons: 
 function show(props: Partial<Parameters<typeof SchemaImpactDialog>[0]>) {
   render(
     <SchemaImpactDialog
-      open questions={["fundamento"]} askable={[]} removed={["fundamento"]} preview={{ impact: counted }}
+      open questions={["fundamento"]} askable={[]} leaving={["fundamento"]} preview={{ impact: counted }}
       onOpenChange={() => {}} onConfirm={() => {}} {...props}
     />,
   );
@@ -26,10 +26,10 @@ describe("SchemaImpactDialog: pergunta que sai do formulário", () => {
   });
 
   it("diz o mesmo, sem número, quando a contagem falha", () => {
-    expect(show({ preview: { error: "Falhou." } })).toContain("sai do arquivo exportado");
+    expect(show({ preview: { error: "Falhou." } })).toContain("deixa de sair no arquivo exportado");
   });
 
   it("pergunta só alterada não fala do arquivo", () => {
-    expect(show({ removed: [], preview: { impact: { ...counted, leavingExport: 0 } } })).not.toContain("arquivo exportado");
+    expect(show({ leaving: [], preview: { impact: { ...counted, leavingExport: 0 } } })).not.toContain("arquivo exportado");
   });
 });

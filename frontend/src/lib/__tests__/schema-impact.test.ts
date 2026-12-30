@@ -118,4 +118,22 @@ describe("computeSchemaImpact", () => {
   it("pergunta só alterada não tira nada do arquivo", () => {
     expect(impactOf(newOption, { responses: [response("d1")] }).leavingExport).toBe(0);
   });
+
+  it.each<[string, PydanticField["target"], PydanticField["target"] | null, number]>([
+    ["só dos pesquisadores, excluída", "human_only", null, 1],
+    ["só do LLM, excluída", "llm_only", null, 2],
+    ["fora do formulário, excluída", "none", null, 0],
+    ["de todos, deixa de ser feita", "all", "none", 3],
+    ["de todos, passa a ser só do LLM", "all", "llm_only", 3],
+    ["de todos, passa a ser só dos pesquisadores", "all", "human_only", 0],
+  ])("conta só quem respondeu a pergunta %s", (_name, before, after, expected) => {
+    const withTarget = (target: PydanticField["target"]) => saved.map((f) => (f.name === "q2" ? { ...f, target } : f));
+    const impact = computeSchemaImpact({
+      before: { fields: withTarget(before), version: V05 },
+      after: { fields: after ? withTarget(after) : [saved[0]], version: V05 },
+      responses: [response("d1"), response("d2"), response("d1", { respondent_type: "humano" })],
+      reviews: [], comparisonDocumentIds: [], codingTasks: [],
+    });
+    expect(impact.leavingExport).toBe(expected);
+  });
 });

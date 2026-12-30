@@ -16,15 +16,15 @@ import { plural } from "@/lib/utils";
 import type { SchemaImpact } from "@/lib/schema-impact";
 import type { SchemaImpactDialogProps } from "./useSchemaImpactGuard";
 
-function ImpactList({ impact, removed }: { impact: SchemaImpact; removed: string[] }) {
+function ImpactList({ impact, leaving }: { impact: SchemaImpact; leaving: string[] }) {
   const { llmResponses, humanResponses, verdicts, comparisons, leavingExport } = impact;
   return (
     <ul className="list-disc space-y-1 pl-4">
       {leavingExport > 0 && (
         <li>
           {plural(leavingExport, "resposta perde", "respostas perdem")}, no arquivo exportado,{" "}
-          {removed.length === 1 ? "a coluna" : "as colunas"}{" "}
-          <span className="font-mono">{removed.join(", ")}</span>. O que foi respondido continua no
+          {leaving.length === 1 ? "a coluna" : "as colunas"}{" "}
+          <span className="font-mono">{leaving.join(", ")}</span>. O que foi respondido continua no
           banco, mas o app deixa de mostrar.
         </li>
       )}
@@ -56,13 +56,13 @@ function ImpactList({ impact, removed }: { impact: SchemaImpact; removed: string
   );
 }
 
-function ImpactSummary({ preview, removed }: Pick<SchemaImpactDialogProps, "preview" | "removed">) {
+function ImpactSummary({ preview, leaving }: Pick<SchemaImpactDialogProps, "preview" | "leaving">) {
   if (!preview) return <p role="status">Contando as respostas afetadas…</p>;
-  if ("impact" in preview) return <ImpactList impact={preview.impact} removed={removed} />;
+  if ("impact" in preview) return <ImpactList impact={preview.impact} leaving={leaving} />;
   return (
     <p>
       {preview.error} Respostas e vereditos dessas perguntas podem ficar desatualizados
-      {removed.length > 0 && ", e o que foi respondido nas perguntas excluídas ou renomeadas sai do arquivo exportado"}.
+      {leaving.length > 0 && ", e o que foi respondido nas perguntas que saem do formulário deixa de sair no arquivo exportado"}.
     </p>
   );
 }
@@ -71,7 +71,7 @@ export function SchemaImpactDialog({
   open,
   questions,
   askable,
-  removed,
+  leaving,
   preview,
   onOpenChange,
   onConfirm,
@@ -92,7 +92,7 @@ export function SchemaImpactDialog({
                 {questions.length === 1 ? "Pergunta alterada" : "Perguntas alteradas"}:{" "}
                 <span className="font-mono">{questions.join(", ")}</span>
               </p>
-              <ImpactSummary preview={preview} removed={removed} />
+              <ImpactSummary preview={preview} leaving={leaving} />
             </div>
           </AlertDialogDescription>
           {listed.length > 0 && (

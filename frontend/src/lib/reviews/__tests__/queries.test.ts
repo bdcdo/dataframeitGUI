@@ -342,18 +342,24 @@ describe("fetchReviewBaseData: total decidido por consenso", () => {
           answer("a1", "consenso", "A"), answer("a2", "consenso", "A"),
           answer("b1", "votado", "A"), answer("b2", "votado", "A"),
           answer("c1", "diverge", "A"), answer("c2", "diverge", "B"),
+          answer("e1", "saindo", "A"), answer("e2", "saindo", "A"),
           answer("d1", "rascunho", "A"), answer("d2", "rascunho", "A", { is_partial: true }),
         ],
         reviews: [{ id: "rv", project_id: "p1", document_id: "votado", field_name: "x", verdict: "A", chosen_response_id: "b1", comment: null, reviewer_id: "caio", reviewer_role: "pesquisador", decided_at: "2026-09-02T00:00:00Z", field_hash: x.hash }],
-        documents: ["consenso", "votado", "diverge", "rascunho"].map(document),
+        documents: [
+          ...["consenso", "votado", "diverge", "rascunho"].map(document),
+          { ...document("saindo"), exclusion_pending_at: "2026-09-03T00:00:00Z" },
+        ],
         profiles: [],
       },
       writeCalls: [],
       rpcResults: { read_error_resolutions: { data: [] } },
       projectColumns: true,
     });
-    const ctx = await fetchReviewBaseData(client as never, "p1");
-    expect(ctx.consensusCells).toBe(1);
+    const ctx = await fetchReviewBaseData(client as never, "p1", true);
+    // "consenso" e "saindo": o arquivo traz o documento até a exclusão ser confirmada.
+    expect(ctx.consensusCells).toBe(2);
+    expect((await fetchReviewBaseData(client as never, "p1")).consensusCells).toBe(0);
     expect(computeReviewedDocuments(ctx).map((doc) => doc.documentId)).toEqual(["votado"]);
   });
 });

@@ -875,14 +875,19 @@ export function assembleExport(input: AssembleInput): ExportDataset {
   }
   const auxRaw = unionRaw.filter((col) => auxiliaryColumns.has(col));
 
+  // Projeto que já tem uma pergunta com um destes nomes ficaria com duas colunas
+  // iguais no arquivo: a nova cede.
+  const taken = new Set(fieldNames);
+  const roundHeader = claimHeader(ROUND_COLUMN, taken);
+  const originHeader = claimHeader(ORIGIN_COLUMN, taken);
   const reserved = new Set<string>([
     ...CONTROL_COLUMNS,
     REVIEWER_COMMENTS,
     DRAFT_COLUMN,
     SELF_COMPARISON_COLUMN,
     DIVERGENCE_COLUMN,
-    ROUND_COLUMN,
-    ORIGIN_COLUMN,
+    roundHeader,
+    originHeader,
     ...fieldNames,
   ]);
   // Reserva `document_text` só quando há coluna de texto: assim uma coluna
@@ -979,7 +984,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
       "source",
       ...fieldNames,
       DRAFT_COLUMN,
-      ROUND_COLUMN,
+      roundHeader,
     ],
     rows: baseResponses.map((r) => {
       const info = identity.get(r.document_id)!;
@@ -1011,7 +1016,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
       REVIEWER_COMMENTS,
       SELF_COMPARISON_COLUMN,
       DIVERGENCE_COLUMN,
-      ORIGIN_COLUMN,
+      originHeader,
     ],
     rows: gabaritoIds.map((docId) => {
       const info = identity.get(docId)!;
@@ -1109,8 +1114,8 @@ export function assembleExport(input: AssembleInput): ExportDataset {
       DRAFT_COLUMN,
       SELF_COMPARISON_COLUMN,
       DIVERGENCE_COLUMN,
-      ROUND_COLUMN,
-      ORIGIN_COLUMN,
+      roundHeader,
+      originHeader,
     ],
     rows: [...responseCsvRows, ...verdictCsvRows, ...documentoCsvRows],
   };

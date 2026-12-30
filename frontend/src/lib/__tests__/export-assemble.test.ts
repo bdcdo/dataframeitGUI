@@ -1777,4 +1777,16 @@ describe("assembleExport: de onde saiu cada célula do Gabarito", () => {
       expect(new Set(sheet.headers).size).toBe(sheet.headers.length);
     }
   });
+
+  it("projeto com uma pergunta chamada rodada não fica com duas colunas iguais", () => {
+    const d = run({
+      ...base, fields: [field("rodada")],
+      responses: [resp("h1", "humano", { rodada: "Resposta" }, { round_id: "r1" })],
+      roundLabels: new Map([["r1", "Rodada inicial"]]),
+    });
+    for (const sheet of [d.csv, d.responses]) {
+      const [row] = sheet.rows;
+      expect([row[idx(sheet, "rodada")], row[idx(sheet, "rodada_2")]]).toEqual(["Resposta", "Rodada inicial"]);
+    }
+  });
 });
