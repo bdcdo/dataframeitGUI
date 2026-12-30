@@ -1,11 +1,13 @@
 import { describe, it, expect } from "vitest";
 import {
   comparableMultiOptions,
-  multiSelectionSets,
-  multiSelectionsAgree,
+  multiSelectionSet,
+  multiAnswersAgree,
 } from "@/lib/compare-multi-options";
 
-describe("multiSelectionSets", () => {
+const multiSelectionSets = (answers: unknown[]) => answers.map(multiSelectionSet);
+
+describe("multiSelectionSet", () => {
   it("converte arrays em conjuntos e ignora não-strings", () => {
     const [a, b] = multiSelectionSets([["x", 1, "y"], ["x"]]);
     expect([...a]).toEqual(["x", "y"]);
@@ -23,12 +25,16 @@ describe("comparableMultiOptions", () => {
     // A ordem importa: as opções do schema conservam a posição, e portanto o
     // atalho numérico da UI não muda quando surge uma opção stale.
     expect(
-      comparableMultiOptions(["x", "y"], multiSelectionSets([["z", "x"], ["w", "z"]])),
+      comparableMultiOptions(["x", "y"], [["z", "x"], ["w", "z"]]),
     ).toEqual(["x", "y", "z", "w"]);
   });
 
   it("não duplica opção já presente no schema", () => {
-    expect(comparableMultiOptions(["x"], multiSelectionSets([["x"], ["x"]]))).toEqual(["x"]);
+    expect(comparableMultiOptions(["x"], [["x"], ["x"]])).toEqual(["x"]);
+  });
+
+  it("fora do schema, junta as grafias da mesma opção e mostra a acentuada", () => {
+    expect(comparableMultiOptions(["x"], [["Outro: saude"], ["Outro: Saúde", "X"]])).toEqual(["x", "Outro: Saúde"]);
   });
 
   it("sem respostas, são as opções do schema", () => {
@@ -42,31 +48,31 @@ describe("comparableMultiOptions", () => {
   });
 });
 
-describe("multiSelectionsAgree", () => {
+describe("multiAnswersAgree", () => {
   it("mesmo conjunto em ordem diferente concorda", () => {
-    expect(multiSelectionsAgree(multiSelectionSets([["x", "y"], ["y", "x"]]))).toBe(true);
+    expect(multiAnswersAgree([["x", "y"], ["y", "x"]])).toBe(true);
   });
 
   it("seleções diferentes divergem", () => {
-    expect(multiSelectionsAgree(multiSelectionSets([["x", "y"], ["x"]]))).toBe(false);
+    expect(multiAnswersAgree([["x", "y"], ["x"]])).toBe(false);
   });
 
   it("uma marca não é equivalente a uma seleção vazia ou ausente", () => {
-    expect(multiSelectionsAgree(multiSelectionSets([[], ["x"]]))).toBe(false);
-    expect(multiSelectionsAgree(multiSelectionSets([["x"], null]))).toBe(false);
+    expect(multiAnswersAgree([[], ["x"]])).toBe(false);
+    expect(multiAnswersAgree([["x"], null])).toBe(false);
   });
 
   it("detecta uma terceira seleção de mesmo tamanho mas com outra opção", () => {
-    const selections = multiSelectionSets([["x", "z"], ["z", "x"], ["x", "w"]]);
-    expect(multiSelectionsAgree(selections)).toBe(false);
+    const selections = [["x", "z"], ["z", "x"], ["x", "w"]];
+    expect(multiAnswersAgree(selections)).toBe(false);
   });
 
   it("ignora duplicatas e aceita uma única resposta", () => {
-    expect(multiSelectionsAgree(multiSelectionSets([["x"], ["x", "x"]]))).toBe(true);
-    expect(multiSelectionsAgree(multiSelectionSets([["x"]]))).toBe(true);
+    expect(multiAnswersAgree([["x"], ["x", "x"]])).toBe(true);
+    expect(multiAnswersAgree([["x"]])).toBe(true);
   });
 
   it("sem respostas, concorda vacuamente — o mínimo é dos chamadores", () => {
-    expect(multiSelectionsAgree([])).toBe(true);
+    expect(multiAnswersAgree([])).toBe(true);
   });
 });

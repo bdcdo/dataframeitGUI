@@ -6,6 +6,7 @@ import { requireResolvedProjectAccess } from "@/lib/project-access";
 import { MyVerdictsView } from "@/components/reviews/MyVerdictsView";
 import { resolveViewedRespondentId } from "@/lib/reviews/gabarito";
 import { buildMyVerdictItems, type MyVerdictReviewRow } from "@/lib/reviews/my-verdicts";
+import { latestPerRespondent } from "@/lib/latest-per-respondent";
 import { withProfileNames } from "@/lib/respondent-names";
 import { fetchProfileNames } from "@/lib/server/respondent-names";
 import { fetchActiveDocuments } from "@/lib/supabase/fetch-active-documents";
@@ -68,7 +69,7 @@ export default async function MyVerdictsPage({
     fetchAllAfterId(() =>
       supabase
         .from("responses")
-        .select("id, document_id, answers")
+        .select("id, document_id, respondent_id, is_partial, created_at, answers")
         .eq("project_id", id)
         .eq("respondent_id", viewedRespondentId)
         .eq("respondent_type", "humano")
@@ -102,7 +103,7 @@ export default async function MyVerdictsPage({
       : { data: [], error: null },
     isCoordinator ? fetchProfileNames(supabase, id) : new Map<string, string>(),
   ]);
-  const myResponses = rowsOrThrow("[my-verdicts] respostas", myResponsesRead);
+  const myResponses = latestPerRespondent(rowsOrThrow("[my-verdicts] respostas", myResponsesRead));
   // A tela segue usável sem os ids: a resposta do próprio respondente só
   // aparece repetida em "Outras respostas".
   if (ownResponseIdsRead.error) {

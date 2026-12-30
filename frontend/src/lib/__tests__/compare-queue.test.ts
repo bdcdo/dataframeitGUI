@@ -1,5 +1,7 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { loadCompareQueue, type CompareQueueIdentity } from "@/lib/server/compare-queue";
+import { comparisonSet, type ComparisonCandidate } from "@/lib/comparison-set";
+import { assembleExport, type ExportResponse } from "@/lib/export/assemble";
 import type { PydanticField } from "@/lib/types";
 import { fieldCommentCountOf } from "@/components/compare/compare-page-view";
 import { makeHumanResponse, makeProjectRow } from "@/test-utils/comparison-fixtures";
@@ -466,6 +468,51 @@ describe("loadCompareQueue: fila pessoal contra todos", () => {
     expect(props.currentUserId).toBe("me");
     expect(props.viewAsUser).toBe("outro");
     expect(props.queueContext.isImpersonating).toBe(true);
+  });
+});
+
+// A concordância é uma regra só: o que a fila mostra é o que o fecho da tarefa
+// espera e o que o arquivo exportado deixa pendente.
+describe("fila, fecho e export leem a mesma concordância", () => {
+  const ana = (answer: unknown, over: Row = {}) => response({ id: "ana", respondent_id: "u1", answers: { a: answer }, ...over });
+  const bia = (answer: unknown, over: Row = {}) => ana(answer, { id: "bia", respondent_id: "u2", respondent_name: "Bia", ...over });
+  const llm = (answers: Row) => response({ id: "llm", respondent_id: null, respondent_type: "llm", respondent_name: "llm", answers });
+  const humanOnly = field({ name: "a", target: "human_only" });
+  const multi = field({ name: "a", type: "multi", options: ["x"], allow_other: true });
+  const later = "2026-02-01T00:00:00.000Z";
+
+  it.each<[string, PydanticField, Row[], boolean]>([
+    ["\"Apenas humano\" com humanos em desacordo", humanOnly, [ana("1"), bia("2"), llm({})], true],
+    ["\"Apenas humano\" com humanos de acordo", humanOnly, [ana("1"), bia("1"), llm({})], false],
+    ["\"Outro\" que só difere na grafia", multi, [ana(["x", "Outro: Saúde"]), bia(["Outro: saude ", "x"])], false],
+    ["\"Outro\" diferente", multi, [ana(["x", "Outro: Saúde"]), bia(["x", "Outro: Estado"])], true],
+    ["apagada e nunca tocada", field({ name: "a", required: false }), [ana(""), bia(1, { answers: {} })], false],
+    ["rodada anterior que divergia", field({ name: "a" }), [ana("1"), ana("2", { id: "ana-2", created_at: later }), bia("2")], false],
+    ["rodada nova que diverge", field({ name: "a" }), [ana("2"), ana("1", { id: "ana-2", created_at: later }), bia("2")], true],
+  ])("%s", async (_label, only, responses, diverges) => {
+    const queue = await loadProps({ fields: [only], responses });
+    expect(ids(queue)).toEqual(diverges ? ["doc1"] : []);
+
+    const closing = comparisonSet({ fields: [only], responses: responses as unknown as ComparisonCandidate[], minVersion: null });
+    expect(closing.toResolve).toEqual(diverges ? ["a"] : []);
+
+    const { pending } = assembleExport({
+      projectName: "P",
+      fields: [only],
+      minResponses: 2,
+      documents: [{ id: "doc1", external_id: null, title: "Doc", created_at: later, metadata: null }],
+      responses: responses as unknown as ExportResponse[],
+      reviews: [],
+    });
+    expect(pending.rows).toHaveLength(diverges ? 1 : 0);
+  });
+
+  it("quem respondeu em duas rodadas não completa sozinho o mínimo de humanos", async () => {
+    const twice = [ana("1"), ana("2", { id: "ana-2", created_at: later })];
+    expect(ids(await loadProps({ responses: twice }))).toEqual([]);
+    const props = await loadProps({ responses: [...twice, bia("3")] });
+    expect(props.coverageByDoc.doc1).toMatchObject({ humanCount: 2, totalCount: 2 });
+    expect(props.responses.doc1.map((r) => r.id)).toEqual(["ana-2", "bia"]);
   });
 });
 

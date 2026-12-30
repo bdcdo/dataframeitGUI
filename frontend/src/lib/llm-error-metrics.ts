@@ -19,13 +19,14 @@ import { normalizeForComparison } from "@/lib/utils";
 import {
   answerGroupKeys,
   groupValueEquivalencesByField,
+  equivalenceValueKey,
   type ValueEquivalence,
 } from "@/lib/equivalence";
-import { parseAnswerProvenance, withProvenance } from "@/lib/answer-staleness";
-import { isComparedField } from "@/lib/compare-divergence";
+import { withProvenance } from "@/lib/answer-staleness";
+import { isAnsweredByBoth } from "@/lib/compare-divergence";
+import { latestPerRespondent } from "@/lib/latest-per-respondent";
 import {
-  multiSelectionSet,
-  multiSelectionsAgree,
+  multiAnswersAgree,
 } from "@/lib/compare-multi-options";
 import type { AutoReviewCell, AutoReviewDecision, AutoReviewProvenance } from "@/lib/auto-review-computed";
 import { formatAnswer } from "@/lib/reviews/gabarito";
@@ -125,6 +126,7 @@ export interface MetricsResponse {
   document_id: string;
   respondent_type: "humano" | "llm";
   is_latest: boolean;
+  is_partial: boolean;
   answers: Record<string, unknown> | null;
   justifications: Record<string, string> | null;
   answer_field_hashes?: AnswerFieldHashes | null;
@@ -199,11 +201,11 @@ interface Candidate {
 // `none` e `llm_only` o coordenador tirou da superfície de revisão humana, e
 // `human_only` o LLM sequer recebe (`llm_runner._visible_fields` o descarta).
 //
-// Os quatro valores de `target` deixam so `all`: e a mesma regra da Comparacao.
+// Os quatro valores de `target` deixam so `all`: e a mesma regra da auto-revisao.
 export function isMeasurableField(
   field: PydanticField | undefined,
 ): field is PydanticField {
-  return field !== undefined && isComparedField(field);
+  return field !== undefined && isAnsweredByBoth(field);
 }
 
 // "O LLM acertou este campo?" a partir da proveniência da auto-revisão.
@@ -370,8 +372,8 @@ function textVerdictMatcher(verdict: string): VerdictMatcher {
 // a pergunta ainda era `single`) é o texto "A, C", lido como uma opção inteira
 // ou como partes separadas por ", ".
 function multiVerdictMatcher(verdict: string, options: string[]): VerdictMatcher {
-  const selection = new Set(verdictSelection(verdict, new Set(options)));
-  return (answer) => multiSelectionsAgree([multiSelectionSet(answer), selection]);
+  const selection = verdictSelection(verdict, new Set(options));
+  return (answer) => multiAnswersAgree([answer, selection]);
 }
 
 type MatcherField = Pick<PydanticField, "type" | "options">;
@@ -390,16 +392,14 @@ export function verdictMatchesAnswer(field: MatcherField, verdict: string, answe
 /**
  * Se duas respostas cruas são a mesma resposta: branco só com branco, `multi`
  * com dois arrays por conjunto de opções (como `computeDivergentFieldNames`),
- * o resto por `normalizeForComparison`. A classe de equivalência (par "=")
+ * o resto por `equivalenceValueKey`. A classe de equivalência (par "=")
  * fica a cargo de quem chama.
  */
 export function answersAgree(field: MatcherField, a: unknown, b: unknown): boolean {
-  if (isBlankAnswer(a)) return isBlankAnswer(b);
-  if (isBlankAnswer(b)) return false;
   if (field.type === "multi" && Array.isArray(a) && Array.isArray(b)) {
-    return multiSelectionsAgree([multiSelectionSet(a), multiSelectionSet(b)]);
+    return multiAnswersAgree([a, b]);
   }
-  return normalizeForComparison(a) === normalizeForComparison(b);
+  return equivalenceValueKey(a) === equivalenceValueKey(b);
 }
 
 interface VerdictAgainstLlm {
@@ -528,11 +528,11 @@ function chosenValueOf(review: MetricsReview, field: PydanticField, ctx: Metrics
   return chosen !== undefined && verdictMatcher(review.verdict, field)(chosen) ? chosen : undefined;
 }
 
-// As respostas humanas correntes do documento. `is_latest` basta: a troca de
-// rodada arquiva as da rodada anterior no mesmo passo (invariante
-// `response-is-latest-na-rodada-corrente`).
+// As respostas humanas correntes do documento, uma por pessoa, como na Comparação.
 function currentHumansOf(docId: string, ctx: MetricsContext): MetricsResponse[] {
-  return (ctx.responsesByDoc.get(docId) ?? []).filter((response) => response.respondent_type === "humano" && response.is_latest);
+  return latestPerRespondent(
+    (ctx.responsesByDoc.get(docId) ?? []).filter((response) => response.respondent_type === "humano" && response.is_latest),
+  );
 }
 
 // O que cada pesquisador responde agora, para o card mostrar ao lado do

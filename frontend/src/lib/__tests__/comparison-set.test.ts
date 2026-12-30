@@ -20,6 +20,7 @@ const q2: PydanticField = { id: "00000000-0000-4000-8000-000000000002", name: "q
 function human(id: string, answers: Record<string, unknown>, over: Partial<ComparisonCandidate> = {}): ComparisonCandidate {
   return {
     id: `r-${id}`,
+    document_id: "doc1",
     respondent_id: id,
     respondent_type: "humano",
     is_latest: true,
@@ -29,6 +30,7 @@ function human(id: string, answers: Record<string, unknown>, over: Partial<Compa
     schema_version_major: 1,
     schema_version_minor: 0,
     schema_version_patch: 0,
+    created_at: "2026-01-01T00:00:00Z",
     ...over,
   };
 }
@@ -67,11 +69,28 @@ describe("comparisonSet: respostas que contam", () => {
     expect(set.toResolve).toEqual([]);
   });
 
-  it("conta humanos distintos, não linhas", () => {
-    const set = setOf([human("ana", { q1: "A" }), human("ana", { q1: "B" }, { id: "r-ana-2" })]);
+  describe("quem respondeu em mais de uma rodada", () => {
+    const antes = human("ana", { q1: "A" });
+    const depois = human("ana", { q1: "B" }, { id: "r-ana-2", created_at: "2026-02-01T00:00:00Z" });
 
-    expect(set.counted).toHaveLength(2);
-    expect(set.humanRespondentCount).toBe(1);
+    it("conta uma vez, com a resposta mais recente, e não diverge de si", () => {
+      for (const responses of [[antes, depois], [depois, antes]]) {
+        const set = setOf(responses);
+        expect(set.counted.map((r) => r.id)).toEqual(["r-ana-2"]);
+        expect(set.humanRespondentCount).toBe(1);
+        expect(set.toResolve).toEqual([]);
+      }
+    });
+
+    it("a resposta anterior não diverge da dos outros", () => {
+      expect(setOf([antes, depois, human("beto", { q1: "B" })]).toResolve).toEqual([]);
+      expect(setOf([antes, depois, human("beto", { q1: "A" })]).toResolve).toEqual(["q1"]);
+    });
+
+    it("o rascunho da rodada nova não tira a enviada", () => {
+      const set = setOf([antes, { ...depois, is_partial: true }]);
+      expect(set.counted.map((r) => r.id)).toEqual(["r-ana"]);
+    });
   });
 });
 

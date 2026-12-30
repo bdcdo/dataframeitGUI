@@ -56,11 +56,11 @@ const PG_UNIQUE_VIOLATION = "23505";
 export const COMPARE_PROJECT_SELECT =
   "pydantic_fields, schema_revision, current_round_id, schema_version_major, schema_version_minor, schema_version_patch";
 export const COMPARE_RESPONSE_SELECT =
-  "id, document_id, respondent_type, respondent_id, is_latest, is_partial, schema_version_major, schema_version_minor, schema_version_patch, answers, answer_field_hashes, updated_at";
+  "id, document_id, respondent_type, respondent_id, is_latest, is_partial, created_at, schema_version_major, schema_version_minor, schema_version_patch, answers, answer_field_hashes, updated_at";
 
 // As que `fetchLatestResponses` não pede sozinha.
 const LATEST_RESPONSE_SELECT =
-  "is_latest, is_partial, schema_version_major, schema_version_minor, schema_version_patch, answers, answer_field_hashes, updated_at";
+  "is_latest, is_partial, created_at, schema_version_major, schema_version_minor, schema_version_patch, answers, answer_field_hashes, updated_at";
 
 export type CompareProjectRow = ProjectVersionRow & {
   pydantic_fields: PydanticField[] | null;

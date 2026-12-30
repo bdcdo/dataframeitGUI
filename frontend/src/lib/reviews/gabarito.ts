@@ -6,6 +6,7 @@ import type {
   ReviewedField,
   RespondentAnswer,
 } from "./types";
+import { multiAnswersAgree } from "@/lib/compare-multi-options";
 import { isBlankAnswer } from "@/lib/blank-answer";
 import {
   decisionUnderVerdict,
@@ -17,7 +18,8 @@ import {
 } from "@/lib/error-resolution";
 import { resolveValidCells, type ReviewerRole } from "@/lib/review-validity";
 import { verdictDivergence, type VerdictDivergence } from "@/lib/reviews/verdict-divergence";
-import type { ValueEquivalence } from "@/lib/equivalence";
+import { equivalenceValueKey, type ValueEquivalence } from "@/lib/equivalence";
+import { isFieldAskedTo } from "@/lib/pydantic-field";
 import { stableStringify } from "@/lib/schema-utils";
 import { responseVersion, type SchemaVersion } from "@/lib/compare-version";
 
@@ -83,9 +85,8 @@ export function isAnswerCorrect(
   // condicional não acionada chega sem a chave: as formas de vazio concordam.
   // Vale antes de `multi` porque `multi` sem opções é votado como texto, e o
   // voto grava `formatAnswer([])`, que é "".
-  if (isBlankAnswer(answer) && isBlankAnswer(verdict)) return true;
-  if (fieldType === "multi") return isMultiAnswerCorrect(answer, verdict);
-  return normalizeForComparison(answer) === normalizeForComparison(verdict);
+  if (equivalenceValueKey(answer) === equivalenceValueKey(verdict)) return true;
+  return fieldType === "multi" && isMultiAnswerCorrect(answer, verdict);
 }
 
 // Veredito de `multi` é o JSON `{opção: bool}`; veredito ilegível cai na
@@ -93,16 +94,11 @@ export function isAnswerCorrect(
 function isMultiAnswerCorrect(answer: unknown, verdict: string): boolean {
   try {
     const verdictMap = JSON.parse(verdict) as Record<string, boolean>;
-    const verdictSet = new Set(
-      Object.entries(verdictMap).flatMap(([k, v]) => (v ? [k] : [])),
-    );
-    const answerArr = Array.isArray(answer) ? answer : [];
-    const answerSet = new Set(answerArr.map(String));
-    if (verdictSet.size !== answerSet.size) return false;
-    for (const v of verdictSet) if (!answerSet.has(v)) return false;
-    return true;
+    const marked = Object.entries(verdictMap).flatMap(([k, v]) => (v ? [k] : []));
+    const answered = Array.isArray(answer) ? answer.map(String) : [];
+    return multiAnswersAgree([marked, answered]);
   } catch {
-    return normalizeForComparison(answer) === normalizeForComparison(verdict);
+    return false;
   }
 }
 
@@ -278,7 +274,8 @@ export function computeReviewedDocuments(ctx: ReviewComputationContext): Reviewe
       const field = ctx.fieldMap.get(review.field_name);
       if (!field) continue;
 
-      const respondentAnswers: RespondentAnswer[] = docResponses.map((r) => {
+      const asked = docResponses.filter((r) => isFieldAskedTo(field, r.respondent_type));
+      const respondentAnswers: RespondentAnswer[] = asked.map((r) => {
         const answer = r.answers[review.field_name];
         const stale = isFieldStale({
           provenance: parseAnswerProvenance(r.answer_field_hashes),

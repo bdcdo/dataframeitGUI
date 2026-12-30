@@ -64,6 +64,7 @@ function response(overrides: Partial<MetricsResponse>): MetricsResponse {
     document_id: "",
     respondent_type: "humano",
     is_latest: true,
+    is_partial: false,
     answers: {},
     justifications: null,
     answer_field_hashes: null,

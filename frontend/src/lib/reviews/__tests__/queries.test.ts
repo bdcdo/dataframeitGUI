@@ -172,6 +172,58 @@ describe("fetchReviewBaseData: autoria vem do perfil", () => {
   });
 });
 
+describe("computeReviewedDocuments: quem aparece e quem acertou", () => {
+  const HASH = "aaaaaaaaaaaa";
+  const base = { id: "00000000-0000-4000-8000-000000000001", name: "x", type: "text", description: "Pergunta", options: null, hash: HASH } as PydanticField;
+  const response = (id: string, type: "humano" | "llm", answers: Record<string, unknown>, over: Record<string, unknown> = {}) => ({
+    id, project_id: "p1", document_id: "doc1", respondent_id: type === "llm" ? null : id, respondent_type: type, respondent_name: id,
+    answers, justifications: null, is_latest: true, is_partial: false, answer_field_hashes: { x: HASH }, created_at: "2026-09-01T00:00:00Z", ...over,
+  });
+  const reviewed = async (field: PydanticField, verdict: string, responses: Record<string, unknown>[]) => {
+    const client = makeFilterAwareSupabaseMock({
+      tableData: {
+        projects: [{ id: "p1", pydantic_fields: [field], created_by: "owner" }],
+        responses,
+        reviews: [{ id: "rv", project_id: "p1", document_id: "doc1", field_name: "x", verdict, chosen_response_id: null, comment: null, reviewer_id: "caio", reviewer_role: "pesquisador", decided_at: "2026-09-02T00:00:00Z", field_hash: HASH }],
+        documents: [{ id: "doc1", project_id: "p1", title: "Documento", external_id: null, excluded_at: null, exclusion_pending_at: null }],
+        project_members: [],
+        profiles: [],
+      },
+      writeCalls: [],
+      rpcResults: { read_error_resolutions: { data: [] } },
+    });
+    const [doc] = computeReviewedDocuments(await fetchReviewBaseData(client as never, "p1"));
+    return Object.fromEntries(doc.fields[0].respondentAnswers.map((r) => [r.respondentName, r.isCorrect]));
+  };
+
+  it("o LLM não aparece como errado em \"Apenas humano\", que ele não recebe", async () => {
+    const responses = [response("ana", "humano", { x: "1" }), response("bia", "humano", { x: "2" }), response("llm", "llm", {})];
+    expect(await reviewed({ ...base, target: "human_only" }, "1", responses)).toEqual({ ana: true, bia: false });
+    expect(await reviewed(base, "1", responses)).toEqual({ ana: true, bia: false, llm: false });
+  });
+
+  it("veredito em branco: subcampos apagados e pergunta nunca tocada acertam", async () => {
+    const subfields = [{ key: "valor", label: "Valor" }, { key: "moeda", label: "Moeda" }];
+    const responses = [response("ana", "humano", { x: { valor: "", moeda: "" } }), response("bia", "humano", {}), response("llm", "llm", { x: { valor: "10" } })];
+    expect(await reviewed({ ...base, subfields } as PydanticField, "", responses)).toEqual({ ana: true, bia: true, llm: false });
+  });
+
+  it("\"Outro\" da múltipla escolha acerta em qualquer grafia", async () => {
+    const field = { ...base, type: "multi", options: ["a"], allow_other: true } as PydanticField;
+    const verdict = JSON.stringify({ a: true, "Outro: Saúde": true });
+    expect(await reviewed(field, verdict, [response("ana", "humano", { x: ["Outro: saude", "a"] }), response("bia", "humano", { x: ["a"] })]))
+      .toEqual({ ana: true, bia: false });
+  });
+
+  it("de quem respondeu em duas rodadas, só a resposta mais recente", async () => {
+    const responses = [
+      response("r1", "humano", { x: "1" }, { respondent_id: "ana" }),
+      response("r2", "humano", { x: "2" }, { respondent_id: "ana", created_at: "2026-10-01T00:00:00Z" }),
+    ];
+    expect(await reviewed(base, "2", responses)).toEqual({ r2: true });
+  });
+});
+
 // Sem hash por campo, "desatualizada" sai da versão gravada na resposta (#657).
 // `projectColumns` faz o mock devolver só as colunas pedidas: `schema_version_*`
 // esquecida no select marcaria toda resposta legada como desatualizada.

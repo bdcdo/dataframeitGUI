@@ -31,6 +31,7 @@ function response(
     answers,
     answer_field_hashes: hashes,
     is_partial: false,
+    created_at: "2026-01-01T00:00:00Z",
   };
 }
 

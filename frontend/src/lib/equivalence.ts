@@ -1,6 +1,8 @@
 import { normalizeForComparison } from "@/lib/utils";
 import { formatCardAnswer } from "@/lib/verdict-display";
 import { answersCurrentQuestion, type ProvenancedAnswers } from "@/lib/answer-staleness";
+import { isBlankAnswer } from "@/lib/blank-answer";
+import { isSubfieldRecord } from "@/lib/subfield-value";
 import type { PydanticField } from "@/lib/types";
 
 // Equivalência "=" por VALOR (`value_equivalences`, migration
@@ -44,8 +46,20 @@ export function groupValueEquivalencesByField<T extends ValueEquivalence>(
 // A identidade de um valor para a equivalência: a mesma de "mesma resposta"
 // da Comparação (sem acento, caixa, espaços colapsados e aparados; listas
 // elemento a elemento). O banco guarda o valor bruto; a chave só existe aqui.
+//
+// Todas as formas de branco são uma só: o campo digitado e apagado grava `""`, o
+// nunca tocado não grava a chave. Vale também dentro do grupo de subcampos.
 export function equivalenceValueKey(value: unknown): string {
-  return normalizeForComparison(value);
+  if (isSubfieldRecord(value)) return subfieldsKey(value);
+  return isBlankAnswer(value) ? BLANK_KEY : normalizeForComparison(value);
+}
+
+const BLANK_KEY = normalizeForComparison("");
+
+function subfieldsKey(group: Record<string, unknown>): string {
+  const filled = Object.keys(group).filter((key) => !isBlankAnswer(group[key])).sort();
+  if (filled.length === 0) return BLANK_KEY;
+  return JSON.stringify(filled.map((key) => [key, normalizeForComparison(group[key])]));
 }
 
 // Union-find com a menor chave como raiz: a chave da classe é estável e

@@ -25,13 +25,18 @@ const review = (i: number, reviewer_role: string, verdict: string) => ({
   field_hash: HASH, chosen_response_id: null,
 });
 
+const answered = (id: string, created_at: string, x: string) => ({
+  id, created_at, project_id: "p1", document_id: "d1", respondent_id: "u1", respondent_type: "humano",
+  is_latest: true, is_partial: false, answers: { x },
+});
+
 vi.mock("@/lib/supabase/server", () => ({
   createSupabaseServer: async () => makeFilterAwareSupabaseMock({
     writeCalls: [], projectColumns: true,
     queryErrorForCall: ({ table }) => (table === "reviews" ? queryError : undefined),
     tableData: {
       projects: [{ id: "p1", pydantic_fields: [{ id: "f1", name: "x", type: "text", options: null, description: "x", hash: HASH }] }],
-      responses: [{ id: "a1", project_id: "p1", document_id: "d1", respondent_id: "u1", respondent_type: "humano", is_latest: true, answers: { x: "Sim" } }],
+      responses: [answered("a1", "2026-01-05T00:00:00Z", "Sim"), answered("a2", "2025-06-01T00:00:00Z", "Não")],
       documents: [{ id: "d1", project_id: "p1", title: "Documento", external_id: null, excluded_at: null, exclusion_pending_at: null }],
       verdict_acknowledgments: [],
       reviews: [
@@ -57,6 +62,12 @@ const renderPage = async () =>
 it("o veredito do coordenador prevalece mesmo depois da milésima review", async () => {
   await renderPage();
   expect(captured.items).toMatchObject([{ reviewId: "r1000", verdict: "Sim", isCorrect: true }]);
+});
+
+// `a2` é a da rodada anterior, e vem depois na ordem da PK.
+it("a resposta avaliada é a mais recente da pessoa, e não a da rodada anterior", async () => {
+  await renderPage();
+  expect(captured.items).toMatchObject([{ myAnswer: "Sim", isCorrect: true }]);
 });
 
 it("falha na leitura das reviews não vira lista vazia", async () => {

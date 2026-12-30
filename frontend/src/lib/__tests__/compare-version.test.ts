@@ -336,6 +336,7 @@ describe("fecho espelha o filtro default da UI (#217/#218/#247)", () => {
     },
   ];
 
+  const humanRow = (row: (typeof rows)[number]) => ({ ...withProvenance(row), respondent_type: "humano" });
   const active = rows.filter((r) =>
     responseQualifiesForVersion(r, minVersion),
   );
@@ -349,11 +350,11 @@ describe("fecho espelha o filtro default da UI (#217/#218/#247)", () => {
 
   it("a divergência só existe nas rodadas antigas — invisível na fila default", () => {
     // Na major corrente os ativos concordam: nenhum campo diverge.
-    expect(computeDivergentFieldNames(fields, active.map(withProvenance))).toEqual([]);
+    expect(computeDivergentFieldNames(fields, active.map(humanRow))).toEqual([]);
   });
 
   it("parecer fecha sem veredito pendente (acoplamento visão==fecho)", () => {
-    const divergent = computeDivergentFieldNames(fields, active.map(withProvenance));
+    const divergent = computeDivergentFieldNames(fields, active.map(humanRow));
     expect(resolveCompareStatus(divergent, new Set())).toBe("concluido");
   });
 
@@ -363,7 +364,7 @@ describe("fecho espelha o filtro default da UI (#217/#218/#247)", () => {
     // sem resolver um campo que a fila latest_major nem mostra. É o cenário que o
     // default vivo latest_major evita.
     expect(activeLegado.map((r) => r.id)).toEqual(["pre", "v1", "v2a", "v2b"]);
-    const divergentLegado = computeDivergentFieldNames(fields, activeLegado.map(withProvenance));
+    const divergentLegado = computeDivergentFieldNames(fields, activeLegado.map(humanRow));
     expect(divergentLegado).toContain("decisao");
     expect(resolveCompareStatus(divergentLegado, new Set())).not.toBe(
       "concluido",

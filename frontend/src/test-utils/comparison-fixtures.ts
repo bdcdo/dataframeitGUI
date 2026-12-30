@@ -50,6 +50,7 @@ export function makeHumanResponse(
     is_partial: false,
     answers: { q1 },
     answer_field_hashes: null,
+    created_at: "2026-01-01T00:00:00Z",
     ...CURRENT_VERSION,
     // Chaves do filtro de embed `documents!inner` (fora-de-escopo): o mock
     // filter-aware compara r["documents.excluded_at"] literalmente.

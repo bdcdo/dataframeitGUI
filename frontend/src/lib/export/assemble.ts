@@ -14,8 +14,7 @@
 import type { AnswerFieldHashes, DocumentMetadata, PydanticField } from "@/lib/types";
 import { groupBy } from "@/lib/utils";
 import {
-  multiSelectionSet,
-  multiSelectionsAgree,
+  multiAnswersAgree,
 } from "@/lib/compare-multi-options";
 import {
   answerGroupKeys,
@@ -23,10 +22,12 @@ import {
   type ValueEquivalence,
   type ValueEquivalencesByField,
 } from "@/lib/equivalence";
-import { parseAnswerProvenance, withProvenance } from "@/lib/answer-staleness";
-import { isComparedField, isFieldApplicable } from "@/lib/compare-divergence";
+import { withProvenance } from "@/lib/answer-staleness";
+import { isResponseCompared } from "@/lib/compare-divergence";
 import { isFieldVisible } from "@/lib/conditional";
 import { isExportedField } from "@/lib/pydantic-field";
+import { withAccentedSpelling } from "@/lib/accented-spelling";
+import { latestPerRespondent } from "@/lib/latest-per-respondent";
 import type { AutoReviewCell, AutoReviewProvenance } from "@/lib/auto-review-computed";
 import { claimHeader, formatExportValue, formatVerdict } from "./format";
 import { decisionUnderVerdict, effectiveErrorResolution, errorResolutionComment, type EffectiveErrorResolution, type ErrorResolutionRow } from "@/lib/error-resolution";
@@ -76,6 +77,8 @@ export interface ExportResponse {
   /** Rascunho, pela régua da Comparação (`isSubmittedResponse`). */
   is_partial: boolean;
   round_id?: string | null;
+  /** Escolhe a resposta que vale de quem respondeu em mais de uma rodada. */
+  created_at: string;
 }
 
 /** O valor e a proveniência da auto-revisão numa célula. */
@@ -372,7 +375,6 @@ const PENDING_REASON = {
   ambiguous: "ambíguo ou pular",
   fewResponses: "poucas respostas",
   researchers: "divergência entre pesquisadores",
-  uncompared: "respostas divergem e o campo não entra na Comparação",
   llmOnly: "só o LLM respondeu",
   nobody: "ninguém respondeu o campo",
   contradiction: (parent: string) => `julgamento contradiz o campo ${parent}`,
@@ -413,9 +415,7 @@ function groupAgreement(
 ): (responses: ExportResponse[]) => boolean {
   if (field.type === "multi" && field.options?.length) {
     return (responses) =>
-      multiSelectionsAgree(
-        responses.map((response) => multiSelectionSet(response.answers?.[field.name])),
-      );
+      multiAnswersAgree(responses.map((response) => response.answers?.[field.name]));
   }
   const keys = answerGroupKeys(
     applicable.all.map(withProvenance),
@@ -432,31 +432,28 @@ function groupAgreement(
 // mesmo conteúdo aparece escrito de jeitos diferentes ("NI", "N/A"). Sem o LLM
 // no grupo, vence a forma mais frequente, e o empate cai na ordem alfabética
 // para que dois exports do mesmo dado saiam iguais: a ordem das linhas que o
-// Postgres devolve não é estável.
-function groupValue(fieldName: string, group: ExportResponse[], llm: ExportResponse | undefined): string {
-  if (llm && group.includes(llm)) return formatExportValue(llm.answers?.[fieldName]);
-  const counts = new Map<string, number>();
-  for (const r of group) {
-    const value = formatExportValue(r.answers?.[fieldName]);
-    counts.set(value, (counts.get(value) ?? 0) + 1);
-  }
-  return [...counts].sort(([a, na], [b, nb]) => nb - na || a.localeCompare(b, "pt-BR"))[0][0];
+// Postgres devolve não é estável. Escolhido o valor, sai a grafia que o
+// representa no grupo (`withAccentedSpelling`).
+function groupValue(field: PydanticField, group: ExportResponse[], llm: ExportResponse | undefined): string {
+  const answerOf = (r: ExportResponse): unknown => r.answers?.[field.name];
+  const chosen = llm && group.includes(llm)
+    ? answerOf(llm)
+    : [...groupBy(group.map(answerOf), formatExportValue)]
+        .sort(([a, as], [b, bs]) => bs.length - as.length || a.localeCompare(b, "pt-BR"))[0][1][0];
+  return formatExportValue(withAccentedSpelling(chosen, group.map(answerOf), field.options));
 }
 
 // As respostas que contam numa célula que a linha do Gabarito já deu como
 // aplicável, por `isFieldApplicable`, o mesmo predicado da Comparação e da
 // auto-revisão: quem codificou antes de o campo existir, ou respondeu o
 // campo pai com outro valor e por isso não viu este, não tem resposta a
-// comparar, e o branco dele não conta como voto nem como divergência. Campo
-// `llm_only` (que só chega aqui com `fillFromLlm`) não aparece na codificação
-// humana, e o pesquisador nunca o responde: a resposta legada, sem
-// `answer_field_hashes`, passaria por `isFieldApplicable` e o branco dela
-// divergiria do LLM.
+// comparar, e o branco dele não conta como voto nem como divergência. O mesmo
+// vale para quem não recebe a pergunta (`isFieldAskedTo`): o LLM em "Apenas
+// humano" e o pesquisador em `llm_only` (que só chega aqui com `fillFromLlm`).
 function applicableResponses(field: PydanticField, doc: DocResponses): DocResponses {
   return splitResponses(
     doc.all.filter((r) =>
-      (field.target !== "llm_only" || r.respondent_type === "llm") &&
-      isFieldApplicable(field, r.answers, parseAnswerProvenance(r.answer_field_hashes))),
+      isResponseCompared(field, { ...withProvenance(r), respondent_type: r.respondent_type })),
   );
 }
 
@@ -480,13 +477,13 @@ function cellConsensus(
   const allAgree = agree(applicable.all);
   if (allAgree && floor) {
     return {
-      value: groupValue(field.name, applicable.all, applicable.llm),
+      value: groupValue(field, applicable.all, applicable.llm),
       origin: applicable.all.length === 1 ? "um pesquisador" : "consenso",
     };
   }
   if (applicable.humans.length >= 2 && agree(applicable.humans)) {
     return {
-      value: groupValue(field.name, allAgree ? applicable.all : applicable.humans, applicable.llm),
+      value: groupValue(field, allAgree ? applicable.all : applicable.humans, applicable.llm),
       origin: "consenso",
     };
   }
@@ -623,7 +620,7 @@ function resolveCell(
   const agree = groupAgreement(field, applicable, ctx.equivalencesByField.get(field.name) ?? []);
   const consensus = cellConsensus(field, applicable, agree, doc.all.length, ctx.minResponses);
   if (consensus !== null) return consensus;
-  const signals = pendingSignals(field, doc, applicable, agree, ctx.minResponses);
+  const signals = pendingSignals(doc, applicable, agree, ctx.minResponses);
   return { reason: pendingReason(docId, field.name, ctx, signals) };
 }
 
@@ -642,13 +639,10 @@ function uncodedCell(field: PydanticField, applicable: DocResponses, fillFromLlm
 // O que decide o motivo de uma célula que ficou sem consenso.
 interface PendingSignals {
   researchersDiverge: boolean;
-  /** O campo entra na Comparação (`isComparedField`). */
-  inComparison: boolean;
   fewResponses: boolean;
 }
 
 function pendingSignals(
-  field: PydanticField,
   doc: DocResponses,
   applicable: DocResponses,
   agree: (responses: ExportResponse[]) => boolean,
@@ -657,11 +651,6 @@ function pendingSignals(
   const allAgree = agree(applicable.all);
   return {
     researchersDiverge: applicable.humans.length >= 2 && !agree(applicable.humans),
-    // A regra de `computeDivergentFieldNames` pede também duas ou mais
-    // respostas que contam e divergem; os dois usos em `pendingReason` já
-    // garantem isso (pesquisadores divergentes, ou `fewResponses` falso). O
-    // campo em si sai do mesmo predicado da fila e do gabarito.
-    inComparison: isComparedField(field),
     // As que contam concordam e mesmo assim não fizeram consenso, então só o
     // piso `minResponses` as barrou; ou o documento todo fica abaixo do piso
     // sem dois pesquisadores.
@@ -674,7 +663,7 @@ function pendingReason(docId: string, fieldName: string, ctx: CellContext, signa
   // Pesquisadores que divergem entre si vêm antes da auto-revisão: ela confronta
   // o LLM com um pesquisador só por campo, e a divergência com os demais é
   // resolvida na Comparação, também nos projetos de auto-revisão.
-  if (signals.researchersDiverge && signals.inComparison) return PENDING_REASON.researchers;
+  if (signals.researchersDiverge) return PENDING_REASON.researchers;
   const auto = ctx.autoReview.get(key);
   const autoReason = auto ? AUTO_REVIEW_CELL[auto.provenance] : null;
   if (autoReason) return autoReason;
@@ -682,14 +671,12 @@ function pendingReason(docId: string, fieldName: string, ctx: CellContext, signa
   // validade (`review-validity.ts`), porque a pergunta mudou depois delas.
   if (ctx.reviewedCells.has(key)) return PENDING_REASON.questionChanged;
   if (signals.fewResponses) return PENDING_REASON.fewResponses;
-  return arbitrationReason(docId, ctx, signals.inComparison);
+  return arbitrationReason(docId, ctx);
 }
 
-// Quando a regra da Comparação não vê a divergência (campo fora de
-// `isComparedField`), ninguém vai arbitrar. Quando vê, a divergência só tem quem a arbitre se o
-// documento tem atribuição de comparação na rodada atual.
-function arbitrationReason(docId: string, ctx: CellContext, inComparison: boolean): string {
-  if (!inComparison) return PENDING_REASON.uncompared;
+// A divergência só tem quem a arbitre se o documento tem atribuição de
+// comparação na rodada atual.
+function arbitrationReason(docId: string, ctx: CellContext): string {
   const unassigned = ctx.comparedDocumentIds !== undefined && !ctx.comparedDocumentIds.has(docId);
   return unassigned ? PENDING_REASON.unassigned : PENDING_REASON.arbitration;
 }
@@ -768,7 +755,7 @@ function recordCell(cells: DocCells, line: GabaritoLine, field: PydanticField, o
   settleCell(line.row, field, outcome.value);
 }
 
-function splitResponses(all: ExportResponse[] = []): DocResponses {
+function splitResponses(all: ExportResponse[]): DocResponses {
   return {
     all,
     humans: all.filter((r) => r.respondent_type !== "llm"),
@@ -792,7 +779,7 @@ function resolveOpenCells(input: {
   const pendingRows: string[][] = [];
   const llmOnlyRows: string[][] = [];
   for (const { id: docId } of input.baseDocs) {
-    const doc = splitResponses(responsesByDoc.get(docId));
+    const doc = splitResponses(latestPerRespondent(responsesByDoc.get(docId) ?? []));
     const verdictFields = input.verdictsByDoc.get(docId)?.fields;
     const { filled, notApplicable, pending, fromLlm } = resolveDocCells(docId, doc, verdictFields, input.exportableFields, input.ctx);
     if (filled.size > 0) filledByDoc.set(docId, filled);

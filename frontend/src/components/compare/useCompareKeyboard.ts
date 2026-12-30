@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { toast } from "sonner";
 import { copiedVerdictInDomain, OUT_OF_DOMAIN_VOTE_MESSAGE } from "@/lib/review-validity";
-import { formatCardAnswer } from "@/lib/verdict-display";
+import { formatCardGroup } from "@/lib/verdict-display";
 import type { PydanticField } from "@/lib/types";
 import type {
   FieldResponse,
@@ -44,7 +44,7 @@ function prepareGroupVote(
 ): void {
   // O mesmo texto que o clique no card grava: por outro caminho, a mesma
   // resposta escolhida por dois revisores sairia como divergência.
-  const displayAnswer = formatCardAnswer(group[0].answer);
+  const displayAnswer = formatCardGroup(group.map((response) => response.answer), currentField?.options);
   if (!copiedVerdictInDomain(displayAnswer, currentField)) {
     toast.error(OUT_OF_DOMAIN_VOTE_MESSAGE, { id: "compare-out-of-domain" });
     return;

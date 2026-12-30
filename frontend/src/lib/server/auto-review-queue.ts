@@ -92,7 +92,7 @@ export async function loadAutoReviewQueue(
       readAllOrThrow(QUEUE, fetchLatestResponses<AutoReviewResponse>(
         client,
         projectId,
-        "is_partial, answers, answer_field_hashes",
+        "is_partial, created_at, answers, answer_field_hashes",
         documentIds,
       )),
     ),

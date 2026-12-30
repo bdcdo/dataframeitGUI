@@ -16,14 +16,15 @@ import {
 import { isCodingComplete } from "@/lib/coding-completeness";
 import {
   computeDivergentFieldNames,
-  isComparedField,
+  isAnsweredByBoth,
   isFieldApplicable,
 } from "@/lib/compare-divergence";
-import { multiSelectionsAgree, multiSelectionSet } from "@/lib/compare-multi-options";
+import { multiAnswersAgree } from "@/lib/compare-multi-options";
 import { equivalenceValueKey, type ValueEquivalencesByField } from "@/lib/equivalence";
 import { isSubmittedResponse } from "@/lib/compare-version";
 import { cellKey } from "@/lib/review-validity";
 import type { AnswerFieldHashes, ArbitrationVerdict, PydanticField, SelfVerdict } from "@/lib/types";
+import { latestPerRespondent } from "@/lib/latest-per-respondent";
 import { groupBy } from "@/lib/utils";
 
 /** Resposta corrente (`is_latest`), humana ou do LLM. */
@@ -35,6 +36,7 @@ export interface AutoReviewResponse {
   answers: Record<string, unknown> | null;
   answer_field_hashes?: AnswerFieldHashes;
   is_partial: boolean;
+  created_at: string;
 }
 
 /**
@@ -161,11 +163,12 @@ export function pendingSelfReviews(
 
 interface Answered extends ProvenancedAnswers {
   response: AutoReviewResponse;
+  respondent_type: string;
   answers: Record<string, unknown>;
 }
 
 function answered(response: AutoReviewResponse): Answered {
-  return { response, ...withProvenance(response), answers: response.answers ?? {} };
+  return { response, respondent_type: response.respondent_type, ...withProvenance(response), answers: response.answers ?? {} };
 }
 
 interface Coder extends Answered {
@@ -187,7 +190,7 @@ function documentCoders(
   llm: Answered,
   { fields, equivalencesByField }: Pick<AutoReviewInput, "fields" | "equivalencesByField">,
 ): Coder[] {
-  return humans
+  return latestPerRespondent(humans)
     .map((response) => {
       const human = answered(response);
       return {
@@ -215,7 +218,7 @@ function computeCell(
     lapsedDecisionId: decisions[0]?.id ?? null,
     awaiting: [],
   };
-  if (!isComparedField(field)) return cell;
+  if (!isAnsweredByBoth(field)) return cell;
   if (!fieldExistedWhenCoded(llm.provenance, field.name)) return { ...cell, provenance: "pergunta_alterada" };
   if (!isFieldApplicable(field, llm.answers, llm.provenance)) return cell;
   const applicable = coders.filter((coder) => isFieldApplicable(field, coder.answers, coder.provenance));
@@ -276,7 +279,7 @@ function isStillValid(
 function sameValue(field: PydanticField, judged: unknown, current: unknown): boolean {
   if (judged === current) return true;
   if (field.type === "multi" && field.options?.length) {
-    return multiSelectionsAgree([multiSelectionSet(judged), multiSelectionSet(current)]);
+    return multiAnswersAgree([judged, current]);
   }
   return equivalenceValueKey(judged ?? null) === equivalenceValueKey(current ?? null);
 }

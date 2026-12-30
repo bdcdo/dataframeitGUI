@@ -132,6 +132,19 @@ export function isExportedField(field: { target?: PydanticFieldTarget | null }, 
   return isHumanField(field) || (fillFromLlm && resolveTarget(field.target) === "llm_only");
 }
 
+/** Se quem responde (humano ou LLM) recebe a pergunta. */
+export function isFieldAskedTo(
+  field: { target?: PydanticFieldTarget | null },
+  respondentType: string,
+): boolean {
+  return respondentType === "llm" ? isLlmField(field) : isHumanField(field);
+}
+
+function isLlmField(field: { target?: PydanticFieldTarget | null }): boolean {
+  const target = resolveTarget(field.target);
+  return target !== "human_only" && target !== "none";
+}
+
 export function resolveAllowOther(value: boolean | null | undefined): boolean {
   return value ?? false;
 }

@@ -103,7 +103,7 @@ export async function getExportDataset(
     ),
     // `is_partial` marca o rascunho (`AssembleInput.includeDrafts`); sem a
     // coluna, toda resposta contaria como rascunho.
-    fetchLatestResponses<ExportResponse>(supabase, projectId, "respondent_name, answers, answer_field_hashes, is_partial"),
+    fetchLatestResponses<ExportResponse>(supabase, projectId, "respondent_name, answers, answer_field_hashes, is_partial, created_at"),
     reviewsRead,
     fetchAllAfterId<ErrorResolutionRow>(() => supabase.rpc("read_error_resolutions", { p_project_id: projectId })),
     // `field_hash` vem junto: equivalência de outra versão da pergunta não

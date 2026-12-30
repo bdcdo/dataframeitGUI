@@ -81,6 +81,8 @@ interface RawResponseRow extends ResponseLabelRow {
   answers: Record<string, unknown> | null;
   answer_field_hashes?: AnswerFieldHashes;
   document_id: string;
+  is_partial: boolean;
+  created_at: string;
   documents?: unknown;
 }
 

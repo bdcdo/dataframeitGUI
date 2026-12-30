@@ -12,6 +12,7 @@ import {
   isFieldStale,
   parseAnswerProvenance,
 } from "@/lib/answer-staleness";
+import { isFieldAskedTo } from "@/lib/pydantic-field";
 import type { PydanticField } from "@/lib/types";
 import type {
   CompareDocument,
@@ -57,9 +58,13 @@ export function useCompareFieldData({
   projectVersion,
   equivalencesByField,
 }: UseCompareFieldDataParams): CompareFieldData {
+  // Em "Apenas humano" o LLM não entra: nem card, nem ausência.
   const docResponses = useMemo(
-    () => (currentDoc ? responses[currentDoc.id] || [] : []),
-    [currentDoc, responses],
+    () =>
+      ((currentDoc && responses[currentDoc.id]) || []).filter(
+        (r) => !currentField || isFieldAskedTo(currentField, r.respondent_type),
+      ),
+    [currentDoc, currentField, responses],
   );
 
   const currentFieldHashes = useMemo(() => buildFieldHashMap(fields), [fields]);
