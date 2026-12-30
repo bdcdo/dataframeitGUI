@@ -120,6 +120,7 @@ describe("dateProblem", () => {
 
   it("diz até que dia o mês vai", () => {
     expect(dateProblem("29/02/2023")?.message).toBe("Data inválida: fevereiro de 2023 só vai até o dia 28.");
+    expect(dateProblem("12/1X/2024")?.message).toBe("Mês inválido: use de 1 a 12.");
     expect(dateProblem("31/04/2024")?.message).toBe("Data inválida: abril só vai até o dia 30.");
   });
 });

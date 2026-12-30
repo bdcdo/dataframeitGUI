@@ -6,6 +6,8 @@ frontend. Ver comentário no módulo sobre divergências com
 ``dataframeit.conditional``.
 """
 
+import pytest
+
 from services.condition_evaluator import evaluate_condition
 from services.llm_runner import _prune_inactive_conditionals
 
@@ -101,6 +103,15 @@ def test_exists_true_with_empty_string_hides():
 def test_exists_true_with_empty_list_hides():
     conds = {"follow": {"field": "trigger", "exists": True}}
     assert _postprocess({"trigger": [], "follow": "orphan"}, conds) == {"trigger": []}
+
+
+@pytest.mark.parametrize("blank", ["   ", "Outro: ", "Outro:   ", ["Outro: "]])
+def test_exists_true_with_blank_text_hides(blank):
+    """Mesma regra de ``withoutBlankText`` no app: a tela esconde a dependente."""
+    conds = {"follow": {"field": "trigger", "exists": True}}
+    assert _postprocess({"trigger": blank, "follow": "orphan"}, conds) == {
+        "trigger": blank
+    }
 
 
 def test_exists_false_with_empty_string_keeps():

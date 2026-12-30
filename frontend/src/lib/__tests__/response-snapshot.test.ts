@@ -688,4 +688,24 @@ describe("buildPersistedResponseSnapshot: pergunta alterada", () => {
   it("codificação nova também leva o carimbo do que foi mostrado", () => {
     expect(hashes(build({ existing: null, presentedHashes: { q1: "do-meio" } }))).toEqual({ q1: "do-meio" });
   });
+
+  it.each([["   "], ["Outro: "]])("reenviar sem mexer o %j já gravado não conta como revisar", (stored) => {
+    const result = build({
+      fields: [stored.trim() ? { ...q(), allow_other: true } : { ...q(), type: "text", options: null }],
+      existing: { answers: { q1: stored }, provenance: parseAnswerProvenance({ q1: "velho" }) },
+      rawSubmittedAnswers: { q1: stored },
+    });
+    expect(hashes(result)).toEqual({ q1: "velho" });
+    expect(result.stampsCurrentSchema).toBe(false);
+  });
+
+  it("a condicional por diferença respondida com Outro sem texto continua na tela ao reabrir", () => {
+    const fields = [
+      { ...q(["Sim", "Não"]), required: false, allow_other: true },
+      { name: "q2", type: "text" as const, options: null, description: "", condition: { field: "q1", not_equals: "Não" } },
+    ];
+    const saved = build({ fields, existing: null, rawSubmittedAnswers: { q1: "Outro: ", q2: "x" } });
+    expect(saved.persistedAnswers).toEqual({ q1: "", q2: "x" });
+    expect(sanitizeStoredAnswers(fields, saved.persistedAnswers)).toEqual({ q1: "", q2: "x" });
+  });
 });

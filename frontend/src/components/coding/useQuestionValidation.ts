@@ -152,7 +152,9 @@ export function useQuestionValidation(
       pointAtFields([...unanswered, ...invalidDates]);
       toast.warning(
         invalidDates.size > 0
-          ? "Corrija a data inválida antes de enviar"
+          ? unanswered.some((name) => !invalidDates.has(name))
+            ? "Preencha as perguntas obrigatórias e corrija a data inválida"
+            : "Corrija a data inválida antes de enviar"
           : "Preencha todas as perguntas obrigatórias",
       );
       return;

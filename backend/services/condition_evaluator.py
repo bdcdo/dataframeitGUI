@@ -7,7 +7,8 @@ pruning de respostas no backend concorde com a visibilidade do campo na UI. O
 - ``not_equals``/``not_in`` com gatilho ausente — Python trata ``None != "x"``
   como True (mantém); o frontend esconde.
 - ``exists: True`` com ``""`` ou ``[]`` — ``dataframeit`` só checa ``is not None``;
-  o frontend também considera string/array vazios como "não existe".
+  o frontend também considera string/array vazios como "não existe", assim como o
+  texto só de espaços e o "Outro" sem texto (``blank-text.ts``).
 
 Manter as semânticas alinhadas evita respostas órfãs (armazenadas no banco,
 invisíveis na UI de coding).
@@ -75,12 +76,23 @@ def _eval_not_in(value: Any, condition: dict) -> bool:
     return not any(_matches_scalar(value, t) for t in targets)
 
 
+_OTHER_PREFIX = "Outro: "
+
+
+def _is_blank_text(value: Any) -> bool:
+    return isinstance(value, str) and value.removeprefix(_OTHER_PREFIX).strip() == ""
+
+
 def _eval_exists(value: Any, condition: dict) -> bool:
-    exists = (
-        value is not None
-        and not (isinstance(value, str) and value == "")
-        and not (isinstance(value, list) and len(value) == 0)
-    )
+    if isinstance(value, list):
+        exists = any(
+            not (
+                isinstance(v, str) and v.startswith(_OTHER_PREFIX) and _is_blank_text(v)
+            )
+            for v in value
+        )
+    else:
+        exists = value is not None and not _is_blank_text(value)
     return exists == bool(condition["exists"])
 
 

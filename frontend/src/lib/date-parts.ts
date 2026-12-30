@@ -57,7 +57,7 @@ const PART_PROBLEMS: Record<DatePartName, { outOfRange: string; incomplete: stri
 function partProblem(value: string, part: DatePartName): DateProblem | null {
   if (!value) return null;
   const padded = padDatePart(value, part);
-  if (isPartOutOfRange(padded, part)) {
+  if (!/^\d+$/.test(padded) || isPartOutOfRange(padded, part)) {
     return { part, message: PART_PROBLEMS[part].outOfRange, incomplete: false };
   }
   return padded.length === (part === "year" ? 4 : 2)

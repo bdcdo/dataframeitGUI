@@ -57,6 +57,17 @@ export function hasInvalidDate(field: PydanticField, value: unknown): boolean {
 // (useQuestionValidation), para que a UI não mantenha uma cópia que possa derivar.
 export function isFieldAnswered(field: PydanticField, value: unknown): boolean {
   if (isBlankAnswer(value) || hasInvalidDate(field, value)) return false;
+  return wasFieldAnswered(field, value);
+}
+
+/**
+ * A régua para a codificação que já foi enviada. O texto só de espaços e a data
+ * inválida passavam quando ela foi feita, e contá-los como falta agora tiraria da
+ * auto-revisão uma codificação concluída.
+ */
+export function wasFieldAnswered(field: PydanticField, value: unknown): boolean {
+  if (value === undefined || value === null || value === "") return false;
+  if (Array.isArray(value) && value.length === 0) return false;
   if (field.type === "single" && isIncompleteOther(value)) return false;
   if (field.type === "multi" && Array.isArray(value) && value.some(isIncompleteOther)) return false;
   if (field.subfields?.length) return isSubfieldGroupAnswered(field, value);
@@ -113,10 +124,10 @@ function isMissingRequiredHumanField(
   field: PydanticField,
   answers: Record<string, unknown>,
   provenance: AnswerProvenance,
+  answered = isFieldAnswered,
 ): boolean {
   return (
-    isRequiredHumanField(field, answers, provenance) &&
-    !isFieldAnswered(field, answers[field.name])
+    isRequiredHumanField(field, answers, provenance) && !answered(field, answers[field.name])
   );
 }
 
@@ -167,4 +178,15 @@ export function isCodingComplete(
   provenance: AnswerProvenance = LEGACY_UNKNOWN,
 ): boolean {
   return !fields.some((field) => isMissingRequiredHumanField(field, answers, provenance));
+}
+
+/** `isCodingComplete` para a codificação já enviada; ver `wasFieldAnswered`. */
+export function wasCodingComplete(
+  fields: PydanticField[],
+  answers: Record<string, unknown>,
+  provenance: AnswerProvenance,
+): boolean {
+  return !fields.some((field) =>
+    isMissingRequiredHumanField(field, answers, provenance, wasFieldAnswered),
+  );
 }

@@ -13,7 +13,7 @@ import {
   fieldExistedWhenCoded,
   type ProvenancedAnswers,
 } from "@/lib/answer-staleness";
-import { isCodingComplete } from "@/lib/coding-completeness";
+import { wasCodingComplete } from "@/lib/coding-completeness";
 import {
   computeDivergentFieldNames,
   isAnsweredByBoth,
@@ -196,7 +196,7 @@ function documentCoders(
       return {
         ...human,
         divergent: new Set(computeDivergentFieldNames(fields, [human, llm], equivalencesByField)),
-        finished: isSubmittedResponse(response) && isCodingComplete(fields, human.answers, human.provenance),
+        finished: isSubmittedResponse(response) && wasCodingComplete(fields, human.answers, human.provenance),
       };
     })
     .sort((a, b) => (a.id < b.id ? -1 : 1));

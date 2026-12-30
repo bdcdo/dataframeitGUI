@@ -71,8 +71,8 @@ export function isFieldVisible(
 
 // Cliente: as respostas como a tela as mostra e envia, com `null` nas condicionais
 // ocultas. O formulário guarda o que foi digitado nelas e deriva esta view a cada
-// mudança, para que voltar a opção que abre a pergunta traga o texto de novo. É também o núcleo da fronteira abaixo, que lê a
-// visibilidade final nesta mesma view. Ponto-fixo: limpar uma condicional pode
+// mudança, para que voltar a opção que abre a pergunta traga o texto de novo. É
+// também o núcleo da fronteira abaixo, que lê a visibilidade final nesta mesma view. Ponto-fixo: limpar uma condicional pode
 // esconder outra que dependia dela, então iteramos até estabilizar. Trabalha sobre uma
 // view copy-on-write (clona só na primeira limpeza), marcando cada órfão com
 // valor como `null` para reavaliar a visibilidade em cascata — `null` e chave
