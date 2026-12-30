@@ -37,6 +37,7 @@ from services.condition_evaluator import (
 from services.schema_model import (
     SUBFIELD_SEPARATOR,
     build_model_from_fields,
+    subfield_is_expected,
     subfield_map,
 )
 from services.supabase_client import get_supabase
@@ -328,25 +329,20 @@ def _persist_run_error(
         logger.exception("Failed to UPDATE llm_runs error for job %s", job_id)
 
 
+def _has_content(value) -> bool:
+    """Se um valor de resposta tem algo além de branco."""
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, (list, dict)):
+        return bool(value)
+    return value is not None
+
+
 def _answers_have_content(answers: dict) -> bool:
-    """True se algum field tem valor significativo. Espelha
-    LlmResponseRow.classifyResponse no frontend para counters consistentes.
+    """True se algum field tem valor significativo. Espelha `classifyResponse` no
+    frontend para counters consistentes.
     """
-    for v in answers.values():
-        if v is None:
-            continue
-        if isinstance(v, str):
-            if v.strip():
-                return True
-        elif isinstance(v, list):
-            if v:
-                return True
-        elif isinstance(v, dict):
-            if v:
-                return True
-        else:
-            return True
-    return False
+    return any(_has_content(v) for v in answers.values())
 
 
 def _is_nan(val) -> bool:
@@ -926,6 +922,15 @@ def _documents_in_scope(sb, project_id: str, columns: str):
     )
 
 
+def _readable_documents(sb, project_id: str, columns: str):
+    """Os documentos do escopo que o LLM tem como ler.
+
+    PDF escaneado, sem texto extraído (#1100), fica fora já da escolha, para não
+    ocupar vaga da amostra nem virar resposta vazia.
+    """
+    return _documents_in_scope(sb, project_id, columns).neq("text", "")
+
+
 def _count_documents_without_text(
     sb, project_id: str, document_ids: list[str] | None
 ) -> int:
@@ -947,8 +952,7 @@ def _document_response_counts(
     """
     return _select_all(
         lambda: (
-            _documents_in_scope(sb, project_id, "id, responses(count)")
-            .neq("text", "")
+            _readable_documents(sb, project_id, "id, responses(count)")
             .eq("responses.project_id", project_id)
             .eq("responses.respondent_type", "llm")
             .eq("responses.is_latest", True)
@@ -984,20 +988,18 @@ def _load_documents_for_run(
     Com quase todo o escopo escolhido, a segunda fase lê o escopo paginado e
     descarta o resto (ver `_SCOPE_READ_MIN_FRACTION`).
     """
-
-    # PDF escaneado, sem texto extraído (#1100): fora já da escolha, para não
-    # ocupar vaga da amostra nem virar resposta vazia.
-    def in_scope(columns: str):
-        return _documents_in_scope(sb, project_id, columns).neq("text", "")
-
-    full_documents = partial(in_scope, "id, text, title, external_id")
+    full_documents = partial(
+        _readable_documents, sb, project_id, "id, text, title, external_id"
+    )
     if filter_mode == "all":
         return _select_all(full_documents, document_ids)
 
     if filter_mode in ("pending", "max_responses"):
         candidates = _document_response_counts(sb, project_id, document_ids)
     else:
-        candidates = _select_all(partial(in_scope, "id"), document_ids)
+        candidates = _select_all(
+            partial(_readable_documents, sb, project_id, "id"), document_ids
+        )
     chosen_ids = _choose_document_ids(
         candidates,
         filter_mode,
@@ -1568,16 +1570,17 @@ def _active_expected_fields(
 
 
 def _is_answered(question: dict, value) -> bool:
-    """Se o valor responde a pergunta, como `isFieldAnswered` no frontend."""
+    """Se o valor responde a pergunta; na composta, os subcampos obrigatórios
+    precisam estar preenchidos (a régua de `isFieldAnswered` no frontend)."""
     if not isinstance(value, dict):
-        return _answers_have_content({"": value})
-    filled = {key for key, v in value.items() if _answers_have_content({"": v})}
-    required = {
+        return _has_content(value)
+    filled = {key for key, v in value.items() if _has_content(v)}
+    expected = {
         s["key"]
         for s in question.get("subfields") or []
-        if s.get("required") and question.get("subfield_rule") != "at_least_one"
+        if subfield_is_expected(question, s)
     }
-    return bool(filled) and required <= filled
+    return bool(filled) and expected <= filled
 
 
 def _build_processed_llm_row(
