@@ -158,6 +158,26 @@ interface UseAssignedCodingParams extends ServerCoding {
   ) => void;
 }
 
+// O rascunho local é registrado a partir do estado já reduzido, não de dentro
+// dos handlers: `handleAnswer` despacha e não vê o resultado. O guard de sujeira é
+// o que impede que abrir um documento limpo registre o conteúdo do servidor
+// como se fosse edição.
+function useRecordedDraft({
+  docId,
+  answers,
+  notes,
+  isDirty,
+  recordDraft,
+}: CodingSnapshot &
+  Pick<UseAssignedCodingParams, "isDirty" | "recordDraft"> & { docId: string | undefined }) {
+  useEffect(() => {
+    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent
+    if (!docId || !isDirty(docId)) return;
+    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent
+    recordDraft(docId, { answers, notes });
+  }, [docId, answers, notes, isDirty, recordDraft]);
+}
+
 /**
  * Estado e handlers do modo Atribuídos. Vive no container (chamado por
  * `CodingPage`), então sobrevive à troca de modo Atribuídos↔Explorar.
@@ -227,17 +247,8 @@ export function useAssignedCoding({
     dispatch({ type: "serverChanged", isDirty });
   }, [server, isDirty]);
 
-  // O rascunho local é registrado a partir do estado já reduzido, não de dentro
-  // dos handlers: `handleAnswer` despacha e não vê o resultado. O guard de sujeira é
-  // o que impede que abrir um documento limpo registre o conteúdo do servidor
-  // como se fosse edição.
   const docId = currentDoc?.id;
-  useEffect(() => {
-    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent
-    if (!docId || !isDirty(docId)) return;
-    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent
-    recordDraft(docId, { answers: docAnswers, notes: docNotes });
-  }, [docId, docAnswers, docNotes, isDirty, recordDraft]);
+  useRecordedDraft({ docId, answers: docAnswers, notes: docNotes, isDirty, recordDraft });
 
   const handleAnswer = useCallback(
     (fieldName: string, value: unknown) => {

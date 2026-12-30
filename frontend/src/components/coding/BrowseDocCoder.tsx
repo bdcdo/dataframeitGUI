@@ -53,39 +53,19 @@ interface BrowseDocCoderProps extends ForwardedCodingProps {
   doc: CodingDocument;
 }
 
-/**
- * Coder de um único documento do modo Explorar. Filho **keyed por docId** no
- * container: o estado editável é semeado via lazy `useState` a partir do `doc`
- * já carregado (sem `setState` em effect), e remonta limpo a cada doc.
- *
- * Não guarda o doc selecionado em estado no container nem usa effect de
- * deep-link — é o que mantém o `CodingPage` sem estado derivado nem `setState`
- * em effect (o débito de react-doctor que o refactor zera). O rascunho é
- * reportado para cima (`onDraftChange`) para o container registrá-lo no
- * rascunho local e marcar o documento como não enviado.
- */
-export function BrowseDocCoder({
-  doc,
-  fields,
-  submitting,
-  readOnly,
-  isFullscreen,
-  title,
-  responseCount,
-  onToggleFullscreen,
-  onReorder,
-  onSubmit,
-  onDraftChange,
-  outOfScope,
-}: BrowseDocCoderProps) {
+interface TypedDraftParams extends Pick<BrowseDocCoderProps, "fields" | "submitting" | "onDraftChange"> {
+  initial: CodingDraft;
+}
+
+function useTypedDraft({ initial, fields, submitting, onDraftChange }: TypedDraftParams) {
   // Tudo o que foi digitado, inclusive numa condicional que outra resposta
   // escondeu: se a opção voltar, o texto volta. O painel, o rascunho e o envio
   // recebem `clearHiddenConditionalAnswers` disto, como no modo Atribuídos.
   const [typedAnswers, setTypedAnswers] = useState<Record<string, unknown>>(
-    () => doc.initialAnswers,
+    () => initial.answers,
   );
   const answers = useVisibleAnswers(fields, typedAnswers);
-  const [notes, setNotes] = useState(() => doc.initialNotes);
+  const [notes, setNotes] = useState(() => initial.notes);
 
   // Espelho do rascunho corrente. Lê/escreve sempre o valor atual (não a
   // closure), então edições no mesmo tick não se sobrescrevem e os callbacks
@@ -123,6 +103,41 @@ export function BrowseDocCoder({
     },
     [submitting, updateDraft],
   );
+
+  return { answers, notes, handleAnswer, handleNotesChange };
+}
+
+/**
+ * Coder de um único documento do modo Explorar. Filho **keyed por docId** no
+ * container: o estado editável é semeado via lazy `useState` a partir do `doc`
+ * já carregado (sem `setState` em effect), e remonta limpo a cada doc.
+ *
+ * Não guarda o doc selecionado em estado no container nem usa effect de
+ * deep-link — é o que mantém o `CodingPage` sem estado derivado nem `setState`
+ * em effect (o débito de react-doctor que o refactor zera). O rascunho é
+ * reportado para cima (`onDraftChange`) para o container registrá-lo no
+ * rascunho local e marcar o documento como não enviado.
+ */
+export function BrowseDocCoder({
+  doc,
+  fields,
+  submitting,
+  readOnly,
+  isFullscreen,
+  title,
+  responseCount,
+  onToggleFullscreen,
+  onReorder,
+  onSubmit,
+  onDraftChange,
+  outOfScope,
+}: BrowseDocCoderProps) {
+  const { answers, notes, handleAnswer, handleNotesChange } = useTypedDraft({
+    initial: { answers: doc.initialAnswers, notes: doc.initialNotes },
+    fields,
+    submitting,
+    onDraftChange,
+  });
 
   // Devolve o que o container devolveu: é este valor que faz o painel rolar até
   // a obrigatória que o servidor ainda vê em aberto (#608).
