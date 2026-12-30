@@ -18,6 +18,7 @@ const base = {
   readOnly: false,
   submitting: false,
   missingRequiredCount: 0,
+  invalidOptionalCount: 0,
   toReviewCount: 0,
   onClick: () => {},
 };
@@ -42,6 +43,11 @@ describe("SubmitBar — precedência de estados", () => {
   it("pendência (singular): 1 obrigatória", () => {
     render(<SubmitBar {...base} missingRequiredCount={1} />);
     expect(screen.getByRole("button", { name: /Falta 1 obrigatória/ })).toBeTruthy();
+  });
+
+  it("data inválida em pergunta opcional também é pendência", () => {
+    render(<SubmitBar {...base} invalidOptionalCount={1} />);
+    expect(screen.getByRole("button", { name: "Corrija 1 data inválida" })).toBeTruthy();
   });
 
   it("salvando vence pendência: mostra o estado de salvamento e desabilita", () => {

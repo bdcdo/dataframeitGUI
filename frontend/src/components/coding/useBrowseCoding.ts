@@ -144,7 +144,7 @@ export function useBrowseCoding({
         if (result.success) {
           markClean(browseDocId);
           const draftRemains = submitConfirmed(browseDocId, { answers, notes });
-          notifySaved(result.missingRequiredFields, fields);
+          notifySaved(result.missingRequiredFields, fields, answers);
           markResponded(browseDocId);
           browseDraftRef.current = null;
           // Save com obrigatórias em aberto mantém o doc ABERTO, pelo mesmo

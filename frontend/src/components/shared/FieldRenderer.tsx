@@ -28,8 +28,9 @@ import { OTHER_PREFIX, isOtherValue } from "@/lib/other-option";
 import { NOT_INFORMED } from "@/lib/sentinels";
 import { isSubfieldRecord, readLegacyGroupText } from "@/lib/subfield-value";
 import {
-  arePartsValid,
   buildDateValue,
+  dateProblem,
+  describePartialDate,
   type DateParts,
   type DatePartName,
   isPartOutOfRange,
@@ -46,6 +47,21 @@ interface FieldRendererProps {
   field: PydanticField;
   value: unknown;
   onChange: (value: unknown) => void;
+}
+
+/**
+ * Guarda, enquanto a pergunta está na tela, o que uma opção pronta tirou do campo
+ * ("Outro" desmarcado, "Não informada", resposta pronta), para desfazer a troca
+ * trazer o texto de volta. O que está guardado aqui não é enviado.
+ */
+function useSetAside<T>() {
+  const ref = useRef<T | null>(null);
+  return {
+    setAside: (typed: T) => {
+      ref.current = typed;
+    },
+    bringBack: (blank: T): T => ref.current ?? blank,
+  };
 }
 
 const otherText = (v: string) => v.slice(OTHER_PREFIX.length);
@@ -76,6 +92,11 @@ function DateFieldRenderer({
   const activeSentinel = sentinels.find((o) => value === o);
   const isNotInformed = value === NOT_INFORMED;
   const isSentinelActive = Boolean(activeSentinel) || isNotInformed;
+  const { setAside, bringBack } = useSetAside<string>();
+  const toggleSentinel = (sentinel: string) => {
+    if (!isSentinelActive) setAside(value);
+    onChange(value === sentinel ? bringBack("") : sentinel);
+  };
 
   const externalForUI = isSentinelActive ? "" : value;
   const [parts, setParts] = useState<DateParts>(() =>
@@ -128,12 +149,13 @@ function DateFieldRenderer({
     ];
     setParts(next);
 
-    // Don't persist invalid values (e.g. day=32). User sees aria-invalid red
-    // border and can correct; once back in range, onChange resumes.
-    if (arePartsValid(next)) {
-      onChange(buildDateValue(...next));
-      if (part === "day" && v.length === 2) pendingFocusRef.current = "month";
-      else if (part === "month" && v.length === 2) pendingFocusRef.current = "year";
+    // Sempre repassa o que está na tela, inclusive o inválido: segurá-lo deixava a
+    // data anterior valendo como resposta. Quem barra o envio é a régua
+    // (`isFieldAnswered`).
+    onChange(buildDateValue(...next));
+    if (v.length === 2 && !isPartOutOfRange(v, part)) {
+      if (part === "day") pendingFocusRef.current = "month";
+      else if (part === "month") pendingFocusRef.current = "year";
     }
   };
 
@@ -152,7 +174,7 @@ function DateFieldRenderer({
     const next: DateParts = [parts[0], parts[1], parts[2]];
     next[idx] = padded;
     setParts(next);
-    if (arePartsValid(next)) onChange(buildDateValue(...next));
+    onChange(buildDateValue(...next));
   };
 
   const handleClear = () => {
@@ -161,6 +183,22 @@ function DateFieldRenderer({
   };
 
   const hasContent = Boolean(day || month || year);
+
+  const hintId = useId();
+  const [focusedPart, setFocusedPart] = useState<DatePartName | null>(null);
+  const typed = buildDateValue(...parts);
+  const problem = dateProblem(typed);
+  // Quem ainda digita o ano não erra a cada tecla.
+  const shownProblem = problem?.incomplete && problem.part === focusedPart ? null : problem;
+  const partialDate = describePartialDate(typed);
+  const focusPart = (part: DatePartName, input: HTMLInputElement) => {
+    setFocusedPart(part);
+    input.select();
+  };
+  const partProps = (part: DatePartName) => ({
+    "aria-invalid": shownProblem?.part === part,
+    "aria-describedby": hintId,
+  });
 
   return (
     <div className="space-y-2">
@@ -173,7 +211,7 @@ function DateFieldRenderer({
             "h-7 text-xs",
             isNotInformed && "bg-brand-muted text-brand border-brand",
           )}
-          onClick={() => onChange(isNotInformed ? "" : NOT_INFORMED)}
+          onClick={() => toggleSentinel(NOT_INFORMED)}
         >
           {isNotInformed && <Check className="mr-1 size-3" />}
           Não informada
@@ -190,7 +228,7 @@ function DateFieldRenderer({
                 "h-7 text-xs",
                 active && "bg-brand-muted text-brand border-brand",
               )}
-              onClick={() => onChange(active ? "" : opt)}
+              onClick={() => toggleSentinel(opt)}
             >
               {active && <Check className="mr-1 size-3" />}
               {opt}
@@ -213,7 +251,7 @@ function DateFieldRenderer({
         </TooltipProvider>
       </div>
       {!isSentinelActive && (
-        <div className="space-y-1">
+        <div className="space-y-1" onBlur={() => setFocusedPart(null)}>
           <div className="flex items-center gap-1">
             <Input
               ref={dayRef}
@@ -222,11 +260,11 @@ function DateFieldRenderer({
               value={day}
               onChange={(e) => handlePart("day", e.target.value)}
               onBlur={() => handleBlur("day")}
-              onFocus={(e) => e.currentTarget.select()}
+              onFocus={(e) => focusPart("day", e.currentTarget)}
               maxLength={2}
               inputMode="numeric"
               aria-label="Dia"
-              aria-invalid={isPartOutOfRange(day, "day")}
+              {...partProps("day")}
             />
             <span className="text-muted-foreground">/</span>
             <Input
@@ -236,12 +274,12 @@ function DateFieldRenderer({
               value={month}
               onChange={(e) => handlePart("month", e.target.value)}
               onBlur={() => handleBlur("month")}
-              onFocus={(e) => e.currentTarget.select()}
+              onFocus={(e) => focusPart("month", e.currentTarget)}
               onKeyDown={(e) => handleBackspaceJump(e, dayRef)}
               maxLength={2}
               inputMode="numeric"
               aria-label="Mês"
-              aria-invalid={isPartOutOfRange(month, "month")}
+              {...partProps("month")}
             />
             <span className="text-muted-foreground">/</span>
             <Input
@@ -250,12 +288,12 @@ function DateFieldRenderer({
               placeholder="AAAA"
               value={year}
               onChange={(e) => handlePart("year", e.target.value)}
-              onFocus={(e) => e.currentTarget.select()}
+              onFocus={(e) => focusPart("year", e.currentTarget)}
               onKeyDown={(e) => handleBackspaceJump(e, monthRef)}
               maxLength={4}
               inputMode="numeric"
               aria-label="Ano"
-              aria-invalid={isPartOutOfRange(year, "year")}
+              {...partProps("year")}
             />
             {hasContent && (
               <TooltipProvider>
@@ -279,8 +317,18 @@ function DateFieldRenderer({
               </TooltipProvider>
             )}
           </div>
-          <p className="text-[11px] leading-tight text-muted-foreground">
-            Deixe em branco partes que o documento não informa.
+          <p
+            id={hintId}
+            className={cn(
+              "text-[11px] leading-tight",
+              shownProblem ? "text-destructive" : "text-muted-foreground",
+            )}
+          >
+            <span role="status">{shownProblem?.message}</span>
+            {!shownProblem &&
+              (partialDate
+                ? `Data parcial: ${partialDate}.`
+                : "Deixe em branco partes que o documento não informa.")}
           </p>
         </div>
       )}
@@ -294,6 +342,7 @@ export function FieldRenderer({ field, value, onChange }: FieldRendererProps) {
   // mais de uma vez na página (comparação lado a lado), e id duplicado faz o
   // clique no rótulo focar o input errado.
   const subfieldIdPrefix = useId();
+  const { setAside, bringBack } = useSetAside<unknown>();
 
   if (field.type === "single" && field.options) {
     const otherChecked = isOtherValue(value);
@@ -307,7 +356,10 @@ export function FieldRenderer({ field, value, onChange }: FieldRendererProps) {
               name={field.name}
               value={option}
               checked={value === option}
-              onChange={() => onChange(option)}
+              onChange={() => {
+                if (otherChecked) setAside(value);
+                onChange(option);
+              }}
               className="accent-brand"
             />
             <span className="text-sm">{option}</span>
@@ -321,7 +373,7 @@ export function FieldRenderer({ field, value, onChange }: FieldRendererProps) {
                 name={field.name}
                 checked={otherChecked}
                 onChange={() => {
-                  if (!otherChecked) onChange(OTHER_PREFIX);
+                  if (!otherChecked) onChange(bringBack(OTHER_PREFIX));
                 }}
                 className="accent-brand"
               />
@@ -385,7 +437,10 @@ export function FieldRenderer({ field, value, onChange }: FieldRendererProps) {
                 type="checkbox"
                 checked={otherChecked}
                 onChange={(e) => {
-                  onChange(withOther(e.target.checked ? OTHER_PREFIX : undefined));
+                  if (otherChecked) setAside(otherItem);
+                  onChange(
+                    withOther(e.target.checked ? (bringBack(OTHER_PREFIX) as string) : undefined),
+                  );
                 }}
                 className="accent-brand"
               />
@@ -455,7 +510,10 @@ export function FieldRenderer({ field, value, onChange }: FieldRendererProps) {
           "h-7 text-xs",
           isNotInformed && "bg-brand-muted text-brand border-brand",
         )}
-        onClick={() => onChange(isNotInformed ? {} : NOT_INFORMED)}
+        onClick={() => {
+          if (!isNotInformed) setAside(value);
+          onChange(isNotInformed ? bringBack({}) : NOT_INFORMED);
+        }}
       >
         {isNotInformed && <Check className="mr-1 size-3" />}
         Não informada
@@ -642,7 +700,10 @@ export function FieldRenderer({ field, value, onChange }: FieldRendererProps) {
                   "h-7 text-xs",
                   active && "bg-brand-muted text-brand border-brand",
                 )}
-                onClick={() => onChange(active ? "" : preset)}
+                onClick={() => {
+                  if (!isPresetActive) setAside(textValue);
+                  onChange(active ? bringBack("") : preset);
+                }}
               >
                 {active && <Check className="mr-1 size-3" />}
                 {preset}

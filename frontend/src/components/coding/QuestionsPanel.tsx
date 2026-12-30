@@ -56,9 +56,7 @@ export function QuestionsPanel({ fields, answers, onAnswer, onSubmit, submitting
     [fields, answers],
   );
 
-  // A limpeza de respostas órfãs de condicionais que ficaram invisíveis vive no
-  // pai (`CodingPage`), aplicada no updater de `answers` ao mudar uma resposta
-  // (ver #252) — não mais num effect que empurrava dado de volta via `onAnswer`.
+  // `answers` já chega do pai sem as respostas das condicionais ocultas (#252).
   const { shownFields, hiddenCount, showsAll, setShowsAll, isOrderLocked, reopenedCardProps, toReview } =
     useReopenedQuestions(visibleFields, answers, reopened, readOnly);
   useScrollToRevealedField(fields, visibleFields, shownFields, readOnly, questionRefs);
@@ -71,6 +69,7 @@ export function QuestionsPanel({ fields, answers, onAnswer, onSubmit, submitting
     requiredFields,
     answeredRequiredCount,
     missingRequiredCount,
+    invalidOptionalCount,
   } = useQuestionValidation(
     shownFields,
     answers,
@@ -206,6 +205,7 @@ export function QuestionsPanel({ fields, answers, onAnswer, onSubmit, submitting
         readOnly={readOnly}
         submitting={submitting}
         missingRequiredCount={missingRequiredCount}
+        invalidOptionalCount={invalidOptionalCount}
         toReviewCount={toReview.length}
         onClick={handleSubmitWithValidation}
       />

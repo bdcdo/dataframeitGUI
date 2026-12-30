@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
-  arePartsValid,
+  dateProblem,
+  describePartialDate,
   buildDateValue,
   formatPartialDate,
   isPartOutOfRange,
@@ -97,18 +98,43 @@ describe("isPartOutOfRange", () => {
   });
 });
 
-describe("arePartsValid", () => {
-  it("true when all parts are empty or valid", () => {
-    expect(arePartsValid(["", "", ""])).toBe(true);
-    expect(arePartsValid(["", "03", "2024"])).toBe(true);
-    expect(arePartsValid(["31", "12", "2024"])).toBe(true);
-    expect(arePartsValid(["3", "1", "20"])).toBe(true);
+describe("dateProblem", () => {
+  it.each([
+    ["32/03/2024", "day"], ["12/13/2024", "month"], ["12/03/0999", "year"],
+    ["00/03/2024", "day"], ["0/03/2024", "day"], ["12/03/20", "year"],
+    // Dia que não existe no mês, com e sem ano.
+    ["31/02/2024", "day"], ["30/02/XXXX", "day"], ["31/04/2024", "day"], ["31/04/XXXX", "day"],
+    ["29/02/2023", "day"], ["29/02/1900", "day"],
+  ])("%s é inválida, por causa de %s", (value, part) => {
+    expect(dateProblem(value)?.part).toBe(part);
   });
 
-  it("false when any complete part is out of range", () => {
-    expect(arePartsValid(["32", "03", "2024"])).toBe(false);
-    expect(arePartsValid(["01", "13", "2024"])).toBe(false);
-    expect(arePartsValid(["01", "03", "0999"])).toBe(false);
+  it.each([
+    "12/03/2024", "29/02/2024", "29/02/2000", "29/02/XXXX", "31/12/2024",
+    "05/XX/XXXX", "31/XX/2024", "XX/03/2024", "XX/XX/2024", "5/03/2024",
+    // Fora da forma da data, não é o controle quem produz.
+    "", "Não informada", "março de 2024", null, undefined, 12,
+  ])("%s não é problema", (value) => {
+    expect(dateProblem(value)).toBeNull();
+  });
+
+  it("diz até que dia o mês vai", () => {
+    expect(dateProblem("29/02/2023")?.message).toBe("Data inválida: fevereiro de 2023 só vai até o dia 28.");
+    expect(dateProblem("31/04/2024")?.message).toBe("Data inválida: abril só vai até o dia 30.");
+  });
+});
+
+describe("describePartialDate", () => {
+  it.each([
+    ["05/XX/XXXX", "dia 5, sem mês e sem ano"],
+    ["XX/03/2024", "março de 2024, sem dia"],
+    ["05/03/XXXX", "5 de março, sem ano"],
+    ["05/XX/2024", "dia 5, ano 2024, sem mês"],
+    ["XX/XX/2024", "ano 2024, sem dia e sem mês"],
+    ["XX/03/XXXX", "março, sem dia e sem ano"],
+    ["12/03/2024", null], ["32/XX/2024", null], ["XX/XX/XXXX", null], ["Não informada", null],
+  ])("%s → %s", (value, expected) => {
+    expect(describePartialDate(value)).toBe(expected);
   });
 });
 

@@ -4,7 +4,7 @@ import { createSupabaseServer, type SupabaseServerClient } from "@/lib/supabase/
 import { resolveActor } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import { buildPersistedResponseSnapshot } from "@/lib/response-snapshot";
-import { isCodingComplete, missingRequiredHumanFields } from "@/lib/coding-completeness";
+import { hasInvalidDate, isCodingComplete, missingRequiredHumanFields } from "@/lib/coding-completeness";
 import { acceptedConfirmations, questionsLeftOpen, storedCoding } from "@/lib/reopened-questions";
 import { STALE_STATE_SQLSTATE } from "@/lib/pg-errors";
 import { scheduleComparisonSync } from "@/lib/server/coding-effects";
@@ -351,13 +351,28 @@ async function runSaveAttempt({
     };
   }
 
+  const fields = (project.pydantic_fields as PydanticField[]) || [];
   const { missingRequiredFields, args } = buildSaveWrite({
-    fields: (project.pydantic_fields as PydanticField[]) || [],
+    fields,
     existing,
     answers,
     opts,
     reopenedFields,
   });
+
+  // A tela já barra. Aqui para a aba aberta antes de ela passar a barrar. A data
+  // que já estava gravada assim não impede o envio do resto.
+  const invalidDate = fields.find(
+    (field) =>
+      hasInvalidDate(field, args.p_answers[field.name]) &&
+      args.p_answers[field.name] !== existing?.answers?.[field.name],
+  );
+  if (invalidDate) {
+    return {
+      success: false,
+      error: `A data em "${invalidDate.description || invalidDate.name}" não existe. Corrija e envie de novo.`,
+    };
+  }
 
   const { error } = await supabase.rpc("save_coding_response", {
     p_project_id: projectId,

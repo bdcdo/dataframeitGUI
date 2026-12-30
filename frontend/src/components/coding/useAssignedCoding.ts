@@ -82,14 +82,7 @@ function withEdit(state: AssignedState, docId: string, edit: CodingSnapshot): As
 }
 
 type AssignedAction =
-  | {
-      type: "answer";
-      docId: string;
-      server: ServerCoding;
-      field: string;
-      value: unknown;
-      fields: PydanticField[];
-    }
+  | { type: "answer"; docId: string; server: ServerCoding; field: string; value: unknown }
   | { type: "notes"; docId: string; server: ServerCoding; notes: string }
   // Chegaram respostas novas do servidor: o que já foi enviado volta a sair das props.
   | { type: "serverChanged"; isDirty: (docId: string) => boolean }
@@ -102,15 +95,12 @@ type AssignedAction =
 function reducer(state: AssignedState, action: AssignedAction): AssignedState {
   switch (action.type) {
     case "answer": {
-      // Ao mudar uma resposta, limpa as condicionais que ficaram órfãs —
-      // invariante mantida aqui (no dono do estado) em vez de num useEffect do
-      // filho (ver #252). `fields` viaja na action para o reducer continuar
-      // puro; `clearHiddenConditionalAnswers` preserva a identidade quando
-      // nada muda.
+      // Guarda também o que ficou numa condicional que esta resposta esconde: se a
+      // opção voltar, o texto volta. A tela, o rascunho e o envio leem `docAnswers`,
+      // que o tira.
       const { answers, notes } = shownSnapshot(state.edits, action.server, action.docId);
-      const updated = { ...answers, [action.field]: action.value };
       return withEdit(state, action.docId, {
-        answers: clearHiddenConditionalAnswers(action.fields, updated),
+        answers: { ...answers, [action.field]: action.value },
         notes,
       });
     }
@@ -211,7 +201,11 @@ export function useAssignedCoding({
     () => ({ existingAnswers, existingJustifications }),
     [existingAnswers, existingJustifications],
   );
-  const { answers: docAnswers, notes: docNotes } = shownSnapshot(edits, server, currentDoc?.id);
+  const { answers: typedAnswers, notes: docNotes } = shownSnapshot(edits, server, currentDoc?.id);
+  const docAnswers = useMemo(
+    () => clearHiddenConditionalAnswers(fields, typedAnswers),
+    [fields, typedAnswers],
+  );
 
   const { confirmedFields, setConfirmed } = useConfirmedQuestions(fields, currentDoc?.id);
 
@@ -237,9 +231,7 @@ export function useAssignedCoding({
   }, [server, isDirty]);
 
   // O rascunho local é registrado a partir do estado já reduzido, não de dentro
-  // dos handlers: `handleAnswer` despacha e não vê o resultado, e recompor o
-  // valor novo no call site duplicaria `clearHiddenConditionalAnswers` — a
-  // limpeza de condicionais órfãs (#252) que o reducer faz. O guard de sujeira é
+  // dos handlers: `handleAnswer` despacha e não vê o resultado. O guard de sujeira é
   // o que impede que abrir um documento limpo registre o conteúdo do servidor
   // como se fosse edição.
   const docId = currentDoc?.id;
@@ -255,10 +247,10 @@ export function useAssignedCoding({
       if (savingRef.current) return;
       const docId = currentDoc?.id;
       if (!docId) return;
-      dispatch({ type: "answer", docId, server, field: fieldName, value, fields });
+      dispatch({ type: "answer", docId, server, field: fieldName, value });
       markDirty(docId);
     },
-    [currentDoc?.id, server, markDirty, fields],
+    [currentDoc?.id, server, markDirty],
   );
 
   const handleNotesChange = useCallback(
@@ -324,7 +316,7 @@ export function useAssignedCoding({
         answers: docAnswers,
         notes: docNotes,
       });
-      notifySaved(result.missingRequiredFields, fields);
+      notifySaved(result.missingRequiredFields, fields, docAnswers);
       // Save com obrigatórias em aberto mantém o pesquisador NO documento:
       // avançar tiraria a tela de baixo do aviso que acabou de pedir para
       // completá-lo, e o doc reapareceria na fila depois — o sintoma que o #519

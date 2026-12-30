@@ -35,13 +35,21 @@ describe("notifySaved — feedback de save distingue salvo × pendente", () => {
     // `[]` é truthy em JS: se o ramo de pendência testasse a lista em vez do
     // tamanho dela, uma codificação COMPLETA receberia o aviso de pendência.
     // É também a forma em que chega uma resposta legacy, sem schema a avaliar.
-    notifySaved([], FIELDS);
+    notifySaved([], FIELDS, {});
     expect(toast.success).toHaveBeenCalledWith("Respostas salvas!");
     expect(toast.warning).not.toHaveBeenCalled();
   });
 
+  it("data parcial vai por extenso no aviso de sucesso", () => {
+    const date = { ...field("data", "Data da decisão"), type: "date" } as PydanticField;
+    notifySaved([], [date], { data: "XX/03/2024" });
+    expect(toast.success).toHaveBeenCalledWith("Respostas salvas!", {
+      description: "Data parcial em Data da decisão: março de 2024, sem dia.",
+    });
+  });
+
   it("1 obrigatória em aberto → aviso nomeando o enunciado", () => {
-    notifySaved(["deferimento"], FIELDS);
+    notifySaved(["deferimento"], FIELDS, {});
     expect(toast.warning).toHaveBeenCalledWith(
       'Salvo — falta responder "Houve deferimento do pedido?"',
     );
@@ -51,21 +59,21 @@ describe("notifySaved — feedback de save distingue salvo × pendente", () => {
   it("N obrigatórias → nomeia a primeira e conta o resto", () => {
     // É até a PRIMEIRA que a tela rola (ver `pointAtFields`), então é ela que
     // precisa ser reconhecível; o resto vira contagem.
-    notifySaved(["deferimento", "valor"], FIELDS);
+    notifySaved(["deferimento", "valor"], FIELDS, {});
     expect(toast.warning).toHaveBeenCalledWith(
       'Salvo — falta responder "Houve deferimento do pedido?" (e mais 1)',
     );
   });
 
   it("mais de duas → plural na contagem do resto", () => {
-    notifySaved(["deferimento", "valor", "sem_enunciado"], FIELDS);
+    notifySaved(["deferimento", "valor", "sem_enunciado"], FIELDS, {});
     expect(toast.warning).toHaveBeenCalledWith(
       'Salvo — falta responder "Houve deferimento do pedido?" (e mais 2)',
     );
   });
 
   it("campo sem enunciado cai no nome técnico, não em string vazia", () => {
-    notifySaved(["sem_enunciado"], FIELDS);
+    notifySaved(["sem_enunciado"], FIELDS, {});
     expect(toast.warning).toHaveBeenCalledWith(
       'Salvo — falta responder "sem_enunciado"',
     );
@@ -75,7 +83,7 @@ describe("notifySaved — feedback de save distingue salvo × pendente", () => {
     // O caso que produz a pendência: a pergunta nasceu DEPOIS que o formulário
     // abriu, então ela não está na tela e não há para onde rolar. Mandar
     // procurá-la seria pior do que a mensagem genérica que o #608 substituiu.
-    notifySaved(["criado_depois"], FIELDS);
+    notifySaved(["criado_depois"], FIELDS, {});
     const [msg] = vi.mocked(toast.warning).mock.calls[0] as [string];
     expect(msg).toContain("criada depois que você abriu este documento");
     expect(msg).toContain("Recarregue a página");
@@ -91,7 +99,7 @@ describe("notifySaved — feedback de save distingue salvo × pendente", () => {
     // A pesquisadora arrastou "valor" para cima de "deferimento": é "valor" que
     // ela vê primeiro, e é para ele que a tela vai.
     const reordenado = [FIELDS[1]!, FIELDS[0]!, FIELDS[2]!];
-    notifySaved(["deferimento", "valor"], reordenado);
+    notifySaved(["deferimento", "valor"], reordenado, {});
     expect(toast.warning).toHaveBeenCalledWith(
       'Salvo — falta responder "Valor da condenação" (e mais 1)',
     );
@@ -100,14 +108,14 @@ describe("notifySaved — feedback de save distingue salvo × pendente", () => {
   it("nome desconhecido primeiro não engole o conhecido que vem depois", () => {
     // Basta UMA pendência estar na tela para o scroll acontecer. Mandar
     // recarregar aqui contradiria o que a página faz no mesmo instante.
-    notifySaved(["criado_depois", "deferimento"], FIELDS);
+    notifySaved(["criado_depois", "deferimento"], FIELDS, {});
     expect(toast.warning).toHaveBeenCalledWith(
       'Salvo — falta responder "Houve deferimento do pedido?" (e mais 1)',
     );
   });
 
   it("só manda recarregar quando NENHUM dos nomes está na tela", () => {
-    notifySaved(["criado_depois", "outro_novo"], FIELDS);
+    notifySaved(["criado_depois", "outro_novo"], FIELDS, {});
     const [msg] = vi.mocked(toast.warning).mock.calls[0] as [string];
     expect(msg).toContain("criada depois que você abriu este documento");
     expect(msg).toContain("(e mais 1)");

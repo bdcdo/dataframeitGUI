@@ -914,3 +914,32 @@ describe("saveResponse — pergunta alterada em aberto (#1128)", () => {
     expect(state.saved).toMatchObject({ p_answer_field_hashes: { q1: "q1-novo", q2: "q2-novo" }, p_reopened: [] });
   });
 });
+
+describe("saveResponse — o que não é resposta não é gravado como resposta", () => {
+  it("só espaços grava em branco e deixa a obrigatória faltando", async () => {
+    state.pydanticFields = [
+      { name: "t", type: "text", required: true },
+      { name: "s", type: "single", options: ["a"], required: true },
+      { name: "m", type: "multi", options: ["a"], required: true },
+    ];
+    const saveResponse = await loadSaveResponse();
+    const result = await saveResponse("p1", "d1", { t: "   ", s: "Outro:   ", m: ["a", "Outro:  "] });
+    expect(result).toEqual({ success: true, missingRequiredFields: ["t", "s"] });
+    expect(state.saved).toMatchObject({ p_answers: { t: "", s: "", m: ["a"] }, p_is_partial: true, p_completes_assignment: false });
+  });
+
+  it("data que não existe é recusada, também na opcional", async () => {
+    state.pydanticFields = [{ name: "d", type: "date", required: false }];
+    const saveResponse = await loadSaveResponse();
+    expect(await saveResponse("p1", "d1", { d: "31/02/2024" })).toMatchObject({ success: false });
+    expect(state.saved).toBeNull();
+    expect(await saveResponse("p1", "d1", { d: "XX/02/2024" })).toMatchObject({ success: true });
+  });
+
+  it("data inválida que já estava gravada não impede o envio do resto", async () => {
+    state.pydanticFields = [{ name: "d", type: "date", required: false }, { name: "t", type: "text" }];
+    state.existingResponse = { id: "r1", updated_at: "x", answers: { d: "31/02/2024" }, answer_field_hashes: { d: "h" } };
+    const saveResponse = await loadSaveResponse();
+    expect(await saveResponse("p1", "d1", { d: "31/02/2024", t: "x" })).toMatchObject({ success: true });
+  });
+});

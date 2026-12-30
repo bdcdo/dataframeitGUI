@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState, type RefObject } from "react";
 import { toast } from "sonner";
 import { getScrollBehavior } from "@/lib/browser/scroll";
-import { isFieldAnswered, requiredHumanFields } from "@/lib/coding-completeness";
+import { hasInvalidDate, isFieldAnswered, requiredHumanFields } from "@/lib/coding-completeness";
 import type { PydanticField } from "@/lib/types";
 
 /**
@@ -48,6 +48,7 @@ export function useQuestionValidation(
   requiredFields: PydanticField[];
   answeredRequiredCount: number;
   missingRequiredCount: number;
+  invalidOptionalCount: number;
 } {
   const [highlightedFields, setHighlightedFields] = useState<Set<string>>(new Set());
 
@@ -74,6 +75,16 @@ export function useQuestionValidation(
     [requiredFields, answers],
   );
   const missingRequiredCount = requiredFields.length - answeredRequiredCount;
+
+  // A data inválida barra o envio também na pergunta opcional: sem isso a tela
+  // mostraria uma data que não é resposta de nada.
+  const invalidDates = useMemo(
+    () => new Set(visibleFields.filter((f) => hasInvalidDate(f, answers[f.name])).map((f) => f.name)),
+    [visibleFields, answers],
+  );
+  const invalidOptionalCount = invalidDates.difference(
+    new Set(requiredFields.map((f) => f.name)),
+  ).size;
 
   const isAnswered = useCallback(
     (field: PydanticField) => isFieldAnswered(field, answers[field.name]),
@@ -137,9 +148,13 @@ export function useQuestionValidation(
       .filter((f) => !isAnswered(f))
       .map((f) => f.name);
 
-    if (unanswered.length > 0) {
-      pointAtFields(unanswered);
-      toast.warning("Preencha todas as perguntas obrigatórias");
+    if (unanswered.length > 0 || invalidDates.size > 0) {
+      pointAtFields([...unanswered, ...invalidDates]);
+      toast.warning(
+        invalidDates.size > 0
+          ? "Corrija a data inválida antes de enviar"
+          : "Preencha todas as perguntas obrigatórias",
+      );
       return;
     }
     if (toReview.length > 0) {
@@ -165,6 +180,7 @@ export function useQuestionValidation(
     }
   }, [
     requiredFields,
+    invalidDates,
     isAnswered,
     onSubmit,
     submitting,
@@ -181,5 +197,6 @@ export function useQuestionValidation(
     requiredFields,
     answeredRequiredCount,
     missingRequiredCount,
+    invalidOptionalCount,
   };
 }

@@ -3,6 +3,7 @@ import {
   parseAnswerProvenance,
   type AnswerProvenance,
 } from "@/lib/answer-staleness";
+import { withoutBlankText } from "@/lib/blank-text";
 import { isCodingComplete } from "@/lib/coding-completeness";
 import { dropHiddenConditionals, isFieldVisible } from "@/lib/conditional";
 import { isOtherValue } from "@/lib/other-option";
@@ -323,7 +324,12 @@ export function buildPersistedResponseSnapshot({
   // controles capazes de representar essas chaves no formulário. Portanto,
   // um submit vazio não pode ser interpretado como pedido para apagá-las.
   const presentedAnswers = fields.length === 0 ? {} : sanitizeStoredAnswers(fields, storedAnswers);
-  const submittedAnswers = dropHiddenConditionals(fields, rawSubmittedAnswers);
+  const submittedAnswers = dropHiddenConditionals(
+    fields,
+    Object.fromEntries(
+      Object.entries(rawSubmittedAnswers).map(([name, value]) => [name, withoutBlankText(value)]),
+    ),
+  );
   const reconciled = reconcileAnswers(
     storedAnswers,
     presentedAnswers,

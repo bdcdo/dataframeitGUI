@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   ResizablePanelGroup,
   ResizablePanel,
@@ -77,8 +77,15 @@ export function BrowseDocCoder({
   onDraftChange,
   outOfScope,
 }: BrowseDocCoderProps) {
-  const [answers, setAnswers] = useState<Record<string, unknown>>(
+  // Tudo o que foi digitado, inclusive numa condicional que outra resposta
+  // escondeu: se a opção voltar, o texto volta. O painel, o rascunho e o envio
+  // recebem `clearHiddenConditionalAnswers` disto, como no modo Atribuídos.
+  const [typedAnswers, setTypedAnswers] = useState<Record<string, unknown>>(
     () => doc.initialAnswers,
+  );
+  const answers = useMemo(
+    () => clearHiddenConditionalAnswers(fields, typedAnswers),
+    [fields, typedAnswers],
   );
   const [notes, setNotes] = useState(() => doc.initialNotes);
 
@@ -86,7 +93,14 @@ export function BrowseDocCoder({
   // closure), então edições no mesmo tick não se sobrescrevem e os callbacks
   // ficam estáveis (deps só do callback do pai). O filho é keyed por docId, então
   // o ref reinicia limpo a cada doc junto com o estado.
-  const draftRef = useRef<CodingDraft>({ answers, notes });
+  const draftRef = useRef<CodingDraft>({ answers: typedAnswers, notes });
+  const visibleDraft = useCallback(
+    (): CodingDraft => ({
+      answers: clearHiddenConditionalAnswers(fields, draftRef.current.answers),
+      notes: draftRef.current.notes,
+    }),
+    [fields],
+  );
 
   // Durante um save em voo (`submitting`) a edição congela: o container já tirou
   // o snapshot do rascunho que está salvando e, ao concluir, descarta o draftRef
@@ -95,17 +109,12 @@ export function BrowseDocCoder({
   const handleAnswer = useCallback(
     (fieldName: string, value: unknown) => {
       if (submitting) return;
-      // Ao mudar uma resposta, limpa as condicionais que ficaram órfãs —
-      // mesma invariante do modo Atribuídos (`CodingPage.handleAnswer`, #252).
-      const next = clearHiddenConditionalAnswers(fields, {
-        ...draftRef.current.answers,
-        [fieldName]: value,
-      });
+      const next = { ...draftRef.current.answers, [fieldName]: value };
       draftRef.current = { answers: next, notes: draftRef.current.notes };
-      setAnswers(next);
-      onDraftChange(draftRef.current);
+      setTypedAnswers(next);
+      onDraftChange(visibleDraft());
     },
-    [onDraftChange, submitting, fields],
+    [onDraftChange, submitting, visibleDraft],
   );
 
   const handleNotesChange = useCallback(
@@ -113,16 +122,16 @@ export function BrowseDocCoder({
       if (submitting) return;
       draftRef.current = { answers: draftRef.current.answers, notes: next };
       setNotes(next);
-      onDraftChange(draftRef.current);
+      onDraftChange(visibleDraft());
     },
-    [onDraftChange, submitting],
+    [onDraftChange, submitting, visibleDraft],
   );
 
   // Devolve o que o container devolveu: é este valor que faz o painel rolar até
   // a obrigatória que o servidor ainda vê em aberto (#608).
   const handleSubmit = useCallback(
-    () => onSubmit(draftRef.current),
-    [onSubmit],
+    () => onSubmit(visibleDraft()),
+    [onSubmit, visibleDraft],
   );
 
   return (

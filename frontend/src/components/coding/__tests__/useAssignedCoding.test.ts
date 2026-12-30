@@ -348,6 +348,9 @@ describe("useAssignedCoding", () => {
     // q1 = "não" oculta q2 → a resposta órfã de q2 é zerada para null.
     act(() => view.result.current.handleAnswer("q1", "não"));
     expect(view.result.current.docAnswers).toEqual({ q1: "não", q2: null });
+    // Voltar a opção traz o texto: ele só se perde no envio.
+    act(() => view.result.current.handleAnswer("q1", "sim"));
+    expect(view.result.current.docAnswers).toEqual({ q1: "sim", q2: "detalhe" });
   });
 
   it("duplo-clique em Enviar não duplica saveResponse (guarda de reentrância)", async () => {

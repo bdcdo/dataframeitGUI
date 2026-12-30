@@ -219,3 +219,22 @@ describe("useQuestionValidation — régua única (coding-completeness)", () => 
     expect(view.result.current.highlightedFields).toEqual(new Set(["q1", "q2"]));
   });
 });
+
+describe("useQuestionValidation — data inválida", () => {
+  it.each([true, false])("barra o envio com a pergunta obrigatória=%s, e aponta o campo", (required) => {
+    const fields = [field({ name: "q1" }), field({ name: "d", type: "date", options: null, required })];
+    const { view, onSubmit } = setup(fields, { q1: "a", d: "31/02/2024" });
+    expect(view.result.current.isAnswered(fields[1])).toBe(false);
+    expect(view.result.current.invalidOptionalCount).toBe(required ? 0 : 1);
+    act(() => view.result.current.handleSubmitWithValidation());
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(view.result.current.highlightedFields).toEqual(new Set(["d"]));
+    expect(warn).toHaveBeenCalledWith("Corrija a data inválida antes de enviar");
+  });
+
+  it("data parcial não barra", () => {
+    const { view, onSubmit } = setup([field({ name: "d", type: "date", options: null })], { d: "XX/02/2024" });
+    act(() => view.result.current.handleSubmitWithValidation());
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+});

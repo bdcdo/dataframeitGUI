@@ -551,7 +551,7 @@ describe("classe de branco de set_error_resolution", () => {
   });
 });
 
-// A faixa da data está escrita duas vezes: em `isPartOutOfRange` e em
+// A faixa da data está escrita duas vezes: em `dateProblem` e em
 // `error_resolution_value_problem`. As listas da suíte SQL são o contrato
 // comum (#743): lá o banco as cumpre, aqui a tela cumpre as mesmas.
 describe("datas aceitas e recusadas pela suíte SQL", () => {
@@ -570,8 +570,10 @@ describe("datas aceitas e recusadas pela suíte SQL", () => {
     expect(rejected).toContain("32/01/2026");
   });
 
-  it("hasResolutionValue dá o mesmo resultado que o servidor", () => {
-    expect(accepted.filter((value) => !hasResolutionValue(field, value))).toEqual([]);
+  it("hasResolutionValue recusa o que o servidor recusa, e mais a data que não existe ou está incompleta", () => {
+    expect(accepted.filter((value) => !hasResolutionValue(field, value))).toEqual([
+      "31/02/2026", "0/0/2024", "01/01/2", "01/01/20", "01/01/202", "01/01/099",
+    ]);
     expect(rejected.filter((value) => hasResolutionValue(field, value))).toEqual([]);
   });
 });

@@ -5,7 +5,7 @@ import { resolveAllowOther, stripLikePython } from "@/lib/pydantic-field";
 import { isBlankAnswer } from "@/lib/blank-answer";
 import { NOT_INFORMED } from "@/lib/sentinels";
 import { isSubfieldRecord } from "@/lib/subfield-value";
-import { arePartsValid, parseDatePartsForUI } from "@/lib/date-parts";
+import { dateProblem, parseDatePartsForUI } from "@/lib/date-parts";
 import { verdictInDomain, type DomainField } from "@/lib/review-validity";
 import type { PydanticField } from "@/lib/types";
 
@@ -489,8 +489,9 @@ function isAllowedOption(field: PydanticField, value: unknown): boolean {
  *   NBSP, e o `btrim` da RPC só tira o espaço comum.
  *
  * A faixa da data (dia 32, mês 13 ou ano 0999 ficam de fora) é a mesma dos dois
- * lados, `arePartsValid` aqui e `error_resolution_value_problem` no banco. As
- * listas de datas de `llm_error_decisions.test.sql` prendem as duas.
+ * lados, `dateProblem` aqui e `error_resolution_value_problem` no banco. As
+ * listas de datas de `llm_error_decisions.test.sql` prendem as duas. Só aqui
+ * ficam de fora também o dia que não existe no mês (31/02) e o ano incompleto.
  *
  * Duas regras da RPC não moram aqui. A data só de dígitos (até 2/2/4) é
  * garantida pelo controle de data do FieldRenderer: um valor pré-carregado
@@ -524,7 +525,7 @@ function hasDateValue(field: PydanticField, value: unknown): boolean {
   if (typeof value !== "string" || value.trim() === "") return false;
   if (value === NOT_INFORMED || (field.options ?? []).includes(value)) return true;
   const parts = parseDatePartsForUI(value);
-  return value.split("/").length === 3 && parts.some((p) => p !== "") && arePartsValid(parts);
+  return value.split("/").length === 3 && parts.some((p) => p !== "") && dateProblem(value) === null;
 }
 
 export function errorResolutionComment(row: ErrorResolutionRow): string {
