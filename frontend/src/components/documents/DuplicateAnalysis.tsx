@@ -2,35 +2,39 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { formatLines } from "@/lib/import-summary";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 interface DuplicateAnalysisProps {
   totalCount: number;
-  newCount: number;
   duplicateCount: number;
+  /** Das duplicatas, as que têm o ID externo de um documento do projeto. */
+  sameIdCount: number;
+  leftOutLines: number[];
   duplicatesWithResponses: number;
-  matchType: "external_id" | "text_hash";
   onImportNewOnly: () => void;
   onReplaceAndImport: (deleteResponses: boolean) => void;
   onImportAll: () => void;
   onCancel: () => void;
-  loading: boolean;
 }
 
 export function DuplicateAnalysis({
   totalCount,
-  newCount,
   duplicateCount,
+  sameIdCount,
+  leftOutLines,
   duplicatesWithResponses,
-  matchType,
   onImportNewOnly,
   onReplaceAndImport,
   onImportAll,
   onCancel,
-  loading,
 }: DuplicateAnalysisProps) {
   const [showResponseWarning, setShowResponseWarning] = useState(false);
   const [deleteResponses, setDeleteResponses] = useState(false);
+
+  const newCount = totalCount - duplicateCount;
+  // O banco recusa um segundo documento ativo com o mesmo ID externo.
+  const insertableCount = totalCount - sameIdCount;
 
   const handleReplace = () => {
     if (duplicatesWithResponses > 0 && !showResponseWarning) {
@@ -47,12 +51,27 @@ export function DuplicateAnalysis({
       </CardHeader>
       <CardContent className="space-y-4">
         <p className="text-sm text-muted-foreground">
-          {totalCount} documentos no CSV &mdash;{" "}
+          {totalCount} documentos a importar &mdash;{" "}
           <span className="font-medium text-foreground">{newCount} novos</span>,{" "}
           <span className="font-medium text-foreground">
             {duplicateCount} já existem
           </span>{" "}
-          (detectados por {matchType === "external_id" ? "ID externo" : "conteúdo (hash)"}).
+          no projeto ({sameIdCount} com o mesmo ID externo,{" "}
+          {duplicateCount - sameIdCount} com o mesmo texto).
+        </p>
+        {sameIdCount > 0 && (
+          <p className="text-sm text-muted-foreground">
+            O projeto não aceita dois documentos com o mesmo ID externo. Para
+            corrigir o texto ou os dados de quem já existe, use &quot;Substituir
+            duplicatas e importar novos&quot;.
+          </p>
+        )}
+        <p className="text-sm text-muted-foreground">
+          Ao substituir, título e ID externo sem coluna escolhida ficam como
+          estão, e célula vazia numa coluna escolhida apaga o valor atual. As
+          colunas do arquivo se somam às que o documento já tem.
+          {leftOutLines.length > 0 &&
+            ` Não entra, por repetir o texto de um documento que outra linha já atualiza: ${formatLines(leftOutLines)}.`}
         </p>
 
         {showResponseWarning && duplicatesWithResponses > 0 && (
@@ -88,27 +107,24 @@ export function DuplicateAnalysis({
           {newCount > 0 && (
             <Button
               onClick={onImportNewOnly}
-              disabled={loading}
               className="bg-brand hover:bg-brand/90 text-brand-foreground"
             >
-              {loading ? "Importando..." : `Importar apenas novos (${newCount})`}
+              Importar apenas novos ({newCount})
             </Button>
           )}
-          <Button
-            variant="outline"
-            onClick={handleReplace}
-            disabled={loading}
-          >
-            {loading
-              ? "Importando..."
-              : `Substituir duplicatas e importar novos`}
+          <Button variant="outline" onClick={handleReplace}>
+            Substituir duplicatas e importar novos
           </Button>
-          <Button variant="ghost" onClick={onImportAll} disabled={loading}>
-            {loading ? "Importando..." : `Importar todos (${totalCount})`}
-          </Button>
+          {insertableCount > 0 && (
+            <Button variant="ghost" onClick={onImportAll}>
+              {sameIdCount > 0
+                ? `Importar só os que não repetem ID (${insertableCount})`
+                : `Importar todos (${totalCount})`}
+            </Button>
+          )}
         </div>
 
-        <Button variant="ghost" size="sm" onClick={onCancel} disabled={loading}>
+        <Button variant="ghost" size="sm" onClick={onCancel}>
           &larr; Voltar ao mapeamento
         </Button>
       </CardContent>

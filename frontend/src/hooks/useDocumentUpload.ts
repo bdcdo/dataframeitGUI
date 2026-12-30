@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   uploadDocuments,
@@ -20,8 +20,13 @@ import {
   uploadFailureMessage,
   remapDuplicateMapToChunk,
   type ColumnMapping,
-  type Csv,
 } from "@/lib/upload-chunking";
+import { fileLine, parseCsv, type ParsedCsv } from "@/lib/csv-file";
+import {
+  planReplacement,
+  summarizeImport,
+} from "@/lib/import-summary";
+import { errorMessage } from "@/lib/utils";
 import { checkDuplicatesInChunks } from "./document-upload-helpers";
 
 // Re-exportado para não quebrar `import type { ColumnMapping } from
@@ -34,7 +39,9 @@ interface AnalysisResult {
   duplicates: DuplicateMatch[];
   duplicatesWithResponses: number;
   respondedDuplicatesWithNewText: number;
-  matchType: "external_id" | "text_hash";
+  replacement: { docs: UploadDoc[]; duplicates: DuplicateMatch[] };
+  /** Linhas do arquivo que a substituição deixa de fora (ver planReplacement). */
+  leftOutLines: number[];
 }
 
 // The upload flow is one discriminated `phase`: each variant carries exactly the
@@ -49,44 +56,30 @@ type UploadPhase =
 
 export function useDocumentUpload(projectId: string) {
   const [phase, setPhase] = useState<UploadPhase>({ kind: "idle" });
-  const [csv, setCsv] = useState<Csv | null>(null);
+  const [csv, setCsv] = useState<ParsedCsv | null>(null);
   const [mapping, setMapping] = useState<ColumnMapping>({
     text: "",
     title: "",
     external_id: "",
   });
-
-  // `loading` is derived, not stored: true exactly while a request is in flight
-  // (checking/uploading), false in idle/mapping/analysis.
-  const loading = phase.kind === "checking" || phase.kind === "uploading";
+  const [importRepeated, setImportRepeated] = useState(true);
+  const summary = useMemo(
+    () => (csv && mapping.text ? summarizeImport(csv, mapping, importRepeated) : null),
+    [csv, mapping, importRepeated],
+  );
 
   const handleFile = useCallback(async (file: File) => {
-    const Papa = (await import("papaparse")).default;
-    Papa.parse(file, {
-      header: true,
-      complete: (results) => {
-        // PapaParse é tolerante: popula `errors` em problemas recuperáveis
-        // (aspas, contagem de campos) mas ainda devolve linhas. Avisa e segue —
-        // linhas parciais costumam ser mapeáveis.
-        if (results.errors?.length) {
-          console.warn("[useDocumentUpload] Papa.parse avisos", results.errors);
-          toast.warning(
-            `CSV lido com ${results.errors.length} aviso(s) de parsing; confira as linhas afetadas.`
-          );
-        }
-        const rows = results.data as Record<string, string>[];
-        const columns = results.meta.fields || [];
-        setCsv({ rows, columns });
-        setMapping({ text: "", title: "", external_id: "" });
-        setPhase({ kind: "mapping" });
-      },
-      // Erro fatal de leitura/parsing: aborta sem sair de `idle` (a dropzone
-      // continua visível para nova tentativa).
-      error: (err) => {
-        console.error("[useDocumentUpload] Papa.parse falhou", err);
-        toast.error(`Não foi possível ler o CSV: ${err.message}`);
-      },
-    });
+    try {
+      const parsed = await parseCsv(await file.arrayBuffer());
+      setCsv(parsed);
+      setMapping({ text: "", title: "", external_id: "" });
+      setImportRepeated(true);
+      setPhase({ kind: "mapping" });
+    } catch (e) {
+      // Sem sair da fase atual: a dropzone continua visível para nova tentativa.
+      console.error("[useDocumentUpload] leitura do CSV falhou", e);
+      toast.error(`Não foi possível ler o CSV: ${errorMessage(e)}`);
+    }
   }, []);
 
   // `returnTo` is the phase to restore if the upload fails, so a failure on the
@@ -163,7 +156,8 @@ export function useDocumentUpload(projectId: string) {
   };
 
   const handleCheckAndUpload = async () => {
-    const docs = buildDocs(csv, mapping);
+    const rowIndexes = summary?.rowsToImport ?? [];
+    const docs = csv ? buildDocs(csv, mapping, rowIndexes) : [];
     if (docs.length === 0) {
       toast.error("Nenhum documento válido encontrado");
       return;
@@ -181,7 +175,7 @@ export function useDocumentUpload(projectId: string) {
       const sizeMb = (sizes[oversizeIdx] / 1_000_000).toFixed(2);
       const limitMb = (MAX_CHUNK_BYTES / 1_000_000).toFixed(1);
       toast.error(
-        `Documento na linha ${oversizeIdx + 1} tem ${sizeMb} MB, acima do limite de ${limitMb} MB por documento. Remova-o ou divida o texto antes de importar.`
+        `Documento na linha ${fileLine(rowIndexes[oversizeIdx])} tem ${sizeMb} MB, acima do limite de ${limitMb} MB por documento. Remova-o ou divida o texto antes de importar.`
       );
       return;
     }
@@ -197,9 +191,7 @@ export function useDocumentUpload(projectId: string) {
         await doUpload(docs, { kind: "mapping" }, undefined, sizes);
       } else {
         // Has duplicates — show analysis panel.
-        const hasExternalIdMatch = duplicates.some(
-          (d) => d.matchType === "external_id"
-        );
+        const { leftOut, ...replacement } = planReplacement(docs, duplicates);
         setPhase({
           kind: "analysis",
           analysis: {
@@ -207,7 +199,8 @@ export function useDocumentUpload(projectId: string) {
             duplicates,
             duplicatesWithResponses,
             respondedDuplicatesWithNewText,
-            matchType: hasExternalIdMatch ? "external_id" : "text_hash",
+            replacement,
+            leftOutLines: leftOut.map((i) => fileLine(rowIndexes[i])),
           },
         });
       }
@@ -246,9 +239,9 @@ export function useDocumentUpload(projectId: string) {
       });
       return;
     }
-    void doUpload(analysis.docs, phase, {
+    void doUpload(analysis.replacement.docs, phase, {
       mode: "replace_and_add",
-      duplicateMap: analysis.duplicates,
+      duplicateMap: analysis.replacement.duplicates,
       deleteResponses,
     });
   };
@@ -266,7 +259,9 @@ export function useDocumentUpload(projectId: string) {
     csv,
     mapping,
     setMapping,
-    loading,
+    summary,
+    importRepeated,
+    setImportRepeated,
     handleFile,
     handleCheckAndUpload,
     handleImportNewOnly,

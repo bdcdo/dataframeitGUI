@@ -10,7 +10,8 @@ import {
 import { revalidatePath } from "next/cache";
 import { createHash } from "crypto";
 import { sanitizeStoredAnswers } from "@/lib/response-snapshot";
-import type { PydanticField } from "@/lib/types";
+import { mergeDocumentMetadata } from "@/lib/document-metadata";
+import type { DocumentMetadata, PydanticField } from "@/lib/types";
 import type {
   DocumentRow,
   DuplicateMatch,
@@ -142,7 +143,7 @@ export async function checkDuplicates(
   let duplicatesWithResponses = 0;
   let respondedDuplicatesWithNewText = 0;
   if (duplicates.length > 0) {
-    const docIds = duplicates.map((d) => d.existingDocId);
+    const docIds = [...new Set(duplicates.map((d) => d.existingDocId))];
     const responses = rowsOrThrow(
       "Falha ao verificar respostas das duplicatas",
       await fetchAllIn(docIds, (chunk) =>
@@ -207,6 +208,47 @@ async function filterActiveExternalIdConflicts<
   });
 
   return { rows: safe, skippedExisting, skippedInBatch };
+}
+
+/**
+ * Linhas de `p_duplicate_updates`. O que o arquivo não traz fica como está no
+ * documento. A leitura fora da transação basta: título, ID externo e metadata só
+ * mudam pela própria substituição. Trocar o external_id de um doc casado por
+ * text_hash pode colidir com outro doc ativo (23505); dentro da transação isso
+ * faz ROLLBACK de tudo, em vez de deixar estado parcial.
+ */
+async function buildDuplicateUpdates(
+  supabase: SupabaseServerClient,
+  projectId: string,
+  documents: DocumentRow[],
+  duplicateMap: DuplicateMatch[],
+) {
+  const current = rowsOrThrow(
+    "Falha ao ler os documentos a substituir",
+    await fetchAllIn(duplicateMap.map((d) => d.existingDocId), (chunk) =>
+      supabase
+        .from("documents")
+        .select("id, title, external_id, metadata")
+        .eq("project_id", projectId)
+        .in("id", chunk),
+    ),
+  );
+  const currentById = new Map(current.map((d) => [d.id, d]));
+  return duplicateMap.map(({ csvIndex, existingDocId }) => {
+    const doc = documents[csvIndex];
+    const current = currentById.get(existingDocId);
+    return {
+      id: existingDocId,
+      text: doc.text,
+      title: (doc.title ?? current?.title) || null,
+      external_id: (doc.external_id ?? current?.external_id) || null,
+      text_hash: md5(doc.text),
+      metadata: mergeDocumentMetadata(
+        current?.metadata as DocumentMetadata | null | undefined,
+        doc.metadata,
+      ),
+    };
+  });
 }
 
 // Revalida o cache de documentos do projeto: os paths dinâmicos de config e de
@@ -303,22 +345,6 @@ export async function uploadDocuments(
     // Update existing duplicates + insert new ones
     const existingDocIds = duplicateMap.map((d) => d.existingDocId);
 
-    // Payload de atualização dos duplicados (text_hash precomputado, igual ao
-    // INSERT abaixo). Setar external_id num doc casado por text_hash pode colidir
-    // com outro doc ativo e violar o indice unico parcial (23505) — dentro da
-    // transação isso faz ROLLBACK de tudo, em vez de deixar estado parcial.
-    const duplicateUpdates = duplicateMap.map((dup) => {
-      const doc = documents[dup.csvIndex];
-      return {
-        id: dup.existingDocId,
-        text: doc.text,
-        title: doc.title || null,
-        external_id: doc.external_id || null,
-        text_hash: md5(doc.text),
-        metadata: doc.metadata || null,
-      };
-    });
-
     // Novos (não-duplicados) + defesa read-only contra o indice unico parcial
     // (duplicateMap stale / repeticao no lote). O filtro roda no TS por ser só
     // leitura; o rollback atômico continua dentro da RPC.
@@ -330,8 +356,11 @@ export async function uploadDocuments(
       text_hash: md5(doc.text),
       metadata: doc.metadata || null,
     }));
-    const { rows, skippedExisting, skippedInBatch } =
-      await filterActiveExternalIdConflicts(supabase, projectId, baseRows);
+
+    const [{ rows, skippedExisting, skippedInBatch }, duplicateUpdates] = await Promise.all([
+      filterActiveExternalIdConflicts(supabase, projectId, baseRows),
+      buildDuplicateUpdates(supabase, projectId, documents, duplicateMap),
+    ]);
     const skipped = skippedExisting + skippedInBatch;
 
     // Transação única (issue #284): delete reviews/responses + reset assignments

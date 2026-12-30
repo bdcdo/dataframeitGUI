@@ -3,6 +3,10 @@
 import { useId } from "react";
 import { Button } from "@/components/ui/button";
 import { CsvPreviewTable } from "./CsvPreviewTable";
+import { WarningNote } from "@/components/shared/WarningNote";
+import { ImportSummaryPanel } from "./ImportSummaryPanel";
+import type { CsvEncoding } from "@/lib/csv-file";
+import { formatLines, type ImportSummary } from "@/lib/import-summary";
 import type { ColumnMapping } from "@/hooks/useDocumentUpload";
 
 interface MappingStepProps {
@@ -10,6 +14,11 @@ interface MappingStepProps {
   columns: string[];
   mapping: ColumnMapping;
   onMappingChange: (mapping: ColumnMapping) => void;
+  encoding: CsvEncoding;
+  warningLines: number[];
+  summary: ImportSummary | null;
+  importRepeated: boolean;
+  onImportRepeatedChange: (importRepeated: boolean) => void;
   disabled: boolean;
   onSubmit: () => void;
 }
@@ -19,6 +28,11 @@ export function MappingStep({
   columns,
   mapping,
   onMappingChange,
+  encoding,
+  warningLines,
+  summary,
+  importRepeated,
+  onImportRepeatedChange,
   disabled,
   onSubmit,
 }: MappingStepProps) {
@@ -69,7 +83,30 @@ export function MappingStep({
           </select>
         </div>
       </div>
-      <CsvPreviewTable rows={rows} columns={columns} />
+      <div className="space-y-1">
+        {encoding === "Windows-1252" ? (
+          <WarningNote>
+            O arquivo não está em UTF-8 e foi lido como Windows-1252, usado pelo
+            Excel. Confira os acentos na prévia.
+          </WarningNote>
+        ) : (
+          <p className="text-xs text-muted-foreground">Arquivo lido como {encoding}.</p>
+        )}
+        {warningLines.length > 0 && (
+          <WarningNote>
+            Confira no arquivo: {formatLines(warningLines)}, com aspas sem par ou
+            número de colunas diferente do cabeçalho.
+          </WarningNote>
+        )}
+        <CsvPreviewTable rows={rows} columns={columns} />
+      </div>
+      {summary && (
+        <ImportSummaryPanel
+          summary={summary}
+          importRepeated={importRepeated}
+          onImportRepeatedChange={onImportRepeatedChange}
+        />
+      )}
       <Button
         onClick={onSubmit}
         disabled={disabled}

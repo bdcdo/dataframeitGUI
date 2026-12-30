@@ -2,44 +2,35 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { renderHook, act, waitFor, cleanup } from "@testing-library/react";
 
-// papaparse não tinha precedente de mock no projeto: handleFile faz
-// `(await import("papaparse")).default`, então mockamos o default export.
-const { parse } = vi.hoisted(() => ({ parse: vi.fn() }));
 const { checkDuplicates, uploadDocuments, revalidateProjectDocuments } =
   vi.hoisted(() => ({
     checkDuplicates: vi.fn(),
     uploadDocuments: vi.fn(),
     revalidateProjectDocuments: vi.fn(async () => {}),
   }));
-const { toastSuccess, toastError, toastWarning } = vi.hoisted(() => ({
+const { toastSuccess, toastError } = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
-  toastWarning: vi.fn(),
 }));
 
-vi.mock("papaparse", () => ({ default: { parse } }));
 vi.mock("@/actions/documents", () => ({
   checkDuplicates,
   uploadDocuments,
   revalidateProjectDocuments,
 }));
 vi.mock("sonner", () => ({
-  toast: { success: toastSuccess, error: toastError, warning: toastWarning },
+  toast: { success: toastSuccess, error: toastError },
 }));
 
+import Papa from "papaparse";
 import { TEXT_CHANGE_WITH_RESPONSES_MESSAGE } from "@/lib/upload-chunking";
 import { useDocumentUpload } from "../useDocumentUpload";
 import { checkDuplicatesInChunks } from "../document-upload-helpers";
 
-// Faz o mock do Papa.parse chamar o callback `complete` como o handleFile espera.
-function feedCsv(
-  rows: Record<string, string>[],
-  columns: string[],
-  errors: unknown[] = []
-) {
-  parse.mockImplementation((_file: unknown, opts: { complete: (r: unknown) => void }) => {
-    opts.complete({ data: rows, meta: { fields: columns }, errors });
-  });
+// Arquivo de verdade, terminado em quebra de linha como o do Excel: a leitura
+// (bytes, separador, linhas) roda inteira, sem mock.
+function csvFile(rows: Record<string, string>[], columns: string[]): File {
+  return new File([Papa.unparse(rows, { columns }) + "\r\n"], "t.csv", { type: "text/csv" });
 }
 
 // Leva o hook de idle → mapping com um CSV de uma coluna de texto e seleciona
@@ -47,9 +38,8 @@ function feedCsv(
 async function primeMapping(
   result: { current: ReturnType<typeof useDocumentUpload> }
 ) {
-  feedCsv([{ text_col: "conteúdo" }], ["text_col"]);
   await act(async () => {
-    await result.current.handleFile(new File(["x"], "t.csv", { type: "text/csv" }));
+    await result.current.handleFile(csvFile([{ text_col: "conteúdo" }], ["text_col"]));
   });
   act(() =>
     result.current.setMapping({ text: "text_col", title: "", external_id: "" })
@@ -76,7 +66,6 @@ describe("useDocumentUpload — recuperação de falha (returnTo)", () => {
     expect(uploadDocuments).toHaveBeenCalled();
     expect(toastError).toHaveBeenCalled();
     expect(result.current.phase.kind).toBe("mapping");
-    expect(result.current.loading).toBe(false);
     // csv preservado → retry possível
     expect(result.current.csv).not.toBeNull();
   });
@@ -116,13 +105,12 @@ describe("useDocumentUpload — propaga a linha original (metadata) ao upload", 
 
     const { result } = renderHook(() => useDocumentUpload("p1"));
     // CSV com coluna 'tribunal' não mapeada + 'classe' vazia.
-    feedCsv(
-      [{ text_col: "conteúdo", tribunal: "TJSP", classe: "" }],
-      ["text_col", "tribunal", "classe"]
-    );
     await act(async () => {
       await result.current.handleFile(
-        new File(["x"], "t.csv", { type: "text/csv" })
+        csvFile(
+          [{ text_col: "conteúdo", tribunal: "TJSP", classe: "" }],
+          ["text_col", "tribunal", "classe"]
+        )
       );
     });
     act(() =>
@@ -205,9 +193,8 @@ describe("useDocumentUpload — contagem do toast de sucesso", () => {
       .mockResolvedValueOnce({ count: 1 });
 
     const { result } = renderHook(() => useDocumentUpload("p1"));
-    feedCsv(rows, ["text_col"]);
     await act(async () => {
-      await result.current.handleFile(new File(["x"], "t.csv"));
+      await result.current.handleFile(csvFile(rows, ["text_col"]));
     });
     act(() =>
       result.current.setMapping({ text: "text_col", title: "", external_id: "" })
@@ -235,9 +222,8 @@ describe("useDocumentUpload — falha parcial multi-chunk revalida cache", () =>
       .mockResolvedValueOnce({ error: "boom" });
 
     const { result } = renderHook(() => useDocumentUpload("p1"));
-    feedCsv(rows, ["text_col"]);
     await act(async () => {
-      await result.current.handleFile(new File(["x"], "t.csv"));
+      await result.current.handleFile(csvFile(rows, ["text_col"]));
     });
     act(() =>
       result.current.setMapping({ text: "text_col", title: "", external_id: "" })
@@ -279,9 +265,8 @@ describe("useDocumentUpload — falha parcial multi-chunk revalida cache", () =>
     revalidateProjectDocuments.mockRejectedValueOnce(new Error("revalidate down"));
 
     const { result } = renderHook(() => useDocumentUpload("p1"));
-    feedCsv(rows, ["text_col"]);
     await act(async () => {
-      await result.current.handleFile(new File(["x"], "t.csv"));
+      await result.current.handleFile(csvFile(rows, ["text_col"]));
     });
     act(() =>
       result.current.setMapping({ text: "text_col", title: "", external_id: "" })
@@ -294,7 +279,6 @@ describe("useDocumentUpload — falha parcial multi-chunk revalida cache", () =>
     expect(revalidateProjectDocuments).toHaveBeenCalledWith("p1");
     // Crítico: não preso em 'uploading'/loading apesar da revalidação ter falhado.
     expect(result.current.phase.kind).toBe("mapping");
-    expect(result.current.loading).toBe(false);
   });
 });
 
@@ -341,9 +325,8 @@ describe("useDocumentUpload — replace destrutivo falhando", () => {
       .mockResolvedValueOnce({ error: "boom" });
 
     const { result } = renderHook(() => useDocumentUpload("p1"));
-    feedCsv(rows, ["text_col"]);
     await act(async () => {
-      await result.current.handleFile(new File(["x"], "t.csv"));
+      await result.current.handleFile(csvFile(rows, ["text_col"]));
     });
     act(() =>
       result.current.setMapping({ text: "text_col", title: "", external_id: "" })
@@ -451,34 +434,117 @@ describe("checkDuplicatesInChunks: agregação entre lotes", () => {
   });
 });
 
-describe("useDocumentUpload — erros de parsing do CSV", () => {
-  it("erro fatal do Papa.parse aborta em 'idle' com toast contendo a causa", async () => {
-    parse.mockImplementation(
-      (_file: unknown, opts: { error: (e: Error) => void }) => {
-        opts.error(new Error("arquivo corrompido"));
-      }
-    );
-
+describe("useDocumentUpload — leitura do arquivo", () => {
+  async function open(content: BlobPart) {
     const { result } = renderHook(() => useDocumentUpload("p1"));
     await act(async () => {
-      await result.current.handleFile(new File(["x"], "t.csv"));
+      await result.current.handleFile(new File([content], "t.csv"));
+    });
+    return result;
+  }
+
+  it("arquivo que não dá para ler fica em 'idle', com a causa no toast", async () => {
+    const file = new File(["x"], "t.csv");
+    vi.spyOn(file, "arrayBuffer").mockRejectedValue(new Error("arquivo corrompido"));
+    const { result } = renderHook(() => useDocumentUpload("p1"));
+    await act(async () => {
+      await result.current.handleFile(file);
     });
 
-    expect(toastError).toHaveBeenCalledWith(
-      expect.stringContaining("arquivo corrompido")
-    );
+    expect(toastError).toHaveBeenCalledWith(expect.stringContaining("arquivo corrompido"));
     expect(result.current.phase.kind).toBe("idle");
   });
 
-  it("avisos de parsing (results.errors) seguem para 'mapping' reportando a contagem", async () => {
-    feedCsv([{ text_col: "ok" }], ["text_col"], [{ type: "Quotes" }]);
+  it("quebra de linha no fim não gera aviso (#24)", async () => {
+    const result = await open("id,texto\r\n1,um\r\n2,dois\r\n");
+    expect(result.current.csv?.warningLines).toEqual([]);
+    expect(result.current.phase.kind).toBe("mapping");
+  });
 
+  it("aviso de verdade cita as linhas do arquivo e segue para 'mapping' (#24)", async () => {
+    const result = await open("id,texto\n1,um\n2,dois,sobra\n3,três\n4\n");
+    expect(result.current.csv?.warningLines).toEqual([3, 5]);
+    expect(result.current.phase.kind).toBe("mapping");
+  });
+});
+
+describe("useDocumentUpload — linhas do arquivo", () => {
+  const setup = async (csv: string, mapping = { text: "texto", title: "", external_id: "" }) => {
+    checkDuplicates.mockResolvedValue({
+      duplicates: [],
+      duplicatesWithResponses: 0,
+      respondedDuplicatesWithNewText: 0,
+    });
+    uploadDocuments.mockImplementation(async (_p: string, docs: unknown[]) => ({
+      count: docs.length,
+    }));
     const { result } = renderHook(() => useDocumentUpload("p1"));
     await act(async () => {
-      await result.current.handleFile(new File(["x"], "t.csv"));
+      await result.current.handleFile(new File([csv], "t.csv"));
     });
+    act(() => result.current.setMapping(mapping));
+    return result;
+  };
+  const sentTexts = () =>
+    uploadDocuments.mock.calls.flatMap((c) => (c[1] as { text: string }[]).map((d) => d.text));
 
-    expect(toastWarning).toHaveBeenCalledWith(expect.stringContaining("1"));
-    expect(result.current.phase.kind).toBe("mapping");
+  it("a pessoa decide se as linhas de texto repetido entram (#12)", async () => {
+    const csv = "id,texto\n1,A\n2,\n3,A\n4,B\n";
+    const all = await setup(csv);
+    expect(all.current.summary).toMatchObject({
+      totalLines: 4,
+      withoutText: [3],
+      repeatedTexts: [{ line: 4, sameAs: 2 }],
+    });
+    await act(async () => {
+      await all.current.handleCheckAndUpload();
+    });
+    expect(sentTexts()).toEqual(["A", "A", "B"]);
+
+    uploadDocuments.mockClear();
+    const firstOnly = await setup(csv);
+    act(() => firstOnly.current.setImportRepeated(false));
+    await act(async () => {
+      await firstOnly.current.handleCheckAndUpload();
+    });
+    expect(sentTexts()).toEqual(["A", "B"]);
+  });
+
+  it("o erro de tamanho cita a linha do arquivo, contando as vazias (#12)", async () => {
+    const result = await setup(`id,texto\n1,A\n2,\n\n4,${"x".repeat(4_000_000)}\n`);
+    await act(async () => {
+      await result.current.handleCheckAndUpload();
+    });
+    expect(toastError).toHaveBeenCalledWith(expect.stringContaining("Documento na linha 5 tem"));
+    expect(checkDuplicates).not.toHaveBeenCalled();
+  });
+
+  it("na substituição, duas linhas de mesmo texto não disputam o mesmo documento", async () => {
+    const result = await setup("id,texto\nA,T\nB,T\nC,novo\n", {
+      text: "texto",
+      title: "",
+      external_id: "id",
+    });
+    checkDuplicates.mockResolvedValue({
+      duplicates: [
+        { csvIndex: 1, existingDocId: "d1", matchType: "external_id" },
+        { csvIndex: 0, existingDocId: "d1", matchType: "text_hash" },
+      ],
+      duplicatesWithResponses: 0,
+      respondedDuplicatesWithNewText: 0,
+    });
+    await act(async () => {
+      await result.current.handleCheckAndUpload();
+    });
+    if (result.current.phase.kind !== "analysis") throw new Error("esperava a análise");
+    expect(result.current.phase.analysis.leftOutLines).toEqual([2]);
+
+    act(() => result.current.handleReplaceAndImport(false));
+    await waitFor(() => expect(uploadDocuments).toHaveBeenCalled());
+    const [, docs, , options] = uploadDocuments.mock.calls[0];
+    expect((docs as { external_id: string }[]).map((d) => d.external_id)).toEqual(["B", "C"]);
+    expect(options.duplicateMap).toEqual([
+      { csvIndex: 0, existingDocId: "d1", matchType: "external_id" },
+    ]);
   });
 });

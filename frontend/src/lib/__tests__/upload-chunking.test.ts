@@ -7,7 +7,9 @@ import {
   MAX_DOCS_PER_CHUNK,
   PAYLOAD_TOO_LARGE_MESSAGE,
   TEXT_CHANGE_WITH_RESPONSES_MESSAGE,
-  buildDocs,
+  buildDocs as buildDocsFromRows,
+  type ColumnMapping,
+  type Csv,
   buildUploadErrorMessage,
   buildUploadSuccessMessage,
   chunkByBytes,
@@ -16,11 +18,14 @@ import {
   remapDuplicateMapToChunk,
   utf8Bytes,
 } from "@/lib/upload-chunking";
+import { summarizeImport } from "@/lib/import-summary";
 import { mapWithConcurrency } from "@/lib/concurrency";
 import { STALE_PAGE_ERROR } from "@/lib/server-error";
 import { maskedServerError } from "@/test-utils/masked-server-error";
 
 const doc = (text: string) => ({ text });
+const buildDocs = (csv: Csv, mapping: ColumnMapping) =>
+  buildDocsFromRows(csv, mapping, summarizeImport(csv, mapping, true).rowsToImport);
 
 describe("utf8Bytes", () => {
   it("conta bytes ascii, multibyte e vazio", () => {
@@ -184,13 +189,6 @@ describe("mapWithConcurrency", () => {
 
 describe("buildDocs", () => {
   const mapping = { text: "texto", title: "titulo", external_id: "ext" };
-
-  it("retorna vazio sem csv ou sem coluna de texto mapeada", () => {
-    expect(buildDocs(null, mapping)).toEqual([]);
-    expect(
-      buildDocs({ rows: [{ texto: "a" }], columns: ["texto"] }, { ...mapping, text: "" })
-    ).toEqual([]);
-  });
 
   it("filtra linhas com texto vazio e mapeia title/external_id opcionais", () => {
     const csv = {
