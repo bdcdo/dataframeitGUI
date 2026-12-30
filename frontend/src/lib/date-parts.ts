@@ -60,10 +60,10 @@ function partProblem(value: string, part: DatePartName): DateProblem | null {
   if (!/^\d+$/.test(padded) || isPartOutOfRange(padded, part)) {
     return { part, message: OUT_OF_RANGE[part], incomplete: false };
   }
-  // Dia e mês já chegam com dois dígitos.
-  return part === "year" && padded.length < 4
-    ? { part, message: "Ano incompleto: use quatro dígitos.", incomplete: true }
-    : null;
+  // O "0" sozinho é um dia ou mês a caminho de "05".
+  if (padded.length === (part === "year" ? 4 : 2)) return null;
+  const message = part === "year" ? "Ano incompleto: use quatro dígitos." : OUT_OF_RANGE[part];
+  return { part, message, incomplete: true };
 }
 
 // O dia que não existe no mês. Sem ano, 29/02 é possível.

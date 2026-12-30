@@ -65,7 +65,7 @@ export function isFieldAnswered(field: PydanticField, value: unknown): boolean {
  * inválida passavam quando ela foi feita, e contá-los como falta agora tiraria da
  * auto-revisão uma codificação concluída.
  */
-export function wasFieldAnswered(field: PydanticField, value: unknown): boolean {
+function wasFieldAnswered(field: PydanticField, value: unknown): boolean {
   if (value === undefined || value === null || value === "") return false;
   if (Array.isArray(value) && value.length === 0) return false;
   if (field.type === "single" && isIncompleteOther(value)) return false;

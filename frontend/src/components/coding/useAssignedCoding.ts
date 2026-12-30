@@ -5,8 +5,8 @@ import { sortByRecent } from "@/lib/coding-sort";
 import { saveCodingResponse } from "@/hooks/coding-save";
 import { useConfirmedQuestions } from "./useConfirmedQuestions";
 import { presentedHashes } from "@/lib/reopened-questions";
-import { clearHiddenConditionalAnswers } from "@/lib/conditional";
 import { notifyDraftRemains, notifySaved } from "@/lib/browser/coding-save-feedback";
+import { useVisibleAnswers } from "./useVisibleAnswers";
 import type { CodingSnapshot } from "@/lib/coding-draft";
 import { toast } from "sonner";
 import type { CodingSortMode } from "./CodingPage";
@@ -202,10 +202,7 @@ export function useAssignedCoding({
     [existingAnswers, existingJustifications],
   );
   const { answers: typedAnswers, notes: docNotes } = shownSnapshot(edits, server, currentDoc?.id);
-  const docAnswers = useMemo(
-    () => clearHiddenConditionalAnswers(fields, typedAnswers),
-    [fields, typedAnswers],
-  );
+  const docAnswers = useVisibleAnswers(fields, typedAnswers);
 
   const { confirmedFields, setConfirmed } = useConfirmedQuestions(fields, currentDoc?.id);
 

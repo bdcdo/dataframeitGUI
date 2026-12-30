@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
   ResizablePanelGroup,
   ResizablePanel,
@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/resizable";
 import { StableDocumentReader } from "@/components/shared/StableDocumentReader";
 import { QuestionsPanel, type OutOfScopeConfig } from "./QuestionsPanel";
+import { useVisibleAnswers } from "./useVisibleAnswers";
 import type { CodingSubmitVerdict } from "./useQuestionValidation";
 import { FullscreenNav } from "@/components/shared/FullscreenNav";
 import { clearHiddenConditionalAnswers } from "@/lib/conditional";
@@ -83,10 +84,7 @@ export function BrowseDocCoder({
   const [typedAnswers, setTypedAnswers] = useState<Record<string, unknown>>(
     () => doc.initialAnswers,
   );
-  const answers = useMemo(
-    () => clearHiddenConditionalAnswers(fields, typedAnswers),
-    [fields, typedAnswers],
-  );
+  const answers = useVisibleAnswers(fields, typedAnswers);
   const [notes, setNotes] = useState(() => doc.initialNotes);
 
   // Espelho do rascunho corrente. Lê/escreve sempre o valor atual (não a
@@ -94,12 +92,13 @@ export function BrowseDocCoder({
   // ficam estáveis (deps só do callback do pai). O filho é keyed por docId, então
   // o ref reinicia limpo a cada doc junto com o estado.
   const draftRef = useRef<CodingDraft>({ answers: typedAnswers, notes });
-  const visibleDraft = useCallback(
-    (): CodingDraft => ({
-      answers: clearHiddenConditionalAnswers(fields, draftRef.current.answers),
-      notes: draftRef.current.notes,
-    }),
-    [fields],
+  const updateDraft = useCallback(
+    (change: Partial<CodingDraft>) => {
+      draftRef.current = { ...draftRef.current, ...change };
+      const { answers: typed, notes } = draftRef.current;
+      onDraftChange({ answers: clearHiddenConditionalAnswers(fields, typed), notes });
+    },
+    [fields, onDraftChange],
   );
 
   // Durante um save em voo (`submitting`) a edição congela: o container já tirou
@@ -110,21 +109,19 @@ export function BrowseDocCoder({
     (fieldName: string, value: unknown) => {
       if (submitting) return;
       const next = { ...draftRef.current.answers, [fieldName]: value };
-      draftRef.current = { answers: next, notes: draftRef.current.notes };
       setTypedAnswers(next);
-      onDraftChange(visibleDraft());
+      updateDraft({ answers: next });
     },
-    [onDraftChange, submitting, visibleDraft],
+    [submitting, updateDraft],
   );
 
   const handleNotesChange = useCallback(
     (next: string) => {
       if (submitting) return;
-      draftRef.current = { answers: draftRef.current.answers, notes: next };
       setNotes(next);
-      onDraftChange(visibleDraft());
+      updateDraft({ notes: next });
     },
-    [onDraftChange, submitting, visibleDraft],
+    [submitting, updateDraft],
   );
 
   // Devolve o que o container devolveu: é este valor que faz o painel rolar até

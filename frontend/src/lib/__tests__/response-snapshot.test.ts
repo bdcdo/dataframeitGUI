@@ -700,9 +700,9 @@ describe("buildPersistedResponseSnapshot: pergunta alterada", () => {
   });
 
   it("a condicional por diferença respondida com Outro sem texto continua na tela ao reabrir", () => {
-    const fields = [
+    const fields: PydanticField[] = [
       { ...q(["Sim", "Não"]), required: false, allow_other: true },
-      { name: "q2", type: "text" as const, options: null, description: "", condition: { field: "q1", not_equals: "Não" } },
+      { id: "id-q2", name: "q2", type: "text", options: null, description: "", condition: { field: "q1", not_equals: "Não" } },
     ];
     const saved = build({ fields, existing: null, rawSubmittedAnswers: { q1: "Outro: ", q2: "x" } });
     expect(saved.persistedAnswers).toEqual({ q1: "", q2: "x" });
