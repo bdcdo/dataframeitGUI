@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useOptimistic, useRef, useState, useTransition, type ComponentProps } from "react";
+import { memo, useCallback, useLayoutEffect, useOptimistic, useRef, useState, useTransition, type ComponentProps } from "react";
 import { useRouter } from "next/navigation";
 import { LlmErrorCard } from "./LlmErrorCard";
 import { EditFieldDialog } from "@/components/shared/field-editor/EditFieldDialog";
@@ -113,7 +113,8 @@ function useErrorDecisions(projectId: string, canResolve: boolean | undefined) {
   // Nos demais, a ref ignora o clique.
   const [activeError, setActiveError] = useOptimistic<LlmError | null>(null);
   const busy = useRef(false);
-  useEffect(() => {
+  // De layout, para o clique já valer no quadro em que o card volta.
+  useLayoutEffect(() => {
     busy.current = activeError !== null;
   }, [activeError]);
   const [pendingDecision, setPendingDecision] = useState<PendingErrorDecision | null>(null);

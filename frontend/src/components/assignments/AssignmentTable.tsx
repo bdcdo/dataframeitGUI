@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
 import { cycleAssignment } from "@/actions/assignments";
 import { planAssignmentCycle } from "@/lib/assignment-cycle";
 import { cn } from "@/lib/utils";
@@ -255,7 +255,8 @@ export function AssignmentTable({ projectId, documents, researchers, assignments
   // voltar do servidor. É uma ref, e não `disabled` nos botões, porque desabilitar
   // e reabilitar milhares deles a cada clique era boa parte da espera.
   const cycling = useRef(false);
-  useEffect(() => {
+  // De layout, para o clique já valer no quadro em que o resultado aparece.
+  useLayoutEffect(() => {
     if (!isPending) cycling.current = false;
   }, [isPending]);
 

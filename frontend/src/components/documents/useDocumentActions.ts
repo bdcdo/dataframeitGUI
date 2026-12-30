@@ -57,13 +57,9 @@ export function useDocumentActions(
   }
 
   const requestExcludeSingle = useCallback((doc: DocumentSummary) => {
-    const full = documents.find((d) => d.id === doc.id);
-    setExcludeTarget({
-      ids: [doc.id],
-      totalResponses: full?.responseCount ?? 0,
-    });
+    setExcludeTarget({ ids: [doc.id], totalResponses: doc.responseCount ?? 0 });
     setExcludeReason("");
-  }, [documents]);
+  }, []);
 
   function requestExcludeSelected() {
     const totalResponses = documents
