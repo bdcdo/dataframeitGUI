@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useTransition } from "react";
+import { memo, useCallback, useState, useMemo, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Input } from "@/components/ui/input";
 import {
@@ -112,6 +112,49 @@ function useReviewCommentsFilters(comments: ReviewComment[]) {
   };
 }
 
+/**
+ * O card de um comentário, memoizado para a busca não redesenhar os que continuam
+ * à vista. Os callbacks recebem o comentário em vez de fechar sobre ele, e
+ * precisam manter a identidade entre renders.
+ */
+const CommentRow = memo(function CommentRow({
+  comment,
+  projectId,
+  isPending,
+  isCoordinator,
+  fieldExists,
+  onResolve,
+  onReopen,
+  onEditField,
+  onSuggestField,
+  onOpenDocument,
+}: {
+  comment: ReviewComment;
+  projectId: string;
+  isPending: boolean;
+  isCoordinator: boolean;
+  fieldExists: boolean;
+  onResolve: (comment: ReviewComment) => void;
+  onReopen: (comment: ReviewComment) => void;
+  onEditField: (fieldName: string) => void;
+  onSuggestField: (fieldName: string) => void;
+  onOpenDocument: (documentId: string) => void;
+}) {
+  return (
+    <CommentCard
+      comment={comment}
+      projectId={projectId}
+      isPending={isPending}
+      isCoordinator={isCoordinator}
+      onResolve={() => onResolve(comment)}
+      onReopen={() => onReopen(comment)}
+      onEditField={fieldExists ? () => onEditField(comment.fieldName) : undefined}
+      onSuggestField={fieldExists ? () => onSuggestField(comment.fieldName) : undefined}
+      onOpenDocument={comment.documentId ? onOpenDocument : undefined}
+    />
+  );
+});
+
 export function ReviewCommentsView({
   projectId,
   comments,
@@ -144,7 +187,7 @@ export function ReviewCommentsView({
     reviewDocCount,
   } = useReviewCommentsFilters(comments);
 
-  const handleResolve = (comment: ReviewComment) => {
+  const handleResolve = useCallback((comment: ReviewComment) => {
     // Sugestão: abre EditFieldDialog pré-preenchido com a proposta.
     // Ao salvar o dialog, a sugestão é marcada como aprovada.
     if (comment.source === "sugestao" && comment.suggestionId) {
@@ -179,9 +222,9 @@ export function ReviewCommentsView({
         refresh();
       }
     });
-  };
+  }, [projectId, refresh, setEditingField, setPendingSuggestion]);
 
-  const handleReopen = (comment: ReviewComment) => {
+  const handleReopen = useCallback((comment: ReviewComment) => {
     startTransition(async () => {
       let result: { success?: boolean; error?: string };
       if (comment.source === "anotacao") {
@@ -202,7 +245,9 @@ export function ReviewCommentsView({
         refresh();
       }
     });
-  };
+  }, [projectId, refresh]);
+
+  const fieldNames = useMemo(() => new Set(fields.map((f) => f.name)), [fields]);
 
   if (splitDocId) {
     const reviewComments = comments.filter((c) => splitSources.has(c.source) && c.documentId);
@@ -302,27 +347,21 @@ export function ReviewCommentsView({
         </div>
       ) : (
         <div className="space-y-3">
-          {filtered.map((c) => {
-            const fieldExists = fields.some((f) => f.name === c.fieldName);
-            return (
-              <CommentCard
-                key={c.id}
-                comment={c}
-                projectId={projectId}
-                isPending={isPending}
-                isCoordinator={isCoordinator}
-                onResolve={() => handleResolve(c)}
-                onReopen={() => handleReopen(c)}
-                onEditField={
-                  fieldExists ? () => setEditingField(c.fieldName) : undefined
-                }
-                onSuggestField={
-                  fieldExists ? () => setSuggestingField(c.fieldName) : undefined
-                }
-                onOpenDocument={c.documentId ? (docId) => setSplitDocId(docId) : undefined}
-              />
-            );
-          })}
+          {filtered.map((c) => (
+            <CommentRow
+              key={c.id}
+              comment={c}
+              projectId={projectId}
+              isPending={isPending}
+              isCoordinator={isCoordinator}
+              fieldExists={fieldNames.has(c.fieldName)}
+              onResolve={handleResolve}
+              onReopen={handleReopen}
+              onEditField={setEditingField}
+              onSuggestField={setSuggestingField}
+              onOpenDocument={setSplitDocId}
+            />
+          ))}
         </div>
       )}
 

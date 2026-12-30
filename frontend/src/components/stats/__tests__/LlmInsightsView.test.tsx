@@ -22,8 +22,8 @@ function errorCase(): LlmError {
     resolvedAt: null, reviewedAt: "2026-09-14T12:00:00Z", schemaVersion: null,
     llmResponseId: "rllm", chosenResponseId: "rh", source: "comparacao", sourceId: "review1" };
 }
-function show(error = errorCase(), canResolve = true) {
-  render(<LlmInsightsView projectId="p1" errors={[error]} fields={[{ name: "x", description: "Pergunta" }]}
+function show(error = errorCase(), canResolve = true, others: LlmError[] = []) {
+  render(<LlmInsightsView projectId="p1" errors={[error, ...others]} fields={[{ name: "x", description: "Pergunta" }]}
     reviewedEntries={[{ documentId: "doc1", documentTitle: "Documento", fieldName: "x", schemaVersion: null, reviewedAt: error.reviewedAt, isError: true }]}
     canResolve={canResolve} isCoordinator={false} summary={{ totalLlmDocs: 1 }} />);
 }
@@ -69,6 +69,19 @@ beforeEach(() => {
 });
 
 describe("decisão individual em Insights", () => {
+  it("ignora o segundo clique dado antes de o primeiro voltar do servidor", async () => {
+    let finish: (result: object) => void = () => {};
+    mocks.prepare.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    show();
+    const first = screen.getByRole("button", { name: "Erro humano" });
+    const second = screen.getByRole("button", { name: "Erro do LLM" });
+    // No mesmo `act`, os dois cliques chegam antes de qualquer render.
+    act(() => { first.click(); second.click(); });
+    expect(mocks.prepare).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ context: row.context }));
+    expect(await findConfirmButton()).toHaveProperty("disabled", false);
+  });
+
   // O diálogo abre quando a preparação já terminou, e nada está sendo salvo.
   // Quando confirmar e preparar dividiam a mesma transição, o diálogo nascia
   // com "Salvando…" desabilitado e só liberava a confirmação no render que
@@ -95,8 +108,8 @@ describe("decisão individual em Insights", () => {
   });
 
   // A outra metade da divisão das transições: enquanto a decisão grava, o
-  // diálogo mostra "Salvando…" e os cards atrás dele não aceitam outra ação.
-  it("durante o salvamento o diálogo e os cards ficam bloqueados", async () => {
+  // diálogo mostra "Salvando…" e o card atrás dele não aceita outra ação.
+  it("durante o salvamento o diálogo e o card da decisão ficam bloqueados", async () => {
     let finish: (value: { success: true }) => void = () => {};
     mocks.resolve.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
     show();
@@ -111,14 +124,24 @@ describe("decisão individual em Insights", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Erro humano" })).toHaveProperty("disabled", false));
   });
 
-  it("enquanto a decisão é preparada, os cards não aceitam outra ação", async () => {
+  // Escurecer a fila inteira redesenhava centenas de cards e atrasava o diálogo.
+  it("enquanto a decisão é preparada, só o card dela escurece, e os outros ignoram o clique", async () => {
     let finish: (value: { context: typeof row.context }) => void = () => {};
     mocks.prepare.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
-    show();
-    await userEvent.click(screen.getByRole("button", { name: "Erro humano" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Erro do LLM" })).toHaveProperty("disabled", true));
+    show(errorCase(), true, [{ ...errorCase(), documentId: "doc2", documentTitle: "Outro", sourceId: "review2" }]);
+    const button = (card: RegExp, name: string) =>
+      within(screen.getByRole("article", { name: card, hidden: true })).getByRole("button", { name, hidden: true });
+    await userEvent.click(button(/^Documento:/, "Erro humano"));
+    await waitFor(() => expect(button(/^Documento:/, "Erro do LLM")).toHaveProperty("disabled", true));
+    expect(button(/^Outro:/, "Erro do LLM")).toHaveProperty("disabled", false);
+    await userEvent.click(button(/^Outro:/, "Erro do LLM"));
+    expect(mocks.prepare).toHaveBeenCalledTimes(1);
+
     await act(async () => finish({ context: row.context }));
     expect(await findConfirmButton()).toHaveProperty("disabled", false);
+    await userEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    await userEvent.click(button(/^Outro:/, "Erro do LLM"));
+    expect(mocks.prepare).toHaveBeenCalledTimes(2);
   });
 
   it("selecionar não grava; confirmar envia o contexto que foi mostrado", async () => {

@@ -1,4 +1,4 @@
-import { useMemo, useState, useTransition } from "react";
+import { useCallback, useMemo, useState, useTransition } from "react";
 import {
   excludeDocuments,
   restoreDocuments,
@@ -35,9 +35,11 @@ export function useDocumentActions(
     useState<HardDeleteTarget | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  function toggleSelect(docId: string) {
+  // Os quatro callbacks de linha são estáveis porque `DocumentRow` é memoizada:
+  // um que mudasse a cada render redesenharia a lista inteira.
+  const toggleSelect = useCallback((docId: string) => {
     setSelectedIds((prev) => toggleInSet(prev, docId));
-  }
+  }, []);
 
   function toggleMany(docIds: string[], checked: boolean) {
     setSelectedIds((prev) => {
@@ -54,14 +56,10 @@ export function useDocumentActions(
     setSelectedIds(new Set());
   }
 
-  function requestExcludeSingle(doc: DocumentSummary) {
-    const full = documents.find((d) => d.id === doc.id);
-    setExcludeTarget({
-      ids: [doc.id],
-      totalResponses: full?.responseCount ?? 0,
-    });
+  const requestExcludeSingle = useCallback((doc: DocumentSummary) => {
+    setExcludeTarget({ ids: [doc.id], totalResponses: doc.responseCount ?? 0 });
     setExcludeReason("");
-  }
+  }, []);
 
   function requestExcludeSelected() {
     const totalResponses = documents
@@ -100,9 +98,9 @@ export function useDocumentActions(
     });
   }
 
-  function requestRestoreSingle(doc: DocumentSummary) {
+  const requestRestoreSingle = useCallback((doc: DocumentSummary) => {
     setRestoreTarget({ ids: [doc.id] });
-  }
+  }, []);
 
   function requestRestoreSelected() {
     setRestoreTarget({ ids: Array.from(selectedIds) });
@@ -130,9 +128,9 @@ export function useDocumentActions(
     });
   }
 
-  function requestHardDeleteSingle(doc: DocumentSummary) {
+  const requestHardDeleteSingle = useCallback((doc: DocumentSummary) => {
     setHardDeleteTarget({ ids: [doc.id] });
-  }
+  }, []);
 
   function requestHardDeleteSelected() {
     setHardDeleteTarget({ ids: Array.from(selectedIds) });

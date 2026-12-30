@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import Link from "next/link";
 import {
   Collapsible,
@@ -45,7 +46,8 @@ interface LlmResponseRowProps {
   fieldLabels: Record<string, string>;
 }
 
-export function LlmResponseRow({
+/** Memoizada: a busca da tela não redesenha as centenas de respostas que continuam à vista. */
+export const LlmResponseRow = memo(function LlmResponseRow({
   projectId,
   response: r,
   fieldLabels,
@@ -168,4 +170,4 @@ export function LlmResponseRow({
       </div>
     </Collapsible>
   );
-}
+});

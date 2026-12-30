@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { memo, useState, useMemo } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
@@ -102,7 +102,9 @@ export function GabaritoByDocument({
     return [...map.entries()].map(([key, v]) => ({ key, ...v }));
   }, [reviewedDocuments]);
 
-  const filtered = useMemo(() => {
+  // A busca filtra à parte: digitar não recria os documentos, e os cards que
+  // continuam à vista não se redesenham.
+  const scoped = useMemo(() => {
     return reviewedDocuments
       .map((doc) => {
         let docFields = doc.fields;
@@ -136,25 +138,10 @@ export function GabaritoByDocument({
 
         return { ...doc, fields: docFields };
       })
-      .filter((doc) => {
-        if (doc.fields.length === 0) return false;
-        if (
-          searchQuery &&
-          !doc.documentTitle
-            .toLowerCase()
-            .includes(searchQuery.toLowerCase())
-        )
-          return false;
-        return true;
-      });
-  }, [
-    reviewedDocuments,
-    searchQuery,
-    fieldFilter,
-    respondentFilter,
-    onlyErrors,
-    includeStale,
-  ]);
+      .filter((doc) => doc.fields.length > 0);
+  }, [reviewedDocuments, fieldFilter, respondentFilter, onlyErrors, includeStale]);
+  const query = searchQuery.toLowerCase();
+  const filtered = scoped.filter((doc) => doc.documentTitle.toLowerCase().includes(query));
 
   const totalPages = Math.ceil(filtered.length / PAGE_SIZE);
   const paginated = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
@@ -267,7 +254,7 @@ export function GabaritoByDocument({
 
 /* ── Document Card ── */
 
-function DocumentCard({
+const DocumentCard = memo(function DocumentCard({
   doc,
   projectId,
 }: {
@@ -300,7 +287,7 @@ function DocumentCard({
       </CardContent>
     </Card>
   );
-}
+});
 
 /* ── Field Row ── */
 
