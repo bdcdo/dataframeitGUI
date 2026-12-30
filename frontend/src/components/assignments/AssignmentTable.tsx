@@ -2,17 +2,21 @@
 
 import { memo, useCallback, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
 import { cycleAssignment, restoreAssignments, type RemovedAssignment } from "@/actions/assignments";
+import { useProgressiveCount } from "@/hooks/useProgressiveCount";
 import { planAssignmentCycle } from "@/lib/assignment-cycle";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { SelfComparisonDialog, type SelfComparisonRequest } from "./SelfComparisonDialog";
+import { ListFillNotice } from "@/components/shared/ListFillNotice";
 import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import type { Document, ProjectMember, Assignment } from "@/lib/types";
+import type { Document, ProjectMember, Assignment as AssignmentRecord } from "@/lib/types";
+
+type Assignment = Pick<AssignmentRecord, "id" | "document_id" | "user_id" | "status" | "type" | "self_comparison_approved_by">;
 
 interface AssignmentTableProps {
   projectId: string;
@@ -76,6 +80,9 @@ function cycleOptimistic(
   }
   return current;
 }
+
+/** Altura de uma linha: guarda na rolagem o lugar das que faltam. */
+const ROW_HEIGHT_PX = 41;
 
 const docLabel = (doc: AssignmentTableProps["documents"][number]) =>
   doc.external_id || doc.id.slice(0, 8);
@@ -296,62 +303,80 @@ export function AssignmentTable({ projectId, documents, researchers, assignments
     });
   }, [projectId, applyOptimistic, startTransition, setSelfComparison, offerUndo]);
 
+  const shownCount = useProgressiveCount(documents.length, { initial: 40, step: 60 });
+  const missingCount = documents.length - shownCount;
+
   return (
     <TooltipProvider delayDuration={200}>
-      <div className="overflow-x-auto rounded-lg border">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b bg-muted/50">
-              <th className="px-3 py-2 text-left font-medium">Documento</th>
-              {researchers.map((r) => (
-                <th key={r.user_id} className="px-3 py-2 text-center font-medium">
-                  {researcherName(r)}
-                </th>
+      <div className="relative">
+        <div className="overflow-x-auto rounded-lg border">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b bg-muted/50">
+                <th className="px-3 py-2 text-left font-medium">Documento</th>
+                {researchers.map((r) => (
+                  <th key={r.user_id} className="px-3 py-2 text-center font-medium">
+                    {researcherName(r)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {documents.slice(0, shownCount).map((doc) => (
+                <AssignmentRow
+                  key={doc.id}
+                  doc={doc}
+                  researchers={researchers}
+                  assignments={byDoc.get(doc.id) ?? NO_ASSIGNMENTS}
+                  savingUserId={saving?.docId === doc.id ? saving.userId : null}
+                  readOnly={readOnly}
+                  onCycle={handleCycle}
+                />
               ))}
-            </tr>
-          </thead>
-          <tbody>
-            {documents.map((doc) => (
-              <AssignmentRow
-                key={doc.id}
-                doc={doc}
-                researchers={researchers}
-                assignments={byDoc.get(doc.id) ?? NO_ASSIGNMENTS}
-                savingUserId={saving?.docId === doc.id ? saving.userId : null}
-                readOnly={readOnly}
-                onCycle={handleCycle}
-              />
-            ))}
-          </tbody>
-          <tfoot>
-            <tr className="bg-muted/30">
-              <td className="px-3 py-1.5 font-medium">Total</td>
-              {researchers.map((r) => {
-                const forUser = shownAssignments.filter((a) => a.user_id === r.user_id);
-                const codTotal = forUser.filter((a) => a.type === "codificacao").length;
-                const codDone = forUser.filter(
-                  (a) => a.type === "codificacao" && a.status === "concluido",
-                ).length;
-                const compTotal = forUser.filter((a) => a.type === "comparacao").length;
-                const compDone = forUser.filter(
-                  (a) => a.type === "comparacao" && a.status === "concluido",
-                ).length;
-                return (
-                  <td key={r.user_id} className="px-3 py-1.5 text-center text-xs font-medium">
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-brand">
-                        C: {codDone}/{codTotal}
-                      </span>
-                      <span className="text-amber-600">
-                        R: {compDone}/{compTotal}
-                      </span>
-                    </div>
-                  </td>
-                );
-              })}
-            </tr>
-          </tfoot>
-        </table>
+              {missingCount > 0 && (
+                <tr aria-hidden="true" className="[overflow-anchor:none]">
+                  <td colSpan={researchers.length + 1} style={{ height: missingCount * ROW_HEIGHT_PX }} />
+                </tr>
+              )}
+            </tbody>
+            <tfoot>
+              <tr className="bg-muted/30">
+                <td className="px-3 py-1.5 font-medium">Total</td>
+                {researchers.map((r) => {
+                  const forUser = shownAssignments.filter((a) => a.user_id === r.user_id);
+                  const codTotal = forUser.filter((a) => a.type === "codificacao").length;
+                  const codDone = forUser.filter(
+                    (a) => a.type === "codificacao" && a.status === "concluido",
+                  ).length;
+                  const compTotal = forUser.filter((a) => a.type === "comparacao").length;
+                  const compDone = forUser.filter(
+                    (a) => a.type === "comparacao" && a.status === "concluido",
+                  ).length;
+                  return (
+                    <td key={r.user_id} className="px-3 py-1.5 text-center text-xs font-medium">
+                      <div className="flex flex-col gap-0.5">
+                        <span className="text-brand">
+                          C: {codDone}/{codTotal}
+                        </span>
+                        <span className="text-amber-600">
+                          R: {compDone}/{compTotal}
+                        </span>
+                      </div>
+                    </td>
+                  );
+                })}
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+        {/* Por cima da tabela, e não numa célula: a rolagem horizontal dela
+            impediria o aviso de acompanhar a da página. */}
+        {missingCount > 0 && (
+          <ListFillNotice
+            height={missingCount * ROW_HEIGHT_PX}
+            className="pointer-events-none absolute inset-x-0 bottom-10"
+          />
+        )}
       </div>
       <SelfComparisonDialog
         projectId={projectId}
