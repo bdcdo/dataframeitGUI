@@ -1,7 +1,7 @@
 // O que salvar um formulário muda em respostas, vereditos e comparações que já
 // existem, para avisar antes de gravar. Puro: a leitura fica em
 // `actions/schema-impact.ts`.
-import { buildFieldHashMap, isFieldStale, parseAnswerProvenance } from "@/lib/answer-staleness";
+import { buildFieldHashMap, fieldExistedWhenCoded, isFieldStale, parseAnswerProvenance } from "@/lib/answer-staleness";
 import {
   isSubmittedResponse,
   responseVersion,
@@ -10,6 +10,7 @@ import {
 } from "@/lib/compare-version";
 import { countOutdated, type CodingTaskState } from "@/lib/reopened-questions";
 import { reviewIsValid, type ValidatableReview } from "@/lib/review-validity";
+import { isExportedField, resolveTarget } from "@/lib/pydantic-field";
 import { fieldHashOf } from "@/lib/schema-utils";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 
@@ -27,6 +28,12 @@ export interface SchemaImpact {
    * coordenação pedir de novo, inclusive as que já estavam. Só as que têm ao menos uma.
    */
   reopenable: Record<string, number>;
+  /**
+   * Respostas vigentes, rascunhos inclusive, às perguntas de
+   * `questionsLeavingExport`. O export só tem as colunas do formulário atual,
+   * então elas saem do arquivo mesmo quando já eram de antes de outra mudança.
+   */
+  leavingExport: number;
 }
 
 export interface ImpactResponse extends VersionedResponse {
@@ -58,6 +65,32 @@ export function changedQuestions(
     const next = draftByName.get(field.name);
     return next && fieldHashOf(next) === fieldHashOf(field) ? [] : [field.name];
   });
+}
+
+/**
+ * As perguntas salvas cuja coluna sai do arquivo exportado com o rascunho, com
+ * ou sem a opção de preencher com o LLM: excluídas, renomeadas, ou que deixam
+ * de ser perguntadas.
+ */
+export function questionsLeavingExport(
+  saved: readonly PydanticField[],
+  draft: readonly PydanticField[],
+): PydanticField[] {
+  const draftByName = new Map(draft.map((field) => [field.name, field]));
+  return saved.filter((field) => {
+    const next = draftByName.get(field.name);
+    return [false, true].some(
+      (fillFromLlm) => isExportedField(field, fillFromLlm) && !(next && isExportedField(next, fillFromLlm)),
+    );
+  });
+}
+
+// Se a pergunta foi feita a quem deu a resposta. O hash por campo não diz: o
+// CLI grava o de todas, inclusive o das que só pesquisador responde.
+function wasAsked(field: PydanticField, response: ImpactResponse): boolean {
+  const target = resolveTarget(field.target);
+  const asked = target === "all" || target === (response.respondent_type === "llm" ? "llm_only" : "human_only");
+  return asked && fieldExistedWhenCoded(parseAnswerProvenance(response.answer_field_hashes), field.name);
 }
 
 export function computeSchemaImpact(input: {
@@ -100,6 +133,11 @@ export function computeSchemaImpact(input: {
       !reviewIsValid(r, fieldsAfter.get(r.field_name)),
   );
 
+  const leaving = questionsLeavingExport(before.fields, after.fields);
+  const leavingExport = input.responses.filter(
+    (r) => r.is_latest && leaving.some((field) => wasAsked(field, r)),
+  ).length;
+
   const documents = new Set([...responses, ...reviews].map((row) => row.document_id));
   const llmResponses = responses.filter((r) => r.respondent_type === "llm").length;
   return {
@@ -110,12 +148,13 @@ export function computeSchemaImpact(input: {
     reopenable: Object.fromEntries(
       changed.flatMap((name) => (outdated[name] ? [[name, outdated[name].codings]] : [])),
     ),
+    leavingExport,
   };
 }
 
 export function hasImpact(impact: SchemaImpact): boolean {
   return (
-    impact.llmResponses + impact.humanResponses + impact.verdicts > 0 ||
+    impact.llmResponses + impact.humanResponses + impact.verdicts + impact.leavingExport > 0 ||
     Object.keys(impact.reopenable).length > 0
   );
 }

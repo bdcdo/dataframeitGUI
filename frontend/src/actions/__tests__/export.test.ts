@@ -139,6 +139,29 @@ describe("getExportDataset — monta o dataset a partir das queries", () => {
     expect(respondentOf(r.csv)).toEqual(["Ana Lima", "Ana Lima"]);
   });
 
+  it("a rodada de cada resposta sai com o nome dela", async () => {
+    server = {
+      tableData: withOthers({
+        projects: [projectRow()],
+        documents: [doc("d1")],
+        responses: [
+          response("r1", "humano", "A", { respondent_id: "ana", round_id: "rd1" }),
+          response("r2", "humano", "B", { respondent_id: "ana", round_id: "rd2" }),
+        ],
+        rounds: [
+          { id: "rd1", project_id: "proj-1", label: "Rodada inicial" },
+          { id: "rd2", project_id: "proj-1", label: "Segunda" },
+        ],
+      }),
+    };
+    const r = await (await loadAction())("proj-1");
+    if ("error" in r) throw new Error(`esperava dataset, veio erro: ${r.error}`);
+    for (const sheet of [r.csv, r.responses]) {
+      const column = sheet.headers.indexOf("rodada");
+      expect(sheet.rows.map((row) => row[column]).filter(Boolean)).toEqual(["Rodada inicial", "Segunda"]);
+    }
+  });
+
   it("exporta o texto do PDF importado, que não está em metadata", async () => {
     server = {
       tableData: withOthers({
@@ -447,7 +470,7 @@ describe("getExportDataset: equivalências \"=\" e auto-revisão", () => {
     const padrao = await (await loadAction())("proj-1");
     expect(gabaritoCell(padrao)).toBe("");
     if ("error" in padrao) throw new Error(padrao.error);
-    expect(padrao.responses.rows.map((row) => row.at(-1))).toEqual(["não", "sim"]);
+    expect(padrao.responses.rows.map((row) => row[padrao.responses.headers.indexOf("rascunho")])).toEqual(["não", "sim"]);
     server = comRascunho();
     const loose = { includeDrafts: "sim" } as unknown as { includeDrafts: boolean };
     expect(gabaritoCell(await (await loadAction())("proj-1", loose))).toBe("");

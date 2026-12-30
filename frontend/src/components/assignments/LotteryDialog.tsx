@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Separator } from "@/components/ui/separator";
 import { Checkbox } from "@/components/ui/checkbox";
+import { comparisonMinHumans } from "@/lib/min-responses";
 import type { LotteryMode } from "@/lib/lottery-utils";
 import type { LotteryMember } from "./lottery-dialog-types";
 import { useLotteryStats } from "./useLotteryStats";
@@ -130,7 +131,7 @@ export function LotteryDialog({ projectId, members }: LotteryDialogProps) {
               <p className="mt-2 text-xs text-muted-foreground">
                 {stats?.automationMode === "compare_llm"
                   ? "Elegíveis: documentos com ao menos 1 codificação humana e 1 resposta do LLM."
-                  : `Elegíveis: documentos com ao menos ${stats?.minResponsesForComparison ?? 2} codificações humanas.`}
+                  : `Elegíveis: documentos com ao menos ${comparisonMinHumans(stats?.automationMode, stats?.minResponsesForComparison ?? 2)} codificações humanas.`}
               </p>
             )}
           </div>

@@ -1,4 +1,9 @@
 import { buildFieldHashMap } from "@/lib/answer-staleness";
+import { computeAutoReviewCells } from "@/lib/auto-review-computed";
+import { groupValueEquivalencesByField } from "@/lib/equivalence";
+import { assembleExport } from "@/lib/export/assemble";
+import { gabaritoMinResponses } from "@/lib/min-responses";
+import { fetchAutoReviewDecisions } from "@/lib/server/auto-review-query";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { PydanticField } from "@/lib/types";
 import { buildReviewLookupMaps } from "@/lib/reviews/lookup-maps";
@@ -8,7 +13,7 @@ import {
   type ReviewResponseRow,
   type ReviewRow,
 } from "@/lib/reviews/gabarito";
-import { fetchActiveDocuments } from "@/lib/supabase/fetch-active-documents";
+import { fetchActiveDocuments, type ActiveDocumentRow } from "@/lib/supabase/fetch-active-documents";
 import { fetchAllAfterId, readAllOrThrow, type PagedRead } from "@/lib/supabase/fetch-all-paged";
 import { fetchLatestResponses } from "@/lib/supabase/fetch-latest-responses";
 import type { ErrorResolutionRow } from "@/lib/error-resolution";
@@ -29,7 +34,16 @@ function gabaritoRows<T>(read: PagedRead<T>, what: string): Promise<T[]> {
 export async function fetchReviewBaseData(
   supabase: SupabaseClient,
   projectId: string,
-): Promise<ReviewComputationContext> {
+  /**
+   * Conta `consensusCells`. Só para a coordenação: é ela que exporta, e a RLS
+   * esconde dos demais as decisões de auto-revisão alheias, que a conta tomaria
+   * por consenso.
+   */
+  countConsensus = false,
+): Promise<ReviewComputationContext & {
+  /** `ExportDataset.consensusCells`: o que o arquivo dá por decidido e nenhum veredito mostra na tela. */
+  consensusCells: number;
+}> {
   const reviewsRead = gabaritoRows(
     fetchAllAfterId<ReviewRow>(() =>
       supabase
@@ -50,17 +64,19 @@ export async function fetchReviewBaseData(
     equivalences,
     profileNames,
     reviewerNames,
+    decisions,
+    pendingExclusions,
   ] = await Promise.all([
     supabase
       .from("projects")
-      .select("pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, created_by")
+      .select("pydantic_fields, schema_version_major, schema_version_minor, schema_version_patch, created_by, automation_mode, min_responses_for_comparison")
       .eq("id", projectId)
       .single(),
     gabaritoRows(
       fetchLatestResponses<ReviewResponseRow>(
         supabase,
         projectId,
-        "respondent_name, answers, justifications, schema_version_major, schema_version_minor, schema_version_patch, answer_field_hashes, created_at",
+        "respondent_name, answers, justifications, schema_version_major, schema_version_minor, schema_version_patch, answer_field_hashes, is_partial, created_at",
       ),
       "as respostas",
     ),
@@ -73,6 +89,21 @@ export async function fetchReviewBaseData(
     gabaritoRows(fetchProjectValueEquivalences(supabase, projectId), "as equivalências"),
     fetchProfileNames(supabase, projectId),
     reviewsRead.then((rows) => loadReviewerNames(supabase, rows.map((row) => row.reviewer_id))),
+    countConsensus ? gabaritoRows(fetchAutoReviewDecisions(supabase, projectId), "as decisões da auto-revisão") : [],
+    // O arquivo mantém o documento até a exclusão ser confirmada, e a tela não.
+    countConsensus
+      ? gabaritoRows(
+          fetchAllAfterId<ActiveDocumentRow>(() =>
+            supabase
+              .from("documents")
+              .select("id, title, external_id")
+              .eq("project_id", projectId)
+              .is("excluded_at", null)
+              .not("exclusion_pending_at", "is", null),
+          ),
+          "os documentos",
+        )
+      : [],
   ]);
   const fields = (project?.pydantic_fields || []) as PydanticField[];
   const projectVersion = projectSchemaVersion(project ?? {});
@@ -98,6 +129,26 @@ export async function fetchReviewBaseData(
 
   const uniqueReviews = gabaritoReviews(reviews, fieldMap, equivalences, reviewerNames);
 
+  // Pela montagem do próprio export, com as opções no padrão, para a tela e o
+  // arquivo não contarem consenso por regras diferentes.
+  const consensusCells = !countConsensus ? 0 : assembleExport({
+    projectName: "",
+    fields,
+    minResponses: gabaritoMinResponses(project?.automation_mode, project?.min_responses_for_comparison),
+    documents: [...documents, ...pendingExclusions].map((doc) => ({ ...doc, created_at: "", metadata: null })),
+    responses,
+    reviews,
+    errorResolutions,
+    equivalences,
+    autoReviewCells: computeAutoReviewCells({
+      automationMode: project?.automation_mode ?? null,
+      fields,
+      responses,
+      equivalencesByField: groupValueEquivalencesByField(equivalences),
+      decisions,
+    }),
+  }).consensusCells;
+
   const comparableFields = fields.filter(isComparedField);
 
   return {
@@ -110,5 +161,6 @@ export async function fetchReviewBaseData(
     responsesByDoc,
     uniqueReviews,
     errorResolutions,
+    consensusCells,
   };
 }

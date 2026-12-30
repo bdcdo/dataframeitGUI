@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { previewSchemaImpact } from "@/actions/schema-impact";
-import { changedQuestions, hasImpact, type SchemaImpact } from "@/lib/schema-impact";
+import { changedQuestions, hasImpact, questionsLeavingExport, type SchemaImpact } from "@/lib/schema-impact";
 import { actionErrorMessage } from "@/lib/server-error";
 import { isHumanField } from "@/lib/pydantic-field";
 import type { PydanticField } from "@/lib/types";
@@ -13,6 +13,8 @@ export interface SchemaImpactDialogProps {
   questions: string[];
   /** Das alteradas, as que quem codifica continua a responder. */
   askable: string[];
+  /** Das alteradas, as que saem do arquivo exportado. */
+  leaving: string[];
   /** `null` enquanto conta. */
   preview: ImpactPreview | null;
   onOpenChange: (open: boolean) => void;
@@ -39,12 +41,15 @@ export function useSchemaImpactGuard(projectId: string): {
   const [pending, setPending] = useState<{
     questions: string[];
     askable: string[];
+    leaving: string[];
     preview: ImpactPreview | null;
     settle: (keepAnswers: string[] | null) => void;
   } | null>(null);
 
   const confirmSchemaImpact = (saved: PydanticField[], draft: PydanticField[]): Promise<string[] | null> => {
-    const questions = changedQuestions(saved, draft);
+    // Deixar de perguntar não muda o hash da pergunta, mas tira a coluna do arquivo.
+    const leaving = questionsLeavingExport(saved, draft).map((field) => field.name);
+    const questions = [...new Set([...changedQuestions(saved, draft), ...leaving])];
     if (questions.length === 0) return Promise.resolve([]);
     const changed = new Set(questions);
     const askable = draft
@@ -56,7 +61,7 @@ export function useSchemaImpactGuard(projectId: string): {
         setPending((current) => (current?.settle === settle ? null : current));
         resolve(keepAnswers);
       };
-      setPending({ questions, askable, preview: null, settle });
+      setPending({ questions, askable, leaving, preview: null, settle });
       void previewSchemaImpact(projectId, draft, questions)
         .catch((e: unknown) => ({
           error: actionErrorMessage(e, "Não foi possível contar as respostas afetadas."),
@@ -73,6 +78,7 @@ export function useSchemaImpactGuard(projectId: string): {
     impactDialogProps: pending && {
       questions: pending.questions,
       askable: pending.askable,
+      leaving: pending.leaving,
       preview: pending.preview,
       onOpenChange: (open) => {
         if (!open) pending.settle(null);

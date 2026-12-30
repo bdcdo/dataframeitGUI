@@ -324,3 +324,42 @@ describe("fetchReviewBaseData: lê as tabelas inteiras, página a página", () =
     expect(doc.fields.map((field) => field.fieldName)).toEqual(["x", "y"]);
   });
 });
+
+// A tela lista só vereditos, e o arquivo exportado também traz o consenso.
+describe("fetchReviewBaseData: total decidido por consenso", () => {
+  const x = { id: "00000000-0000-4000-8000-000000000001", name: "x", type: "text", description: "Pergunta", options: null, hash: "aaaaaaaaaaaa" } as PydanticField;
+  const answer = (id: string, document_id: string, value: string, extra: Record<string, unknown> = {}) => ({
+    id, project_id: "p1", document_id, respondent_id: id, respondent_type: "humano", respondent_name: id, answers: { x: value },
+    justifications: null, is_latest: true, is_partial: false, answer_field_hashes: { x: x.hash }, created_at: "2026-09-01T00:00:00Z", ...extra,
+  });
+  const document = (id: string) => ({ id, project_id: "p1", title: id, external_id: null, excluded_at: null, exclusion_pending_at: null });
+
+  it("conta a célula sem veredito em que as respostas entregues concordam", async () => {
+    const client = makeFilterAwareSupabaseMock({
+      tableData: {
+        projects: [{ id: "p1", pydantic_fields: [x], created_by: "owner", automation_mode: "compare_humans", min_responses_for_comparison: 2 }],
+        responses: [
+          answer("a1", "consenso", "A"), answer("a2", "consenso", "A"),
+          answer("b1", "votado", "A"), answer("b2", "votado", "A"),
+          answer("c1", "diverge", "A"), answer("c2", "diverge", "B"),
+          answer("e1", "saindo", "A"), answer("e2", "saindo", "A"),
+          answer("d1", "rascunho", "A"), answer("d2", "rascunho", "A", { is_partial: true }),
+        ],
+        reviews: [{ id: "rv", project_id: "p1", document_id: "votado", field_name: "x", verdict: "A", chosen_response_id: "b1", comment: null, reviewer_id: "caio", reviewer_role: "pesquisador", decided_at: "2026-09-02T00:00:00Z", field_hash: x.hash }],
+        documents: [
+          ...["consenso", "votado", "diverge", "rascunho"].map(document),
+          { ...document("saindo"), exclusion_pending_at: "2026-09-03T00:00:00Z" },
+        ],
+        profiles: [],
+      },
+      writeCalls: [],
+      rpcResults: { read_error_resolutions: { data: [] } },
+      projectColumns: true,
+    });
+    const ctx = await fetchReviewBaseData(client as never, "p1", true);
+    // "consenso" e "saindo": o arquivo traz o documento até a exclusão ser confirmada.
+    expect(ctx.consensusCells).toBe(2);
+    expect((await fetchReviewBaseData(client as never, "p1")).consensusCells).toBe(0);
+    expect(computeReviewedDocuments(ctx).map((doc) => doc.documentId)).toEqual(["votado"]);
+  });
+});

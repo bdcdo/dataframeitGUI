@@ -42,7 +42,7 @@ const fieldA: PydanticField = {
 
 beforeEach(() => {
   hoisted.saveSchemaFromGUI.mockReset();
-  hoisted.previewSchemaImpact.mockReset().mockResolvedValue({ impact: { llmResponses: 0, humanResponses: 0, verdicts: 0, comparisons: 0, reopenable: {} } });
+  hoisted.previewSchemaImpact.mockReset().mockResolvedValue({ impact: { llmResponses: 0, humanResponses: 0, verdicts: 0, comparisons: 0, reopenable: {}, leavingExport: 0 } });
   hoisted.approveSchemaSuggestionWithEdits.mockReset();
   Object.values(hoisted.toast).forEach((mock) => mock.mockClear());
 });
@@ -321,7 +321,7 @@ describe("EditFieldDialog: instrução alterada", () => {
 
 // Acrescentar uma opção escondeu 199 comparações sem que nada avisasse.
 describe("EditFieldDialog: aviso do que a mudança alcança", () => {
-  const impact = { llmResponses: 200, humanResponses: 1, verdicts: 14, comparisons: 199, reopenable: {} };
+  const impact = { llmResponses: 200, humanResponses: 1, verdicts: 14, comparisons: 199, reopenable: {}, leavingExport: 0 };
 
   async function saveEdited() {
     render(dialogAt([fieldA], 1));
@@ -380,7 +380,7 @@ describe("EditFieldDialog: aviso do que a mudança alcança", () => {
     expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Salvar mesmo assim" }).disabled).toBe(true);
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
 
-    await act(async () => finish({ impact: { llmResponses: 0, humanResponses: 0, verdicts: 0, comparisons: 0, reopenable: {} } }));
+    await act(async () => finish({ impact: { llmResponses: 0, humanResponses: 0, verdicts: 0, comparisons: 0, reopenable: {}, leavingExport: 0 } }));
     expect(hoisted.saveSchemaFromGUI).not.toHaveBeenCalled();
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });

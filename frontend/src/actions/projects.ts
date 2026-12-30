@@ -6,6 +6,7 @@ import { updateOrThrow } from "@/lib/supabase/rls-guard";
 import { caughtErrorCopy, serverErrorCopy } from "@/lib/server-error";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { minResponsesError } from "@/lib/min-responses";
 import { AUTOMATION_MODES, type AutomationMode } from "@/lib/types";
 
 // Valores aceitos derivados da fonte única dos modos, para que um modo novo em
@@ -59,9 +60,7 @@ export async function updateProject(
   data: {
     name?: string;
     description?: string;
-    resolution_rule?: string;
     min_responses_for_comparison?: number;
-    allow_researcher_review?: boolean;
     automation_mode?: AutomationMode;
     out_of_scope_enabled?: boolean;
   }
@@ -76,6 +75,17 @@ export async function updateProject(
     return { error: "Modo de automação inválido." };
   }
   const supabase = await createSupabaseServer();
+  if (data.min_responses_for_comparison !== undefined) {
+    const { count, error } = await supabase
+      .from("project_members")
+      .select("*", { count: "exact", head: true })
+      .eq("project_id", projectId);
+    if (error) {
+      return { error: serverErrorCopy("[projects] contagem de membros falhou", error, { generic: "Não foi possível salvar o projeto. Tente novamente." }) };
+    }
+    const invalid = minResponsesError(data.min_responses_for_comparison, count ?? 0);
+    if (invalid) return { error: invalid };
+  }
   try {
     await updateOrThrow(supabase, "projects", data, { id: projectId }, {
       message: "Sem permissão para alterar as configurações deste projeto.",

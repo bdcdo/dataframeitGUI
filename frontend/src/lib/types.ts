@@ -75,9 +75,7 @@ export interface Project {
   llm_provider: string;
   llm_model: string;
   llm_kwargs: Record<string, unknown>;
-  resolution_rule: string;
   min_responses_for_comparison: number;
-  allow_researcher_review: boolean;
   round_strategy: RoundStrategy;
   current_round_id: string | null;
   automation_mode: AutomationMode;

@@ -14,6 +14,7 @@ import type { ErrorResolutionRow } from "@/lib/error-resolution";
 import { fetchProjectValueEquivalences } from "@/lib/server/value-equivalence-query";
 import { computeAutoReviewCells } from "@/lib/auto-review-computed";
 import { fetchAutoReviewDecisions } from "@/lib/server/auto-review-query";
+import { gabaritoMinResponses } from "@/lib/min-responses";
 import { groupValueEquivalencesByField } from "@/lib/equivalence";
 import { withProfileNames } from "@/lib/respondent-names";
 import { readProfileNames } from "@/lib/server/respondent-names";
@@ -74,6 +75,7 @@ export async function getExportDataset(
     { data: profileNames, error: profileNamesError },
     { data: reviewerNames, error: reviewerNamesError },
     { data: decisions, error: decisionsError },
+    { data: rounds, error: roundsError },
   ] = await Promise.all([
     supabase
       .from("projects")
@@ -122,6 +124,9 @@ export async function getExportDataset(
       error ? { data: new Map<string, string>(), error } : readReviewerNames(supabase, data.map((review) => review.reviewer_id)),
     ),
     fetchAutoReviewDecisions(supabase, projectId),
+    fetchAllAfterId<{ id: string; label: string }>(() =>
+      supabase.from("rounds").select("id, label").eq("project_id", projectId),
+    ),
   ]);
 
   const error = [
@@ -136,6 +141,7 @@ export async function getExportDataset(
     profileNamesError,
     reviewerNamesError,
     decisionsError,
+    roundsError,
   ].find(Boolean);
   if (error) return { error: serverErrorCopy("[export] leitura falhou", error, { generic: EXPORT_READ_FAILED }) };
   if (!project) return { error: "Projeto não encontrado." };
@@ -153,7 +159,7 @@ export async function getExportDataset(
   return assembleExport({
     projectName: project.name || "Projeto",
     fields,
-    minResponses: project.min_responses_for_comparison || 2,
+    minResponses: gabaritoMinResponses(project.automation_mode, project.min_responses_for_comparison),
     documents,
     pdfTexts: new Map(pdfTexts.map(({ id, text }) => [id, text])),
     // A mesma pessoa saía sob dois nomes (e-mail e nome) conforme a data de
@@ -171,6 +177,7 @@ export async function getExportDataset(
       decisions,
     }),
     comparedDocumentIds,
+    roundLabels: new Map(rounds.map(({ id, label }) => [id, label])),
     // O argumento chega do cliente: só o `true` literal liga as opções.
     fillFromLlm: options.fillFromLlm === true,
     includeDrafts: options.includeDrafts === true,

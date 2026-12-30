@@ -1,7 +1,8 @@
 import { createSupabaseServer } from "@/lib/supabase/server";
-import { requirePageAuthUser } from "@/lib/auth/page-auth";
+import { requireProjectPageAccess } from "@/lib/auth/page-auth";
 import { computeReviewedDocuments } from "@/lib/reviews/gabarito";
 import { fetchReviewBaseData } from "@/lib/server/reviews/queries";
+import { ConsensusNote } from "@/components/reviews/ConsensusNote";
 import { GabaritoByDocument } from "@/components/reviews/GabaritoByDocument";
 
 export default async function GabaritoPage({
@@ -9,33 +10,29 @@ export default async function GabaritoPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const [{ id }, supabase] = await Promise.all([
-    params,
+  const [{ id, access }, supabase] = await Promise.all([
+    requireProjectPageAccess(params),
     createSupabaseServer(),
-    requirePageAuthUser(),
   ]);
 
-  const ctx = await fetchReviewBaseData(supabase, id);
+  const ctx = await fetchReviewBaseData(supabase, id, access.isCoordinator);
   const reviewedDocuments = computeReviewedDocuments(ctx);
 
-  if (reviewedDocuments.length === 0) {
-    return (
-      <div className="mx-auto max-w-5xl p-6 space-y-4">
+  return (
+    <div className="mx-auto max-w-5xl p-6 space-y-4">
+      <ConsensusNote count={ctx.consensusCells} />
+      {reviewedDocuments.length === 0 ? (
         <p className="py-12 text-center text-sm text-muted-foreground">
           Nenhuma revisão encontrada. Comece revisando documentos na aba
           Comparar.
         </p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="mx-auto max-w-5xl p-6 space-y-4">
-      <GabaritoByDocument
-        reviewedDocuments={reviewedDocuments}
-        fields={ctx.comparableFields}
-        projectId={id}
-      />
+      ) : (
+        <GabaritoByDocument
+          reviewedDocuments={reviewedDocuments}
+          fields={ctx.comparableFields}
+          projectId={id}
+        />
+      )}
     </div>
   );
 }

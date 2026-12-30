@@ -34,6 +34,12 @@ Quando mais de um revisor deu veredito na mesma célula, vale o do coordenador e
 
 O Gabarito e o export mostram o veredito que vale e avisam quando outro revisor decidiu diferente, com autor, papel e data. A alternativa de só aplicar a regra foi descartada: a plataforma existe para expor divergência, e antes dela um veredito podia substituir outro sem que nenhuma tela o dissesse. Vereditos marcados como equivalentes ("=") não contam como divergência. "Ambos corretos", do LLM Insights, é sobre um veredito: se passa a valer outro, a decisão perde a validade e o caso volta à triagem, porque ninguém comparou o novo com o LLM.
 
+## O arquivo exportado diz de onde saiu cada resposta do Gabarito
+
+Dois pesquisadores que concordam já são gabarito no arquivo, sem que ninguém compare, e um pesquisador que concorda com o LLM também. A coluna `source` diz "comparacao" em toda linha de Gabarito e ficou assim de propósito: há scripts que filtram por ela. Quem separa é `origem_gabarito`, no fim da linha, com a origem de cada campo na forma `[campo] consenso | [campo] veredito`: "veredito" (Comparação ou decisão em Erros LLM), "auto-revisão", "consenso", "um pesquisador" (só ele respondeu o campo, e não há com quem concordar) e "LLM" (a opção de preencher com o LLM). A tela Gabarito lista só vereditos e mostra à coordenação o total por consenso, contado pela montagem do próprio arquivo.
+
+O mínimo de codificações de Configurações > Regras vale para entrar na fila e no sorteio de comparação, só no modo que compara pessoas. Dois pesquisadores que concordam bastam para o gabarito com qualquer mínimo; o que um mínimo maior ainda barra é o consenso de um pesquisador só com o LLM. Os controles "Regra de resolução" e "Permitir revisão por pesquisadores" saíram em dezembro de 2026 porque nada os lia. Implementar a maioria mudaria de uma vez o gabarito de todos os projetos, que estavam nela por ser o valor inicial.
+
 ## Texto acima do limite do Excel continua em outra coluna
 
 O Excel recusa o XLSX que tem célula acima de 32.767 caracteres: avisa que há um problema no conteúdo e oferece recuperá-lo. Os dois exports em XLSX dividem esse texto em colunas "(continuação 2)", "(continuação 3)" etc., no fim da aba, e a tela diz quantas células foram divididas. A regra está em `lib/export/xlsx-cell-limit.ts`.

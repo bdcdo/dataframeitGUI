@@ -303,7 +303,7 @@ export function ExportCard({ projectId }: { projectId: string }) {
         <ExportOption
           id="export-fill-from-llm"
           label="Preencher com o LLM onde nenhum pesquisador respondeu"
-          help={"No CSV, as células preenchidas pelo LLM não se distinguem das demais; a lista delas vai na aba \"Só LLM\" do XLSX. Elas não servem para medir o LLM."}
+          help={"As células preenchidas pelo LLM saem marcadas na coluna \"origem_gabarito\", e a lista delas vai na aba \"Só LLM\" do XLSX. Elas não servem para medir o LLM."}
           checked={fillFromLlm}
           disabled={loading}
           onCheckedChange={toggleOption(setFillFromLlm)}

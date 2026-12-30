@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // A página só monta o RulesForm com a linha real do projeto: o form grava os
-// cinco campos juntos, e um valor inventado viraria escrita no primeiro "Salvar".
+// campos juntos, e um valor inventado viraria escrita no primeiro "Salvar".
 
 type Result = { data: unknown; error: { message: string; code?: string } | null };
 
@@ -25,7 +25,9 @@ function makeClient() {
           }
         : state.result,
   };
-  return { from: () => builder };
+  // A contagem de membros é aguardada direto, sem maybeSingle.
+  const members = { select: () => members, eq: async () => ({ count: 4, error: null }) };
+  return { from: (table: string) => (table === "project_members" ? members : builder) };
 }
 
 vi.mock("next/navigation", () => ({
@@ -64,9 +66,7 @@ describe("RulesPage", () => {
   it("passa ao formulário o modo gravado no projeto", async () => {
     state.result = {
       data: {
-        resolution_rule: "majority",
         min_responses_for_comparison: 2,
-        allow_researcher_review: false,
         automation_mode: "none",
         out_of_scope_enabled: true,
       },
@@ -76,5 +76,6 @@ describe("RulesPage", () => {
     const form = element.props.children;
     expect(form.type).toBe(RulesForm);
     expect(form.props.automationMode).toBe("none");
+    expect(form.props.memberCount).toBe(4);
   });
 });
