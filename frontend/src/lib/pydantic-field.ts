@@ -127,6 +127,11 @@ export function isHumanField(field: { target?: PydanticFieldTarget | null }): bo
   return target !== "llm_only" && target !== "none";
 }
 
+/** Se a pergunta tem coluna no arquivo exportado, com ou sem a opção de preencher com o LLM. */
+export function isExportedField(field: { target?: PydanticFieldTarget | null }, fillFromLlm: boolean): boolean {
+  return isHumanField(field) || (fillFromLlm && resolveTarget(field.target) === "llm_only");
+}
+
 export function resolveAllowOther(value: boolean | null | undefined): boolean {
   return value ?? false;
 }

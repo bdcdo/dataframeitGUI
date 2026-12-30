@@ -26,6 +26,7 @@ import {
 import { parseAnswerProvenance, withProvenance } from "@/lib/answer-staleness";
 import { isComparedField, isFieldApplicable } from "@/lib/compare-divergence";
 import { isFieldVisible } from "@/lib/conditional";
+import { isExportedField } from "@/lib/pydantic-field";
 import type { AutoReviewCell, AutoReviewProvenance } from "@/lib/auto-review-computed";
 import { claimHeader, formatExportValue, formatVerdict } from "./format";
 import { decisionUnderVerdict, effectiveErrorResolution, errorResolutionComment, type EffectiveErrorResolution, type ErrorResolutionRow } from "@/lib/error-resolution";
@@ -720,7 +721,7 @@ function resolveDocCells(
   fields: PydanticField[],
   ctx: CellContext,
 ): DocCells {
-  const cells: DocCells = { filled: new Map(), origins: new Map(), notApplicable: new Set(), pending: [], fromLlm: [] };
+  const cells: DocCells = { filled: new Map(), notApplicable: new Set(), pending: [], fromLlm: [] };
   const line: GabaritoLine = { row: {}, optionOnly: new Set() };
   for (const field of fields) {
     if (field.target === "llm_only") line.optionOnly.add(field.name);
@@ -735,9 +736,14 @@ function resolveDocCells(
   return cells;
 }
 
+interface FilledCell {
+  value: string;
+  /** Sem ela, o valor é o branco que a condição do campo confirma. */
+  origin?: CellOrigin;
+}
+
 interface DocCells {
-  filled: Map<string, string>;
-  origins: Map<string, CellOrigin>;
+  filled: Map<string, FilledCell>;
   /** Células sem linha nas Pendências porque a condição não se cumpre. */
   notApplicable: Set<string>;
   pending: [string, string][];
@@ -753,8 +759,7 @@ function recordCell(cells: DocCells, line: GabaritoLine, field: PydanticField, o
     if (outcome.notApplicable) settleCell(line.row, field, undefined);
     return;
   }
-  if (outcome.value !== undefined) cells.filled.set(field.name, outcome.value);
-  if (outcome.origin) cells.origins.set(field.name, outcome.origin);
+  if (outcome.value !== undefined) cells.filled.set(field.name, { value: outcome.value, origin: outcome.origin });
   if (outcome.notApplicable) cells.notApplicable.add(field.name);
   if (outcome.optionOnly) {
     line.optionOnly.add(field.name);
@@ -782,17 +787,15 @@ function resolveOpenCells(input: {
   ctx: CellContext;
 }): OpenCells {
   const responsesByDoc = groupBy(input.responses, (r) => r.document_id);
-  const filledByDoc = new Map<string, Map<string, string>>();
-  const originsByDoc = new Map<string, Map<string, CellOrigin>>();
+  const filledByDoc = new Map<string, Map<string, FilledCell>>();
   const notApplicableByDoc = new Map<string, Set<string>>();
   const pendingRows: string[][] = [];
   const llmOnlyRows: string[][] = [];
   for (const { id: docId } of input.baseDocs) {
     const doc = splitResponses(responsesByDoc.get(docId));
     const verdictFields = input.verdictsByDoc.get(docId)?.fields;
-    const { filled, origins, notApplicable, pending, fromLlm } = resolveDocCells(docId, doc, verdictFields, input.exportableFields, input.ctx);
+    const { filled, notApplicable, pending, fromLlm } = resolveDocCells(docId, doc, verdictFields, input.exportableFields, input.ctx);
     if (filled.size > 0) filledByDoc.set(docId, filled);
-    originsByDoc.set(docId, origins);
     notApplicableByDoc.set(docId, notApplicable);
     // Entram nas Pendências os documentos que têm linha no Gabarito ou alguma
     // codificação humana. Documento só com a resposta do LLM (e, com
@@ -805,12 +808,11 @@ function resolveOpenCells(input: {
     for (const [fieldName, reason] of pending) pendingRows.push([displayId, title, fieldName, reason]);
     for (const fieldName of fromLlm) llmOnlyRows.push([displayId, title, fieldName]);
   }
-  return { filledByDoc, originsByDoc, notApplicableByDoc, pendingRows, llmOnlyRows };
+  return { filledByDoc, notApplicableByDoc, pendingRows, llmOnlyRows };
 }
 
 interface OpenCells {
-  filledByDoc: Map<string, Map<string, string>>;
-  originsByDoc: Map<string, Map<string, CellOrigin>>;
+  filledByDoc: Map<string, Map<string, FilledCell>>;
   /** Separado de `filledByDoc` para não mudar quais documentos têm linha no Gabarito. */
   notApplicableByDoc: Map<string, Set<string>>;
   pendingRows: string[][];
@@ -843,7 +845,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
   // `llm_only` só entra com `fillFromLlm`: sem ela, nenhuma célula dele teria
   // gabarito, porque nenhum pesquisador o responde.
   const exportableFields = fields.filter(
-    (f) => f.target !== "none" && (fillFromLlm || f.target !== "llm_only")
+    (f) => isExportedField(f, fillFromLlm)
   );
   const fieldNames = exportableFields.map((f) => f.name);
   const fieldNameSet = new Set(fieldNames);
@@ -921,7 +923,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
     cells, baseReviews, fieldByName, coderIdsByDocument(baseResponses), input.equivalences, input.reviewerNames,
   );
   applyExportResolutions(verdictsByDoc, errorResolutions, identity, fieldNameSet);
-  const { filledByDoc, originsByDoc, notApplicableByDoc, pendingRows, llmOnlyRows } = resolveOpenCells({
+  const { filledByDoc, notApplicableByDoc, pendingRows, llmOnlyRows } = resolveOpenCells({
     baseDocs,
     identity,
     exportableFields,
@@ -943,13 +945,15 @@ export function assembleExport(input: AssembleInput): ExportDataset {
   const verdictFieldValue = (docId: string, fieldName: string): string =>
     notApplicableByDoc.get(docId)?.has(fieldName)
       ? NOT_APPLICABLE_CELL
-      : (filledByDoc.get(docId)?.get(fieldName) ?? "");
+      : (filledByDoc.get(docId)?.get(fieldName)?.value ?? "");
 
   const sourceOf = (respondentType: string): string =>
     respondentType === "llm" ? "llm" : "codificacao";
   const roundCell = (r: ExportResponse): string => (r.round_id && input.roundLabels?.get(r.round_id)) || "";
   const originCell = (docId: string): string =>
-    [...(originsByDoc.get(docId) ?? [])].map(([name, origin]) => `[${name}] ${origin}`).join(" | ");
+    [...(filledByDoc.get(docId) ?? [])]
+      .flatMap(([name, { origin }]) => (origin ? [`[${name}] ${origin}`] : []))
+      .join(" | ");
   const responseFieldCells = (r: ExportResponse): string[] =>
     exportableFields.map((f) => formatExportValue(r.answers?.[f.name]));
   const verdictFieldCells = (docId: string): string[] =>
@@ -1129,8 +1133,8 @@ export function assembleExport(input: AssembleInput): ExportDataset {
     llmOnly: llmOnlySheet,
     csv: csvSheet,
     divergentCells: gabaritoIds.reduce((total, docId) => total + divergencesOf(docId).length, 0),
-    consensusCells: [...originsByDoc.values()].reduce(
-      (total, origins) => total + [...origins.values()].filter((origin) => origin === "consenso").length, 0,
-    ),
+    consensusCells: [...filledByDoc.values()]
+      .flatMap((filled) => [...filled.values()])
+      .filter(({ origin }) => origin === "consenso").length,
   };
 }

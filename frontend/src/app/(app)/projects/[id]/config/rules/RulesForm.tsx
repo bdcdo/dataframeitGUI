@@ -54,15 +54,15 @@ function useRulesFormState({
   // (o 1 de um projeto de auto-revisão, ou o 3 de um projeto que perdeu um
   // membro) não impede salvar as outras regras.
   const showMin = usesMinResponses(mode);
-  const minChanged = min !== String(minResponses) || mode !== automationMode;
+  const savesMin = showMin && (min !== String(minResponses) || mode !== automationMode);
   const minValue = min.trim() === "" ? NaN : Number(min);
-  const minError = showMin && minChanged ? minResponsesError(minValue, memberCount) : null;
+  const minError = savesMin ? minResponsesError(minValue, memberCount) : null;
 
   function handleSave() {
     startTransition(async () => {
       try {
         const r = await updateProject(projectId, {
-          ...(showMin && minChanged ? { min_responses_for_comparison: minValue } : {}),
+          ...(savesMin ? { min_responses_for_comparison: minValue } : {}),
           automation_mode: mode,
           out_of_scope_enabled: outOfScope,
         });

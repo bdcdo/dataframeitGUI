@@ -48,7 +48,7 @@ export function useSchemaImpactGuard(projectId: string): {
 
   const confirmSchemaImpact = (saved: PydanticField[], draft: PydanticField[]): Promise<string[] | null> => {
     // Deixar de perguntar não muda o hash da pergunta, mas tira a coluna do arquivo.
-    const leaving = questionsLeavingExport(saved, draft);
+    const leaving = questionsLeavingExport(saved, draft).map((field) => field.name);
     const questions = [...new Set([...changedQuestions(saved, draft), ...leaving])];
     if (questions.length === 0) return Promise.resolve([]);
     const changed = new Set(questions);

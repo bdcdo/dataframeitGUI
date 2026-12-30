@@ -119,11 +119,10 @@ export function filterComparisonEligible(
   mode: string | null | undefined,
   minResponsesForComparison: number,
 ): LotteryDocStats[] {
-  if (mode === "compare_llm") {
-    return docs.filter((d) => d.humanCodingCount >= 1 && d.hasLlmResponse);
-  }
   const minHumans = comparisonMinHumans(mode, minResponsesForComparison);
-  return docs.filter((d) => d.humanCodingCount >= minHumans);
+  return docs.filter(
+    (d) => d.humanCodingCount >= minHumans && (mode !== "compare_llm" || d.hasLlmResponse),
+  );
 }
 
 /**

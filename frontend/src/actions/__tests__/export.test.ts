@@ -470,7 +470,7 @@ describe("getExportDataset: equivalências \"=\" e auto-revisão", () => {
     const padrao = await (await loadAction())("proj-1");
     expect(gabaritoCell(padrao)).toBe("");
     if ("error" in padrao) throw new Error(padrao.error);
-    expect(padrao.responses.rows.map((row) => row.at(-1))).toEqual(["não", "sim"]);
+    expect(padrao.responses.rows.map((row) => row[padrao.responses.headers.indexOf("rascunho")])).toEqual(["não", "sim"]);
     server = comRascunho();
     const loose = { includeDrafts: "sim" } as unknown as { includeDrafts: boolean };
     expect(gabaritoCell(await (await loadAction())("proj-1", loose))).toBe("");

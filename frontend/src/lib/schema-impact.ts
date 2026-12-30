@@ -10,7 +10,7 @@ import {
 } from "@/lib/compare-version";
 import { countOutdated, type CodingTaskState } from "@/lib/reopened-questions";
 import { reviewIsValid, type ValidatableReview } from "@/lib/review-validity";
-import { resolveTarget } from "@/lib/pydantic-field";
+import { isExportedField, resolveTarget } from "@/lib/pydantic-field";
 import { fieldHashOf } from "@/lib/schema-utils";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 
@@ -67,25 +67,22 @@ export function changedQuestions(
   });
 }
 
-// Quanto do arquivo exportado a pergunta alcança: nada (`none`), só com a opção
-// de preencher com o LLM (`llm_only`), ou sempre.
-function exportReach(field: PydanticField | undefined): number {
-  const target = field ? resolveTarget(field.target) : "none";
-  return target === "none" ? 0 : target === "llm_only" ? 1 : 2;
-}
-
 /**
- * As perguntas salvas cuja coluna sai do arquivo exportado com o rascunho:
- * excluídas, renomeadas, ou que deixam de ser perguntadas.
+ * As perguntas salvas cuja coluna sai do arquivo exportado com o rascunho, com
+ * ou sem a opção de preencher com o LLM: excluídas, renomeadas, ou que deixam
+ * de ser perguntadas.
  */
 export function questionsLeavingExport(
   saved: readonly PydanticField[],
   draft: readonly PydanticField[],
-): string[] {
+): PydanticField[] {
   const draftByName = new Map(draft.map((field) => [field.name, field]));
-  return saved.flatMap((field) =>
-    exportReach(draftByName.get(field.name)) < exportReach(field) ? [field.name] : [],
-  );
+  return saved.filter((field) => {
+    const next = draftByName.get(field.name);
+    return [false, true].some(
+      (fillFromLlm) => isExportedField(field, fillFromLlm) && !(next && isExportedField(next, fillFromLlm)),
+    );
+  });
 }
 
 // Se a pergunta foi feita a quem deu a resposta. O hash por campo não diz: o
@@ -136,10 +133,9 @@ export function computeSchemaImpact(input: {
       !reviewIsValid(r, fieldsAfter.get(r.field_name)),
   );
 
-  const leaving = new Set(questionsLeavingExport(before.fields, after.fields));
-  const leavingFields = before.fields.filter((field) => leaving.has(field.name));
+  const leaving = questionsLeavingExport(before.fields, after.fields);
   const leavingExport = input.responses.filter(
-    (r) => r.is_latest && leavingFields.some((field) => wasAsked(field, r)),
+    (r) => r.is_latest && leaving.some((field) => wasAsked(field, r)),
   ).length;
 
   const documents = new Set([...responses, ...reviews].map((row) => row.document_id));
