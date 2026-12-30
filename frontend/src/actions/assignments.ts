@@ -330,15 +330,30 @@ async function getCurrentRound(
 async function deleteAssignmentsOrThrow(
   supabase: SupabaseServerClient,
   assignmentIds: string[],
-): Promise<void> {
+): Promise<RemovedAssignment[]> {
   const { data, error } = await supabase
     .from("assignments")
     .delete()
     .in("id", assignmentIds)
     .eq("status", "pendente")
-    .select("id");
+    .select("id, type, round_id, batch_id, self_comparison_approved_by");
   if (error) throw new PostgrestWriteError(error);
   requireStillPending(data);
+  return (data ?? []).map((row) => ({
+    type: row.type,
+    roundId: row.round_id,
+    batchId: row.batch_id,
+    selfComparison: row.self_comparison_approved_by !== null,
+  }));
+}
+
+/** O que `restoreAssignments` precisa para refazer a tarefa apagada pelo ciclo. */
+export interface RemovedAssignment {
+  type: "codificacao" | "comparacao";
+  roundId: string;
+  batchId: string | null;
+  /** A comparação era da própria codificação, liberada pela coordenação. */
+  selfComparison: boolean;
 }
 
 export interface CycleAssignmentResult {
@@ -351,6 +366,8 @@ export interface CycleAssignmentResult {
    * `allowSelfComparison`.
    */
   needsSelfComparisonConfirmation?: boolean;
+  /** As tarefas que o passo apagou, para a tela oferecer o desfazer. */
+  removed?: RemovedAssignment[];
 }
 
 async function applyCycleStep(
@@ -369,8 +386,7 @@ async function applyCycleStep(
       await insertCodingAssignment(supabase, projectId, roundId, { document_id: documentId, user_id: userId });
       return {};
     case "delete":
-      await deleteAssignmentsOrThrow(supabase, step.ids);
-      return {};
+      return { removed: await deleteAssignmentsOrThrow(supabase, step.ids) };
     case "promote":
       return toCycleResult(await promoteToComparison(supabase, step.codingId, selfComparisonApprover));
     case "selfComparisonBesideDone":
@@ -456,7 +472,7 @@ export async function cycleAssignment(
       options.allowSelfComparison ? gate.user.id : null,
     );
     if (result.error || result.needsSelfComparisonConfirmation) return result;
-    if (planned.notice) result = { notice: planned.notice };
+    if (planned.notice) result = { ...result, notice: planned.notice };
     // A comparação que nasce: o revisor pode já ter os vereditos, de outra rodada, e
     // a resposta pode ter mudado depois da leitura acima. A codificação removida: a
     // comparação do documento podia estar esperando por ela.
@@ -475,6 +491,109 @@ export async function cycleAssignment(
   revalidatePath(`/projects/${projectId}/analyze/code`);
   revalidatePath(`/projects/${projectId}/analyze/compare`);
   return result;
+}
+
+const RESTORE_FAILED = "Não foi possível desfazer a remoção. Tente novamente.";
+
+const removedAssignmentsSchema = z
+  .array(
+    z.strictObject({
+      type: z.enum(["codificacao", "comparacao"]),
+      roundId: z.string().min(1),
+      batchId: z.string().min(1).nullable(),
+      selfComparison: z.boolean(),
+    }),
+  )
+  .min(1)
+  .max(2);
+
+async function restoreComparison(
+  supabase: SupabaseServerClient,
+  projectId: string,
+  pair: LotteryAssignment,
+  { roundId, batchId, selfComparison }: RemovedAssignment,
+  approver: string,
+): Promise<void> {
+  const { error } = await supabase.from("assignments").insert({
+    project_id: projectId,
+    round_id: roundId,
+    ...pair,
+    type: "comparacao",
+    status: "pendente",
+    batch_id: batchId,
+    ...selfComparisonApproval(selfComparison ? approver : null),
+  });
+  const result = comparisonWriteResult(error);
+  if (result.failure) throw new PostgrestWriteError(result.failure);
+  if (result.selfComparisonRace) {
+    throw new UserFacingError("Este pesquisador codificou o documento depois da remoção. Atribua a comparação pela tabela.");
+  }
+  if (result.error) throw new UserFacingError(result.error);
+}
+
+async function restoreCoding(
+  supabase: SupabaseServerClient,
+  projectId: string,
+  pair: LotteryAssignment,
+  { roundId, batchId }: RemovedAssignment,
+): Promise<void> {
+  try {
+    await insertCodingAssignment(supabase, projectId, roundId, pair);
+  } catch (e) {
+    if (e instanceof PostgrestWriteError && e.code === "23505") {
+      throw new UserFacingError("Este pesquisador já tem a codificação deste documento.");
+    }
+    throw e;
+  }
+  if (!batchId) return;
+  const { error } = await supabase
+    .from("assignments")
+    .update({ batch_id: batchId })
+    .match({ project_id: projectId, round_id: roundId, ...pair, type: "codificacao" });
+  if (error) throw new PostgrestWriteError(error);
+}
+
+/**
+ * Refaz as tarefas que um clique em `cycleAssignment` apagou, no mesmo lote e na
+ * mesma rodada. Passa pelas mesmas regras de criação: a codificação de quem
+ * enviou a resposta nesse meio-tempo volta concluída, e a comparação é recusada se
+ * o documento já foi para outro revisor. A liberação da autocomparação passa a
+ * ser de quem desfez, porque o banco carimba o dono da sessão.
+ */
+export async function restoreAssignments(
+  projectId: string,
+  documentId: string,
+  userId: string,
+  removed: RemovedAssignment[],
+): Promise<{ error?: string }> {
+  const gate = await requireCoordinator(projectId, "Apenas coordenadores podem alterar atribuições.");
+  if (!gate.ok) return { error: gate.error };
+  const parsed = removedAssignmentsSchema.safeParse(removed);
+  if (!parsed.success) return { error: RESTORE_FAILED };
+
+  const supabase = await createSupabaseServer();
+  const currentRound = await getCurrentRound(supabase, projectId);
+  if ("error" in currentRound) return currentRound;
+  if (parsed.data.some((task) => task.roundId !== currentRound.id)) {
+    return { error: "A rodada atual mudou, e a atribuição removida era da anterior." };
+  }
+
+  const pair = { document_id: documentId, user_id: userId };
+  const comparison = parsed.data.find((task) => task.type === "comparacao");
+  const coding = parsed.data.find((task) => task.type === "codificacao");
+  try {
+    // A comparação primeiro: é a que o banco pode recusar.
+    if (comparison) await restoreComparison(supabase, projectId, pair, comparison, gate.user.id);
+    if (coding) await restoreCoding(supabase, projectId, pair, coding);
+    await refreshComparisons(supabase, projectId, [documentId]);
+  } catch (e) {
+    return { error: caughtErrorCopy("[assignments] desfazer da remoção falhou", e, RESTORE_FAILED) };
+  }
+
+  revalidatePath(`/projects/${projectId}/analyze/assignments`);
+  revalidatePath(`/projects/${projectId}/analyze/code`);
+  revalidatePath(`/projects/${projectId}/analyze/compare`);
+  return {};
 }
 
 export async function clearPendingAssignments(

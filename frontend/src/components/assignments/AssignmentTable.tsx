@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useCallback, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
-import { cycleAssignment } from "@/actions/assignments";
+import { cycleAssignment, restoreAssignments, type RemovedAssignment } from "@/actions/assignments";
 import { planAssignmentCycle } from "@/lib/assignment-cycle";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -39,6 +39,9 @@ type OptimisticState = {
   byDoc: ReadonlyMap<string, readonly Assignment[]>;
   saving: OptimisticAction | null;
 };
+
+/** Mais que o padrão do sonner: dá tempo de notar a célula vazia e desfazer. */
+const UNDO_TOAST_MS = 10_000;
 
 const NO_ASSIGNMENTS: readonly Assignment[] = [];
 
@@ -260,6 +263,26 @@ export function AssignmentTable({ projectId, documents, researchers, assignments
     if (!isPending) cycling.current = false;
   }, [isPending]);
 
+  const offerUndo = useCallback((
+    { docId, userId, docLabel, researcherName }: SelfComparisonRequest,
+    removed: RemovedAssignment[],
+    notice: string | undefined,
+  ) => {
+    toast.info(notice ?? `Atribuição de ${researcherName} em ${docLabel} removida.`, {
+      duration: UNDO_TOAST_MS,
+      action: {
+        label: "Desfazer",
+        onClick: () => {
+          cycling.current = true;
+          startTransition(async () => {
+            const result = await restoreAssignments(projectId, docId, userId, removed);
+            if (result.error) toast.error(result.error);
+          });
+        },
+      },
+    });
+  }, [projectId, startTransition]);
+
   const handleCycle = useCallback((request: SelfComparisonRequest) => {
     if (cycling.current) return;
     cycling.current = true;
@@ -268,9 +291,10 @@ export function AssignmentTable({ projectId, documents, researchers, assignments
       const result = await cycleAssignment(projectId, request.docId, request.userId);
       if (result.needsSelfComparisonConfirmation) setSelfComparison(request);
       else if (result.error) toast.error(result.error);
+      else if (result.removed) offerUndo(request, result.removed, result.notice);
       else if (result.notice) toast.info(result.notice);
     });
-  }, [projectId, applyOptimistic, startTransition, setSelfComparison]);
+  }, [projectId, applyOptimistic, startTransition, setSelfComparison, offerUndo]);
 
   return (
     <TooltipProvider delayDuration={200}>

@@ -8,7 +8,7 @@ import { createSupabaseServer } from "@/lib/supabase/server";
 import { saveResponse } from "@/actions/responses";
 import { submitVerdict } from "@/actions/reviews";
 import { confirmEquivalentVerdict, unmarkEquivalencePair } from "@/actions/equivalences";
-import { cycleAssignment, smartRandomize } from "@/actions/assignments";
+import { cycleAssignment, restoreAssignments, smartRandomize } from "@/actions/assignments";
 import { removeMember } from "@/actions/members";
 import { reopenReviewComment, resolveReviewComment } from "@/actions/stats";
 import { resyncProjectCompareAssignments } from "@/lib/server/compare-assignment-sync";
@@ -723,6 +723,47 @@ describe("comparação sem divergência", () => {
   });
 });
 
+describe("desfazer a remoção de uma tarefa pendente", () => {
+  const COLUMNS = "project_id, document_id, user_id, type, status, completed_at, round_id, batch_id, self_comparison_approved_by, reopened_fields";
+  const snapshot = async (documentId: string) =>
+    (await rows("assignments", documentId, COLUMNS)).sort((a, b) => String(a.type).localeCompare(String(b.type)));
+  const newBatch = async () => (await db.from("assignment_batches").insert({
+    project_id: projectId, round_id: roundId, type: "comparacao", created_by: coordinator,
+  }).select("id").single().throwOnError()).data.id as string;
+
+  it("as tarefas voltam como eram, com o lote e a liberação da autocomparação", async () => {
+    signIn(coordinator);
+    const documentId = await newDocument();
+    const batch = { batch_id: await newBatch() };
+    await assign(documentId, researcher, "codificacao", batch);
+    await assign(documentId, researcher, "comparacao", { ...batch, self_comparison_approved_by: coordinator });
+    const before = await snapshot(documentId);
+
+    const { removed } = await cycleAssignment(projectId, documentId, researcher);
+    expect(await snapshot(documentId)).toEqual([]);
+
+    expect(await restoreAssignments(projectId, documentId, researcher, removed!)).toEqual({});
+    expect(await snapshot(documentId)).toEqual(before);
+  });
+
+  it("não tira o documento de quem o recebeu nesse meio-tempo, e só a coordenação desfaz", async () => {
+    signIn(coordinator);
+    const documentId = await newDocument();
+    await assign(documentId, researcher, "comparacao");
+    const { removed } = await cycleAssignment(projectId, documentId, researcher);
+
+    signIn(researcher);
+    expect(await restoreAssignments(projectId, documentId, researcher, removed!)).toEqual({ error: expect.any(String) });
+    expect(await snapshot(documentId)).toEqual([]);
+
+    signIn(coordinator);
+    await assign(documentId, colleague, "comparacao");
+    expect(await restoreAssignments(projectId, documentId, researcher, removed!))
+      .toEqual({ error: "Este documento já tem um revisor de comparação atribuído." });
+    expect(await snapshot(documentId)).toEqual([expect.objectContaining({ user_id: colleague })]);
+  });
+});
+
 describe("atribuição enquanto o pesquisador codifica", () => {
   const lottery = (documentId: string) => smartRandomize({
     projectId, type: "codificacao", mode: "append", balancing: "round", researchersPerDoc: 1,
@@ -772,7 +813,7 @@ describe("atribuição enquanto o pesquisador codifica", () => {
     const [, result] = await withTrigger("test_slow_write", "BEFORE UPDATE", "assignments", documentId, () =>
       Promise.all([send(), later(() => manual(documentId))]));
     // A comparação, ainda pendente, saiu: a tela recarrega, em vez de dar erro.
-    expect(result).toEqual({});
+    expect(result).toEqual({ removed: [expect.objectContaining({ type: "comparacao" })] });
     expect(await rows("assignments", documentId, "type, status")).toEqual([{ type: "codificacao", status: "concluido" }]);
   });
 
