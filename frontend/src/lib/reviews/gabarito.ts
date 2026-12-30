@@ -6,7 +6,7 @@ import type {
   ReviewedField,
   RespondentAnswer,
 } from "./types";
-import { multiSelectionSet, multiSelectionsAgree } from "@/lib/compare-multi-options";
+import { multiAnswersAgree } from "@/lib/compare-multi-options";
 import { isBlankAnswer } from "@/lib/blank-answer";
 import {
   decisionUnderVerdict,
@@ -96,9 +96,9 @@ function isMultiAnswerCorrect(answer: unknown, verdict: string): boolean {
     const verdictMap = JSON.parse(verdict) as Record<string, boolean>;
     const marked = Object.entries(verdictMap).flatMap(([k, v]) => (v ? [k] : []));
     const answered = Array.isArray(answer) ? answer.map(String) : [];
-    return multiSelectionsAgree([multiSelectionSet(marked), multiSelectionSet(answered)]);
+    return multiAnswersAgree([marked, answered]);
   } catch {
-    return normalizeForComparison(answer) === normalizeForComparison(verdict);
+    return false;
   }
 }
 

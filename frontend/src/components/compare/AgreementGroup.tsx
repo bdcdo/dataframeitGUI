@@ -16,6 +16,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { groupBy } from "@/lib/utils";
 import { formatCardAnswer, formatCardGroup } from "@/lib/verdict-display";
 import { copiedVerdictInDomain, type DomainField } from "@/lib/review-validity";
 import {
@@ -106,43 +107,16 @@ function buildRenderedGroups(
   options: readonly string[] | null | undefined,
 ): RenderedGroup[] {
   const present = responses.filter((r) => r.answer !== undefined);
-  const groups = groupByEquivalenceKey(present, equivalences);
-  for (const group of groups) {
-    group.displayAnswer = formatCardGroup(group.responses.map((r) => r.answer), options);
-    group.variants = variantsWithinGroup(group, equivalences);
-    group.representativeId = group.responses.find((r) => r.answersCurrentQuestion)?.id ?? null;
-  }
-  return groups.toSorted((a, b) => b.responses.length - a.responses.length);
-}
-
-/**
- * Agrupa as respostas presentes pela chave de equivalência. Respostas sem par
- * caem num grupo próprio (a chave é o próprio id), e o texto exibido é o da
- * PRIMEIRA resposta a entrar no grupo (`formatCardGroup`) — as demais são
- * equivalentes a ela por construção.
- */
-function groupByEquivalenceKey(
-  present: AgreementResponse[],
-  equivalences: ValueEquivalence[],
-): RenderedGroup[] {
   const groupKeys = cardGroupKeys(present, equivalences);
-  const map = new Map<string, RenderedGroup>();
-  for (const r of present) {
-    const key = groupKeys.get(r.id) ?? r.id;
-    const existing = map.get(key);
-    if (existing) {
-      existing.responses.push(r);
-      continue;
-    }
-    map.set(key, {
-      groupKey: key,
-      displayAnswer: "",
-      responses: [r],
-      variants: [],
-      representativeId: null,
-    });
-  }
-  return Array.from(map.values());
+  return [...groupBy(present, (r) => groupKeys.get(r.id) ?? r.id)]
+    .map(([groupKey, members]) => ({
+      groupKey,
+      displayAnswer: formatCardGroup(members.map((r) => r.answer), options),
+      responses: members,
+      variants: variantsWithinGroup(members, equivalences),
+      representativeId: members.find((r) => r.answersCurrentQuestion)?.id ?? null,
+    }))
+    .toSorted((a, b) => b.responses.length - a.responses.length);
 }
 
 /**
@@ -153,10 +127,10 @@ function groupByEquivalenceKey(
  * também separa o grupo. Grupo fundido só pelo valor idêntico não tem variante.
  */
 function variantsWithinGroup(
-  group: RenderedGroup,
+  members: AgreementResponse[],
   equivalences: ValueEquivalence[],
 ): EquivalentVariant[] {
-  const values = group.responses.filter((r) => r.answersCurrentQuestion).map((r) => r.answer);
+  const values = members.filter((r) => r.answersCurrentQuestion).map((r) => r.answer);
   if (new Set(values.map(equivalenceValueKey)).size < 2) return [];
   return equivalencesInClassesOf(equivalences, values).map((e) => ({
     pairId: e.id,

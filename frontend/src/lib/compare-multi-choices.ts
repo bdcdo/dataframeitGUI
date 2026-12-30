@@ -3,7 +3,7 @@
 // exporte componentes — requisito do Fast Refresh — e para ser testável
 // isoladamente, junto dos demais utilitários puros de comparação.
 
-import { multiOptionKey } from "@/lib/compare-multi-options";
+import { multiOptionKey, multiSelectionSet } from "@/lib/compare-multi-options";
 
 /** O veredito de `multi` votado na grade, o JSON `{opção: bool}`; `null` se não é. */
 export function parseExistingMultiVerdict(
@@ -21,27 +21,17 @@ export function parseExistingMultiVerdict(
   return null;
 }
 
-/** As escolhas do veredito pela identidade da opção; vale a marca de qualquer grafia. */
-function choicesByOption(verdict: Record<string, boolean>): Map<string, boolean> {
-  const choices = new Map<string, boolean>();
-  for (const [option, marked] of Object.entries(verdict)) {
-    const key = multiOptionKey(option);
-    choices.set(key, marked || (choices.get(key) ?? false));
-  }
-  return choices;
-}
-
 // Escolhas iniciais: verdict existente, senão segue a maioria por opção.
 export function computeInitialChoices(
   verdict: string | undefined,
   optionStats: { option: string; selectedCount: number; totalRespondents: number }[],
 ): Record<string, boolean> {
   const existing = parseExistingMultiVerdict(verdict);
-  const saved = existing && choicesByOption(existing);
+  const saved = existing && multiSelectionSet(Object.keys(existing).filter((option) => existing[option]));
   const result: Record<string, boolean> = {};
   for (const stat of optionStats) {
     result[stat.option] = saved
-      ? (saved.get(multiOptionKey(stat.option)) ?? false)
+      ? saved.has(multiOptionKey(stat.option))
       : stat.selectedCount > stat.totalRespondents / 2;
   }
   return result;

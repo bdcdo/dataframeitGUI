@@ -11,8 +11,7 @@ import {
   type ProvenancedAnswers,
 } from "@/lib/answer-staleness";
 import {
-  multiSelectionSet,
-  multiSelectionsAgree,
+  multiAnswersAgree,
 } from "@/lib/compare-multi-options";
 import type { PydanticField } from "@/lib/types";
 import { isFieldAskedTo, isHumanField, resolveTarget } from "@/lib/pydantic-field";
@@ -73,9 +72,7 @@ export function computeDivergentFieldNames(
     if (applicable.length < 2) continue;
 
     const agree = field.type === "multi" && field.options?.length
-      ? multiSelectionsAgree(
-          applicable.map((response) => multiSelectionSet(response.answers?.[field.name])),
-        )
+      ? multiAnswersAgree(applicable.map((response) => response.answers?.[field.name]))
       : scalarAnswersAgree(field, applicable, equivalencesByField?.get(field.name));
     if (!agree) divergent.push(field.name);
   }

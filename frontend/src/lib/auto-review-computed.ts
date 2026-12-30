@@ -19,7 +19,7 @@ import {
   isAnsweredByBoth,
   isFieldApplicable,
 } from "@/lib/compare-divergence";
-import { multiSelectionsAgree, multiSelectionSet } from "@/lib/compare-multi-options";
+import { multiAnswersAgree } from "@/lib/compare-multi-options";
 import { equivalenceValueKey, type ValueEquivalencesByField } from "@/lib/equivalence";
 import { isSubmittedResponse } from "@/lib/compare-version";
 import { cellKey } from "@/lib/review-validity";
@@ -279,7 +279,7 @@ function isStillValid(
 function sameValue(field: PydanticField, judged: unknown, current: unknown): boolean {
   if (judged === current) return true;
   if (field.type === "multi" && field.options?.length) {
-    return multiSelectionsAgree([multiSelectionSet(judged), multiSelectionSet(current)]);
+    return multiAnswersAgree([judged, current]);
   }
   return equivalenceValueKey(judged ?? null) === equivalenceValueKey(current ?? null);
 }

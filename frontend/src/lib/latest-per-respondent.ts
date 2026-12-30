@@ -7,24 +7,27 @@ import { isSubmittedResponse } from "@/lib/compare-version";
 
 interface RespondentResponse {
   id: string;
+  document_id: string;
   respondent_id?: string | null;
   is_partial: boolean;
   created_at: string;
 }
 
 /**
- * Das respostas de UM documento, a que vale de cada respondente: a enviada mais
+ * De cada respondente em cada documento, a resposta que vale: a enviada mais
  * recente. O rascunho só representa quem não enviou nenhuma. Mantém a ordem.
  */
 export function latestPerRespondent<R extends RespondentResponse>(responses: readonly R[]): R[] {
   const latest = new Map<string, R>();
   for (const response of responses) {
-    const key = respondentKey(response);
+    const key = keyOf(response);
     const current = latest.get(key);
     if (!current || supersedes(response, current)) latest.set(key, response);
   }
-  return responses.filter((response) => latest.get(respondentKey(response)) === response);
+  return responses.filter((response) => latest.get(keyOf(response)) === response);
 }
+
+const keyOf = (response: RespondentResponse) => `${response.document_id}|${respondentKey(response)}`;
 
 function supersedes(a: RespondentResponse, b: RespondentResponse): boolean {
   if (isSubmittedResponse(a) !== isSubmittedResponse(b)) return isSubmittedResponse(a);

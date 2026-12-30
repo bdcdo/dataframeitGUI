@@ -36,6 +36,7 @@ import { latestPerRespondent } from "@/lib/latest-per-respondent";
 
 export interface ComparisonCandidate extends VersionedResponse {
   id: string;
+  document_id: string;
   respondent_id: string | null;
   answers: Record<string, unknown> | null;
   answer_field_hashes: AnswerFieldHashes | null;

@@ -7,7 +7,6 @@ import { MyVerdictsView } from "@/components/reviews/MyVerdictsView";
 import { resolveViewedRespondentId } from "@/lib/reviews/gabarito";
 import { buildMyVerdictItems, type MyVerdictReviewRow } from "@/lib/reviews/my-verdicts";
 import { latestPerRespondent } from "@/lib/latest-per-respondent";
-import { groupBy } from "@/lib/utils";
 import { withProfileNames } from "@/lib/respondent-names";
 import { fetchProfileNames } from "@/lib/server/respondent-names";
 import { fetchActiveDocuments } from "@/lib/supabase/fetch-active-documents";
@@ -104,9 +103,7 @@ export default async function MyVerdictsPage({
       : { data: [], error: null },
     isCoordinator ? fetchProfileNames(supabase, id) : new Map<string, string>(),
   ]);
-  const myResponses = [
-    ...groupBy(rowsOrThrow("[my-verdicts] respostas", myResponsesRead), (r) => r.document_id).values(),
-  ].flatMap(latestPerRespondent);
+  const myResponses = latestPerRespondent(rowsOrThrow("[my-verdicts] respostas", myResponsesRead));
   // A tela segue usável sem os ids: a resposta do próprio respondente só
   // aparece repetida em "Outras respostas".
   if (ownResponseIdsRead.error) {

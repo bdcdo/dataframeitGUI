@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   comparableMultiOptions,
   multiSelectionSet,
-  multiSelectionsAgree,
+  multiAnswersAgree,
 } from "@/lib/compare-multi-options";
 
 const multiSelectionSets = (answers: unknown[]) => answers.map(multiSelectionSet);
@@ -48,31 +48,31 @@ describe("comparableMultiOptions", () => {
   });
 });
 
-describe("multiSelectionsAgree", () => {
+describe("multiAnswersAgree", () => {
   it("mesmo conjunto em ordem diferente concorda", () => {
-    expect(multiSelectionsAgree(multiSelectionSets([["x", "y"], ["y", "x"]]))).toBe(true);
+    expect(multiAnswersAgree([["x", "y"], ["y", "x"]])).toBe(true);
   });
 
   it("seleções diferentes divergem", () => {
-    expect(multiSelectionsAgree(multiSelectionSets([["x", "y"], ["x"]]))).toBe(false);
+    expect(multiAnswersAgree([["x", "y"], ["x"]])).toBe(false);
   });
 
   it("uma marca não é equivalente a uma seleção vazia ou ausente", () => {
-    expect(multiSelectionsAgree(multiSelectionSets([[], ["x"]]))).toBe(false);
-    expect(multiSelectionsAgree(multiSelectionSets([["x"], null]))).toBe(false);
+    expect(multiAnswersAgree([[], ["x"]])).toBe(false);
+    expect(multiAnswersAgree([["x"], null])).toBe(false);
   });
 
   it("detecta uma terceira seleção de mesmo tamanho mas com outra opção", () => {
-    const selections = multiSelectionSets([["x", "z"], ["z", "x"], ["x", "w"]]);
-    expect(multiSelectionsAgree(selections)).toBe(false);
+    const selections = [["x", "z"], ["z", "x"], ["x", "w"]];
+    expect(multiAnswersAgree(selections)).toBe(false);
   });
 
   it("ignora duplicatas e aceita uma única resposta", () => {
-    expect(multiSelectionsAgree(multiSelectionSets([["x"], ["x", "x"]]))).toBe(true);
-    expect(multiSelectionsAgree(multiSelectionSets([["x"]]))).toBe(true);
+    expect(multiAnswersAgree([["x"], ["x", "x"]])).toBe(true);
+    expect(multiAnswersAgree([["x"]])).toBe(true);
   });
 
   it("sem respostas, concorda vacuamente — o mínimo é dos chamadores", () => {
-    expect(multiSelectionsAgree([])).toBe(true);
+    expect(multiAnswersAgree([])).toBe(true);
   });
 });

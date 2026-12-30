@@ -19,14 +19,14 @@ import { normalizeForComparison } from "@/lib/utils";
 import {
   answerGroupKeys,
   groupValueEquivalencesByField,
+  equivalenceValueKey,
   type ValueEquivalence,
 } from "@/lib/equivalence";
-import { parseAnswerProvenance, withProvenance } from "@/lib/answer-staleness";
+import { withProvenance } from "@/lib/answer-staleness";
 import { isAnsweredByBoth } from "@/lib/compare-divergence";
 import { latestPerRespondent } from "@/lib/latest-per-respondent";
 import {
-  multiSelectionSet,
-  multiSelectionsAgree,
+  multiAnswersAgree,
 } from "@/lib/compare-multi-options";
 import type { AutoReviewCell, AutoReviewDecision, AutoReviewProvenance } from "@/lib/auto-review-computed";
 import { formatAnswer } from "@/lib/reviews/gabarito";
@@ -372,8 +372,8 @@ function textVerdictMatcher(verdict: string): VerdictMatcher {
 // a pergunta ainda era `single`) é o texto "A, C", lido como uma opção inteira
 // ou como partes separadas por ", ".
 function multiVerdictMatcher(verdict: string, options: string[]): VerdictMatcher {
-  const selection = multiSelectionSet(verdictSelection(verdict, new Set(options)));
-  return (answer) => multiSelectionsAgree([multiSelectionSet(answer), selection]);
+  const selection = verdictSelection(verdict, new Set(options));
+  return (answer) => multiAnswersAgree([answer, selection]);
 }
 
 type MatcherField = Pick<PydanticField, "type" | "options">;
@@ -392,16 +392,14 @@ export function verdictMatchesAnswer(field: MatcherField, verdict: string, answe
 /**
  * Se duas respostas cruas são a mesma resposta: branco só com branco, `multi`
  * com dois arrays por conjunto de opções (como `computeDivergentFieldNames`),
- * o resto por `normalizeForComparison`. A classe de equivalência (par "=")
+ * o resto por `equivalenceValueKey`. A classe de equivalência (par "=")
  * fica a cargo de quem chama.
  */
 export function answersAgree(field: MatcherField, a: unknown, b: unknown): boolean {
-  if (isBlankAnswer(a)) return isBlankAnswer(b);
-  if (isBlankAnswer(b)) return false;
   if (field.type === "multi" && Array.isArray(a) && Array.isArray(b)) {
-    return multiSelectionsAgree([multiSelectionSet(a), multiSelectionSet(b)]);
+    return multiAnswersAgree([a, b]);
   }
-  return normalizeForComparison(a) === normalizeForComparison(b);
+  return equivalenceValueKey(a) === equivalenceValueKey(b);
 }
 
 interface VerdictAgainstLlm {

@@ -30,9 +30,10 @@ export function withAccentedSpelling(
       ]),
     );
   }
-  const texts = answers.flat().filter((item) => typeof item === "string");
+  const texts = [...new Set(answers.flat().filter((item) => typeof item === "string"))];
   const spelled = (item: unknown): unknown => {
     if (typeof item !== "string") return item;
+    if (texts.every((text) => text === item)) return item;
     const key = normalizeText(item);
     const same = [item, ...texts.filter((text) => normalizeText(text) === key)];
     return same.find((text) => options?.includes(text)) ?? accentedSpelling(item, same);

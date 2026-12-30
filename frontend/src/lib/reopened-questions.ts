@@ -10,7 +10,6 @@ import type { CodingResponseRow } from "@/lib/coding-initial-status";
 import { isFieldAnswered } from "@/lib/coding-completeness";
 import { isFieldVisible } from "@/lib/conditional";
 import { latestPerRespondent } from "@/lib/latest-per-respondent";
-import { groupBy } from "@/lib/utils";
 import { isHumanField, resolveRequired } from "@/lib/pydantic-field";
 import { sanitizeStoredAnswers } from "@/lib/response-snapshot";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
@@ -234,7 +233,7 @@ function awaitingAnswers({ fields, tasks, currentRoundId, responses }: AwaitingI
   );
   if (reopened.size === 0) return [];
   // Só a resposta mais recente de cada pessoa: a de rodada anterior não será refeita.
-  const current = [...groupBy(responses, (r) => r.document_id).values()].flatMap(latestPerRespondent);
+  const current = latestPerRespondent(responses);
   return current.flatMap((response) => {
     if (response.respondent_type !== "humano") return [];
     const key = coderKey(response.document_id, response.respondent_id ?? null);

@@ -29,31 +29,24 @@ export function multiSelectionSet(answer: unknown): Set<string> {
 // a UI usa a opção como `key` de lista, e duas linhas com a mesma key seriam
 // um erro de render por causa de um schema mal montado.
 export function comparableMultiOptions(options: string[], answers: readonly unknown[]): string[] {
-  const inSchema = new Map<string, string>();
-  for (const option of options) {
-    if (!inSchema.has(multiOptionKey(option))) inSchema.set(multiOptionKey(option), option);
-  }
-  const outside = groupBy(
-    answers.flatMap(markedOptions).filter((option) => !inSchema.has(multiOptionKey(option))),
-    multiOptionKey,
+  const inSchema = new Set(options);
+  return [...groupBy([...options, ...answers.flatMap(markedOptions)], multiOptionKey).values()].map(
+    ([first, ...others]) => (inSchema.has(first) ? first : accentedSpelling(first, others)),
   );
-  return [
-    ...inSchema.values(),
-    ...[...outside.values()].map(([first, ...others]) => accentedSpelling(first, others)),
-  ];
 }
 
-// True quando toda opção comparável tem seleção uniforme entre as respostas.
-// Sem respostas, concorda vacuamente — os chamadores é que aplicam o mínimo de
-// respondentes.
-export function multiSelectionsAgree(selectionSets: Set<string>[]): boolean {
-  const first = selectionSets[0];
-  for (let index = 1; index < selectionSets.length; index++) {
-    const current = selectionSets[index];
-    if (current.size !== first.size) return false;
-    for (const option of first) {
-      if (!current.has(option)) return false;
-    }
-  }
-  return true;
+// True quando as respostas marcam as mesmas opções. Sem respostas, concorda
+// vacuamente — os chamadores é que aplicam o mínimo de respondentes.
+//
+// As marcas cruas vêm antes porque o caso comum é serem idênticas, e a fila e o
+// export passam aqui por toda célula do projeto.
+export function multiAnswersAgree(answers: readonly unknown[]): boolean {
+  return (
+    sameSets(answers.map((answer) => new Set(markedOptions(answer)))) ||
+    sameSets(answers.map(multiSelectionSet))
+  );
+}
+
+function sameSets([first, ...others]: Set<string>[]): boolean {
+  return others.every((other) => other.size === first.size && [...first].every((option) => other.has(option)));
 }

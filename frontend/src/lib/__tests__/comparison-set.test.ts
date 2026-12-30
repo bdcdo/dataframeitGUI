@@ -20,6 +20,7 @@ const q2: PydanticField = { id: "00000000-0000-4000-8000-000000000002", name: "q
 function human(id: string, answers: Record<string, unknown>, over: Partial<ComparisonCandidate> = {}): ComparisonCandidate {
   return {
     id: `r-${id}`,
+    document_id: "doc1",
     respondent_id: id,
     respondent_type: "humano",
     is_latest: true,
