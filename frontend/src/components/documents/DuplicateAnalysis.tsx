@@ -70,7 +70,8 @@ export function DuplicateAnalysis({
         )}
         <p className="text-sm text-muted-foreground">
           Ao substituir, título e ID externo sem coluna escolhida ficam como
-          estão, e as colunas do arquivo se somam às que o documento já tem.
+          estão, e célula vazia numa coluna escolhida apaga o valor atual. As
+          colunas do arquivo se somam às que o documento já tem.
           {leftOutLines.length > 0 &&
             ` Não entra, por repetir o texto de um documento que outra linha já atualiza: ${formatLines(leftOutLines)}.`}
         </p>

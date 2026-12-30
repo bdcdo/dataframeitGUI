@@ -82,9 +82,9 @@ export function MappingStep({
       </div>
       <div className="space-y-1">
         <p className="text-xs text-muted-foreground">
-          {encoding === "UTF-8"
-            ? "Arquivo lido como UTF-8."
-            : "O arquivo não está em UTF-8 e foi lido como Windows-1252, usado pelo Excel. Confira os acentos na prévia."}
+          {encoding === "Windows-1252"
+            ? "O arquivo não está em UTF-8 e foi lido como Windows-1252, usado pelo Excel. Confira os acentos na prévia."
+            : `Arquivo lido como ${encoding}.`}
         </p>
         <CsvPreviewTable rows={rows} columns={columns} />
       </div>

@@ -9,8 +9,9 @@ import { submitVerdict } from "@/actions/reviews";
 import { attachPdf, preparePdfUpload, registerPdfDocument } from "@/actions/document-pdfs";
 import { sendPdf } from "@/lib/browser/pdf-file";
 import { pdfObjectPath } from "@/lib/document-pdf";
-import { excludeDocuments, hardDeleteDocuments, restoreDocuments, uploadDocuments } from "@/actions/documents";
+import { excludeDocuments, hardDeleteDocuments, restoreDocuments } from "@/actions/documents";
 import { GET as openPdf } from "@/app/api/projects/[id]/documents/[documentId]/pdf/route";
+import { uploadDocuments } from "@/actions/documents";
 
 // Só o emissor da sessão e o cache do Next ficam fora do teste. As actions
 // resolvem o membro, passam pelo PostgREST e escrevem sob RLS como no app.

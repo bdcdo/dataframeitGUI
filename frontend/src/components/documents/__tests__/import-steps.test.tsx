@@ -19,7 +19,7 @@ describe("MappingStep — antes de importar", () => {
     columns: ["id", "texto"],
     mapping,
     onMappingChange: vi.fn(),
-    summary: summarizeImport({ rows, columns: ["id", "texto"] }, mapping),
+    summary: summarizeImport({ rows, columns: ["id", "texto"] }, mapping, true),
     importRepeated: true,
     onImportRepeatedChange: vi.fn(),
     disabled: false,
@@ -41,7 +41,10 @@ describe("MappingStep — antes de importar", () => {
 
     fireEvent.click(screen.getByLabelText("Importar só a primeira de cada texto"));
     expect(props.onImportRepeatedChange).toHaveBeenCalledWith(false);
-    rerender(<MappingStep {...props} encoding="UTF-8" importRepeated={false} />);
+    const summary = summarizeImport({ rows, columns: ["id", "texto"] }, mapping, false);
+    rerender(
+      <MappingStep {...props} encoding="UTF-8" summary={summary} importRepeated={false} />,
+    );
     expect(screen.getByRole("status").textContent).toBe("1 de 3 linhas para importar.");
   });
 });

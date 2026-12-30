@@ -1,10 +1,11 @@
 "use client";
 
 import { useId } from "react";
+import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   formatLines,
   formatRepeated,
-  rowsToImport,
   type ImportSummary,
 } from "@/lib/import-summary";
 
@@ -19,9 +20,9 @@ export function ImportSummaryPanel({
   importRepeated,
   onImportRepeatedChange,
 }: ImportSummaryPanelProps) {
-  const radioName = useId();
+  const id = useId();
   const { totalLines, withoutText, repeatedIds, repeatedTexts } = summary;
-  const importCount = rowsToImport(summary, importRepeated).length;
+  const importCount = summary.rowsToImport.length;
   const hasNotes = withoutText.length + repeatedIds.length + repeatedTexts.length > 0;
 
   return (
@@ -53,27 +54,30 @@ export function ImportSummaryPanel({
         </ul>
       )}
       {repeatedTexts.length > 0 && (
-        <fieldset className="space-y-1">
-          <legend className="font-medium">Linhas com texto repetido</legend>
-          <label className="flex cursor-pointer items-center gap-2">
-            <input
-              type="radio"
-              name={radioName}
-              checked={importRepeated}
-              onChange={() => onImportRepeatedChange(true)}
-            />
-            Importar todas
-          </label>
-          <label className="flex cursor-pointer items-center gap-2">
-            <input
-              type="radio"
-              name={radioName}
-              checked={!importRepeated}
-              onChange={() => onImportRepeatedChange(false)}
-            />
-            Importar só a primeira de cada texto
-          </label>
-        </fieldset>
+        <div className="space-y-1.5">
+          <p id={`${id}-legend`} className="font-medium">
+            Linhas com texto repetido
+          </p>
+          <RadioGroup
+            aria-labelledby={`${id}-legend`}
+            className="gap-1.5"
+            value={importRepeated ? "all" : "first"}
+            onValueChange={(value) => onImportRepeatedChange(value === "all")}
+          >
+            <div className="flex items-center gap-2">
+              <RadioGroupItem value="all" id={`${id}-all`} />
+              <Label htmlFor={`${id}-all`} className="font-normal">
+                Importar todas
+              </Label>
+            </div>
+            <div className="flex items-center gap-2">
+              <RadioGroupItem value="first" id={`${id}-first`} />
+              <Label htmlFor={`${id}-first`} className="font-normal">
+                Importar só a primeira de cada texto
+              </Label>
+            </div>
+          </RadioGroup>
+        </div>
       )}
       {hasNotes && (
         <p className="text-xs text-muted-foreground">

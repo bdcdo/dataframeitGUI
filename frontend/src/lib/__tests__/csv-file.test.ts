@@ -31,6 +31,13 @@ describe("parseCsv", () => {
     });
   });
 
+  it("lê UTF-16 com BOM, como o navegador já fazia", async () => {
+    const units = Uint16Array.from("\uFEFFid;texto\n1;Ação\n", (char) => char.charCodeAt(0));
+    const csv = await parseCsv(units.buffer as ArrayBuffer);
+    expect(csv.rows).toEqual([{ id: "1", texto: "Ação" }]);
+    expect(csv.encoding).toBe("UTF-16");
+  });
+
   it("a linha vazia no fim não tira o ; da escolha do separador", async () => {
     // Uma vírgula por linha e uma linha vazia: contada, ela empata os dois.
     const csv = await parseCsv(utf8("id;texto\n1;a, b, c\n2;d\n\n\n"));

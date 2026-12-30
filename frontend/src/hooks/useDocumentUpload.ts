@@ -25,7 +25,6 @@ import { fileLine, parseCsv, type ParsedCsv } from "@/lib/csv-file";
 import {
   formatLines,
   planReplacement,
-  rowsToImport,
   summarizeImport,
 } from "@/lib/import-summary";
 import { errorMessage } from "@/lib/utils";
@@ -66,8 +65,8 @@ export function useDocumentUpload(projectId: string) {
   });
   const [importRepeated, setImportRepeated] = useState(true);
   const summary = useMemo(
-    () => (csv && mapping.text ? summarizeImport(csv, mapping) : null),
-    [csv, mapping],
+    () => (csv && mapping.text ? summarizeImport(csv, mapping, importRepeated) : null),
+    [csv, mapping, importRepeated],
   );
 
   // `loading` is derived, not stored: true exactly while a request is in flight
@@ -168,7 +167,7 @@ export function useDocumentUpload(projectId: string) {
   };
 
   const handleCheckAndUpload = async () => {
-    const rowIndexes = summary ? rowsToImport(summary, importRepeated) : [];
+    const rowIndexes = summary?.rowsToImport ?? [];
     const docs = csv
       ? buildDocs({ ...csv, rows: rowIndexes.map((i) => csv.rows[i]) }, mapping)
       : [];

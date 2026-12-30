@@ -15,24 +15,30 @@ export interface ImportSummary {
   totalLines: number;
   withoutText: number[];
   /**
-   * Repetem o ID externo de uma linha anterior. Nunca entram: o banco só aceita
-   * um documento ativo por ID (documents_project_external_id_active_uniq).
+   * Repetem o ID externo de uma linha que entra. Ficam de fora: o banco só
+   * aceita um documento ativo por ID (documents_project_external_id_active_uniq).
    */
   repeatedIds: RepeatedLine[];
-  /** Repetem o texto de uma linha anterior; entram ou não por decisão da pessoa. */
+  /** Repetem o texto de uma linha que entra; entram ou não por decisão da pessoa. */
   repeatedTexts: RepeatedLine[];
-  /** Posições em `csv.rows` das linhas com texto e sem ID repetido. */
-  candidates: number[];
+  /** Posições em `csv.rows` das linhas que viram documento. */
+  rowsToImport: number[];
 }
 
-export function summarizeImport(csv: Csv, mapping: ColumnMapping): ImportSummary {
+export function summarizeImport(
+  csv: Csv,
+  mapping: ColumnMapping,
+  importRepeated: boolean,
+): ImportSummary {
   const summary: ImportSummary = {
     totalLines: csv.rows.length,
     withoutText: [],
     repeatedIds: [],
     repeatedTexts: [],
-    candidates: [],
+    rowsToImport: [],
   };
+  // Só linha que entra é registrada: uma descartada não pode, por sua vez,
+  // fazer outra ser descartada como repetição dela.
   const lineOfId = new Map<string, number>();
   const lineOfText = new Map<string, number>();
 
@@ -43,43 +49,39 @@ export function summarizeImport(csv: Csv, mapping: ColumnMapping): ImportSummary
       summary.withoutText.push(line);
       return;
     }
-    const externalId = mapping.external_id ? row[mapping.external_id] : "";
-    if (externalId) {
-      const sameAs = lineOfId.get(externalId);
-      if (sameAs !== undefined) {
-        summary.repeatedIds.push({ line, sameAs });
-        return;
-      }
-      lineOfId.set(externalId, line);
-    }
     // Igualdade exata, a mesma do hash com que o servidor acha duplicatas.
-    const sameAs = lineOfText.get(text);
-    if (sameAs === undefined) lineOfText.set(text, line);
-    else summary.repeatedTexts.push({ line, sameAs });
-    summary.candidates.push(index);
+    const sameText = lineOfText.get(text);
+    if (sameText !== undefined && !importRepeated) {
+      summary.repeatedTexts.push({ line, sameAs: sameText });
+      return;
+    }
+    const externalId = mapping.external_id ? row[mapping.external_id] : "";
+    const sameId = externalId ? lineOfId.get(externalId) : undefined;
+    if (sameId !== undefined) {
+      summary.repeatedIds.push({ line, sameAs: sameId });
+      return;
+    }
+    if (externalId) lineOfId.set(externalId, line);
+    if (sameText === undefined) lineOfText.set(text, line);
+    else summary.repeatedTexts.push({ line, sameAs: sameText });
+    summary.rowsToImport.push(index);
   });
   return summary;
-}
-
-/** Posições em `csv.rows` que viram documento, dada a decisão sobre as repetidas. */
-export function rowsToImport(summary: ImportSummary, importRepeated: boolean): number[] {
-  if (importRepeated) return summary.candidates;
-  const repeated = new Set(summary.repeatedTexts.map((r) => r.line));
-  return summary.candidates.filter((index) => !repeated.has(fileLine(index)));
 }
 
 /**
  * Na substituição, cada documento do projeto recebe uma linha só: a de mesmo ID
  * externo ou, sem ela, a primeira de mesmo texto. As outras linhas de mesmo
  * texto ficam de fora (`leftOut`, posições em `docs`); enviá-las todas deixaria
- * o banco escolher qual delas vale.
+ * o banco escolher qual delas vale. Se a linha de mesmo ID troca o texto do
+ * documento, a de texto igual ao antigo não repete mais nada e entra como nova.
  */
 export function planReplacement(
   docs: UploadDoc[],
   duplicates: DuplicateMatch[],
 ): { docs: UploadDoc[]; duplicates: DuplicateMatch[]; leftOut: number[] } {
   const matchByIndex = new Map<number, DuplicateMatch>();
-  const taken = new Set<string>();
+  const textByDocId = new Map<string, string>();
   const leftOut = new Set<number>();
   const byIdFirst = duplicates.toSorted(
     (a, b) =>
@@ -87,11 +89,13 @@ export function planReplacement(
       a.csvIndex - b.csvIndex,
   );
   for (const match of byIdFirst) {
-    if (taken.has(match.existingDocId)) {
-      leftOut.add(match.csvIndex);
-    } else {
-      taken.add(match.existingDocId);
+    const { text } = docs[match.csvIndex];
+    const newText = textByDocId.get(match.existingDocId);
+    if (newText === undefined) {
+      textByDocId.set(match.existingDocId, text);
       matchByIndex.set(match.csvIndex, match);
+    } else if (newText === text) {
+      leftOut.add(match.csvIndex);
     }
   }
 

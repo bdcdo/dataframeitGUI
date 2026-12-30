@@ -3,7 +3,6 @@ import {
   formatLines,
   formatRepeated,
   planReplacement,
-  rowsToImport,
   summarizeImport,
 } from "@/lib/import-summary";
 
@@ -15,25 +14,33 @@ const csv = (rows: [string, string][]) => ({
 
 describe("summarizeImport", () => {
   it("separa sem texto, ID repetido e texto repetido, com a linha do arquivo", () => {
-    const summary = summarizeImport(
-      csv([["1", "A"], ["2", ""], ["3", "  "], ["4", "A"], ["1", "B"], ["", "C"], ["", "D"]]),
-      mapping,
-    );
-    expect(summary).toEqual({
+    const file = csv([
+      ["1", "A"], ["2", ""], ["3", "  "], ["4", "A"], ["1", "B"], ["", "C"], ["", "D"],
+    ]);
+    expect(summarizeImport(file, mapping, true)).toEqual({
       totalLines: 7,
       withoutText: [3, 4],
       repeatedTexts: [{ line: 5, sameAs: 2 }],
       repeatedIds: [{ line: 6, sameAs: 2 }],
-      candidates: [0, 3, 5, 6],
+      rowsToImport: [0, 3, 5, 6],
     });
-    expect(rowsToImport(summary, true)).toEqual([0, 3, 5, 6]);
-    expect(rowsToImport(summary, false)).toEqual([0, 5, 6]);
+    expect(summarizeImport(file, mapping, false).rowsToImport).toEqual([0, 5, 6]);
+  });
+
+  it("linha descartada pelo texto não faz outra sair pelo ID", () => {
+    const file = csv([["X", "T"], ["A", "T"], ["A", "T2"]]);
+    expect(summarizeImport(file, mapping, true).rowsToImport).toEqual([0, 1]);
+    expect(summarizeImport(file, mapping, false)).toMatchObject({
+      repeatedTexts: [{ line: 3, sameAs: 2 }],
+      repeatedIds: [],
+      rowsToImport: [0, 2],
+    });
   });
 
   it("sem coluna de ID, nenhum ID se repete", () => {
-    const summary = summarizeImport(csv([["1", "A"], ["1", "B"]]), { ...mapping, external_id: "" });
+    const summary = summarizeImport(csv([["1", "A"], ["1", "B"]]), { ...mapping, external_id: "" }, true);
     expect(summary.repeatedIds).toEqual([]);
-    expect(summary.candidates).toEqual([0, 1]);
+    expect(summary.rowsToImport).toEqual([0, 1]);
   });
 });
 
@@ -50,6 +57,21 @@ describe("planReplacement", () => {
       { csvIndex: 0, existingDocId: "d1", matchType: "external_id" },
     ]);
     expect(plan.leftOut).toEqual([0, 3]);
+  });
+});
+
+describe("planReplacement com texto trocado", () => {
+  it("a linha de texto igual ao antigo entra como nova se o documento muda de texto", () => {
+    const docs = [{ text: "antigo" }, { text: "corrigido" }];
+    const plan = planReplacement(docs, [
+      { csvIndex: 0, existingDocId: "d1", matchType: "text_hash" },
+      { csvIndex: 1, existingDocId: "d1", matchType: "external_id" },
+    ]);
+    expect(plan.docs).toEqual(docs);
+    expect(plan.duplicates).toEqual([
+      { csvIndex: 1, existingDocId: "d1", matchType: "external_id" },
+    ]);
+    expect(plan.leftOut).toEqual([]);
   });
 });
 

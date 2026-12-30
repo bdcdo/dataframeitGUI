@@ -143,7 +143,7 @@ export async function checkDuplicates(
   let duplicatesWithResponses = 0;
   let respondedDuplicatesWithNewText = 0;
   if (duplicates.length > 0) {
-    const docIds = duplicates.map((d) => d.existingDocId);
+    const docIds = [...new Set(duplicates.map((d) => d.existingDocId))];
     const responses = rowsOrThrow(
       "Falha ao verificar respostas das duplicatas",
       await fetchAllIn(docIds, (chunk) =>

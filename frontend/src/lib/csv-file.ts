@@ -1,6 +1,6 @@
 // Bytes de um CSV → linhas e colunas. Puro: quem lê o File é o hook.
 
-export type CsvEncoding = "UTF-8" | "Windows-1252";
+export type CsvEncoding = "UTF-8" | "UTF-16" | "Windows-1252";
 
 export interface ParsedCsv {
   /**
@@ -25,6 +25,10 @@ export const fileLine = (rowIndex: number) => rowIndex + 2;
 // retira. Texto acentuado em Windows-1252 quase nunca é UTF-8 válido, e por isso
 // a recusa do modo `fatal` basta para distinguir os dois.
 function decode(bytes: ArrayBuffer): { text: string; encoding: CsvEncoding } {
+  const [first, second] = new Uint8Array(bytes);
+  if (first === 0xff && second === 0xfe) {
+    return { text: new TextDecoder("utf-16le").decode(bytes), encoding: "UTF-16" };
+  }
   try {
     return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes), encoding: "UTF-8" };
   } catch (error) {
