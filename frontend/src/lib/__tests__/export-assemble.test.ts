@@ -1717,7 +1717,7 @@ describe("assembleExport: branco legítimo e branco pendente", () => {
 describe("assembleExport: de onde saiu cada célula do Gabarito", () => {
   const campo = field("campo", { hash: "campo-hash" });
   const resp = (id: string, type: "humano" | "llm", answers: Record<string, unknown>, extra: Partial<ExportResponse> = {}): ExportResponse => ({
-    id, document_id: "A", respondent_name: id, respondent_type: type, is_partial: false, answers, ...extra,
+    id, document_id: "A", respondent_name: id, respondent_type: type, is_partial: false, created_at: "2024-01-01T00:00:00Z", answers, ...extra,
   });
   const gabaritoRow = (sheet: ExportSheet) => sheet.rows.find((r) => r[idx(sheet, "source")] === "comparacao");
   // O CSV e a aba Gabarito têm de dizer o mesmo.
