@@ -1,11 +1,13 @@
 import { describe, it, expect } from "vitest";
 import {
   comparableMultiOptions,
-  multiSelectionSets,
+  multiSelectionSet,
   multiSelectionsAgree,
 } from "@/lib/compare-multi-options";
 
-describe("multiSelectionSets", () => {
+const multiSelectionSets = (answers: unknown[]) => answers.map(multiSelectionSet);
+
+describe("multiSelectionSet", () => {
   it("converte arrays em conjuntos e ignora não-strings", () => {
     const [a, b] = multiSelectionSets([["x", 1, "y"], ["x"]]);
     expect([...a]).toEqual(["x", "y"]);
@@ -23,12 +25,16 @@ describe("comparableMultiOptions", () => {
     // A ordem importa: as opções do schema conservam a posição, e portanto o
     // atalho numérico da UI não muda quando surge uma opção stale.
     expect(
-      comparableMultiOptions(["x", "y"], multiSelectionSets([["z", "x"], ["w", "z"]])),
+      comparableMultiOptions(["x", "y"], [["z", "x"], ["w", "z"]]),
     ).toEqual(["x", "y", "z", "w"]);
   });
 
   it("não duplica opção já presente no schema", () => {
-    expect(comparableMultiOptions(["x"], multiSelectionSets([["x"], ["x"]]))).toEqual(["x"]);
+    expect(comparableMultiOptions(["x"], [["x"], ["x"]])).toEqual(["x"]);
+  });
+
+  it("fora do schema, junta as grafias da mesma opção e mostra a acentuada", () => {
+    expect(comparableMultiOptions(["x"], [["Outro: saude"], ["Outro: Saúde", "X"]])).toEqual(["x", "Outro: Saúde"]);
   });
 
   it("sem respostas, são as opções do schema", () => {

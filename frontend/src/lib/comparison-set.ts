@@ -12,8 +12,8 @@
 //   criada depois do envio não tira a codificação do conjunto. Não há uma
 //   segunda régua aqui; reaplicar `isCodingComplete` contra o schema de hoje
 //   fazia o fecho descartar quem a tela mostrava.
-// - Humanos distintos: respondentes humanos contados por `respondentKey`, não
-//   por linha.
+//   De quem respondeu em mais de uma rodada conta só a mais recente
+//   (`latestPerRespondent`), então cada respondente tem uma resposta.
 // - Divergência a resolver: os campos em que as respostas que contam divergem,
 //   LLM incluído sempre que qualifica. É o que a fila mostra e o que o fecho
 //   exige resolvido; as duas leituras vêm daqui para que resolver tudo o que a
@@ -32,13 +32,14 @@ import {
 } from "@/lib/compare-version";
 import type { ValueEquivalencesByField } from "@/lib/equivalence";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
-import { respondentKey } from "@/lib/compare-types";
+import { latestPerRespondent } from "@/lib/latest-per-respondent";
 
 export interface ComparisonCandidate extends VersionedResponse {
   id: string;
   respondent_id: string | null;
   answers: Record<string, unknown> | null;
   answer_field_hashes: AnswerFieldHashes | null;
+  created_at: string;
 }
 
 export interface ComparisonSetInput<R extends ComparisonCandidate> {
@@ -59,11 +60,10 @@ export function comparisonSet<R extends ComparisonCandidate>(
   input: ComparisonSetInput<R>,
 ): ComparisonSet<R> {
   const { fields, minVersion, equivalencesByField } = input;
-  const counted = input.responses.filter((r) =>
-    responseQualifiesForVersion(r, minVersion),
+  const counted = latestPerRespondent(
+    input.responses.filter((r) => responseQualifiesForVersion(r, minVersion)),
   );
-  const humans = counted.filter((r) => r.respondent_type === "humano");
-  const humanRespondentCount = new Set(humans.map(respondentKey)).size;
+  const humanRespondentCount = counted.filter((r) => r.respondent_type === "humano").length;
   // Sob demanda e memorizada: a fila descarta boa parte dos documentos pelos
   // limiares de cobertura antes de precisar da divergência, e não deve pagar
   // o cálculo deles.
@@ -76,7 +76,11 @@ export function comparisonSet<R extends ComparisonCandidate>(
       return (toResolve ??=
         counted.length < 2
           ? []
-          : computeDivergentFieldNames(fields, counted.map(withProvenance), equivalencesByField));
+          : computeDivergentFieldNames(
+              fields,
+              counted.map((r) => ({ ...withProvenance(r), respondent_type: r.respondent_type })),
+              equivalencesByField,
+            ));
     },
   };
 }

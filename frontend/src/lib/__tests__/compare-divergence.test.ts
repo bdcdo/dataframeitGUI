@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { withProvenance } from "@/lib/answer-staleness";
-import { computeDivergentFieldNames, isComparedField } from "@/lib/compare-divergence";
+import { computeDivergentFieldNames, isAnsweredByBoth } from "@/lib/compare-divergence";
 import type { ValueEquivalence, ValueEquivalencesByField } from "@/lib/equivalence";
 import type { PydanticField } from "@/lib/types";
 
@@ -8,9 +8,14 @@ import type { PydanticField } from "@/lib/types";
 // como nos chamadores reais.
 const divergentFromRows = (
   fields: PydanticField[],
-  rows: Parameters<typeof withProvenance>[0][],
+  rows: (Parameters<typeof withProvenance>[0] & { respondent_type?: string })[],
   equivalencesByField?: ValueEquivalencesByField,
-) => computeDivergentFieldNames(fields, rows.map(withProvenance), equivalencesByField);
+) =>
+  computeDivergentFieldNames(
+    fields,
+    rows.map((row) => ({ ...withProvenance(row), respondent_type: row.respondent_type ?? "humano" })),
+    equivalencesByField,
+  );
 
 let fieldIdSeq = 0;
 function nextFieldId(): string {
@@ -37,30 +42,78 @@ function eq(fieldName: string, valueA: unknown, valueB: unknown, fieldHash = `h-
   return { id: `eq-${fieldName}-${String(valueA)}-${String(valueB)}`, field_name: fieldName, field_hash: fieldHash, value_a: valueA, value_b: valueB, reviewer_id: null };
 }
 
-describe("isComparedField (issue #500)", () => {
+describe("isAnsweredByBoth (issue #500)", () => {
   it.each([
     [undefined, true],
     ["all", true],
     ["llm_only", false],
     ["human_only", false],
     ["none", false],
-  ] as const)("target %s → %s (campo legado sem target é comparável)", (target, expected) => {
-    expect(isComparedField({ target })).toBe(expected);
+  ] as const)("target %s → %s (campo legado sem target é dos dois)", (target, expected) => {
+    expect(isAnsweredByBoth({ target })).toBe(expected);
   });
 });
 
 describe("computeDivergentFieldNames", () => {
-  it("skips fields with target llm_only / human_only / none", () => {
-    const fields = [
-      field({ name: "a", target: "llm_only" }),
-      field({ name: "b", target: "human_only" }),
-      field({ name: "c", target: "none" }),
-    ];
+  it("campo só do LLM ou de ninguém não se compara", () => {
+    const fields = [field({ name: "a", target: "llm_only" }), field({ name: "c", target: "none" })];
     const responses = [
-      { id: "1", answers: { a: "x", b: "x", c: "x" } },
-      { id: "2", answers: { a: "y", b: "y", c: "y" } },
+      { id: "1", answers: { a: "x", c: "x" } },
+      { id: "2", answers: { a: "y", c: "y" } },
     ];
     expect(divergentFromRows(fields, responses)).toEqual([]);
+  });
+
+  describe("\"Apenas humano\"", () => {
+    const fields = [
+      field({ name: "b", target: "human_only" }),
+      field({ name: "m", target: "human_only", type: "multi", options: ["x", "y"] }),
+    ];
+    const llm = { id: "l", respondent_type: "llm", answers: {} };
+    const ana = { id: "1", answers: { b: "x", m: ["x"] } };
+
+    it("dois humanos que discordam divergem", () => {
+      expect(divergentFromRows(fields, [ana, { id: "2", answers: { b: "y", m: ["y"] } }, llm])).toEqual(["b", "m"]);
+    });
+
+    it("o LLM não conta: nem a falta dele diverge, nem um valor que ele tenha", () => {
+      const beto = { ...ana, id: "2" };
+      expect(divergentFromRows(fields, [ana, beto, llm])).toEqual([]);
+      expect(divergentFromRows(fields, [ana, beto, { ...llm, answers: { b: "z", m: ["y"] } }])).toEqual([]);
+      expect(divergentFromRows(fields, [ana, llm])).toEqual([]);
+    });
+  });
+
+  describe("em branco", () => {
+    const subfields = [{ key: "valor", label: "Valor" }, { key: "moeda", label: "Moeda" }];
+
+    it.each([
+      ["texto apagado", {}, ""],
+      ["nulo", {}, null],
+      ["lista vazia", { type: "multi", options: null }, []],
+      ["subcampos todos apagados", { subfields }, { valor: "", moeda: "" }],
+    ] as const)("%s e pergunta nunca tocada concordam", (_label, over, blank) => {
+      const fields = [field({ name: "a", ...over } as Partial<PydanticField>)];
+      expect(divergentFromRows(fields, [{ id: "1", answers: { a: blank } }, { id: "2", answers: {} }])).toEqual([]);
+      expect(divergentFromRows(fields, [{ id: "1", answers: { a: blank } }, { id: "2", answers: { a: "x" } }])).toEqual(["a"]);
+    });
+
+    it("subcampo apagado concorda com o nunca tocado, e o preenchido diverge", () => {
+      const fields = [field({ name: "a", subfields })];
+      const first = { id: "1", answers: { a: { valor: "10", moeda: "" } } };
+      expect(divergentFromRows(fields, [first, { id: "2", answers: { a: { valor: "10" } } }])).toEqual([]);
+      expect(divergentFromRows(fields, [first, { id: "2", answers: { a: { valor: "10", moeda: "real" } } }])).toEqual(["a"]);
+    });
+  });
+
+  it("multi: \"Outro\" que só difere em acento, maiúscula ou espaço concorda", () => {
+    const fields = [field({ name: "m", type: "multi", options: ["x"], allow_other: true })];
+    const responses = [
+      { id: "1", answers: { m: ["x", "Outro: Ministério da Saúde"] } },
+      { id: "2", answers: { m: ["Outro:  ministerio da saude ", "x"] } },
+    ];
+    expect(divergentFromRows(fields, responses)).toEqual([]);
+    expect(divergentFromRows(fields, [responses[0], { id: "2", answers: { m: ["x", "Outro: Estado"] } }])).toEqual(["m"]);
   });
 
   it("does not flag a field with fewer than 2 applicable responses", () => {
@@ -91,7 +144,7 @@ describe("computeDivergentFieldNames", () => {
     const fields = [field({ name: "a" }), field({ name: "b" }), field({ name: "c" })];
     const first = { id: "1", answers: { a: "Não se aplica", b: "1", c: null } };
     const second = { id: "2", answers: { a: " NAO  SE APLICA ", b: 1 } };
-    expect(divergentFromRows(fields, [first, second])).toEqual(["b", "c"]);
+    expect(divergentFromRows(fields, [first, second])).toEqual(["b"]);
     expect(divergentFromRows(fields, [first, { ...second, id: first.id }])).toEqual([]);
   });
 

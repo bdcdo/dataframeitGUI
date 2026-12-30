@@ -26,6 +26,18 @@ Escolher uma resposta na tela de comparação não grava o veredito: a escolha f
 
 A mudança veio de perda silenciosa observada em produção ([#417](https://github.com/bdcdo/dataframeitGUI/issues/417), [#430](https://github.com/bdcdo/dataframeitGUI/issues/430), corrigida no PR [#434](https://github.com/bdcdo/dataframeitGUI/pull/434)): com gravação implícita, uma navegação que acontecesse antes de a escrita concluir descartava o veredito sem que nada na tela indicasse a falha. O passo de confirmação existe para que o gesto de decidir e o de gravar sejam o mesmo evento, observável pelo usuário.
 
+## Na Comparação, cada pessoa conta uma vez, com a resposta mais recente
+
+Quem responde o mesmo documento em duas rodadas fica com duas respostas vigentes, porque a anterior não é substituída. A Comparação, a auto-revisão e o Gabarito usam só a última enviada de cada pessoa. As anteriores continuam no banco e no arquivo exportado. Antes disso, uma pessoa sozinha divergia dela mesma, ou formava com ela mesma o consenso que devia vir de duas.
+
+A mais recente é a última criada, e corrigir a resposta de uma rodada antiga não a faz voltar a valer. Rascunho não substitui resposta enviada. Restringir tudo à rodada corrente foi descartado, porque tiraria da Comparação quem só respondeu na anterior.
+
+## Quando duas respostas concordam
+
+Respostas que só diferem em acento, maiúscula ou espaço são a mesma, em todos os tipos de pergunta e também no "Outro" da múltipla escolha. O Gabarito mostra a grafia com acentos, porque a sem acentos costuma ser a digitada às pressas. Resposta apagada e pergunta nunca tocada são as duas em branco e concordam: a diferença entre elas é de como a pessoa chegou ao branco, e a Comparação trata do que ela respondeu.
+
+Pergunta "Apenas humano" é comparada entre os pesquisadores. O LLM não a recebe, então não conta nem como resposta nem como ausência.
+
 ## Veredito do coordenador prevalece, e a divergência aparece
 
 Quando mais de um revisor deu veredito na mesma célula, vale o do coordenador e, entre revisores do mesmo papel, a decisão mais recente, inclusive uma rearbitragem ([#489](https://github.com/bdcdo/dataframeitGUI/issues/489)). O papel que conta é o do momento da decisão: promover ou rebaixar alguém depois não muda o Gabarito. Os vereditos anteriores à migration `20261223105000_reviews_decision_stamp.sql` são a exceção, porque o papel não era guardado: usam o que o revisor tinha quando ela foi aplicada.

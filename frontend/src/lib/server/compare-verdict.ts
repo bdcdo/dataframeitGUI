@@ -76,7 +76,7 @@ async function assertNoAnswerPending(
   if (!project || !tasks.some((task) => task.reopened_fields.includes(fieldName))) return;
   const responses = rowsOrThrow("responses", await supabase
     .from("responses")
-    .select("document_id, respondent_type, respondent_id, answers, answer_field_hashes")
+    .select("id, document_id, respondent_type, respondent_id, is_partial, created_at, answers, answer_field_hashes")
     .eq("project_id", projectId)
     .eq("document_id", documentId)
     .eq("is_latest", true)

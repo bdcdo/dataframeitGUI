@@ -93,6 +93,23 @@ describe("useCompareFieldData: equivalência de valor e versão da pergunta", ()
     expect(data.answerGroups).toHaveLength(1);
   });
 
+  it("em \"Apenas humano\" o LLM não tem card nem resposta", () => {
+    const llm = { ...response("llm", "gama", HASH), respondent_type: "llm" as const, respondent_id: null };
+    const data = renderHook(() =>
+      useCompareFieldData({
+        currentDoc: { id: "doc1", title: "Doc", external_id: null, text: "" } as never,
+        currentFieldName: "q",
+        currentField: { ...field, target: "human_only" },
+        responses: { doc1: [response("r1", "alpha", HASH), response("r2", "beta", HASH), llm] },
+        fields: [field],
+        projectVersion: { major: 1, minor: 0, patch: 0 },
+        equivalencesByField: {},
+      }),
+    ).result.current;
+    expect(data.fieldResponses.map((r) => r.id)).toEqual(["r1", "r2"]);
+    expect(data.answerGroups).toHaveLength(2);
+  });
+
   it("rótulo da versão da resposta sai das três colunas, ou é nulo sem elas", () => {
     const versions = renderHook(() =>
       useCompareFieldData({

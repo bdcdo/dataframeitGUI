@@ -15,14 +15,14 @@ import {
   multiSelectionsAgree,
 } from "@/lib/compare-multi-options";
 import type { PydanticField } from "@/lib/types";
-import { resolveTarget } from "@/lib/pydantic-field";
+import { isFieldAskedTo, isHumanField, resolveTarget } from "@/lib/pydantic-field";
 
-// O campo entra na Comparacao: o LLM responde e o humano revisa, ou seja,
-// `target` resolvido e `all`. Regra unica para a fila de divergencia, o
-// gabarito (`comparableFields` em reviews/queries.ts) e as metricas do LLM
-// (`isMeasurableField`). O default de `target` sai de `resolveTarget`, nunca de
-// uma comparacao local (regra (c2) do CLAUDE.md, issue #500).
-export function isComparedField(field: Pick<PydanticField, "target">): boolean {
+// O campo confronta humano e LLM, ou seja, `target` resolvido e `all`. Regra
+// unica da auto-revisao e das metricas do LLM (`isMeasurableField`). A
+// Comparacao alcanca tambem o "Apenas humano" (`isHumanField`), entre os
+// humanos. O default de `target` sai de `resolveTarget`, nunca de uma
+// comparacao local (regra (c2) do CLAUDE.md, issue #500).
+export function isAnsweredByBoth(field: Pick<PydanticField, "target">): boolean {
   return resolveTarget(field.target) === "all";
 }
 
@@ -43,6 +43,17 @@ export function isFieldApplicable(
   return isFieldVisible(field, answers ?? {});
 }
 
+/** Resposta com quem a deu: a pergunta "Apenas humano" não conta a do LLM. */
+export type ComparedAnswers = ProvenancedAnswers & { respondent_type: string };
+
+/** Se a resposta entra na comparação deste campo. */
+export function isResponseCompared(field: PydanticField, response: ComparedAnswers): boolean {
+  return (
+    isFieldAskedTo(field, response.respondent_type) &&
+    isFieldApplicable(field, response.answers, response.provenance)
+  );
+}
+
 // Returns the names of fields whose responses diverge.
 // `equivalencesByField` maps fieldName -> the project's value equivalences for
 // that field (`value_equivalences`). When provided, non-multi fields use
@@ -50,17 +61,15 @@ export function isFieldApplicable(
 // answers; only the equivalences of the current question version count.
 export function computeDivergentFieldNames(
   fields: PydanticField[],
-  responses: ProvenancedAnswers[],
+  responses: ComparedAnswers[],
   equivalencesByField?: ValueEquivalencesByField,
 ): string[] {
   const divergent: string[] = [];
 
   for (const field of fields) {
-    if (!isComparedField(field)) continue;
+    if (!isHumanField(field)) continue;
 
-    const applicable = responses.filter((r) =>
-      isFieldApplicable(field, r.answers, r.provenance),
-    );
+    const applicable = responses.filter((response) => isResponseCompared(field, response));
     if (applicable.length < 2) continue;
 
     const agree = field.type === "multi" && field.options?.length

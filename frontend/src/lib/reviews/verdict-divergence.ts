@@ -1,7 +1,7 @@
 // A divergência entre revisores de uma célula, como o Gabarito e o export a
 // contam: o veredito que vale e os que dizem outra coisa, cada um com autor,
 // papel e data. Quem escolhe o que vale é `resolveValidCells`.
-import { multiSelectionsAgree } from "@/lib/compare-multi-options";
+import { multiSelectionSet, multiSelectionsAgree } from "@/lib/compare-multi-options";
 import { formatDate } from "@/lib/date-format";
 import {
   cardValueClassKeys,
@@ -63,7 +63,7 @@ function sameVerdict(
   if (field.type === "multi" && field.options?.length) {
     const options = new Set(field.options.map((option) => option.trim()));
     return multiSelectionsAgree(
-      [a, b].map((verdict) => new Set(verdictSelection(verdict, options).map(equivalenceValueKey))),
+      [a, b].map((verdict) => multiSelectionSet(verdictSelection(verdict, options))),
     );
   }
   // Na forma do card: o voto pelo teclado já gravou a data parcial crua.

@@ -77,7 +77,7 @@ export interface CompareDocumentText {
  */
 export function respondentKey(r: {
   id: string;
-  respondent_id: string | null;
+  respondent_id?: string | null;
 }): string {
   return r.respondent_id ?? r.id;
 }

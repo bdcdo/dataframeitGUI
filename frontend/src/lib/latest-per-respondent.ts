@@ -1,0 +1,34 @@
+// Quem respondeu o documento em mais de uma rodada tem uma resposta vigente em
+// cada uma, porque `is_latest` é por rodada. A Comparação e o Gabarito usam só a
+// mais recente de cada pessoa (docs/UI.md); as anteriores seguem no banco e no
+// arquivo exportado.
+import { respondentKey } from "@/lib/compare-types";
+import { isSubmittedResponse } from "@/lib/compare-version";
+
+interface RespondentResponse {
+  id: string;
+  respondent_id?: string | null;
+  is_partial: boolean;
+  created_at: string;
+}
+
+/**
+ * Das respostas de UM documento, a que vale de cada respondente: a enviada mais
+ * recente. O rascunho só representa quem não enviou nenhuma. Mantém a ordem.
+ */
+export function latestPerRespondent<R extends RespondentResponse>(responses: readonly R[]): R[] {
+  const latest = new Map<string, R>();
+  for (const response of responses) {
+    const key = respondentKey(response);
+    const current = latest.get(key);
+    if (!current || supersedes(response, current)) latest.set(key, response);
+  }
+  return responses.filter((response) => latest.get(respondentKey(response)) === response);
+}
+
+function supersedes(a: RespondentResponse, b: RespondentResponse): boolean {
+  if (isSubmittedResponse(a) !== isSubmittedResponse(b)) return isSubmittedResponse(a);
+  // Edição não muda `created_at`: corrigir a rodada antiga não a torna a mais recente.
+  const elapsed = Date.parse(a.created_at) - Date.parse(b.created_at);
+  return elapsed === 0 ? a.id > b.id : elapsed > 0;
+}

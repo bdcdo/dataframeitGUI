@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { WarningNote } from "@/components/shared/WarningNote";
 import { cn } from "@/lib/utils";
 import { computeInitialChoices } from "@/lib/compare-multi-choices";
+import { multiOptionKey, multiSelectionSet } from "@/lib/compare-multi-options";
 import {
   Tooltip,
   TooltipTrigger,
@@ -48,28 +49,23 @@ export function MultiOptionReview({
 }: MultiOptionReviewProps) {
   // Count how many respondents selected each option
   const optionStats = useMemo(() => {
-    const activeResponses = responses.filter(
-      (r) => r.answer !== undefined,
-    );
+    const activeResponses = responses
+      .filter((r) => r.answer !== undefined)
+      .map((r) => ({ name: r.respondent_name, marked: multiSelectionSet(r.answer) }));
     const totalRespondents = activeResponses.length;
 
     return options.map((opt) => {
-      const selected = activeResponses.filter((r) => {
-        const arr = r.answer;
-        return Array.isArray(arr) && arr.includes(opt);
-      });
-      const notSelected = activeResponses.filter((r) => {
-        const arr = r.answer;
-        return !Array.isArray(arr) || !arr.includes(opt);
-      });
+      const key = multiOptionKey(opt);
+      const selected = activeResponses.filter((r) => r.marked.has(key));
+      const notSelected = activeResponses.filter((r) => !r.marked.has(key));
       const isDivergent = selected.length > 0 && selected.length < totalRespondents;
 
       return {
         option: opt,
         selectedCount: selected.length,
         totalRespondents,
-        selectedNames: selected.map((r) => r.respondent_name),
-        notSelectedNames: notSelected.map((r) => r.respondent_name),
+        selectedNames: selected.map((r) => r.name),
+        notSelectedNames: notSelected.map((r) => r.name),
         isDivergent,
       };
     });

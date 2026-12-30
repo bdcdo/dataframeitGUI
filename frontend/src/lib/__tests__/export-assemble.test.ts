@@ -150,8 +150,8 @@ describe("assembleExport — auto-fill de concordância", () => {
       fields: [field("campo")],
       documents: [doc("A")],
       responses: [
-        { id: "resp-1", document_id: "A", respondent_name: "R1", respondent_type: "codificacao", is_partial: false, answers: { campo: "sim" } },
-        { id: "resp-2", document_id: "A", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, answers: { campo: "sim" } },
+        { id: "resp-1", document_id: "A", respondent_name: "R1", respondent_type: "codificacao", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { campo: "sim" } },
+        { id: "resp-2", document_id: "A", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { campo: "sim" } },
       ],
     });
     expect(d.verdicts.rows).toHaveLength(1);
@@ -163,8 +163,8 @@ describe("assembleExport — auto-fill de concordância", () => {
       fields: [field("campo")],
       documents: [doc("A")],
       responses: [
-        { id: "resp-3", document_id: "A", respondent_name: "R1", respondent_type: "codificacao", is_partial: false, answers: { campo: "sim" } },
-        { id: "resp-4", document_id: "A", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, answers: { campo: "nao" } },
+        { id: "resp-3", document_id: "A", respondent_name: "R1", respondent_type: "codificacao", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { campo: "sim" } },
+        { id: "resp-4", document_id: "A", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { campo: "nao" } },
       ],
     });
     expect(d.verdicts.rows).toHaveLength(0);
@@ -176,7 +176,7 @@ describe("assembleExport — auto-fill de concordância", () => {
       minResponses: 2,
       documents: [doc("A")],
       responses: [
-        { id: "resp-5", document_id: "A", respondent_name: "R1", respondent_type: "codificacao", is_partial: false, answers: { campo: "sim" } },
+        { id: "resp-5", document_id: "A", respondent_name: "R1", respondent_type: "codificacao", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { campo: "sim" } },
       ],
     });
     expect(d.verdicts.rows).toHaveLength(0);
@@ -187,8 +187,8 @@ describe("assembleExport — auto-fill de concordância", () => {
       fields: [field("opts", { type: "multi", options: ["x", "y"] })],
       documents: [doc("A")],
       responses: [
-        { id: "resp-6", document_id: "A", respondent_name: "R1", respondent_type: "codificacao", is_partial: false, answers: { opts: ["x"] } },
-        { id: "resp-7", document_id: "A", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, answers: { opts: ["x"] } },
+        { id: "resp-6", document_id: "A", respondent_name: "R1", respondent_type: "codificacao", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { opts: ["x"] } },
+        { id: "resp-7", document_id: "A", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { opts: ["x"] } },
       ],
     });
     expect(d.verdicts.rows[0][idx(d.verdicts, "opts")]).toBe("x");
@@ -199,8 +199,8 @@ describe("assembleExport — auto-fill de concordância", () => {
       fields: [field("opts", { type: "multi", options: ["x", "y"] })],
       documents: [doc("A")],
       responses: [
-        { id: "resp-8", document_id: "A", respondent_name: "R1", respondent_type: "codificacao", is_partial: false, answers: { opts: ["x"] } },
-        { id: "resp-9", document_id: "A", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, answers: { opts: ["y"] } },
+        { id: "resp-8", document_id: "A", respondent_name: "R1", respondent_type: "codificacao", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { opts: ["x"] } },
+        { id: "resp-9", document_id: "A", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { opts: ["y"] } },
       ],
     });
     expect(d.verdicts.rows).toHaveLength(0);
@@ -214,8 +214,8 @@ describe("assembleExport — auto-fill de concordância", () => {
       fields: [field("opts", { type: "multi", options: ["x"] })],
       documents: [doc("A")],
       responses: [
-        { id: "resp-10", document_id: "A", respondent_name: "R1", respondent_type: "codificacao", is_partial: false, answers: { opts: ["x", "z"] } },
-        { id: "resp-11", document_id: "A", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, answers: { opts: ["x"] } },
+        { id: "resp-10", document_id: "A", respondent_name: "R1", respondent_type: "codificacao", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { opts: ["x", "z"] } },
+        { id: "resp-11", document_id: "A", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { opts: ["x"] } },
       ],
     });
     expect(d.verdicts.rows).toHaveLength(0);
@@ -230,8 +230,8 @@ describe("assembleExport — prioridade do veredicto sobre a concordância", () 
       fields: [field("campo")],
       documents: [doc("A")],
       responses: [
-        { id: "resp-12", document_id: "A", respondent_name: "R1", respondent_type: "codificacao", is_partial: false, answers: { campo: "concordado" } },
-        { id: "resp-13", document_id: "A", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, answers: { campo: "concordado" } },
+        { id: "resp-12", document_id: "A", respondent_name: "R1", respondent_type: "codificacao", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { campo: "concordado" } },
+        { id: "resp-13", document_id: "A", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { campo: "concordado" } },
       ],
       reviews: [
         { document_id: "A", field_name: "campo", id: "rv1", reviewer_role: null, decided_at: "2026-01-01T00:00:00Z", field_hash: null, chosen_response_id: null, verdict: "pular", comment: "nota do revisor" },
@@ -252,10 +252,10 @@ describe("assembleExport — autocomparação", () => {
     respondent_name: respondentId,
     respondent_type: "humano",
     respondent_id: respondentId,
-    is_partial: false,
+    is_partial: false, created_at: "2024-01-01T00:00:00Z",
     answers: { campo: "humano" },
   });
-  const llm = { id: "l", document_id: "A", respondent_name: null, respondent_type: "llm", is_partial: false, answers: { campo: "llm" } };
+  const llm = { id: "l", document_id: "A", respondent_name: null, respondent_type: "llm", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { campo: "llm" } };
   const verdictBy = (reviewerId: string) => ({
     id: "rv",
     document_id: "A",
@@ -320,7 +320,7 @@ describe("assembleExport — linha source=documento", () => {
         doc("B", { external_id: "EXT-B" }), // órfão
       ],
       responses: [
-        { id: "resp-14", document_id: "A", respondent_name: "R1", respondent_type: "llm", is_partial: false, answers: { campo: "v" } },
+        { id: "resp-14", document_id: "A", respondent_name: "R1", respondent_type: "llm", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { campo: "v" } },
       ],
     });
     const sources = d.csv.rows.map((r) => r[idx(d.csv, "source")]);
@@ -356,8 +356,8 @@ describe("assembleExport — colunas originais no CSV", () => {
         }),
       ],
       responses: [
-        { id: "resp-15", document_id: "A", respondent_name: "R1", respondent_type: "llm", is_partial: false, answers: { campo: "a" } },
-        { id: "resp-16", document_id: "A", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, answers: { campo: "b" } },
+        { id: "resp-15", document_id: "A", respondent_name: "R1", respondent_type: "llm", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { campo: "a" } },
+        { id: "resp-16", document_id: "A", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { campo: "b" } },
       ],
     });
     const tribunalCol = idx(d.csv, "tribunal");
@@ -435,8 +435,8 @@ describe("assembleExport — filtra à base exportada", () => {
       documents: [doc("A", { external_id: "EXT-A" })],
       // resposta e review de um doc 'ghost' que não está na base (ex.: excluído).
       responses: [
-        { id: "resp-17", document_id: "A", respondent_name: "R1", respondent_type: "llm", is_partial: false, answers: { campo: "v" } },
-        { id: "resp-18", document_id: "ghost", respondent_name: "RX", respondent_type: "llm", is_partial: false, answers: { campo: "x" } },
+        { id: "resp-17", document_id: "A", respondent_name: "R1", respondent_type: "llm", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { campo: "v" } },
+        { id: "resp-18", document_id: "ghost", respondent_name: "RX", respondent_type: "llm", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { campo: "x" } },
       ],
       reviews: [
         { document_id: "ghost", field_name: "campo", id: "rv1", reviewer_role: null, decided_at: "2026-01-01T00:00:00Z", field_hash: null, chosen_response_id: null, verdict: "ambiguo", comment: null },
@@ -468,8 +468,8 @@ describe("assembleExport — inteiro teor só na aba Documentos", () => {
         }),
       ],
       responses: [
-        { id: "resp-19", document_id: "A", respondent_name: "R1", respondent_type: "llm", is_partial: false, answers: { campo: "a" } },
-        { id: "resp-20", document_id: "A", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, answers: { campo: "b" } },
+        { id: "resp-19", document_id: "A", respondent_name: "R1", respondent_type: "llm", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { campo: "a" } },
+        { id: "resp-20", document_id: "A", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { campo: "b" } },
       ],
     });
 
@@ -598,8 +598,8 @@ describe("assembleExport: validade do veredito (#758)", () => {
     fields: [field("campo", { hash: HASH })],
     documents: [doc("A")],
     responses: [
-      { id: "resp-21", document_id: "A", respondent_name: "R1", respondent_type: "codificacao", is_partial: false, answers: { campo: "sim" } },
-      { id: "resp-22", document_id: "A", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, answers: { campo: "sim" } },
+      { id: "resp-21", document_id: "A", respondent_name: "R1", respondent_type: "codificacao", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { campo: "sim" } },
+      { id: "resp-22", document_id: "A", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { campo: "sim" } },
     ],
   };
   const review = (overrides: Partial<{ id: string; verdict: string; comment: string | null; reviewer_role: ReviewerRole | null; decided_at: string; field_hash: string | null; chosen_response_id: string | null }> = {}) => ({
@@ -657,8 +657,8 @@ describe("assembleExport: validade do veredito (#758)", () => {
       fields: [field("x", { hash: HASH })],
       documents: [doc("doc1")],
       responses: [
-        { id: "resp-23", document_id: "doc1", respondent_name: "LLM", respondent_type: "llm", is_partial: false, answers: { x: "LLM" } },
-        { id: "resp-24", document_id: "doc1", respondent_name: "R1", respondent_type: "codificacao", is_partial: false, answers: { x: "Humano" } },
+        { id: "resp-23", document_id: "doc1", respondent_name: "LLM", respondent_type: "llm", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { x: "LLM" } },
+        { id: "resp-24", document_id: "doc1", respondent_name: "R1", respondent_type: "codificacao", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { x: "Humano" } },
       ],
     };
     const source = (field_hash: string) => ({
@@ -713,8 +713,8 @@ describe("assembleExport: validade do veredito (#758)", () => {
   describe("decisão do LLM Insights julgada pela definição atual", () => {
     const g0 = field("g0", { type: "single", options: ["Sim", "Não"] });
     const humans = [
-      { id: "rh", document_id: "doc1", respondent_name: "R1", respondent_type: "codificacao", is_partial: false, answers: { g0: "Não", x: "Humano" } },
-      { id: "rh2", document_id: "doc1", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, answers: { g0: "Não", x: "Humano" } },
+      { id: "rh", document_id: "doc1", respondent_name: "R1", respondent_type: "codificacao", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { g0: "Não", x: "Humano" } },
+      { id: "rh2", document_id: "doc1", respondent_name: "R2", respondent_type: "codificacao", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { g0: "Não", x: "Humano" } },
     ];
     function decidedOn(
       decision: ErrorDecision, saved: Record<string, unknown>, current: Record<string, unknown>,
@@ -731,7 +731,7 @@ describe("assembleExport: validade do veredito (#758)", () => {
     const exportWith = (x: PydanticField, llmAnswers: Record<string, unknown>, resolutions: ErrorResolutionRow[]) => {
       const d = run({
         fields: [g0, x], documents: [doc("doc1")], reviews: [], errorResolutions: resolutions,
-        responses: [{ id: "rllm", document_id: "doc1", respondent_name: "LLM", respondent_type: "llm", is_partial: false, answers: llmAnswers }, ...humans],
+        responses: [{ id: "rllm", document_id: "doc1", respondent_name: "LLM", respondent_type: "llm", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: llmAnswers }, ...humans],
       });
       const row = d.verdicts.rows[0];
       return { cell: row[idx(d.verdicts, "x")], comments: row[idx(d.verdicts, "reviewer_comments")] };
@@ -784,7 +784,7 @@ describe("assembleExport: validade do veredito (#758)", () => {
 
 describe("assembleExport: células sem veredito", () => {
   const resp = (id: string, type: "humano" | "llm", value: unknown, docId = "A"): ExportResponse => ({
-    id, document_id: docId, respondent_name: id, respondent_type: type, is_partial: false, answers: { campo: value },
+    id, document_id: docId, respondent_name: id, respondent_type: type, is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { campo: value },
   });
   // Equivalência de valor entre as respostas de `a` e `b`, na versão atual da
   // pergunta (`campo-hash`), salvo quando o teste passa outra.
@@ -867,7 +867,7 @@ describe("assembleExport: células sem veredito", () => {
     const filho = field("filho", { condition: { field: "pai", equals: "sim" } });
     const neto = field("neto", { condition: { field: "filho", equals: "Sim" } });
     const answering = (id: string, type: "humano" | "llm", answers: Record<string, unknown>): ExportResponse => ({
-      id, document_id: "A", respondent_name: id, respondent_type: type, is_partial: false, answers,
+      id, document_id: "A", respondent_name: id, respondent_type: type, is_partial: false, created_at: "2024-01-01T00:00:00Z", answers,
     });
     // Veredito do revisor sobre o pai: fixa o valor dele no Gabarito
     // independentemente das respostas.
@@ -1091,8 +1091,8 @@ describe("assembleExport: células sem veredito", () => {
           fields: [pai, x],
           documents: [doc("doc1")],
           responses: [
-            { id: "rllm", document_id: "doc1", respondent_name: "LLM", respondent_type: "llm", is_partial: false, answers: { pai: "sim", x: "LLM" } },
-            { id: "rh", document_id: "doc1", respondent_name: "R1", respondent_type: "humano", is_partial: false, answers: { pai: "sim", x: "Humano" } },
+            { id: "rllm", document_id: "doc1", respondent_name: "LLM", respondent_type: "llm", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { pai: "sim", x: "LLM" } },
+            { id: "rh", document_id: "doc1", respondent_name: "R1", respondent_type: "humano", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { pai: "sim", x: "Humano" } },
           ],
           reviews: [{ ...paiVerdict("não"), document_id: "doc1" }],
           errorResolutions: [resolutionFixture("llm_correct")],
@@ -1155,10 +1155,10 @@ describe("assembleExport: células sem veredito", () => {
     const oculto = field("oculto", { target: "none" });
     const before = { answer_field_hashes: { pai: "h" } };
     const human = (id: string): ExportResponse => ({
-      id, document_id: "A", respondent_name: id, respondent_type: "humano", is_partial: false, answers: { pai: "sim" }, ...before,
+      id, document_id: "A", respondent_name: id, respondent_type: "humano", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { pai: "sim" }, ...before,
     });
     const llm = (answers: Record<string, unknown>): ExportResponse => ({
-      id: "l", document_id: "A", respondent_name: "LLM", respondent_type: "llm", is_partial: false, answers,
+      id: "l", document_id: "A", respondent_name: "LLM", respondent_type: "llm", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers,
     });
     const base = (overrides: Partial<AssembleInput> = {}) => exported({
       fields: [pai, extra, interno, oculto],
@@ -1200,7 +1200,7 @@ describe("assembleExport: células sem veredito", () => {
     it("ligada: o branco do pesquisador legado no campo llm_only não diverge do LLM", () => {
       // Sem `answer_field_hashes`, a resposta conta como tendo visto todo campo.
       const legacy = (id: string): ExportResponse => ({
-        id, document_id: "A", respondent_name: id, respondent_type: "humano", is_partial: false, answers: { pai: "sim" },
+        id, document_id: "A", respondent_name: id, respondent_type: "humano", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { pai: "sim" },
       });
       const d = base({ fillFromLlm: true, fields: [pai, interno], responses: [legacy("h1"), legacy("h2"), llm({ pai: "sim", interno: "só dele" })] });
       expect(cell(d, "interno")).toBe("só dele");
@@ -1226,7 +1226,7 @@ describe("assembleExport: células sem veredito", () => {
       const fCell = (d: ReturnType<typeof run>) => [cell(d, "f"), pendingOf(d).filter(([, name]) => name === "f")];
       // Resposta legada, sem `answer_field_hashes`: conta como tendo visto todo campo.
       const coded = (id: string, answers: Record<string, unknown>): ExportResponse => ({
-        id, document_id: "A", respondent_name: id, respondent_type: "humano", is_partial: false, answers,
+        id, document_id: "A", respondent_name: id, respondent_type: "humano", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers,
       });
       const bothModes = (overrides: Partial<AssembleInput>) =>
         [false, true].map((fillFromLlm) => exported({ fields: [interno, f], ...overrides, fillFromLlm }));
@@ -1279,7 +1279,7 @@ describe("assembleExport: células sem veredito", () => {
         // do LLM em `extra` diria que `f` não se aplica.
         const fOnExtra = field("f", { condition: { field: "extra", exists: false } });
         const codedBefore = (id: string, answers: Record<string, unknown>): ExportResponse => ({
-          id, document_id: "A", respondent_name: id, respondent_type: "humano", is_partial: false, answers, answer_field_hashes: { f: "h" },
+          id, document_id: "A", respondent_name: id, respondent_type: "humano", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers, answer_field_hashes: { f: "h" },
         });
         const modes = (overrides: Partial<AssembleInput>) => bothModes({ fields: [extra, fOnExtra], ...overrides });
 
@@ -1386,8 +1386,8 @@ describe("assembleExport: células sem veredito", () => {
         fields: [field("x", { hash: "h" })],
         documents: [doc("doc1")],
         responses: [
-          { id: "rllm", document_id: "doc1", respondent_name: "LLM", respondent_type: "llm", is_partial: false, answers: { x: "LLM" } },
-          { id: "rh", document_id: "doc1", respondent_name: "R1", respondent_type: "humano", is_partial: false, answers: { x: "Humano" } },
+          { id: "rllm", document_id: "doc1", respondent_name: "LLM", respondent_type: "llm", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { x: "LLM" } },
+          { id: "rh", document_id: "doc1", respondent_name: "R1", respondent_type: "humano", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { x: "Humano" } },
         ],
         reviews: [{ id: "review1", document_id: "doc1", field_name: "x", verdict: "Humano", comment: null,
           reviewer_role: null, decided_at: "2026-01-01T00:00:00Z", field_hash: "h", chosen_response_id: "rh" }],
@@ -1439,12 +1439,43 @@ describe("assembleExport: células sem veredito", () => {
       expect(pendingOf(d)).toEqual([["A", "campo", "aguarda arbitragem"]]);
     });
 
-    it("divergência que a Comparação não examina: o motivo diz que o campo não entra nela", () => {
+    it("\"Apenas humano\" em que os pesquisadores divergem: divergência entre pesquisadores, com ou sem LLM", () => {
+      const fields = [field("campo", { target: "human_only" })];
+      const humans = [resp("h1", "humano", "Sim"), resp("h2", "humano", "Não")];
+      for (const responses of [humans, [...humans, resp("l", "llm", undefined)]]) {
+        expect(pendingOf(exported({ fields, responses }))).toEqual([["A", "campo", "divergência entre pesquisadores"]]);
+      }
+    });
+
+    it("\"Apenas humano\" em que concordam: o que o LLM tiver no campo não pesa", () => {
       const d = exported({
         fields: [field("campo", { target: "human_only" })],
-        responses: [resp("h1", "humano", "Sim"), resp("h2", "humano", "Não")],
+        responses: [resp("h1", "humano", "Sim"), resp("h2", "humano", "Sim"), resp("l", "llm", "Não")],
       });
-      expect(pendingOf(d)).toEqual([["A", "campo", "respostas divergem e o campo não entra na Comparação"]]);
+      expect(cellOf(d)).toBe("Sim");
+      expect(d.pending.rows).toEqual([]);
+    });
+
+    it("quem respondeu em duas rodadas conta uma vez, com a resposta mais recente", () => {
+      const antes = resp("ana-r1", "humano", "Sim");
+      const depois = { ...resp("ana-r2", "humano", "Não"), created_at: "2024-06-01T00:00:00Z" };
+      const ana = [depois, antes].map((r) => ({ ...r, respondent_id: "ana", respondent_name: "Ana" }));
+      // Sozinha, a pessoa não vira duas opiniões nem forma consenso consigo.
+      expect(cellOf(exported({ responses: ana }))).toBe("");
+      const d = exported({ responses: [...ana, { ...resp("bia", "humano", "Não"), respondent_id: "bia" }] });
+      expect(cellOf(d)).toBe("Não");
+      expect(d.pending.rows).toEqual([]);
+    });
+
+    it("grafias que concordam: o gabarito leva a acentuada", () => {
+      const d = exported({ responses: [resp("h1", "humano", "ministerio da saude"), resp("h2", "humano", "Ministério da Saúde")] });
+      expect(cellOf(d)).toBe("Ministério da Saúde");
+      const multi = exported({
+        fields: [field("campo", { type: "multi", options: ["x"], allow_other: true })],
+        responses: [resp("h1", "humano", ["x", "Outro: saude"]), resp("h2", "humano", ["Outro: Saúde", "x"])],
+      });
+      expect(cellOf(multi)).toContain("Outro: Saúde");
+      expect(cellOf(multi)).not.toContain("saude");
     });
 
     it("documento só com a resposta do LLM não entra nas Pendências", () => {
@@ -1568,7 +1599,7 @@ describe("assembleExport: branco legítimo e branco pendente", () => {
   const filho = field("filho", { condition: { field: "pai", equals: "sim" } });
   const neto = field("neto", { condition: { field: "filho", equals: "Sim" } });
   const answering = (id: string, type: "humano" | "llm", answers: Record<string, unknown>): ExportResponse => ({
-    id, document_id: "A", respondent_name: id, respondent_type: type, is_partial: false, answers,
+    id, document_id: "A", respondent_name: id, respondent_type: type, is_partial: false, created_at: "2024-01-01T00:00:00Z", answers,
   });
   const verdictOn = (fieldName: string, verdict: string) => ({
     id: `rv-${fieldName}-${verdict}`, document_id: "A", field_name: fieldName, verdict, comment: null,
@@ -1642,8 +1673,8 @@ describe("assembleExport: branco legítimo e branco pendente", () => {
   describe("motivo da divergência sem comparação atribuída", () => {
     const campo = field("campo");
     const diverge = [
-      { id: "h1", document_id: "A", respondent_name: "h1", respondent_type: "humano", is_partial: false, answers: { campo: "Sim" } },
-      { id: "l", document_id: "A", respondent_name: "l", respondent_type: "llm", is_partial: false, answers: { campo: "Não" } },
+      { id: "h1", document_id: "A", respondent_name: "h1", respondent_type: "humano", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { campo: "Sim" } },
+      { id: "l", document_id: "A", respondent_name: "l", respondent_type: "llm", is_partial: false, created_at: "2024-01-01T00:00:00Z", answers: { campo: "Não" } },
     ] satisfies ExportResponse[];
     const reasonOf = (overrides: Partial<AssembleInput>) =>
       pendingOf(run({ fields: [campo], documents: [doc("A")], responses: diverge, ...overrides }));
@@ -1658,13 +1689,6 @@ describe("assembleExport: branco legítimo e branco pendente", () => {
 
     it("sem o campo (chamador antigo): aguarda arbitragem", () => {
       expect(reasonOf({})).toEqual([["campo", "aguarda arbitragem"]]);
-    });
-
-    it("campo fora da Comparação: o motivo continua dizendo isso, com ou sem atribuição", () => {
-      const humanOnly = field("campo", { target: "human_only" });
-      const humans = diverge.map((r) => ({ ...r, respondent_type: "humano" }));
-      expect(reasonOf({ fields: [humanOnly], responses: humans, comparedDocumentIds: new Set() }))
-        .toEqual([["campo", "respostas divergem e o campo não entra na Comparação"]]);
     });
 
     it("pesquisadores divergentes entre si mantêm o motivo próprio sem atribuição", () => {

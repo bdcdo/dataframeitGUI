@@ -149,6 +149,7 @@ describe("countOutdated", () => {
 describe("awaitingByDocument", () => {
   it("junta as perguntas em aberto de quem codificou o documento, e ignora o LLM e a rodada anterior", () => {
     const row = (respondent_id: string | null, hashes: AnswerFieldHashes) => ({
+      id: `r-${respondent_id}`, is_partial: false, created_at: "2026-01-01T00:00:00Z",
       document_id: "d1", respondent_type: respondent_id ? "humano" : "llm", respondent_id,
       answers: { gatilho: "sim", outra: "sim" }, answer_field_hashes: hashes,
     });
@@ -160,5 +161,19 @@ describe("awaitingByDocument", () => {
       responses: [row("caio", { gatilho: "gatilho-novo", detalhe: "velho" }), row("ana", { outra: "velho" }), row("bia", { gatilho: "velho", outra: "outra-novo" }), row(null, { outra: "velho" })],
     });
     expect([...(awaiting.get("d1") ?? [])].toSorted()).toEqual(["gatilho", "outra"]);
+  });
+
+  it("quem respondeu em mais de uma rodada espera só pela resposta mais recente", () => {
+    const row = (id: string, outra: string, created_at: string) => ({
+      id, created_at, is_partial: false, document_id: "d1", respondent_type: "humano", respondent_id: "ana",
+      answers: { gatilho: "sim", outra: "sim" }, answer_field_hashes: { ...current, outra },
+    });
+    const awaiting = awaitingByDocument({
+      fields: FIELDS,
+      currentRoundId: "r2",
+      tasks: [{ document_id: "d1", user_id: "ana", round_id: "r2", reopened_fields: ["outra"] }],
+      responses: [row("nova", "outra-novo", "2026-02-01T00:00:00Z"), row("antiga", "velho", "2026-01-01T00:00:00Z")],
+    });
+    expect([...(awaiting.get("d1") ?? [])]).toEqual([]);
   });
 });

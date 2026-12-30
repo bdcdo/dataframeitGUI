@@ -22,7 +22,7 @@ import {
   type ValueEquivalence,
 } from "@/lib/equivalence";
 import { parseAnswerProvenance, withProvenance } from "@/lib/answer-staleness";
-import { isComparedField } from "@/lib/compare-divergence";
+import { isAnsweredByBoth } from "@/lib/compare-divergence";
 import {
   multiSelectionSet,
   multiSelectionsAgree,
@@ -199,11 +199,11 @@ interface Candidate {
 // `none` e `llm_only` o coordenador tirou da superfície de revisão humana, e
 // `human_only` o LLM sequer recebe (`llm_runner._visible_fields` o descarta).
 //
-// Os quatro valores de `target` deixam so `all`: e a mesma regra da Comparacao.
+// Os quatro valores de `target` deixam so `all`: e a mesma regra da auto-revisao.
 export function isMeasurableField(
   field: PydanticField | undefined,
 ): field is PydanticField {
-  return field !== undefined && isComparedField(field);
+  return field !== undefined && isAnsweredByBoth(field);
 }
 
 // "O LLM acertou este campo?" a partir da proveniência da auto-revisão.
@@ -370,7 +370,7 @@ function textVerdictMatcher(verdict: string): VerdictMatcher {
 // a pergunta ainda era `single`) é o texto "A, C", lido como uma opção inteira
 // ou como partes separadas por ", ".
 function multiVerdictMatcher(verdict: string, options: string[]): VerdictMatcher {
-  const selection = new Set(verdictSelection(verdict, new Set(options)));
+  const selection = multiSelectionSet(verdictSelection(verdict, new Set(options)));
   return (answer) => multiSelectionsAgree([multiSelectionSet(answer), selection]);
 }
 

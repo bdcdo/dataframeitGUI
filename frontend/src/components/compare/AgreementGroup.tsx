@@ -16,7 +16,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { formatCardAnswer } from "@/lib/verdict-display";
+import { formatCardAnswer, formatCardGroup } from "@/lib/verdict-display";
 import { copiedVerdictInDomain, type DomainField } from "@/lib/review-validity";
 import {
   cardGroupKeys,
@@ -107,6 +107,7 @@ function buildRenderedGroups(
   const present = responses.filter((r) => r.answer !== undefined);
   const groups = groupByEquivalenceKey(present, equivalences);
   for (const group of groups) {
+    group.displayAnswer = formatCardGroup(group.responses.map((r) => r.answer));
     group.variants = variantsWithinGroup(group, equivalences);
     group.representativeId = group.responses.find((r) => r.answersCurrentQuestion)?.id ?? null;
   }
@@ -116,8 +117,8 @@ function buildRenderedGroups(
 /**
  * Agrupa as respostas presentes pela chave de equivalência. Respostas sem par
  * caem num grupo próprio (a chave é o próprio id), e o texto exibido é o da
- * PRIMEIRA resposta a entrar no grupo — as demais são equivalentes a ela por
- * construção.
+ * PRIMEIRA resposta a entrar no grupo (`formatCardGroup`) — as demais são
+ * equivalentes a ela por construção.
  */
 function groupByEquivalenceKey(
   present: AgreementResponse[],
@@ -134,7 +135,7 @@ function groupByEquivalenceKey(
     }
     map.set(key, {
       groupKey: key,
-      displayAnswer: formatCardAnswer(r.answer),
+      displayAnswer: "",
       responses: [r],
       variants: [],
       representativeId: null,

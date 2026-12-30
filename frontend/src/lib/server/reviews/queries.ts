@@ -19,9 +19,11 @@ import { fetchLatestResponses } from "@/lib/supabase/fetch-latest-responses";
 import type { ErrorResolutionRow } from "@/lib/error-resolution";
 import { loadReviewerNames } from "@/lib/server/reviews/reviewer-names";
 import { fetchProjectValueEquivalences } from "@/lib/server/value-equivalence-query";
-import { isComparedField } from "@/lib/compare-divergence";
+import { latestPerRespondent } from "@/lib/latest-per-respondent";
+import { isHumanField } from "@/lib/pydantic-field";
 import { projectSchemaVersion } from "@/lib/compare-version";
 import { respondentDisplayName } from "@/lib/respondent-names";
+import { groupBy } from "@/lib/utils";
 import { fetchProfileNames } from "@/lib/server/respondent-names";
 
 // Metade das linhas renderizaria um Gabarito com cara de completo.
@@ -115,10 +117,11 @@ export async function fetchReviewBaseData(
   if (projectError) throw new Error(`Não foi possível carregar o projeto: ${projectError.message}`, { cause: projectError });
 
   const responsesByDoc = new Map<string, ReviewResponseRow[]>();
-  for (const r of responses) {
-    const list = responsesByDoc.get(r.document_id) || [];
-    list.push({ ...r, respondent_name: respondentDisplayName(r, profileNames) });
-    responsesByDoc.set(r.document_id, list);
+  for (const [documentId, rows] of groupBy(responses, (r) => r.document_id)) {
+    responsesByDoc.set(
+      documentId,
+      latestPerRespondent(rows).map((r) => ({ ...r, respondent_name: respondentDisplayName(r, profileNames) })),
+    );
   }
   // O cursor devolve as respostas na ordem da PK, que é aleatória. A ordem
   // dos respondentes de cada documento na tela segue a de gravação, por
@@ -149,7 +152,7 @@ export async function fetchReviewBaseData(
     }),
   }).consensusCells;
 
-  const comparableFields = fields.filter(isComparedField);
+  const comparableFields = fields.filter(isHumanField);
 
   return {
     fields,

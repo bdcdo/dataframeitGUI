@@ -1,3 +1,4 @@
+import { withAccentedSpelling } from "@/lib/accented-spelling";
 import { formatPartialDate } from "@/lib/date-parts";
 
 // Exibição "crua" de um veredito: payload JSON de campo multi
@@ -44,4 +45,12 @@ export function formatCardAnswer(answer: unknown): string {
       .join(", ");
   }
   return String(answer);
+}
+
+/**
+ * O texto do card de um grupo de respostas concordantes, que é também o do voto
+ * nele, pelo mouse ou pelo teclado: o da primeira, na grafia mais acentuada.
+ */
+export function formatCardGroup(answers: readonly unknown[]): string {
+  return formatCardAnswer(withAccentedSpelling(answers[0], answers));
 }

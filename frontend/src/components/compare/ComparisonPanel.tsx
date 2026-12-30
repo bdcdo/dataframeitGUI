@@ -11,10 +11,7 @@ import { KeyboardHints } from "./KeyboardHints";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cardGroupKeys, type ValueEquivalence } from "@/lib/equivalence";
-import {
-  comparableMultiOptions,
-  multiSelectionSets,
-} from "@/lib/compare-multi-options";
+import { comparableMultiOptions } from "@/lib/compare-multi-options";
 import { ArrowRight, CheckCircle2, MessageSquare, Lightbulb } from "lucide-react";
 import { FieldHeaderLabel } from "@/components/shared/FieldHeaderLabel";
 import type { StaleVerdictInfo, VerdictInfo } from "@/lib/compare-reviews";
@@ -157,7 +154,7 @@ export function ComparisonPanel({
       isMulti
         ? comparableMultiOptions(
             fieldOptions ?? [],
-            multiSelectionSets(responses.map((r) => r.answer)),
+            responses.map((r) => r.answer),
           )
         : [],
     [isMulti, fieldOptions, responses],
