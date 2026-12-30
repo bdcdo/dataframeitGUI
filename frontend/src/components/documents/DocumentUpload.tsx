@@ -18,7 +18,6 @@ export function DocumentUpload({ projectId }: DocumentUploadProps) {
     summary,
     importRepeated,
     setImportRepeated,
-    loading,
     handleFile,
     handleCheckAndUpload,
     handleImportNewOnly,
@@ -76,7 +75,6 @@ export function DocumentUpload({ projectId }: DocumentUploadProps) {
           onReplaceAndImport={handleReplaceAndImport}
           onImportAll={handleImportAll}
           onCancel={cancelAnalysis}
-          loading={loading}
         />
       )}
 

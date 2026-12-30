@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { summarizeImport } from "@/lib/import-summary";
+import { warmUpJsdom } from "@/test-utils/jsdom-warm-up";
 import { DuplicateAnalysis } from "../DuplicateAnalysis";
 import { MappingStep } from "../MappingStep";
 
+beforeAll(() => warmUpJsdom(), 30_000);
 afterEach(cleanup);
 
 describe("MappingStep — antes de importar", () => {
@@ -64,7 +66,6 @@ describe("DuplicateAnalysis — quantos entram de fato", () => {
     onReplaceAndImport: vi.fn(),
     onImportAll: vi.fn(),
     onCancel: vi.fn(),
-    loading: false,
   };
 
   it("com ID que já existe, o botão conta só os que entram e a tela indica Substituir", () => {

@@ -66,7 +66,6 @@ describe("useDocumentUpload — recuperação de falha (returnTo)", () => {
     expect(uploadDocuments).toHaveBeenCalled();
     expect(toastError).toHaveBeenCalled();
     expect(result.current.phase.kind).toBe("mapping");
-    expect(result.current.loading).toBe(false);
     // csv preservado → retry possível
     expect(result.current.csv).not.toBeNull();
   });
@@ -280,7 +279,6 @@ describe("useDocumentUpload — falha parcial multi-chunk revalida cache", () =>
     expect(revalidateProjectDocuments).toHaveBeenCalledWith("p1");
     // Crítico: não preso em 'uploading'/loading apesar da revalidação ter falhado.
     expect(result.current.phase.kind).toBe("mapping");
-    expect(result.current.loading).toBe(false);
   });
 });
 

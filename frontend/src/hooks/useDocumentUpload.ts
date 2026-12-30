@@ -68,10 +68,6 @@ export function useDocumentUpload(projectId: string) {
     [csv, mapping, importRepeated],
   );
 
-  // `loading` is derived, not stored: true exactly while a request is in flight
-  // (checking/uploading), false in idle/mapping/analysis.
-  const loading = phase.kind === "checking" || phase.kind === "uploading";
-
   const handleFile = useCallback(async (file: File) => {
     try {
       const parsed = await parseCsv(await file.arrayBuffer());
@@ -266,7 +262,6 @@ export function useDocumentUpload(projectId: string) {
     summary,
     importRepeated,
     setImportRepeated,
-    loading,
     handleFile,
     handleCheckAndUpload,
     handleImportNewOnly,

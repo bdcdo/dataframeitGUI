@@ -16,7 +16,6 @@ interface DuplicateAnalysisProps {
   onReplaceAndImport: (deleteResponses: boolean) => void;
   onImportAll: () => void;
   onCancel: () => void;
-  loading: boolean;
 }
 
 export function DuplicateAnalysis({
@@ -29,7 +28,6 @@ export function DuplicateAnalysis({
   onReplaceAndImport,
   onImportAll,
   onCancel,
-  loading,
 }: DuplicateAnalysisProps) {
   const [showResponseWarning, setShowResponseWarning] = useState(false);
   const [deleteResponses, setDeleteResponses] = useState(false);
@@ -109,33 +107,24 @@ export function DuplicateAnalysis({
           {newCount > 0 && (
             <Button
               onClick={onImportNewOnly}
-              disabled={loading}
               className="bg-brand hover:bg-brand/90 text-brand-foreground"
             >
-              {loading ? "Importando..." : `Importar apenas novos (${newCount})`}
+              Importar apenas novos ({newCount})
             </Button>
           )}
-          <Button
-            variant="outline"
-            onClick={handleReplace}
-            disabled={loading}
-          >
-            {loading
-              ? "Importando..."
-              : `Substituir duplicatas e importar novos`}
+          <Button variant="outline" onClick={handleReplace}>
+            Substituir duplicatas e importar novos
           </Button>
           {insertableCount > 0 && (
-            <Button variant="ghost" onClick={onImportAll} disabled={loading}>
-              {loading
-                ? "Importando..."
-                : sameIdCount > 0
-                  ? `Importar só os que não repetem ID (${insertableCount})`
-                  : `Importar todos (${totalCount})`}
+            <Button variant="ghost" onClick={onImportAll}>
+              {sameIdCount > 0
+                ? `Importar só os que não repetem ID (${insertableCount})`
+                : `Importar todos (${totalCount})`}
             </Button>
           )}
         </div>
 
-        <Button variant="ghost" size="sm" onClick={onCancel} disabled={loading}>
+        <Button variant="ghost" size="sm" onClick={onCancel}>
           &larr; Voltar ao mapeamento
         </Button>
       </CardContent>

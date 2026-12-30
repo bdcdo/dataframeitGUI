@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+// Carga a frio fora do primeiro teste (eslint-rules/test-cold-imports.mjs).
+import "papaparse";
 import { parseCsv } from "@/lib/csv-file";
 
 const utf8 = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
