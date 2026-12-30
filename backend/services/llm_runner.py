@@ -12,6 +12,7 @@ import random
 import threading
 import time
 import traceback
+from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -219,6 +220,29 @@ def without_text_notice(count: int) -> str | None:
     )
 
 
+def coverage_notice(state: dict) -> str | None:
+    """Quantas perguntas a run respondeu e quais faltaram, somando os documentos.
+
+    Vai ao resumo do CLI e, quando falta alguma, a `llm_runs.error_message`, que
+    a aba Execuções mostra. Condicional que não se aplica fica fora da conta.
+    """
+    expected = state["questions_expected"]
+    if not expected:
+        return None
+    missing: Counter[str] = state["questions_missing"]
+    text = (
+        f"Cobertura: {expected - missing.total()} de {expected} respostas esperadas "
+        "(perguntas aplicáveis, somando os documentos)."
+    )
+    if missing:
+        by_question = ", ".join(
+            f"{name} ({count} documento{'s' if count > 1 else ''})"
+            for name, count in missing.most_common()
+        )
+        text += f" Sem resposta: {by_question}."
+    return text
+
+
 def _persist_run_completion(
     sb,
     job_id: str,
@@ -303,6 +327,12 @@ def _persist_run_error(
         logger.exception("Failed to UPDATE llm_runs error for job %s", job_id)
 
 
+# Começo de todo `llm_error` de resposta com pergunta sem resposta. O app lê por
+# ele que a resposta é parcial (`frontend/src/lib/llm-coverage.ts`, amarrado por
+# teste), porque `is_partial` só marca a que ficou abaixo do limite de cobertura.
+_COVERAGE_ERROR_PREFIX = "cobertura"
+
+
 def _answers_have_content(answers: dict) -> bool:
     """True se algum field tem valor significativo. Espelha
     LlmResponseRow.classifyResponse no frontend para counters consistentes.
@@ -384,7 +414,7 @@ def _build_llm_error_message(
     dfi_status,
     pre_prune_keys: list[str],
     post_prune_keys: list[str],
-    answered_count: int,
+    missing: list[str],
     active_expected_count: int,
 ) -> str | None:
     """Monta a mensagem para responses.llm_error a partir do diagnóstico.
@@ -394,6 +424,7 @@ def _build_llm_error_message(
     2. answers vazio após prune (LLM trouxe os campos mas evaluate_condition
        zerou) ou LLM trouxe vazio direto
     3. Cobertura baixa (LLM já chega com poucos campos)
+    4. Cobertura incompleta: acima do limite, mas com pergunta sem resposta
     Retorna None quando a resposta está saudável.
     """
     if dfi_error:
@@ -403,11 +434,19 @@ def _build_llm_error_message(
             f"answers vazio após prune; pre_prune_keys={pre_prune_keys}; "
             f"dfi_status={dfi_status}"
         )
+    answered_count = active_expected_count - len(missing)
     if is_partial:
         return (
-            f"cobertura baixa ({answered_count}/{active_expected_count}); "
+            f"{_COVERAGE_ERROR_PREFIX} baixa "
+            f"({answered_count}/{active_expected_count}); "
             f"pre_prune_keys={pre_prune_keys}; "
             f"post_prune_keys={post_prune_keys}"
+        )
+    if missing:
+        return (
+            f"{_COVERAGE_ERROR_PREFIX} incompleta "
+            f"({answered_count}/{active_expected_count}); "
+            f"sem resposta: {', '.join(missing)}"
         )
     return None
 
@@ -589,7 +628,12 @@ def _build_prompt(
     project_description: str | None,
     prompt_template: str | None,
 ) -> str:
-    """Assemble the final prompt from project metadata + additional instructions."""
+    """Assemble the final prompt from project metadata + additional instructions.
+
+    A tela LLM > Configurar mostra o mesmo texto, montado por `buildLlmPrompt`
+    (frontend/src/lib/llm-prompt.ts). `tests/prompt_cases.json` amarra os dois:
+    mudar uma frase só de um lado reprova o teste daquele lado.
+    """
     parts = [
         "Voce e um assistente de pesquisa especializado em analise de conteudo.",
         "Analise o documento fornecido e responda as perguntas de classificacao.",
@@ -611,7 +655,12 @@ def _build_prompt(
         parts.append("## Instrucoes adicionais")
         parts.append(prompt_template.strip())
 
-    return "\n".join(parts)
+    prompt = "\n".join(parts)
+    # O dataframeit poria esta mesma cauda no prompt sem `{texto}`. Aqui ela
+    # aparece também no `cli prompt` e na tela.
+    if "{texto}" not in prompt:
+        prompt += "\n\nTexto a analisar:\n{texto}"
+    return prompt
 
 
 # Linhas pedidas por página em `_select_all`: o `max-rows` padrão do PostgREST
@@ -891,6 +940,34 @@ def _count_documents_without_text(
     return len(_select_all(without_text, document_ids))
 
 
+def _document_response_counts(
+    sb, project_id: str, document_ids: list[str] | None
+) -> list[dict]:
+    """Id e número de respostas LLM vigentes de cada documento que a run leria.
+
+    Conta no banco, pelo count embutido do PostgREST. Os filtros `responses.*`
+    restringem as linhas contadas, e não os documentos.
+    """
+    return _select_all(
+        lambda: (
+            _documents_in_scope(sb, project_id, "id, responses(count)")
+            .neq("text", "")
+            .eq("responses.project_id", project_id)
+            .eq("responses.respondent_type", "llm")
+            .eq("responses.is_latest", True)
+        ),
+        document_ids,
+    )
+
+
+def count_answered_documents(
+    sb, project_id: str, document_ids: list[str] | None
+) -> tuple[int, int]:
+    """(documentos que já têm resposta vigente do LLM, documentos da run em `all`)."""
+    counts = _document_response_counts(sb, project_id, document_ids)
+    return sum(1 for doc in counts if _llm_response_count(doc) > 0), len(counts)
+
+
 def _load_documents_for_run(
     sb,
     project_id: str,
@@ -920,20 +997,10 @@ def _load_documents_for_run(
     if filter_mode == "all":
         return _select_all(full_documents, document_ids)
 
-    candidates_query: Callable[[], Any] = partial(in_scope, "id")
     if filter_mode in ("pending", "max_responses"):
-        # Conta no banco, pelo count embutido do PostgREST, as respostas LLM
-        # vigentes de cada documento. Os filtros `responses.*` restringem as
-        # linhas contadas, e não os documentos.
-        def candidates_query():
-            return (
-                in_scope("id, responses(count)")
-                .eq("responses.project_id", project_id)
-                .eq("responses.respondent_type", "llm")
-                .eq("responses.is_latest", True)
-            )
-
-    candidates = _select_all(candidates_query, document_ids)
+        candidates = _document_response_counts(sb, project_id, document_ids)
+    else:
+        candidates = _select_all(partial(in_scope, "id"), document_ids)
     chosen_ids = _choose_document_ids(
         candidates,
         filter_mode,
@@ -1394,11 +1461,14 @@ def init_job(job_id: str, project_id: str, filter_mode: str) -> None:
         "error_type": None,
         # Counters atualizados a cada documento publicado para o frontend
         # mostrar feedback ao vivo de quantos documentos saíram completos /
-        # parciais / vazios (ver LlmConfigurePane). Classificação espelha
-        # LlmResponseRow.classifyResponse no frontend.
+        # parciais / vazios. Completo é o que respondeu todas as perguntas
+        # aplicáveis. Classificação espelha `classifyResponse` no frontend.
         "processed_complete": 0,
         "processed_partial": 0,
         "processed_empty": 0,
+        # Cobertura da run, para `coverage_notice`.
+        "questions_expected": 0,
+        "questions_missing": Counter(),
         # Pulados por não terem texto (PDF escaneado).
         "skipped_without_text": 0,
         # Throttle do _persist_run_progress (atualiza a cada 2s).
@@ -1422,7 +1492,7 @@ class _ProcessedLlmRow:
     dfi_error: str | None
     answers_pre_prune_keys: list[str]
     active_expected: set[str]
-    answered: set[str]
+    missing: list[str]
     is_empty: bool
     is_partial: bool
     llm_error_msg: str | None
@@ -1537,6 +1607,13 @@ def _build_processed_llm_row(
     coverage = len(answered) / len(active_expected) if active_expected else 1.0
     is_partial = coverage < partial_coverage_threshold
     is_empty = not _answers_have_content(answers)
+    # Mais estrito que `answered`: texto em branco e lista vazia são chave
+    # presente, e contam no limite de `is_partial`, mas não são resposta.
+    missing = sorted(
+        name
+        for name in active_expected
+        if not _answers_have_content({name: answers.get(name)})
+    )
     llm_error_msg = _build_llm_error_message(
         dfi_error=dfi_error,
         is_empty=is_empty,
@@ -1544,7 +1621,7 @@ def _build_processed_llm_row(
         dfi_status=dfi_status,
         pre_prune_keys=answers_pre_prune_keys,
         post_prune_keys=sorted(answers.keys()),
-        answered_count=len(answered),
+        missing=missing,
         active_expected_count=len(active_expected),
     )
     return _ProcessedLlmRow(
@@ -1555,7 +1632,7 @@ def _build_processed_llm_row(
         dfi_error=dfi_error,
         answers_pre_prune_keys=answers_pre_prune_keys,
         active_expected=active_expected,
-        answered=answered,
+        missing=missing,
         is_empty=is_empty,
         is_partial=is_partial,
         llm_error_msg=llm_error_msg,
@@ -1586,10 +1663,12 @@ def _record_processed_row_outcome(
     # deles, em vez de deixar o leitor inferir a diferença.
     if processed_row.is_empty:
         jobs_state["processed_empty"] += 1
-    elif processed_row.is_partial:
+    elif processed_row.missing:
         jobs_state["processed_partial"] += 1
     else:
         jobs_state["processed_complete"] += 1
+    jobs_state["questions_expected"] += len(processed_row.active_expected)
+    jobs_state["questions_missing"].update(processed_row.missing)
 
     if processed_row.is_partial or processed_row.is_empty or processed_row.dfi_error:
         logger.warning(
@@ -1609,11 +1688,12 @@ def _record_processed_row_outcome(
             )
 
     if processed_row.is_partial:
-        missing = sorted(processed_row.active_expected - processed_row.answered)
+        missing = processed_row.missing
+        expected_count = len(processed_row.active_expected)
         suffix = "..." if len(missing) > 8 else ""
         warning_msg = (
             f"doc={processed_row.doc_id}: cobertura baixa "
-            f"({len(processed_row.answered)}/{len(processed_row.active_expected)}); "
+            f"({expected_count - len(missing)}/{expected_count}); "
             f"faltaram: {missing[:8]}{suffix}"
         )
         partial_warnings.append(warning_msg)
@@ -2252,6 +2332,8 @@ def run_llm(
         )
 
         _jobs[job_id].update(status="completed", phase="completed", eta_seconds=0)
+        if _jobs[job_id]["questions_missing"]:
+            notice = "\n".join(filter(None, [notice, coverage_notice(_jobs[job_id])]))
         _persist_run_completion(
             sb,
             job_id,

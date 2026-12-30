@@ -485,3 +485,31 @@ def test_pdf_sem_texto_nao_ocupa_vaga_da_amostra():
 
     assert len(loaded) == 10
     assert all(d["text"] for d in loaded)
+
+
+def test_conta_os_documentos_que_a_run_refaria():
+    # Achado 18: o número da confirmação é o da run em `all`, sem documento sem
+    # texto, e só a resposta vigente do LLM conta.
+    docs = _documents(5, physical_seed=1)
+    next(d for d in docs if d["id"] == "doc-00004")["text"] = ""
+
+    def response(doc_id, respondent_type="llm", is_latest=True):
+        return {
+            "document_id": doc_id,
+            "project_id": PROJECT_ID,
+            "respondent_type": respondent_type,
+            "is_latest": is_latest,
+        }
+
+    responses = [
+        response("doc-00000"),
+        response("doc-00001", respondent_type="humano"),
+        response("doc-00002", is_latest=False),
+        response("doc-00003"),
+        response("doc-00004"),
+    ]
+    sb = _supabase(docs, responses)
+
+    assert llm_runner.count_answered_documents(sb, PROJECT_ID, None) == (2, 4)
+    only = ["doc-00000", "doc-00001"]
+    assert llm_runner.count_answered_documents(sb, PROJECT_ID, only) == (1, 2)

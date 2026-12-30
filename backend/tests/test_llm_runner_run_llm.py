@@ -15,6 +15,7 @@ Os testes de #828 atravessam o dataframeit instalado com cliente LLM local.
 import logging
 import sys
 import warnings
+from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -1160,6 +1161,8 @@ def test_run_llm_linha_do_callback_publica_o_mesmo_que_o_laco_do_frame():
             "processed_complete": 0,
             "processed_partial": 0,
             "processed_empty": 0,
+            "questions_expected": 0,
+            "questions_missing": Counter(),
             "last_progress_persist": 0.0,
         }
         publisher = _RowPublisher(sb, JOB_ID, estado, prepared, 0.5, run)
@@ -1701,6 +1704,49 @@ def test_run_llm_partial_run_does_not_fail(monkeypatch):
     completion = _last_update_where(sb.table("llm_runs"), status="completed")
     assert completion is not None
     assert "Warnings (1 doc(s))" in completion["error_message"]
+
+
+def test_run_llm_metade_respondida_nao_e_completa(monkeypatch):
+    """Achado 19: 2 de 4 perguntas passa do limite, mas não é resposta completa.
+
+    A condicional que se aplica e veio sem valor conta como falta, e o texto em
+    branco também; a que não se aplica (doc-1) fica fora da conta.
+    """
+    fields = [
+        _field("tipo", "Tipo", type="single", options=["A", "B"]),
+        _field("nome", "Nome"),
+        _field("obs", "Observação"),
+        _field("motivo", "Motivo", condition={"field": "tipo", "equals": "A"}),
+    ]
+    sb = _build_supabase(_project_row(pydantic_fields=fields), _docs(2))
+
+    _run_llm_sync(
+        monkeypatch,
+        sb,
+        {
+            "doc-0": {"tipo": "A", "nome": "n", "obs": " "},
+            "doc-1": {"tipo": "B", "nome": "n", "obs": "o"},
+        },
+    )
+
+    state = _jobs[JOB_ID]
+    assert state["status"] == "completed"
+    assert (state["processed_complete"], state["processed_partial"]) == (1, 1)
+    por_doc = {row["document_id"]: row for row in _published_responses(sb)}
+    # O limite que tira a resposta da Comparação não mudou.
+    assert por_doc["doc-0"]["is_partial"] is False
+    assert por_doc["doc-0"]["is_latest"] is True
+    assert (
+        por_doc["doc-0"]["llm_error"]
+        == "cobertura incompleta (2/4); sem resposta: motivo, obs"
+    )
+    assert por_doc["doc-1"]["llm_error"] is None
+    completion = _last_update_where(sb.table("llm_runs"), status="completed")
+    assert completion is not None
+    assert completion["error_message"] == (
+        "Cobertura: 5 de 7 respostas esperadas (perguntas aplicáveis, somando os "
+        "documentos). Sem resposta: motivo (1 documento), obs (1 documento)."
+    )
 
 
 def test_run_llm_compromised_run_raises_runtime_error(monkeypatch):

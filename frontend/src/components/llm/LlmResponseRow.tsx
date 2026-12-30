@@ -83,7 +83,8 @@ export const LlmResponseRow = memo(function LlmResponseRow({
             </div>
           </div>
           <div className="text-xs text-muted-foreground">
-            {filledCount}/{entries.length} campo{entries.length !== 1 ? "s" : ""}
+            {filledCount} pergunta{filledCount !== 1 ? "s" : ""} respondida
+            {filledCount !== 1 ? "s" : ""}
           </div>
         </CollapsibleTrigger>
         <CollapsibleContent>

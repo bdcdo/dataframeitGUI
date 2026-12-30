@@ -22,7 +22,7 @@ beforeEach(() => {
 function makeChain(table: string, result: QueryResult) {
   const r: QueryResult = { data: null, count: null, error: null, ...result };
   const chain: Record<string, unknown> = {};
-  for (const m of ["eq", "is", "gt", "order", "limit", "range"]) {
+  for (const m of ["eq", "is", "gt", "order", "limit", "range", "or"]) {
     chain[m] = (...args: unknown[]) => {
       (filters[table] ??= []).push([m, ...args]);
       return chain;
@@ -114,13 +114,18 @@ describe("getLlmRunStats", () => {
     await expect(getLlmRunStats("job-1")).rejects.toThrow("boom stats");
   });
 
-  it("caminho feliz retorna current e partial", async () => {
+  it("completa é só a que respondeu tudo; o resto é parcial", async () => {
     results.responses = { count: 7 };
     const { getLlmRunStats } = await loadLlm();
+    // O mock devolve 7 no total e 7 nas parciais.
     await expect(getLlmRunStats("job-1")).resolves.toEqual({
-      current: 7,
+      current: 0,
       partial: 7,
     });
+    expect(filters.responses).toContainEqual([
+      "or",
+      "is_partial.eq.true,llm_error.like.cobertura*",
+    ]);
   });
 });
 
