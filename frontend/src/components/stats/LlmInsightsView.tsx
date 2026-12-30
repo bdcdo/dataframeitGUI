@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useDeferredValue, useEffect, useRef, useState, useTransition, type ComponentProps } from "react";
+import { memo, useCallback, useEffect, useOptimistic, useRef, useState, useTransition, type ComponentProps } from "react";
 import { useRouter } from "next/navigation";
 import { LlmErrorCard } from "./LlmErrorCard";
 import { EditFieldDialog } from "@/components/shared/field-editor/EditFieldDialog";
@@ -103,21 +103,19 @@ const ErrorRow = memo(function ErrorRow({
 /** As ações sobre um erro (decidir, reabrir, marcar equivalente), uma por vez. */
 function useErrorDecisions(projectId: string, canResolve: boolean | undefined) {
   const { refresh } = useRouter();
-  // Duas transições: o diálogo de decisão só enxerga a de salvar. Se dividisse
-  // a de preparar, abriria de dentro dela com "Salvando…" desabilitado até o
-  // render que encerra a preparação, sem nada sendo salvo. Os cards bloqueiam
-  // durante qualquer uma das duas.
-  const [isPending, startTransition] = useTransition();
+  // O diálogo só enxerga a transição de salvar. Se dividisse a de preparar,
+  // abriria de dentro dela com "Salvando…" desabilitado até o render que encerra
+  // a preparação, sem nada sendo salvo.
+  const [, startTransition] = useTransition();
   const [isSaving, startSaving] = useTransition();
-  // Desabilitar os botões redesenha centenas de cards, e o diálogo esperava por
-  // isso ao preparar a decisão. Nessa fase o aspecto fica para um render adiado,
-  // e a ref recusa desde já o segundo clique.
-  const preparing = useDeferredValue(isPending);
-  const cardsPending = preparing || isSaving;
+  // O erro cuja ação está em curso, até ela terminar. Só o card dele fica
+  // desabilitado: redesenhar as centenas da fila segurava a abertura do diálogo.
+  // Nos demais, a ref ignora o clique.
+  const [activeError, setActiveError] = useOptimistic<LlmError | null>(null);
   const busy = useRef(false);
   useEffect(() => {
-    busy.current = isPending || isSaving;
-  }, [isPending, isSaving]);
+    busy.current = activeError !== null;
+  }, [activeError]);
   const [pendingDecision, setPendingDecision] = useState<PendingErrorDecision | null>(null);
 
   // A resposta humana do contexto é escolhida no servidor (#733): a UI só
@@ -126,6 +124,7 @@ function useErrorDecisions(projectId: string, canResolve: boolean | undefined) {
     if (!canResolve || !error.sourceId || busy.current) return;
     busy.current = true;
     startTransition(async () => {
+      setActiveError(error);
       try {
         const result = await prepareErrorResolution({ projectId, documentId: error.documentId,
           fieldName: error.fieldName, llmResponseId: error.llmResponseId,
@@ -137,11 +136,12 @@ function useErrorDecisions(projectId: string, canResolve: boolean | undefined) {
         toast.error(withErrorCode(e, "Não foi possível conferir as respostas."));
       }
     });
-  }, [projectId, canResolve]);
+  }, [projectId, canResolve, setActiveError]);
 
   const confirmDecision = (note: string, value?: unknown) => {
     if (!canResolve || !pendingDecision) return;
     startSaving(async () => {
+      setActiveError(pendingDecision.error);
       try {
         const result = await persistDecision(projectId, pendingDecision, note, value);
         if (!result.success) { toast.error(result.error ?? "Falha ao salvar."); return; }
@@ -162,6 +162,7 @@ function useErrorDecisions(projectId: string, canResolve: boolean | undefined) {
     if (!e.chosenResponseId || busy.current) return;
     busy.current = true;
     startTransition(async () => {
+      setActiveError(e);
       const result = await markLlmEquivalent(
         projectId,
         e.documentId,
@@ -176,14 +177,14 @@ function useErrorDecisions(projectId: string, canResolve: boolean | undefined) {
         refresh();
       }
     });
-  }, [projectId, refresh]);
+  }, [projectId, refresh, setActiveError]);
 
   const handleReopen = useCallback((error: LlmError) => {
     if (!busy.current) setPendingDecision({ error, decision: null, context: null });
   }, []);
 
   return {
-    pendingDecision, isSaving, cardsPending, prepareDecision, confirmDecision, handleMarkEquivalent, handleReopen,
+    pendingDecision, isSaving, activeError, prepareDecision, confirmDecision, handleMarkEquivalent, handleReopen,
     closeDecision: () => setPendingDecision(null),
   };
 }
@@ -200,7 +201,7 @@ export function LlmInsightsView({
   summary,
 }: LlmInsightsViewProps) {
   const {
-    pendingDecision, isSaving, cardsPending, prepareDecision, confirmDecision, handleMarkEquivalent, handleReopen,
+    pendingDecision, isSaving, activeError, prepareDecision, confirmDecision, handleMarkEquivalent, handleReopen,
     closeDecision,
   } = useErrorDecisions(projectId, canResolve);
   const [editingField, setEditingField] = useState<string | null>(null);
@@ -239,7 +240,7 @@ export function LlmInsightsView({
               key={`${e.documentId}-${e.fieldName}`}
               error={e}
               projectId={projectId}
-              isPending={cardsPending}
+              isPending={e === activeError}
               isCoordinator={isCoordinator}
               canResolve={canResolve}
               onDecide={prepareDecision}
