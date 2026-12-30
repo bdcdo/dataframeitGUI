@@ -79,7 +79,12 @@ SET LOCAL ROLE anon;
 DO $$
 BEGIN
   PERFORM set_config('request.jwt.claims', '{"role":"anon"}', true);
-  IF pg_temp.can_open() THEN RAISE EXCEPTION 'FALHOU (2): PDF aberto sem sessão'; END IF;
+  -- Sem sessão, a recusa vem antes da RLS: o anon não tem privilégio em
+  -- `documents` (20261226210000_close_anon_surface.sql).
+  BEGIN
+    IF pg_temp.can_open() THEN RAISE EXCEPTION 'FALHOU (2): PDF aberto sem sessão'; END IF;
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
 END $$;
 RESET ROLE;
 
