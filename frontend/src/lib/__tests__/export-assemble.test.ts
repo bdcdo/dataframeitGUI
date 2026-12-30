@@ -1467,6 +1467,19 @@ describe("assembleExport: células sem veredito", () => {
       expect(d.pending.rows).toEqual([]);
     });
 
+    it("a grafia que é opção vence a acentuada, e a condição do campo filho a reconhece", () => {
+      const answering = (id: string, campo: string): ExportResponse => ({ ...resp(id, "humano", campo), answers: { campo, filho: "z" } });
+      const d = exported({
+        fields: [
+          field("campo", { type: "single", options: ["Nao", "Sim"] }),
+          field("filho", { condition: { field: "campo", equals: "Nao" } }),
+        ],
+        responses: [answering("h1", "Nao"), answering("h2", "Nao"), { ...resp("h3", "humano", "Não") }],
+      });
+      expect(cellOf(d)).toBe("Nao");
+      expect(d.verdicts.rows[0][idx(d.verdicts, "filho")]).toBe("z");
+    });
+
     it("grafias que concordam: o gabarito leva a acentuada", () => {
       const d = exported({ responses: [resp("h1", "humano", "ministerio da saude"), resp("h2", "humano", "Ministério da Saúde")] });
       expect(cellOf(d)).toBe("Ministério da Saúde");

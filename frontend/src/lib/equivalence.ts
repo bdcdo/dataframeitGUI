@@ -50,15 +50,16 @@ export function groupValueEquivalencesByField<T extends ValueEquivalence>(
 // Todas as formas de branco são uma só: o campo digitado e apagado grava `""`, o
 // nunca tocado não grava a chave. Vale também dentro do grupo de subcampos.
 export function equivalenceValueKey(value: unknown): string {
-  const answer = isSubfieldRecord(value) ? filledSubfields(value) : value;
-  return isBlankAnswer(answer) ? BLANK_KEY : normalizeForComparison(answer);
+  if (isSubfieldRecord(value)) return subfieldsKey(value);
+  return isBlankAnswer(value) ? BLANK_KEY : normalizeForComparison(value);
 }
 
 const BLANK_KEY = normalizeForComparison("");
 
-function filledSubfields(group: Record<string, unknown>): Record<string, unknown> | null {
-  const filled = Object.entries(group).filter(([, answer]) => !isBlankAnswer(answer));
-  return filled.length > 0 ? Object.fromEntries(filled) : null;
+function subfieldsKey(group: Record<string, unknown>): string {
+  const filled = Object.keys(group).filter((key) => !isBlankAnswer(group[key])).sort();
+  if (filled.length === 0) return BLANK_KEY;
+  return JSON.stringify(filled.map((key) => [key, normalizeForComparison(group[key])]));
 }
 
 // Union-find com a menor chave como raiz: a chave da classe é estável e

@@ -49,8 +49,9 @@ export function formatCardAnswer(answer: unknown): string {
 
 /**
  * O texto do card de um grupo de respostas concordantes, que é também o do voto
- * nele, pelo mouse ou pelo teclado: o da primeira, na grafia mais acentuada.
+ * nele, pelo mouse ou pelo teclado: o da primeira, na grafia que representa o
+ * grupo (`withAccentedSpelling`).
  */
-export function formatCardGroup(answers: readonly unknown[]): string {
-  return formatCardAnswer(withAccentedSpelling(answers[0], answers));
+export function formatCardGroup(answers: readonly unknown[], options: readonly string[] | null | undefined): string {
+  return formatCardAnswer(withAccentedSpelling(answers[0], answers, options));
 }

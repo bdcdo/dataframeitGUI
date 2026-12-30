@@ -98,6 +98,12 @@ describe("computeDivergentFieldNames", () => {
       expect(divergentFromRows(fields, [{ id: "1", answers: { a: blank } }, { id: "2", answers: { a: "x" } }])).toEqual(["a"]);
     });
 
+    it("subcampos seguem a regra do texto, e a ordem deles não conta", () => {
+      const fields = [field({ name: "a", subfields })];
+      const first = { id: "1", answers: { a: { valor: "Dez Mil", moeda: "Pêso" } } };
+      expect(divergentFromRows(fields, [first, { id: "2", answers: { a: { moeda: "peso ", valor: "dez mil" } } }])).toEqual([]);
+    });
+
     it("subcampo apagado concorda com o nunca tocado, e o preenchido diverge", () => {
       const fields = [field({ name: "a", subfields })];
       const first = { id: "1", answers: { a: { valor: "10", moeda: "" } } };

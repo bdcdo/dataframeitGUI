@@ -103,11 +103,12 @@ const EQUIVALENCE_UNAVAILABLE =
 function buildRenderedGroups(
   responses: AgreementResponse[],
   equivalences: ValueEquivalence[],
+  options: readonly string[] | null | undefined,
 ): RenderedGroup[] {
   const present = responses.filter((r) => r.answer !== undefined);
   const groups = groupByEquivalenceKey(present, equivalences);
   for (const group of groups) {
-    group.displayAnswer = formatCardGroup(group.responses.map((r) => r.answer));
+    group.displayAnswer = formatCardGroup(group.responses.map((r) => r.answer), options);
     group.variants = variantsWithinGroup(group, equivalences);
     group.representativeId = group.responses.find((r) => r.answersCurrentQuestion)?.id ?? null;
   }
@@ -251,8 +252,8 @@ export function AgreementGroup({
   pendingConfirm,
 }: AgreementGroupProps) {
   const groups = useMemo<RenderedGroup[]>(
-    () => buildRenderedGroups(responses, equivalences),
-    [responses, equivalences],
+    () => buildRenderedGroups(responses, equivalences, domainField?.options),
+    [responses, equivalences, domainField],
   );
 
   const equivalence = useEquivalenceSelection({

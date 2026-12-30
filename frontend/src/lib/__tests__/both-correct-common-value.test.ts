@@ -36,7 +36,7 @@ const answers = {
 function response(id: keyof typeof answers, overrides: Partial<MetricsResponse> = {}): MetricsResponse {
   return {
     id, document_id: "doc1", respondent_type: id === "L" ? "llm" : "humano", respondent_name: id,
-    is_latest: id !== "HV", answers: { ...answers[id] } as Record<string, unknown>, justifications: null,
+    is_latest: id !== "HV", is_partial: false, answers: { ...answers[id] } as Record<string, unknown>, justifications: null,
     created_at: "2026-09-01T00:00:00Z", schema_version_major: 1, schema_version_minor: 0, schema_version_patch: 0,
     ...overrides,
   };

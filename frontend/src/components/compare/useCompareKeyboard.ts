@@ -44,7 +44,7 @@ function prepareGroupVote(
 ): void {
   // O mesmo texto que o clique no card grava: por outro caminho, a mesma
   // resposta escolhida por dois revisores sairia como divergência.
-  const displayAnswer = formatCardGroup(group.map((response) => response.answer));
+  const displayAnswer = formatCardGroup(group.map((response) => response.answer), currentField?.options);
   if (!copiedVerdictInDomain(displayAnswer, currentField)) {
     toast.error(OUT_OF_DOMAIN_VOTE_MESSAGE, { id: "compare-out-of-domain" });
     return;

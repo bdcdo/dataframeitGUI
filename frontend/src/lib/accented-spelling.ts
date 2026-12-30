@@ -1,5 +1,6 @@
 // Respostas que só diferem em acento, maiúscula ou espaço são a mesma
 // (`normalizeText`). Aqui se escolhe qual grafia representa todas.
+import { isSubfieldRecord } from "@/lib/subfield-value";
 import { normalizeText } from "@/lib/utils";
 
 const accentCount = (text: string): number => text.normalize("NFD").match(/\p{M}/gu)?.length ?? 0;
@@ -10,15 +11,31 @@ export function accentedSpelling(first: string, others: readonly string[]): stri
 }
 
 /**
- * `answer` com cada texto na grafia mais acentuada que a mesma resposta tem entre
- * `answers`. Em lista, item a item. Outros tipos voltam como estão.
+ * `answer` com cada texto na grafia que representa as de mesmo conteúdo entre
+ * `answers`: a que é opção da pergunta, senão a mais acentuada. A opção vem antes
+ * porque o domínio do veredito e as condições comparam o texto exato. Em lista e
+ * em subcampos, item a item. Outros tipos voltam como estão.
  */
-export function withAccentedSpelling(answer: unknown, answers: readonly unknown[]): unknown {
+export function withAccentedSpelling(
+  answer: unknown,
+  answers: readonly unknown[],
+  options: readonly string[] | null | undefined,
+): unknown {
+  if (isSubfieldRecord(answer)) {
+    const groups = answers.filter(isSubfieldRecord);
+    return Object.fromEntries(
+      Object.entries(answer).map(([key, value]) => [
+        key,
+        withAccentedSpelling(value, groups.map((group) => group[key]), null),
+      ]),
+    );
+  }
   const texts = answers.flat().filter((item) => typeof item === "string");
-  const accented = (item: unknown): unknown => {
+  const spelled = (item: unknown): unknown => {
     if (typeof item !== "string") return item;
     const key = normalizeText(item);
-    return accentedSpelling(item, texts.filter((text) => normalizeText(text) === key));
+    const same = [item, ...texts.filter((text) => normalizeText(text) === key)];
+    return same.find((text) => options?.includes(text)) ?? accentedSpelling(item, same);
   };
-  return Array.isArray(answer) ? answer.map(accented) : accented(answer);
+  return Array.isArray(answer) ? answer.map(spelled) : spelled(answer);
 }

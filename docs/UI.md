@@ -28,13 +28,13 @@ A mudança veio de perda silenciosa observada em produção ([#417](https://gith
 
 ## Na Comparação, cada pessoa conta uma vez, com a resposta mais recente
 
-Quem responde o mesmo documento em duas rodadas fica com duas respostas vigentes, porque a anterior não é substituída. A Comparação, a auto-revisão e o Gabarito usam só a última enviada de cada pessoa. As anteriores continuam no banco e no arquivo exportado. Antes disso, uma pessoa sozinha divergia dela mesma, ou formava com ela mesma o consenso que devia vir de duas.
+O banco aceita uma resposta vigente da mesma pessoa em cada rodada. Iniciar uma rodada arquiva as da anterior, mas quando sobra mais de uma a Comparação, a auto-revisão e o Gabarito usam só a última enviada. As outras continuam no banco e no arquivo exportado. Antes disso, uma pessoa sozinha divergia dela mesma, ou formava com ela mesma o consenso que devia vir de duas.
 
-A mais recente é a última criada, e corrigir a resposta de uma rodada antiga não a faz voltar a valer. Rascunho não substitui resposta enviada. Restringir tudo à rodada corrente foi descartado, porque tiraria da Comparação quem só respondeu na anterior.
+A mais recente é a última criada, e corrigir a resposta de uma rodada antiga não a faz voltar a valer. Rascunho não substitui resposta enviada. Restringir tudo à rodada corrente foi descartado, porque tiraria da Comparação quem só tem resposta na anterior.
 
 ## Quando duas respostas concordam
 
-Respostas que só diferem em acento, maiúscula ou espaço são a mesma, em todos os tipos de pergunta e também no "Outro" da múltipla escolha. O Gabarito mostra a grafia com acentos, porque a sem acentos costuma ser a digitada às pressas. Resposta apagada e pergunta nunca tocada são as duas em branco e concordam: a diferença entre elas é de como a pessoa chegou ao branco, e a Comparação trata do que ela respondeu.
+Respostas que só diferem em acento, maiúscula ou espaço são a mesma, em todos os tipos de pergunta e também no "Outro" da múltipla escolha. O Gabarito mostra a grafia que está nas opções da pergunta e, fora delas, a que tem acentos, porque a sem acentos costuma ser a digitada às pressas. Resposta apagada e pergunta nunca tocada são as duas em branco e concordam: a diferença entre elas é de como a pessoa chegou ao branco, e a Comparação trata do que ela respondeu.
 
 Pergunta "Apenas humano" é comparada entre os pesquisadores. O LLM não a recebe, então não conta nem como resposta nem como ausência.
 

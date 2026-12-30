@@ -435,15 +435,15 @@ function groupAgreement(
 // mesmo conteúdo aparece escrito de jeitos diferentes ("NI", "N/A"). Sem o LLM
 // no grupo, vence a forma mais frequente, e o empate cai na ordem alfabética
 // para que dois exports do mesmo dado saiam iguais: a ordem das linhas que o
-// Postgres devolve não é estável. Escolhido o valor, sai a grafia mais acentuada
-// que ele tem no grupo.
-function groupValue(fieldName: string, group: ExportResponse[], llm: ExportResponse | undefined): string {
-  const answerOf = (r: ExportResponse): unknown => r.answers?.[fieldName];
+// Postgres devolve não é estável. Escolhido o valor, sai a grafia que o
+// representa no grupo (`withAccentedSpelling`).
+function groupValue(field: PydanticField, group: ExportResponse[], llm: ExportResponse | undefined): string {
+  const answerOf = (r: ExportResponse): unknown => r.answers?.[field.name];
   const chosen = llm && group.includes(llm)
     ? answerOf(llm)
     : [...groupBy(group.map(answerOf), formatExportValue)]
         .sort(([a, as], [b, bs]) => bs.length - as.length || a.localeCompare(b, "pt-BR"))[0][1][0];
-  return formatExportValue(withAccentedSpelling(chosen, group.map(answerOf)));
+  return formatExportValue(withAccentedSpelling(chosen, group.map(answerOf), field.options));
 }
 
 // As respostas que contam numa célula que a linha do Gabarito já deu como
@@ -480,13 +480,13 @@ function cellConsensus(
   const allAgree = agree(applicable.all);
   if (allAgree && floor) {
     return {
-      value: groupValue(field.name, applicable.all, applicable.llm),
+      value: groupValue(field, applicable.all, applicable.llm),
       origin: applicable.all.length === 1 ? "um pesquisador" : "consenso",
     };
   }
   if (applicable.humans.length >= 2 && agree(applicable.humans)) {
     return {
-      value: groupValue(field.name, allAgree ? applicable.all : applicable.humans, applicable.llm),
+      value: groupValue(field, allAgree ? applicable.all : applicable.humans, applicable.llm),
       origin: "consenso",
     };
   }

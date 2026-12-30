@@ -1,5 +1,5 @@
-// Quem respondeu o documento em mais de uma rodada tem uma resposta vigente em
-// cada uma, porque `is_latest` é por rodada. A Comparação e o Gabarito usam só a
+// `is_latest` é por rodada: a mesma pessoa pode ter uma resposta vigente em cada
+// uma, quando a troca de rodada não arquivou a anterior. A Comparação e o Gabarito usam só a
 // mais recente de cada pessoa (docs/UI.md); as anteriores seguem no banco e no
 // arquivo exportado.
 import { respondentKey } from "@/lib/compare-types";
