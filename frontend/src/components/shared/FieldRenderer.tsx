@@ -32,6 +32,7 @@ import {
   dateProblem,
   describePartialDate,
   type DateParts,
+  type DateProblem,
   type DatePartName,
   isPartOutOfRange,
   padDatePart,
@@ -78,6 +79,31 @@ const handleBackspaceJump = (
     previousRef.current?.focus();
   }
 };
+
+// Completar o dia ou o mês leva à parte seguinte, se o que foi digitado vale.
+function nextPartToFocus(part: DatePartName, value: string): "month" | "year" | null {
+  if (part === "year" || value.length !== 2 || isPartOutOfRange(value, part)) return null;
+  return part === "day" ? "month" : "year";
+}
+
+function DateHint({ id, value, problem }: { id: string; value: string; problem: DateProblem | null }) {
+  const partialDate = describePartialDate(value);
+  const hint = partialDate
+    ? `Data parcial: ${partialDate}.`
+    : "Deixe em branco partes que o documento não informa.";
+  return (
+    <p
+      id={id}
+      className={cn(
+        "text-[11px] leading-tight",
+        problem ? "text-destructive" : "text-muted-foreground",
+      )}
+    >
+      <span role="status">{problem?.message}</span>
+      {!problem && hint}
+    </p>
+  );
+}
 
 function DateFieldRenderer({
   value,
@@ -153,10 +179,7 @@ function DateFieldRenderer({
     // data anterior valendo como resposta. Quem barra o envio é a régua
     // (`isFieldAnswered`).
     onChange(buildDateValue(...next));
-    if (v.length === 2 && !isPartOutOfRange(v, part)) {
-      if (part === "day") pendingFocusRef.current = "month";
-      else if (part === "month") pendingFocusRef.current = "year";
-    }
+    pendingFocusRef.current = nextPartToFocus(part, v);
   };
 
   useEffect(() => {
@@ -190,7 +213,6 @@ function DateFieldRenderer({
   const problem = dateProblem(typed);
   // Quem ainda digita o ano não erra a cada tecla.
   const shownProblem = problem?.incomplete && problem.part === focusedPart ? null : problem;
-  const partialDate = describePartialDate(typed);
   const focusPart = (part: DatePartName, input: HTMLInputElement) => {
     setFocusedPart(part);
     input.select();
@@ -317,19 +339,7 @@ function DateFieldRenderer({
               </TooltipProvider>
             )}
           </div>
-          <p
-            id={hintId}
-            className={cn(
-              "text-[11px] leading-tight",
-              shownProblem ? "text-destructive" : "text-muted-foreground",
-            )}
-          >
-            <span role="status">{shownProblem?.message}</span>
-            {!shownProblem &&
-              (partialDate
-                ? `Data parcial: ${partialDate}.`
-                : "Deixe em branco partes que o documento não informa.")}
-          </p>
+          <DateHint id={hintId} value={typed} problem={shownProblem} />
         </div>
       )}
     </div>

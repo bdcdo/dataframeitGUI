@@ -305,6 +305,23 @@ function rejectedSaveContext({
   return null;
 }
 
+// A tela já barra a data inválida. Aqui é para a aba aberta antes de ela passar a
+// barrar. A que já estava gravada assim não impede o envio do resto.
+function refusedDate(
+  fields: PydanticField[],
+  existing: ExistingResponseRow | null,
+  answers: Record<string, unknown>,
+): SaveResponseResult | null {
+  const field = fields.find(
+    (f) => hasInvalidDate(f, answers[f.name]) && answers[f.name] !== existing?.answers?.[f.name],
+  );
+  if (!field) return null;
+  return {
+    success: false,
+    error: `A data em "${field.description || field.name}" é inválida. Corrija e envie de novo.`,
+  };
+}
+
 interface SaveAttemptParams {
   supabase: SupabaseServerClient;
   projectId: string;
@@ -360,19 +377,8 @@ async function runSaveAttempt({
     reopenedFields,
   });
 
-  // A tela já barra. Aqui para a aba aberta antes de ela passar a barrar. A data
-  // que já estava gravada assim não impede o envio do resto.
-  const invalidDate = fields.find(
-    (field) =>
-      hasInvalidDate(field, args.p_answers[field.name]) &&
-      args.p_answers[field.name] !== existing?.answers?.[field.name],
-  );
-  if (invalidDate) {
-    return {
-      success: false,
-      error: `A data em "${invalidDate.description || invalidDate.name}" não existe. Corrija e envie de novo.`,
-    };
-  }
+  const invalidDate = refusedDate(fields, existing, args.p_answers);
+  if (invalidDate) return invalidDate;
 
   const { error } = await supabase.rpc("save_coding_response", {
     p_project_id: projectId,
