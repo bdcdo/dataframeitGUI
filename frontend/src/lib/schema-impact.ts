@@ -1,7 +1,7 @@
 // O que salvar um formulário muda em respostas, vereditos e comparações que já
 // existem, para avisar antes de gravar. Puro: a leitura fica em
 // `actions/schema-impact.ts`.
-import { buildFieldHashMap, isFieldStale, parseAnswerProvenance } from "@/lib/answer-staleness";
+import { buildFieldHashMap, fieldExistedWhenCoded, isFieldStale, parseAnswerProvenance } from "@/lib/answer-staleness";
 import {
   isSubmittedResponse,
   responseVersion,
@@ -27,6 +27,12 @@ export interface SchemaImpact {
    * coordenação pedir de novo, inclusive as que já estavam. Só as que têm ao menos uma.
    */
   reopenable: Record<string, number>;
+  /**
+   * Respostas vigentes, rascunhos inclusive, dadas às perguntas que saem do
+   * formulário. O export só tem as colunas do formulário atual, então elas saem
+   * do arquivo mesmo quando já eram de antes de outra mudança.
+   */
+  leavingExport: number;
 }
 
 export interface ImpactResponse extends VersionedResponse {
@@ -58,6 +64,15 @@ export function changedQuestions(
     const next = draftByName.get(field.name);
     return next && fieldHashOf(next) === fieldHashOf(field) ? [] : [field.name];
   });
+}
+
+/** As perguntas salvas cujo nome não está no rascunho: excluídas ou renomeadas. */
+export function removedQuestions(
+  saved: readonly PydanticField[],
+  draft: readonly PydanticField[],
+): string[] {
+  const kept = new Set(draft.map((field) => field.name));
+  return saved.flatMap((field) => (kept.has(field.name) ? [] : [field.name]));
 }
 
 export function computeSchemaImpact(input: {
@@ -100,6 +115,12 @@ export function computeSchemaImpact(input: {
       !reviewIsValid(r, fieldsAfter.get(r.field_name)),
   );
 
+  const removed = removedQuestions(before.fields, after.fields);
+  const leavingExport = input.responses.filter((r) => {
+    const provenance = parseAnswerProvenance(r.answer_field_hashes);
+    return r.is_latest && removed.some((name) => fieldExistedWhenCoded(provenance, name));
+  }).length;
+
   const documents = new Set([...responses, ...reviews].map((row) => row.document_id));
   const llmResponses = responses.filter((r) => r.respondent_type === "llm").length;
   return {
@@ -110,12 +131,13 @@ export function computeSchemaImpact(input: {
     reopenable: Object.fromEntries(
       changed.flatMap((name) => (outdated[name] ? [[name, outdated[name].codings]] : [])),
     ),
+    leavingExport,
   };
 }
 
 export function hasImpact(impact: SchemaImpact): boolean {
   return (
-    impact.llmResponses + impact.humanResponses + impact.verdicts > 0 ||
+    impact.llmResponses + impact.humanResponses + impact.verdicts + impact.leavingExport > 0 ||
     Object.keys(impact.reopenable).length > 0
   );
 }

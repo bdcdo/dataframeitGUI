@@ -104,7 +104,7 @@ beforeAll(() => warmUpJsdom(), 30_000);
 beforeEach(() => {
   window.localStorage.clear();
   hoisted.saveSchemaFromGUI.mockReset();
-  hoisted.previewSchemaImpact.mockReset().mockResolvedValue({ impact: { llmResponses: 0, humanResponses: 0, verdicts: 0, comparisons: 0, reopenable: {} } });
+  hoisted.previewSchemaImpact.mockReset().mockResolvedValue({ impact: { llmResponses: 0, humanResponses: 0, verdicts: 0, comparisons: 0, reopenable: {}, leavingExport: 0 } });
   Object.values(hoisted.toast).forEach((mock) => mock.mockClear());
 });
 afterEach(() => {
@@ -195,7 +195,7 @@ describe("SchemaEditor — ciclo do draft", () => {
 
   it("pergunta alterada que alcança respostas pede confirmação, e cancelar mantém o rascunho", async () => {
     hoisted.previewSchemaImpact.mockResolvedValue({
-      impact: { llmResponses: 200, humanResponses: 0, verdicts: 0, comparisons: 199, reopenable: {} },
+      impact: { llmResponses: 200, humanResponses: 0, verdicts: 0, comparisons: 199, reopenable: {}, leavingExport: 0 },
     });
     await renderEditor();
     await editAndSave();

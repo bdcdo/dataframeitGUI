@@ -80,7 +80,7 @@ describe("computeSchemaImpact", () => {
       reviews: [review("d1", "q1"), review("d1", "q2")],
       comparisons: ["d1", "d2", "d3"],
     });
-    expect(impact).toEqual({ llmResponses: 2, humanResponses: 1, verdicts: 1, comparisons: 2, reopenable: {} });
+    expect(impact).toEqual({ llmResponses: 2, humanResponses: 1, verdicts: 1, comparisons: 2, reopenable: {}, leavingExport: 0 });
     expect(hasImpact(impact)).toBe(true);
   });
 
@@ -99,5 +99,23 @@ describe("computeSchemaImpact", () => {
     });
     expect(hasImpact(impact)).toBe(false);
     expect(impact.comparisons).toBe(0);
+  });
+
+  // O export só tem as colunas do formulário atual.
+  it("pergunta excluída: conta as respostas que saem do arquivo, mesmo as já antigas e os rascunhos", () => {
+    const impact = impactOf([field("q1")], {
+      responses: [
+        response("d1", { respondent_type: "humano", answer_field_hashes: { ...hashes, q2: "hash-antigo" } }),
+        response("d2", { is_partial: true }),
+        response("d3", { is_latest: false }),
+        response("d4", { answer_field_hashes: { q1: hashes.q1 } }),
+      ],
+    });
+    expect(impact.leavingExport).toBe(2);
+    expect(hasImpact({ ...impact, llmResponses: 0, humanResponses: 0, verdicts: 0, reopenable: {} })).toBe(true);
+  });
+
+  it("pergunta só alterada não tira nada do arquivo", () => {
+    expect(impactOf(newOption, { responses: [response("d1")] }).leavingExport).toBe(0);
   });
 });

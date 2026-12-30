@@ -57,4 +57,11 @@ describe("SchemaEditorBanners", () => {
 
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  it("a faixa de versões diz que excluir pergunta tira as respostas do arquivo exportado", () => {
+    render(
+      <SchemaEditorBanners helpDismissed={false} onDismissHelp={() => {}} storageBlocked={false} staleDraftDiscarded={false} />,
+    );
+    expect(screen.getByText(/Nenhuma edição apaga respostas do banco/).textContent).toMatch(/excluir ou renomear uma pergunta tira\s+do arquivo exportado/);
+  });
 });

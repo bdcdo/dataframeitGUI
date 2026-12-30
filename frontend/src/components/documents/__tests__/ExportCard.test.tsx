@@ -36,7 +36,7 @@ function makeDataset(overrides: Partial<ExportDataset> = {}): ExportDataset {
       headers: ["document_id", "document_title", "source"],
       rows: [["EXT-1", "T", "documento"]],
     },
-    divergentCells: 0,
+    divergentCells: 0, consensusCells: 0,
     ...overrides,
   };
 }

@@ -1,4 +1,5 @@
 import { COMPARE_DEFAULT_VERSION } from "@/lib/compare-version";
+import { comparisonMinHumans } from "@/lib/min-responses";
 
 export interface CompareFiltersValue {
   version: string; // "all" | "latest_major" | "X.Y.Z"
@@ -62,8 +63,8 @@ export function readCompareFilters(
 
 // Defaults da aba Comparar derivados do modo de automação do projeto
 // (projects.automation_mode). O piso de "mín. humanos" é o mesmo do sorteio de
-// comparação (filterComparisonEligible em lib/lottery-utils.ts), para a lista
-// da página mostrar os documentos que o sorteio distribui:
+// comparação (`comparisonMinHumans`), para a lista da página mostrar os
+// documentos que o sorteio distribui:
 //   - compare_llm    → 1 humano completo (a 2ª resposta exigida por minTotal=2
 //                      é, na prática, o LLM)
 //   - compare_humans → min_responses_for_comparison humanos
@@ -84,12 +85,7 @@ export function compareDefaultsForMode(
   mode: string | null | undefined,
   minResponsesForComparison: number,
 ): CompareFiltersValue {
-  let minHumans = DEFAULT_COMPARE_FILTERS.minHumans;
-  if (mode === "compare_llm") {
-    minHumans = 1;
-  } else if (mode === "compare_humans") {
-    minHumans = Math.max(1, minResponsesForComparison);
-  }
+  const minHumans = comparisonMinHumans(mode, minResponsesForComparison);
   return { ...DEFAULT_COMPARE_FILTERS, minHumans, version: COMPARE_DEFAULT_VERSION };
 }
 

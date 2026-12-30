@@ -35,6 +35,7 @@ export interface ReviewResponseRow {
   schema_version_minor: number | null;
   schema_version_patch: number | null;
   answer_field_hashes: AnswerFieldHashes;
+  is_partial: boolean;
   created_at: string;
 }
 

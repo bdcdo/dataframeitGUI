@@ -390,6 +390,8 @@ describe("assembleExport — documentos antigos sem linha original", () => {
       "rascunho",
       "autocomparacao",
       "vereditos_divergentes",
+      "rodada",
+      "origem_gabarito",
     ]);
   });
 
@@ -1530,9 +1532,9 @@ describe("assembleExport: células sem veredito", () => {
       const responses = [resp("h1", "humano", "Sim"), draft("h2", "Sim"), resp("l", "llm", "Sim")];
       for (const includeDrafts of [false, true]) {
         const d = exported({ documents: [doc("A"), doc("B")], responses, includeDrafts });
-        expect(d.responses.headers.at(-1)).toBe("rascunho");
-        expect(d.responses.rows.map((r) => [r[2], r.at(-1)])).toEqual([["h1", "não"], ["h2", "sim"], ["l", "não"]]);
-        expect(d.csv.headers.slice(-4)).toEqual(["reviewer_comments", "rascunho", "autocomparacao", "vereditos_divergentes"]);
+        expect(d.responses.headers.slice(-2)).toEqual(["rascunho", "rodada"]);
+        expect(d.responses.rows.map((r) => [r[2], r.at(-2)])).toEqual([["h1", "não"], ["h2", "sim"], ["l", "não"]]);
+        expect(d.csv.headers.slice(-6)).toEqual(["reviewer_comments", "rascunho", "autocomparacao", "vereditos_divergentes", "rodada", "origem_gabarito"]);
         const bySource = d.csv.rows.map((r) => [
           r[idx(d.csv, "source")],
           r[idx(d.csv, "respondent")],
@@ -1670,5 +1672,109 @@ describe("assembleExport: branco legítimo e branco pendente", () => {
       expect(reasonOf({ responses: humans, comparedDocumentIds: new Set() }))
         .toEqual([["campo", "divergência entre pesquisadores"]]);
     });
+  });
+});
+
+// --- Colunas `origem_gabarito` e `rodada` ---
+
+describe("assembleExport: de onde saiu cada célula do Gabarito", () => {
+  const campo = field("campo", { hash: "campo-hash" });
+  const resp = (id: string, type: "humano" | "llm", answers: Record<string, unknown>, extra: Partial<ExportResponse> = {}): ExportResponse => ({
+    id, document_id: "A", respondent_name: id, respondent_type: type, is_partial: false, answers, ...extra,
+  });
+  const gabaritoRow = (sheet: ExportSheet) => sheet.rows.find((r) => r[idx(sheet, "source")] === "comparacao");
+  // O CSV e a aba Gabarito têm de dizer o mesmo.
+  const originOf = (d: ReturnType<typeof run>) => {
+    const [csv, xlsx] = [d.csv, d.verdicts].map((sheet) => gabaritoRow(sheet)?.[idx(sheet, "origem_gabarito")]);
+    expect(csv).toBe(xlsx);
+    return csv;
+  };
+  const base = { fields: [campo], documents: [doc("A")] };
+  const agreeing = [resp("h1", "humano", { campo: "Sim" }), resp("h2", "humano", { campo: "Sim" })];
+
+  it("consenso sem voto não se confunde com veredito, e `source` continua igual", () => {
+    const d = run({ ...base, responses: agreeing });
+    expect(originOf(d)).toBe("[campo] consenso");
+    expect(gabaritoRow(d.csv)![idx(d.csv, "source")]).toBe("comparacao");
+    expect(d.consensusCells).toBe(1);
+  });
+
+  it("veredito do revisor", () => {
+    const d = run({
+      ...base,
+      responses: agreeing,
+      reviews: [{
+        id: "rv", document_id: "A", field_name: "campo", verdict: "Não", comment: null, reviewer_role: "coordenador",
+        decided_at: "2026-01-01T00:00:00Z", field_hash: "campo-hash", chosen_response_id: null,
+      }],
+    });
+    expect(originOf(d)).toBe("[campo] veredito");
+    expect(d.consensusCells).toBe(0);
+  });
+
+  it("um pesquisador sozinho, sem LLM, não é consenso", () => {
+    const novo = field("novo");
+    const d = run({
+      ...base,
+      fields: [campo, novo],
+      responses: [
+        resp("h1", "humano", { campo: "Sim", novo: "X" }, { answer_field_hashes: { campo: "campo-hash", novo: "n" } }),
+        resp("h2", "humano", { campo: "Sim" }, { answer_field_hashes: { campo: "campo-hash" } }),
+      ],
+    });
+    expect(originOf(d)).toBe("[campo] consenso | [novo] um pesquisador");
+    expect(d.consensusCells).toBe(1);
+  });
+
+  it("um pesquisador que concorda com o LLM é consenso", () => {
+    expect(originOf(run({ ...base, responses: [agreeing[0], resp("l", "llm", { campo: "Sim" })] }))).toBe("[campo] consenso");
+  });
+
+  it("auto-revisão decidida e célula preenchida pelo LLM têm marca própria", () => {
+    const auto: ExportAutoReviewCell = { documentId: "A", fieldName: "campo", provenance: "auto_corrigido", answer: "Não" };
+    const responses = [resp("h1", "humano", { campo: "Sim" }), resp("l", "llm", { campo: "Não", soLlm: "Z" })];
+    const d = run({
+      ...base, fields: [campo, field("soLlm", { target: "llm_only" })], responses, autoReviewCells: [auto], fillFromLlm: true,
+    });
+    expect(originOf(d)).toBe("[campo] auto-revisão | [soLlm] LLM");
+  });
+
+  it("célula pendente ou que não se aplica não tem origem", () => {
+    const filho = field("filho", { condition: { field: "campo", equals: "Não" } });
+    expect(originOf(run({ ...base, fields: [campo, filho], responses: agreeing }))).toBe("[campo] consenso");
+    const pendente = field("pendente");
+    const d = run({
+      ...base, fields: [campo, pendente],
+      responses: agreeing.map((r, i) => ({ ...r, answers: { ...r.answers, pendente: String(i) } })),
+    });
+    expect(originOf(d)).toBe("[campo] consenso");
+  });
+
+  it("a rodada separa as duas respostas da mesma pessoa, no CSV e na aba Respostas", () => {
+    const d = run({
+      ...base,
+      responses: [
+        resp("a1", "humano", { campo: "Sim" }, { respondent_name: "Ana", round_id: "r1" }),
+        resp("a2", "humano", { campo: "Não" }, { respondent_name: "Ana", round_id: "r2" }),
+        resp("l", "llm", { campo: "Sim" }, { round_id: null }),
+      ],
+      roundLabels: new Map([["r1", "Rodada inicial"], ["r2", "Segunda"]]),
+    });
+    for (const sheet of [d.csv, d.responses]) {
+      const rows = sheet.rows.filter((r) => r[idx(sheet, "source")] !== "comparacao");
+      expect(rows.map((r) => r[idx(sheet, "rodada")])).toEqual(["Rodada inicial", "Segunda", ""]);
+    }
+  });
+
+  it("toda linha tem uma célula por coluna, e coluna original homônima não colide", () => {
+    const d = run({
+      ...base,
+      documents: [doc("A", { columns: ["rodada", "origem_gabarito"] }), doc("B")],
+      responses: agreeing,
+    });
+    for (const sheet of [d.csv, d.responses, d.verdicts]) {
+      for (const row of sheet.rows) expect(row).toHaveLength(sheet.headers.length);
+      expect(new Set(sheet.headers).size).toBe(sheet.headers.length);
+    }
   });
 });

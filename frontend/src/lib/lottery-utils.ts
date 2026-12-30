@@ -3,6 +3,8 @@
 // (computeLottery) — fonte única de verdade da elegibilidade, no padrão
 // anti-drift de schema-utils.ts (cf. #63).
 
+import { comparisonMinHumans } from "@/lib/min-responses";
+
 export type LotteryMode = "append" | "replace";
 export type LotteryBalancing = "round" | "history";
 export type AssignmentFilter = "any" | "noActiveOfType" | "neverAssigned";
@@ -107,7 +109,7 @@ export function computeCapacity(opts: {
  * respostas; a divergência depende do conteúdo delas, e quem a confere é o server,
  * na prévia e no sorteio (`computeLottery`). A contagem ao vivo é um teto.
  *   - compare_llm    → 1 humano + resposta do LLM (a 2ª resposta é o LLM)
- *   - demais modos   → min_responses_for_comparison humanos (piso de 1)
+ *   - demais modos   → o piso de humanos da fila (`comparisonMinHumans`)
  * Compõe ANTES de filterEligibleDocs (que não recebe esse limiar). `mode` é
  * string solta de propósito: tolera o valor null/legado de projetos antes da
  * migration do automation_mode, sem depender de types.ts.
@@ -120,10 +122,7 @@ export function filterComparisonEligible(
   if (mode === "compare_llm") {
     return docs.filter((d) => d.humanCodingCount >= 1 && d.hasLlmResponse);
   }
-  // Piso de 1 humano mesmo se min_responses for 0/inválido — simetria com
-  // compareDefaultsForMode (compare-filters.ts, #219): comparação sem nenhum
-  // humano não faz sentido.
-  const minHumans = Math.max(1, minResponsesForComparison);
+  const minHumans = comparisonMinHumans(mode, minResponsesForComparison);
   return docs.filter((d) => d.humanCodingCount >= minHumans);
 }
 

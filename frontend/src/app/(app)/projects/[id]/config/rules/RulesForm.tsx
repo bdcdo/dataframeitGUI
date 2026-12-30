@@ -6,7 +6,6 @@ import { toast } from "sonner";
 import { updateProject } from "@/actions/projects";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -18,22 +17,16 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { AUTOMATION_MODES, type AutomationMode } from "@/lib/types";
+import { maxMinResponses, minResponsesError, usesMinResponses } from "@/lib/min-responses";
 import { actionErrorMessage } from "@/lib/server-error";
 
 interface RulesFormProps {
   projectId: string;
-  resolutionRule: string;
   minResponses: number;
-  allowResearcherReview: boolean;
+  memberCount: number;
   automationMode: AutomationMode;
   outOfScopeEnabled: boolean;
 }
-
-const RESOLUTION_OPTIONS = [
-  { value: "majority", label: "Maioria simples" },
-  { value: "unanimous", label: "Unanimidade" },
-  { value: "coordinator", label: "Decisão do coordenador" },
-];
 
 // Controlador do formulário de regras: o estado é semeado uma vez a partir dos
 // valores salvos do projeto e editado localmente (capture-once — re-sincronizar
@@ -41,30 +34,35 @@ const RESOLUTION_OPTIONS = [
 // hook mantém o componente focado em layout e agrupa os campos do form.
 function useRulesFormState({
   projectId,
-  resolutionRule,
   minResponses,
-  allowResearcherReview,
+  memberCount,
   automationMode,
   outOfScopeEnabled,
 }: RulesFormProps) {
   const { refresh } = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [rule, setRule] = useState(resolutionRule);
-  const [min, setMin] = useState(minResponses);
-  const [allowReview, setAllowReview] = useState(allowResearcherReview);
+  // Texto, e não número: o campo apagado é vazio, que `Number` leria como 0.
+  const [min, setMin] = useState(String(minResponses));
   const [mode, setMode] = useState<AutomationMode>(automationMode);
   const [outOfScope, setOutOfScope] = useState(outOfScopeEnabled);
   const [saved, setSaved] = useState(false);
 
   const modeMeta = AUTOMATION_MODES.find((m) => m.value === mode);
 
+  // O mínimo só é conferido e gravado quando está à vista e quem edita mexeu
+  // nele, ou acabou de escolher o modo em que ele vale. O valor já gravado
+  // (o 1 de um projeto de auto-revisão, ou o 3 de um projeto que perdeu um
+  // membro) não impede salvar as outras regras.
+  const showMin = usesMinResponses(mode);
+  const minChanged = min !== String(minResponses) || mode !== automationMode;
+  const minValue = min.trim() === "" ? NaN : Number(min);
+  const minError = showMin && minChanged ? minResponsesError(minValue, memberCount) : null;
+
   function handleSave() {
     startTransition(async () => {
       try {
         const r = await updateProject(projectId, {
-          resolution_rule: rule,
-          min_responses_for_comparison: min,
-          allow_researcher_review: allowReview,
+          ...(showMin && minChanged ? { min_responses_for_comparison: minValue } : {}),
           automation_mode: mode,
           out_of_scope_enabled: outOfScope,
         });
@@ -83,12 +81,10 @@ function useRulesFormState({
   }
 
   return {
-    rule,
-    setRule,
     min,
     setMin,
-    allowReview,
-    setAllowReview,
+    showMin,
+    minError,
     mode,
     setMode,
     outOfScope,
@@ -102,12 +98,10 @@ function useRulesFormState({
 
 export function RulesForm(props: RulesFormProps) {
   const {
-    rule,
-    setRule,
     min,
     setMin,
-    allowReview,
-    setAllowReview,
+    showMin,
+    minError,
     mode,
     setMode,
     outOfScope,
@@ -148,45 +142,32 @@ export function RulesForm(props: RulesFormProps) {
           </p>
         </div>
 
-        <div className="space-y-2">
-          <Label className="text-sm">Regra de resolução</Label>
-          <Select value={rule} onValueChange={setRule}>
-            <SelectTrigger className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {RESOLUTION_OPTIONS.map((opt) => (
-                <SelectItem key={opt.value} value={opt.value}>
-                  {opt.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div className="space-y-2">
-          <Label className="text-sm">
-            Mínimo de respostas para comparação
-          </Label>
-          <Input
-            type="number"
-            min={2}
-            max={10}
-            value={min}
-            onChange={(e) => setMin(Number(e.target.value))}
-          />
-        </div>
-
-        <div className="flex items-center gap-3">
-          <Checkbox
-            id="allowReview"
-            checked={allowReview}
-            onCheckedChange={(checked) => setAllowReview(checked === true)}
-          />
-          <Label htmlFor="allowReview" className="text-sm">
-            Permitir revisão por pesquisadores
-          </Label>
-        </div>
+        {showMin && (
+          <div className="space-y-2">
+            <Label htmlFor="minResponses" className="text-sm">
+              Mínimo de codificações para entrar na fila de comparação
+            </Label>
+            <Input
+              id="minResponses"
+              type="number"
+              min={2}
+              max={maxMinResponses(props.memberCount)}
+              value={min}
+              onChange={(e) => setMin(e.target.value)}
+              aria-invalid={minError !== null}
+              aria-describedby={minError ? "minResponsesHelp minResponsesError" : "minResponsesHelp"}
+            />
+            <p id="minResponsesHelp" className="text-xs text-muted-foreground">
+              Vale para a fila e para o sorteio. O gabarito aceita dois
+              pesquisadores que concordam, mesmo com um mínimo maior.
+            </p>
+            {minError && (
+              <p id="minResponsesError" role="alert" className="text-xs text-destructive">
+                {minError}
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="flex items-start gap-3">
           <Switch
@@ -209,7 +190,7 @@ export function RulesForm(props: RulesFormProps) {
           </div>
         </div>
 
-        <Button onClick={handleSave} disabled={isPending} className="w-full">
+        <Button onClick={handleSave} disabled={isPending || minError !== null} className="w-full">
           {isPending ? "Salvando..." : saved ? "Salvo!" : "Salvar Regras"}
         </Button>
       </CardContent>

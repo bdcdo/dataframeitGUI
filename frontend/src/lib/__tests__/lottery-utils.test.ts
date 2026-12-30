@@ -1,3 +1,4 @@
+import { compareDefaultsForMode } from "@/lib/compare-filters";
 import { describe, it, expect } from "vitest";
 import {
   createRng,
@@ -268,13 +269,13 @@ describe("filterComparisonEligible", () => {
       expect(filterComparisonEligible(d, "compare_humans", 2)).toEqual([]);
     });
 
-    it("null (projeto legado) cai no gate por humanos", () => {
-      expect(ids(filterComparisonEligible(docs, null, 1))).toEqual([
-        "h1",
-        "h1llm",
-        "h2",
-        "h2llm",
-      ]);
+    // O mínimo gravado só vale em compare_humans. Com 1 nos demais modos, o
+    // sorteio distribuía documento que a fila, que pede 2, não mostra.
+    it.each([null, "none", "auto_review_llm"])("%s: vale o piso de 2 da fila, e não o mínimo gravado", (mode) => {
+      for (const configured of [1, 5]) {
+        expect(ids(filterComparisonEligible(docs, mode, configured))).toEqual(["h2", "h2llm"]);
+        expect(compareDefaultsForMode(mode, configured).minHumans).toBe(2);
+      }
     });
 
     it("auto_review_llm (default do DB) cai no gate por humanos, ignorando o LLM", () => {

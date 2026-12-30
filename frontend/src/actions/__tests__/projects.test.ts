@@ -29,6 +29,7 @@ vi.mock("@/lib/auth", () => ({
 let rpcCalls: RpcCall[];
 let writeCalls: WriteCall[];
 let dbError: { code?: string; message: string } | null;
+let membersError: { message: string } | null;
 
 vi.mock("@/lib/supabase/server", () => ({
   createSupabaseServer: async () =>
@@ -42,8 +43,14 @@ vi.mock("@/lib/supabase/server", () => ({
       },
       // updateOrThrow exige ao menos uma linha alcançada pelo UPDATE, que só
       // alcança o projeto pedido.
-      tableData: { projects: [{ id: "project-1" }, { id: "project-2" }] },
-      queryErrors: { "projects:update": dbError },
+      tableData: {
+        projects: [{ id: "project-1" }, { id: "project-2" }],
+        project_members: [
+          ...["a", "b", "c"].map((id) => ({ id, project_id: "project-1" })),
+          { id: "d", project_id: "project-2" },
+        ],
+      },
+      queryErrors: { "projects:update": dbError, "project_members:select": membersError },
     }),
 }));
 
@@ -51,6 +58,7 @@ beforeEach(() => {
   rpcCalls = [];
   writeCalls = [];
   dbError = null;
+  membersError = null;
   hoisted.redirect.mockClear();
   hoisted.revalidatePath.mockClear();
 });
@@ -135,6 +143,32 @@ describe("updateProject — modo de automação", () => {
     const { updateProject } = await import("@/actions/projects");
     expect(await updateProject("project-1", { name: "Novo nome" })).toEqual({});
     expect(writeCalls).toHaveLength(1);
+  });
+});
+
+// O formulário mandava 0 com o campo vazio, e 1 ou 50 passavam sem aviso.
+describe("updateProject: mínimo de codificações", () => {
+  const updateMin = async (min: number) => {
+    const { updateProject } = await import("@/actions/projects");
+    return updateProject("project-1", { min_responses_for_comparison: min });
+  };
+
+  it.each([2, 3])("grava %d num projeto de 3 membros", async (min) => {
+    expect(await updateMin(min)).toEqual({});
+    expect(writeCalls.map((w) => w.payload)).toEqual([{ min_responses_for_comparison: min }]);
+  });
+
+  it.each([0, 1, 4, 50, 2.5, NaN])("recusa %d sem tocar no banco", async (min) => {
+    expect((await updateMin(min)).error).toMatch(/de 2 a 3/);
+    expect(writeCalls).toEqual([]);
+  });
+
+  it("sem saber quantos membros há, não grava", async () => {
+    membersError = { message: "timeout" };
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect((await updateMin(2)).error).toMatch(/Não foi possível salvar/);
+    expect(writeCalls).toEqual([]);
+    consoleError.mockRestore();
   });
 });
 

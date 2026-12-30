@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { previewSchemaImpact } from "@/actions/schema-impact";
-import { changedQuestions, hasImpact, type SchemaImpact } from "@/lib/schema-impact";
+import { changedQuestions, hasImpact, removedQuestions, type SchemaImpact } from "@/lib/schema-impact";
 import { actionErrorMessage } from "@/lib/server-error";
 import { isHumanField } from "@/lib/pydantic-field";
 import type { PydanticField } from "@/lib/types";
@@ -13,6 +13,8 @@ export interface SchemaImpactDialogProps {
   questions: string[];
   /** Das alteradas, as que quem codifica continua a responder. */
   askable: string[];
+  /** Das alteradas, as que saem do formulário. */
+  removed: string[];
   /** `null` enquanto conta. */
   preview: ImpactPreview | null;
   onOpenChange: (open: boolean) => void;
@@ -39,6 +41,7 @@ export function useSchemaImpactGuard(projectId: string): {
   const [pending, setPending] = useState<{
     questions: string[];
     askable: string[];
+    removed: string[];
     preview: ImpactPreview | null;
     settle: (keepAnswers: string[] | null) => void;
   } | null>(null);
@@ -56,7 +59,7 @@ export function useSchemaImpactGuard(projectId: string): {
         setPending((current) => (current?.settle === settle ? null : current));
         resolve(keepAnswers);
       };
-      setPending({ questions, askable, preview: null, settle });
+      setPending({ questions, askable, removed: removedQuestions(saved, draft), preview: null, settle });
       void previewSchemaImpact(projectId, draft, questions)
         .catch((e: unknown) => ({
           error: actionErrorMessage(e, "Não foi possível contar as respostas afetadas."),
@@ -73,6 +76,7 @@ export function useSchemaImpactGuard(projectId: string): {
     impactDialogProps: pending && {
       questions: pending.questions,
       askable: pending.askable,
+      removed: pending.removed,
       preview: pending.preview,
       onOpenChange: (open) => {
         if (!open) pending.settle(null);

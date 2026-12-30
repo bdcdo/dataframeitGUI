@@ -50,6 +50,8 @@ export interface ExportDataset {
   csv: ExportSheet;
   /** Células com vereditos divergentes, listadas em `DIVERGENCE_COLUMN`. */
   divergentCells: number;
+  /** Células que o consenso das respostas decidiu, sem veredito (`ORIGIN_COLUMN`). */
+  consensusCells: number;
 }
 
 export interface ExportDocument {
@@ -72,6 +74,7 @@ export interface ExportResponse {
   answer_field_hashes?: AnswerFieldHashes;
   /** Rascunho, pela régua da Comparação (`isSubmittedResponse`). */
   is_partial: boolean;
+  round_id?: string | null;
 }
 
 /** O valor e a proveniência da auto-revisão numa célula. */
@@ -136,6 +139,8 @@ export interface AssembleInput {
    * atribuído, e o motivo é sempre "aguarda arbitragem".
    */
   comparedDocumentIds?: ReadonlySet<string>;
+  /** id da rodada -> nome, para `ROUND_COLUMN`. */
+  roundLabels?: ReadonlyMap<string, string>;
 }
 
 // Colunas de controle do CSV unificado + reviewer_comments. Formam, junto dos
@@ -168,6 +173,19 @@ const SELF_COMPARISON_COLUMN = "autocomparacao";
 // de `DRAFT_COLUMN`. Decisão do LLM Insights que grava valor próprio, ou põe a
 // célula em discussão, substitui os vereditos e tira o campo daqui.
 const DIVERGENCE_COLUMN = "vereditos_divergentes";
+// Nas linhas de resposta, a rodada em que ela foi dada: a mesma pessoa pode ter
+// uma resposta por rodada no mesmo documento. No fim, como `DRAFT_COLUMN`.
+const ROUND_COLUMN = "rodada";
+// Na linha de Gabarito, de onde saiu cada célula decidida, na forma
+// "[campo] consenso | [campo] veredito". `source` diz "comparacao" em toda linha
+// de Gabarito, inclusive na que ninguém comparou, e fica assim porque há
+// scripts que filtram por ela. No fim, como `DRAFT_COLUMN`.
+const ORIGIN_COLUMN = "origem_gabarito";
+
+// "veredito": revisor na Comparação ou decisão no LLM Insights.
+// "consenso": duas ou mais respostas que concordam, sem ninguém comparar.
+// "um pesquisador": só ele respondeu o campo, e não há com quem concordar.
+type CellOrigin = "veredito" | "auto-revisão" | "consenso" | "um pesquisador" | "LLM";
 
 function formatDivergence(fieldName: string, { applied, overruled }: VerdictDivergence): string {
   const others = overruled.map((other) => `"${other.verdict}", de ${other.author}`).join("; ");
@@ -456,12 +474,20 @@ function cellConsensus(
   agree: (responses: ExportResponse[]) => boolean,
   totalResponses: number,
   minResponses: number,
-): string | null {
+): { value: string; origin: CellOrigin } | null {
   const floor = totalResponses >= minResponses;
   const allAgree = agree(applicable.all);
-  if (allAgree && floor) return groupValue(field.name, applicable.all, applicable.llm);
+  if (allAgree && floor) {
+    return {
+      value: groupValue(field.name, applicable.all, applicable.llm),
+      origin: applicable.all.length === 1 ? "um pesquisador" : "consenso",
+    };
+  }
   if (applicable.humans.length >= 2 && agree(applicable.humans)) {
-    return groupValue(field.name, allAgree ? applicable.all : applicable.humans, applicable.llm);
+    return {
+      value: groupValue(field.name, allAgree ? applicable.all : applicable.humans, applicable.llm),
+      origin: "consenso",
+    };
   }
   return null;
 }
@@ -542,8 +568,9 @@ function conditionOutcome(field: PydanticField, line: GabaritoLine, readOptionOn
 // ela confirma); com motivo, fica em branco nas Pendências (ver `judgedCell`).
 // `optionOnly` marca a célula que só a opção `fillFromLlm` decidiu (ver
 // `GabaritoLine`); com valor, é a que o LLM preencheu e vai para "Só LLM".
+// `origin` acompanha o valor decidido; o branco que a condição pede não a tem.
 type CellOutcome =
-  | { value: string | undefined; optionOnly?: true; notApplicable?: true }
+  | { value: string | undefined; origin?: CellOrigin; optionOnly?: true; notApplicable?: true }
   | { reason: string; notApplicable?: true };
 
 // Uma célula com julgamento explícito (veredito do revisor, decisão do LLM
@@ -563,14 +590,14 @@ type CellOutcome =
 // filho que, com esse pai, nunca terá valor. O julgamento em branco que a
 // condição confirma sai marcado como não aplicável, como o branco dela; na
 // linha ele continua `""`, como antes da marca.
-function judgedCell(field: PydanticField, line: GabaritoLine, cell: string): CellOutcome {
+function judgedCell(field: PydanticField, line: GabaritoLine, cell: string, origin: CellOrigin): CellOutcome {
   const parent = field.condition?.field;
   const gate = conditionOutcome(field, line, false);
   if (parent && gate && "value" in gate) {
     if (cell === "") return { value: cell, notApplicable: true };
     if (!NOT_A_VALUE.has(cell)) return { reason: PENDING_REASON.contradiction(parent), notApplicable: true };
   }
-  return { value: cell };
+  return { value: cell, origin };
 }
 
 // Uma célula sem veredito: o valor que ela recebe ou o motivo de ficar em
@@ -584,7 +611,7 @@ function resolveCell(
   ctx: CellContext,
 ): CellOutcome {
   const auto = ctx.autoReview.get(cellKey(docId, field.name));
-  if (auto && AUTO_REVIEW_CELL[auto.provenance] === "decidido") return judgedCell(field, line, formatExportValue(auto.answer));
+  if (auto && AUTO_REVIEW_CELL[auto.provenance] === "decidido") return judgedCell(field, line, formatExportValue(auto.answer), "auto-revisão");
   const applicable = applicableResponses(field, doc);
   const uncoded = applicable.humans.length === 0;
   const gate = conditionOutcome(field, line, uncoded);
@@ -594,7 +621,7 @@ function resolveCell(
   if (uncoded) return uncodedCell(field, applicable, ctx.fillFromLlm);
   const agree = groupAgreement(field, applicable, ctx.equivalencesByField.get(field.name) ?? []);
   const consensus = cellConsensus(field, applicable, agree, doc.all.length, ctx.minResponses);
-  if (consensus !== null) return { value: consensus };
+  if (consensus !== null) return consensus;
   const signals = pendingSignals(field, doc, applicable, agree, ctx.minResponses);
   return { reason: pendingReason(docId, field.name, ctx, signals) };
 }
@@ -607,7 +634,7 @@ function resolveCell(
 // depois da codificação), e o branco precisa de quem o preencha.
 function uncodedCell(field: PydanticField, applicable: DocResponses, fillFromLlm: boolean): CellOutcome {
   const llmCell = fillFromLlm && applicable.llm ? formatExportValue(applicable.llm.answers?.[field.name]) : "";
-  if (llmCell !== "") return { value: llmCell, optionOnly: true };
+  if (llmCell !== "") return { value: llmCell, origin: "LLM", optionOnly: true };
   return { reason: applicable.all.length > 0 ? PENDING_REASON.llmOnly : PENDING_REASON.nobody };
 }
 
@@ -693,7 +720,7 @@ function resolveDocCells(
   fields: PydanticField[],
   ctx: CellContext,
 ): DocCells {
-  const cells: DocCells = { filled: new Map(), notApplicable: new Set(), pending: [], fromLlm: [] };
+  const cells: DocCells = { filled: new Map(), origins: new Map(), notApplicable: new Set(), pending: [], fromLlm: [] };
   const line: GabaritoLine = { row: {}, optionOnly: new Set() };
   for (const field of fields) {
     if (field.target === "llm_only") line.optionOnly.add(field.name);
@@ -702,7 +729,7 @@ function resolveDocCells(
       cells.pending.push([field.name, PENDING_REASON.discussion]);
       continue;
     }
-    const outcome = verdict !== undefined ? judgedCell(field, line, verdict) : resolveCell(docId, field, doc, line, ctx);
+    const outcome = verdict !== undefined ? judgedCell(field, line, verdict, "veredito") : resolveCell(docId, field, doc, line, ctx);
     recordCell(cells, line, field, outcome);
   }
   return cells;
@@ -710,6 +737,7 @@ function resolveDocCells(
 
 interface DocCells {
   filled: Map<string, string>;
+  origins: Map<string, CellOrigin>;
   /** Células sem linha nas Pendências porque a condição não se cumpre. */
   notApplicable: Set<string>;
   pending: [string, string][];
@@ -726,6 +754,7 @@ function recordCell(cells: DocCells, line: GabaritoLine, field: PydanticField, o
     return;
   }
   if (outcome.value !== undefined) cells.filled.set(field.name, outcome.value);
+  if (outcome.origin) cells.origins.set(field.name, outcome.origin);
   if (outcome.notApplicable) cells.notApplicable.add(field.name);
   if (outcome.optionOnly) {
     line.optionOnly.add(field.name);
@@ -754,14 +783,16 @@ function resolveOpenCells(input: {
 }): OpenCells {
   const responsesByDoc = groupBy(input.responses, (r) => r.document_id);
   const filledByDoc = new Map<string, Map<string, string>>();
+  const originsByDoc = new Map<string, Map<string, CellOrigin>>();
   const notApplicableByDoc = new Map<string, Set<string>>();
   const pendingRows: string[][] = [];
   const llmOnlyRows: string[][] = [];
   for (const { id: docId } of input.baseDocs) {
     const doc = splitResponses(responsesByDoc.get(docId));
     const verdictFields = input.verdictsByDoc.get(docId)?.fields;
-    const { filled, notApplicable, pending, fromLlm } = resolveDocCells(docId, doc, verdictFields, input.exportableFields, input.ctx);
+    const { filled, origins, notApplicable, pending, fromLlm } = resolveDocCells(docId, doc, verdictFields, input.exportableFields, input.ctx);
     if (filled.size > 0) filledByDoc.set(docId, filled);
+    originsByDoc.set(docId, origins);
     notApplicableByDoc.set(docId, notApplicable);
     // Entram nas Pendências os documentos que têm linha no Gabarito ou alguma
     // codificação humana. Documento só com a resposta do LLM (e, com
@@ -774,11 +805,12 @@ function resolveOpenCells(input: {
     for (const [fieldName, reason] of pending) pendingRows.push([displayId, title, fieldName, reason]);
     for (const fieldName of fromLlm) llmOnlyRows.push([displayId, title, fieldName]);
   }
-  return { filledByDoc, notApplicableByDoc, pendingRows, llmOnlyRows };
+  return { filledByDoc, originsByDoc, notApplicableByDoc, pendingRows, llmOnlyRows };
 }
 
 interface OpenCells {
   filledByDoc: Map<string, Map<string, string>>;
+  originsByDoc: Map<string, Map<string, CellOrigin>>;
   /** Separado de `filledByDoc` para não mudar quais documentos têm linha no Gabarito. */
   notApplicableByDoc: Map<string, Set<string>>;
   pendingRows: string[][];
@@ -849,6 +881,8 @@ export function assembleExport(input: AssembleInput): ExportDataset {
     DRAFT_COLUMN,
     SELF_COMPARISON_COLUMN,
     DIVERGENCE_COLUMN,
+    ROUND_COLUMN,
+    ORIGIN_COLUMN,
     ...fieldNames,
   ]);
   // Reserva `document_text` só quando há coluna de texto: assim uma coluna
@@ -882,7 +916,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
     cells, baseReviews, fieldByName, coderIdsByDocument(baseResponses), input.equivalences, input.reviewerNames,
   );
   applyExportResolutions(verdictsByDoc, errorResolutions, identity, fieldNameSet);
-  const { filledByDoc, notApplicableByDoc, pendingRows, llmOnlyRows } = resolveOpenCells({
+  const { filledByDoc, originsByDoc, notApplicableByDoc, pendingRows, llmOnlyRows } = resolveOpenCells({
     baseDocs,
     identity,
     exportableFields,
@@ -908,6 +942,9 @@ export function assembleExport(input: AssembleInput): ExportDataset {
 
   const sourceOf = (respondentType: string): string =>
     respondentType === "llm" ? "llm" : "codificacao";
+  const roundCell = (r: ExportResponse): string => (r.round_id && input.roundLabels?.get(r.round_id)) || "";
+  const originCell = (docId: string): string =>
+    [...(originsByDoc.get(docId) ?? [])].map(([name, origin]) => `[${name}] ${origin}`).join(" | ");
   const responseFieldCells = (r: ExportResponse): string[] =>
     exportableFields.map((f) => formatExportValue(r.answers?.[f.name]));
   const verdictFieldCells = (docId: string): string[] =>
@@ -942,6 +979,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
       "source",
       ...fieldNames,
       DRAFT_COLUMN,
+      ROUND_COLUMN,
     ],
     rows: baseResponses.map((r) => {
       const info = identity.get(r.document_id)!;
@@ -953,6 +991,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
         sourceOf(r.respondent_type),
         ...responseFieldCells(r),
         draftCell(r),
+        roundCell(r),
       ];
     }),
   };
@@ -972,6 +1011,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
       REVIEWER_COMMENTS,
       SELF_COMPARISON_COLUMN,
       DIVERGENCE_COLUMN,
+      ORIGIN_COLUMN,
     ],
     rows: gabaritoIds.map((docId) => {
       const info = identity.get(docId)!;
@@ -983,6 +1023,7 @@ export function assembleExport(input: AssembleInput): ExportDataset {
         (verdictsByDoc.get(docId)?.comments ?? []).join(" | "),
         selfComparisonCell(docId),
         divergencesOf(docId).join(" | "),
+        originCell(docId),
       ];
     }),
   };
@@ -1015,6 +1056,8 @@ export function assembleExport(input: AssembleInput): ExportDataset {
       draftCell(r),
       "",
       "",
+      roundCell(r),
+      "",
     ];
   });
   const verdictCsvRows = gabaritoIds.map((docId) => {
@@ -1031,6 +1074,8 @@ export function assembleExport(input: AssembleInput): ExportDataset {
       "",
       selfComparisonCell(docId),
       divergencesOf(docId).join(" | "),
+      "",
+      originCell(docId),
     ];
   });
   // Linha source=documento apenas para documentos SEM resposta E SEM gabarito.
@@ -1050,6 +1095,8 @@ export function assembleExport(input: AssembleInput): ExportDataset {
         "",
         "",
         "",
+        "",
+        "",
       ];
     });
 
@@ -1062,6 +1109,8 @@ export function assembleExport(input: AssembleInput): ExportDataset {
       DRAFT_COLUMN,
       SELF_COMPARISON_COLUMN,
       DIVERGENCE_COLUMN,
+      ROUND_COLUMN,
+      ORIGIN_COLUMN,
     ],
     rows: [...responseCsvRows, ...verdictCsvRows, ...documentoCsvRows],
   };
@@ -1075,5 +1124,8 @@ export function assembleExport(input: AssembleInput): ExportDataset {
     llmOnly: llmOnlySheet,
     csv: csvSheet,
     divergentCells: gabaritoIds.reduce((total, docId) => total + divergencesOf(docId).length, 0),
+    consensusCells: [...originsByDoc.values()].reduce(
+      (total, origins) => total + [...origins.values()].filter((origin) => origin === "consenso").length, 0,
+    ),
   };
 }
