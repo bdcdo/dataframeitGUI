@@ -556,17 +556,17 @@ describe("uploadDocuments — substituir mantém o que o arquivo não traz", () 
   };
   const replaceWith = async (doc: Parameters<Awaited<ReturnType<typeof loadUpload>>>[1][number]) => {
     const uploadDocuments = await loadUpload();
-    const result = await uploadDocuments("proj-1", [doc], false, {
+    await uploadDocuments("proj-1", [doc], false, {
       mode: "replace_and_add",
       duplicateMap: [{ csvIndex: 0, existingDocId: "id-1", matchType: "text_hash" }],
     });
     const args = rpcCalls[0]?.args as { p_duplicate_updates: Record<string, unknown>[] } | undefined;
-    return { result, update: args?.p_duplicate_updates[0] };
+    return args?.p_duplicate_updates[0];
   };
 
   it("título e ID não mapeados ficam, e as colunas novas se somam às antigas", async () => {
     tableData.documents = [current];
-    const { update } = await replaceWith({
+    const update = await replaceWith({
       text: "T",
       metadata: {
         original_row: { texto: "T", classe: "Agravo", vara: "2ª" },
@@ -587,14 +587,13 @@ describe("uploadDocuments — substituir mantém o que o arquivo não traz", () 
 
   it("coluna mapeada vence, inclusive vazia", async () => {
     tableData.documents = [current];
-    const { update } = await replaceWith({ text: "T", title: "", external_id: "PROC-002" });
+    const update = await replaceWith({ text: "T", title: "", external_id: "PROC-002" });
     expect(update).toMatchObject({ title: null, external_id: "PROC-002" });
   });
 
   it("sem conseguir ler os valores atuais, não substitui nada", async () => {
     queryErrors["documents:select"] = { message: "timeout" };
-    const { result } = await replaceWith({ text: "T" });
-    expect(result.error).toBeTruthy();
+    await expect(replaceWith({ text: "T" })).rejects.toThrow("documentos a substituir");
     expect(rpcCalls).toHaveLength(0);
   });
 });

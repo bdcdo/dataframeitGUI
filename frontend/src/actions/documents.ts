@@ -223,15 +223,18 @@ async function buildDuplicateUpdates(
   documents: DocumentRow[],
   duplicateMap: DuplicateMatch[],
 ) {
-  const { data, error } = await fetchAllIn(duplicateMap.map((d) => d.existingDocId), (chunk) =>
-    supabase
-      .from("documents")
-      .select("id, title, external_id, metadata")
-      .eq("project_id", projectId)
-      .in("id", chunk),
+  const current = rowsOrThrow(
+    "Falha ao ler os documentos a substituir",
+    await fetchAllIn(duplicateMap.map((d) => d.existingDocId), (chunk) =>
+      supabase
+        .from("documents")
+        .select("id, title, external_id, metadata")
+        .eq("project_id", projectId)
+        .in("id", chunk),
+    ),
   );
-  const currentById = new Map(data.map((d) => [d.id, d]));
-  const updates = duplicateMap.map(({ csvIndex, existingDocId }) => {
+  const currentById = new Map(current.map((d) => [d.id, d]));
+  return duplicateMap.map(({ csvIndex, existingDocId }) => {
     const doc = documents[csvIndex];
     const current = currentById.get(existingDocId);
     return {
@@ -246,7 +249,6 @@ async function buildDuplicateUpdates(
       ),
     };
   });
-  return { data: updates, error };
 }
 
 // Revalida o cache de documentos do projeto: os paths dinâmicos de config e de
@@ -355,13 +357,10 @@ export async function uploadDocuments(
       metadata: doc.metadata || null,
     }));
 
-    const [{ rows, skippedExisting, skippedInBatch }, updatesRead] = await Promise.all([
+    const [{ rows, skippedExisting, skippedInBatch }, duplicateUpdates] = await Promise.all([
       filterActiveExternalIdConflicts(supabase, projectId, baseRows),
       buildDuplicateUpdates(supabase, projectId, documents, duplicateMap),
     ]);
-    if (updatesRead.error) {
-      return { error: documentsServerError("leitura dos documentos a substituir", updatesRead.error, UPLOAD_FAILED) };
-    }
     const skipped = skippedExisting + skippedInBatch;
 
     // Transação única (issue #284): delete reviews/responses + reset assignments
@@ -373,7 +372,7 @@ export async function uploadDocuments(
       p_project_id: projectId,
       p_existing_doc_ids: existingDocIds,
       p_delete_responses: !!options?.deleteResponses,
-      p_duplicate_updates: updatesRead.data,
+      p_duplicate_updates: duplicateUpdates,
       p_new_documents: rows,
     });
     if (error) {
