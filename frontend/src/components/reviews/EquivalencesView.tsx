@@ -7,6 +7,8 @@ import { toast } from "sonner";
 import { formatDate } from "@/lib/date-format";
 import { plural } from "@/lib/utils";
 import { ChevronRight, Link2, Undo2 } from "lucide-react";
+import { ListFillNotice } from "@/components/shared/ListFillNotice";
+import { useProgressiveCount } from "@/hooks/useProgressiveCount";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -37,6 +39,9 @@ type UsageState =
   | { status: "loaded"; usage: Record<string, UsageDocument[]> }
   | { status: "error"; message: string };
 
+/** Altura de uma classe, por alto: guarda na rolagem o lugar das que faltam. */
+const CLASS_HEIGHT_PX = 80;
+
 export function EquivalencesView({
   projectId,
   fields,
@@ -46,6 +51,8 @@ export function EquivalencesView({
   fields: EquivalenceFieldView[];
   history: EquivalenceHistoryView[];
 }) {
+  const shownCount = useProgressiveCount(fields.length, { initial: 2, step: 6 });
+  const missingRows = fields.slice(shownCount).reduce((sum, field) => sum + field.classes.length, 0);
   return (
     <div className="mx-auto max-w-5xl space-y-4 p-4">
       <div className="space-y-1">
@@ -60,12 +67,14 @@ export function EquivalencesView({
 
       <EquivalencesSummary fields={fields} />
 
-      {fields.map((field) => (
+      {fields.slice(0, shownCount).map((field) => (
         // A chave muda quando as equivalências do campo mudam (desfazer +
         // refresh): a seção remonta e "onde se aplica" volta a ser carregável,
         // em vez de mostrar o mapa calculado com as classes de antes.
         <FieldSection key={fieldSignature(field)} projectId={projectId} field={field} />
       ))}
+
+      {missingRows > 0 && <ListFillNotice height={missingRows * CLASS_HEIGHT_PX} />}
 
       {history.length > 0 && <HistorySection history={history} />}
     </div>

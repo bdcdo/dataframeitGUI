@@ -12,12 +12,8 @@ import { ExcludeDocumentsDialog } from "./ExcludeDocumentsDialog";
 import { RestoreDocumentsDialog } from "./RestoreDocumentsDialog";
 import { HardDeleteDocumentsDialog } from "./HardDeleteDocumentsDialog";
 
-type DocSummary = DocumentSummary & {
-  created_at?: string;
-};
-
 interface DocumentsPageClientProps {
-  documents: DocSummary[];
+  documents: DocumentSummary[];
   projectId?: string;
   showExcluded?: boolean;
 }

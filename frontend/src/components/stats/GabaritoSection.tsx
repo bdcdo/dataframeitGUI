@@ -85,7 +85,9 @@ export function GabaritoSection({ comment, projectId }: GabaritoSectionProps) {
           )}
         </Button>
       </CollapsibleTrigger>
-      <CollapsibleContent>
+      {/* Só montado aberto: fechado, o do Radix mede o layout da página ao
+          montar, e com centenas de cards isso somava segundos. */}
+      {gabaritoOpen && <CollapsibleContent>
         <div className="mt-1 space-y-1.5 rounded-md bg-muted/50 p-3">
           <div className="flex items-center gap-2">
             <span className="text-xs font-medium">
@@ -137,7 +139,7 @@ export function GabaritoSection({ comment, projectId }: GabaritoSectionProps) {
             </p>
           ) : null}
         </div>
-      </CollapsibleContent>
+      </CollapsibleContent>}
     </Collapsible>
   );
 }

@@ -8,7 +8,6 @@ import { formatVerdictAnswer } from "@/lib/reviews/verdict-format";
 import { formatDate } from "@/lib/date-format";
 import {
   type ReviewComment,
-  type ResponseSnapshotEntry,
   TYPE_LABELS,
   TYPE_COLORS,
   formatVerdictLabel,
@@ -91,7 +90,7 @@ export function SplitCommentItem({
       {/* Responses (inline, from snapshot) */}
       {snapshot && snapshot.length > 0 && (
         <div className="space-y-0.5 rounded-md bg-muted/50 p-2">
-          {snapshot.map((r: ResponseSnapshotEntry) => (
+          {snapshot.map((r) => (
             <div
               key={r.id}
               className={cn(

@@ -15,7 +15,8 @@ vi.mock("next/navigation", () => ({ useRouter: () => router }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }));
 vi.mock("@/actions/stats", () => ({}));
 vi.mock("@/actions/equivalences", () => ({}));
-vi.mock("@/actions/project-comments", () => ({}));
+const { resolveProjectComment } = vi.hoisted(() => ({ resolveProjectComment: vi.fn() }));
+vi.mock("@/actions/project-comments", () => ({ resolveProjectComment }));
 vi.mock("@/actions/suggestions", () => ({}));
 vi.mock("@/actions/schema", () => ({}));
 const { cycleAssignment } = vi.hoisted(() => ({ cycleAssignment: vi.fn() }));
@@ -50,9 +51,9 @@ vi.mock("@/components/stats/LlmErrorCard", () => ({
   },
 }));
 vi.mock("@/components/stats/CommentCard", () => ({
-  CommentCard: ({ comment }: { comment: { id: string } }) => {
+  CommentCard: ({ comment, isPending, onResolve }: { comment: { id: string }; isPending: boolean; onResolve: () => void }) => {
     draws.push(comment.id);
-    return null;
+    return <button type="button" aria-busy={isPending} onClick={onResolve}>resolver {comment.id}</button>;
   },
 }));
 vi.mock("@/components/shared/AddNoteButton", () => ({
@@ -156,15 +157,38 @@ describe("redesenho das listas longas", () => {
     expect(draws).toEqual([]);
   });
 
-  it("buscar nos comentários não redesenha os cards que ficam", () => {
+  describe("comentários", () => {
     const comments = ids.map((id) => ({
       id, documentId: id, documentTitle: `Documento ${id}`, fieldName: "campo1", fieldDescription: "Pergunta 1",
       verdict: "anotacao", comment: "texto", reviewerName: "ana", resolvedAt: null, createdAt: "2026-01-01T00:00:00Z",
       chosenResponseId: null, source: "anotacao" as const, responseSnapshot: null,
     }));
-    render(<ReviewCommentsView projectId="p1" comments={comments} fields={[]} isCoordinator={false} schemaBaseline={{ revision: 0 }} />);
-    search(/Buscar documento/, "Doc");
-    expect(draws.filter((id) => ids.includes(id))).toEqual([]);
+    const view = <ReviewCommentsView projectId="p1" comments={comments} fields={[]} isCoordinator={false} schemaBaseline={{ revision: 0 }} />;
+    const drawn = () => draws.filter((id) => ids.includes(id));
+
+    it("buscar não redesenha os cards que ficam", () => {
+      render(view);
+      search(/Buscar documento/, "Doc");
+      expect(drawn()).toEqual([]);
+    });
+
+    it("resolver só redesenha o card clicado, e outro clique espera o servidor", async () => {
+      let finish: (result: object) => void = () => {};
+      resolveProjectComment.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+      render(view);
+      draws.length = 0;
+      await act(async () => { fireEvent.click(screen.getByText("resolver d2")); });
+      expect(new Set(drawn())).toEqual(new Set(["d2"]));
+      expect(screen.getByText("resolver d2").getAttribute("aria-busy")).toBe("true");
+      await act(async () => { fireEvent.click(screen.getByText("resolver d3")); });
+      expect(resolveProjectComment).toHaveBeenCalledTimes(1);
+
+      await act(async () => { finish({ error: "Falhou" }); });
+      expect(screen.getByText("resolver d2").getAttribute("aria-busy")).toBe("false");
+      await act(async () => { fireEvent.click(screen.getByText("resolver d3")); });
+      expect(resolveProjectComment).toHaveBeenCalledTimes(2);
+      await act(async () => { finish({}); });
+    });
   });
 
   it("buscar no gabarito não redesenha os documentos que ficam", () => {

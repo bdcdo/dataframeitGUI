@@ -3,6 +3,7 @@ import type { PydanticField } from "@/lib/types";
 import type { ReviewComment } from "@/lib/reviews/comment-types";
 import { invalidReasonOf } from "@/lib/review-validity";
 import { profileDisplayName } from "@/lib/respondent-names";
+import { snapshotEntries } from "@/lib/reviews/response-snapshot";
 import { acknowledgmentIsCurrent } from "@/lib/reviews/verdict-acknowledgment";
 
 /* ── Raw row shapes (subset de colunas realmente usadas por cada mapper) ── */
@@ -123,8 +124,11 @@ export function mapReviewComments(
     // deixa de ser apresentado como gabarito (`review-validity.ts`).
     verdictInvalidReason: invalidReasonOf(r, fieldMap.get(r.field_name)),
     source: "review",
+    // Sem as justificativas: nenhum card as mostra, e eram a maior parte do peso da aba.
     responseSnapshot:
-      (r.response_snapshot as ReviewComment["responseSnapshot"]) ?? null,
+      snapshotEntries(r.response_snapshot)?.map(({ id, respondent_name, respondent_type, answer }) => ({
+        id, respondent_name, respondent_type, answer,
+      })) ?? null,
   }));
 }
 

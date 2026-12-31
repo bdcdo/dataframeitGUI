@@ -13,6 +13,8 @@ vi.mock("sonner", () => ({ toast: { error: vi.fn(), info: vi.fn(), success: vi.f
 vi.mock("@/actions/stats", () => ({}));
 vi.mock("@/actions/equivalences", () => ({}));
 vi.mock("@/actions/schema", () => ({}));
+vi.mock("@/actions/project-comments", () => ({}));
+vi.mock("@/actions/suggestions", () => ({}));
 const { cycleAssignment } = vi.hoisted(() => ({ cycleAssignment: vi.fn() }));
 vi.mock("@/actions/assignments", () => ({ cycleAssignment }));
 // O card de verdade custa CPU demais para montar dezenas de vezes por teste.
@@ -20,7 +22,18 @@ vi.mock("@/components/stats/LlmErrorCard", () => ({
   LlmErrorCard: ({ error }: { error: { documentTitle: string } }) => <article>{error.documentTitle}</article>,
 }));
 
+vi.mock("@/components/stats/CommentCard", () => ({
+  CommentCard: ({ comment }: { comment: { documentTitle: string } }) => <article>{comment.documentTitle}</article>,
+}));
+vi.mock("@/components/ui/checkbox", () => ({
+  Checkbox: (props: { "aria-label"?: string; checked?: boolean | string; onCheckedChange?: (checked: boolean) => void }) => (
+    <button type="button" aria-label={props["aria-label"]} onClick={() => props.onCheckedChange?.(!props.checked)} />
+  ),
+}));
+
 import { AssignmentTable } from "@/components/assignments/AssignmentTable";
+import { DocumentList } from "@/components/documents/DocumentList";
+import { ReviewCommentsView } from "@/components/stats/ReviewCommentsView";
 import { LlmInsightsView } from "@/components/stats/LlmInsightsView";
 
 beforeAll(() => warmUpJsdom(), 30_000);
@@ -120,5 +133,43 @@ describe("atribuições", () => {
     await fillIn();
     expect(rows()).toBe(documents.length);
     expect(screen.queryByText(/^Carregando o/)).toBeNull();
+  });
+});
+
+describe("comentários e documentos", () => {
+  const TOTAL = 200;
+  const titles = Array.from({ length: TOTAL }, (_, i) => `Documento ${i}.`);
+  const shown = () => [...document.querySelectorAll("article")].map((card) => card.textContent);
+  const search = (placeholder: RegExp, value: string) =>
+    fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value } });
+
+  it("comentários: conta e busca na lista inteira, e termina completa e na ordem", async () => {
+    render(<ReviewCommentsView projectId="p1" fields={[]} isCoordinator={false} schemaBaseline={{ revision: 0 }}
+      comments={titles.map((documentTitle, i) => ({
+        id: `c${i}`, documentId: `d${i}`, documentTitle, fieldName: "x", fieldDescription: "Pergunta", verdict: "anotacao", comment: "texto",
+        reviewerName: "ana", resolvedAt: null, createdAt: "2026-01-01T00:00:00Z", chosenResponseId: null, source: "anotacao" as const, responseSnapshot: null,
+      }))} />);
+    expect(shown()).toHaveLength(20);
+    expect(screen.getByText("Carregando o restante da lista…")).toBeTruthy();
+    expect(screen.getByText(`${TOTAL} comentários`)).toBeTruthy();
+    search(/Buscar documento/, "Documento 199.");
+    expect(shown()).toEqual(["Documento 199."]);
+    search(/Buscar documento/, "");
+    await fillIn();
+    expect(shown()).toEqual(titles);
+    expect(screen.queryByText(/^Carregando o/)).toBeNull();
+  });
+
+  it("documentos: marcar todos alcança os que ainda não apareceram", async () => {
+    const onToggleMany = vi.fn();
+    const documents = titles.slice(0, 80).map((title, i) => ({ id: `d${i}`, title, external_id: null }));
+    render(<DocumentList documents={documents} onSelect={vi.fn()} selectedIds={new Set()} onToggleSelect={vi.fn()} onToggleMany={onToggleMany} />);
+    const rows = () => document.querySelectorAll("tbody tr").length;
+    expect(rows()).toBe(40);
+    expect(screen.getByText("80 docs")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Selecionar todos os documentos filtrados" }));
+    expect(onToggleMany).toHaveBeenCalledWith(documents.map((d) => d.id), true);
+    await fillIn();
+    expect(rows()).toBe(80);
   });
 });

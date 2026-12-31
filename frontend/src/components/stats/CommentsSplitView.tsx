@@ -31,7 +31,7 @@ export function CommentsSplitView({
   const [showResolved, setShowResolved] = useState(false);
   const { docGroups, docIndex, setDocIndex, currentGroup, currentDocId } =
     useDocGroupNavigation(comments, initialDocId);
-  const { isPending, handleResolve, handleReopen } = useCommentResolution(projectId);
+  const { activeId, handleResolve, handleReopen } = useCommentResolution(projectId);
   const { text: currentText, pdfUrl, loading: loadingText } = useDocumentText(
     projectId,
     currentDocId,
@@ -65,7 +65,7 @@ export function CommentsSplitView({
             comments={currentGroup.comments}
             showResolved={showResolved}
             onShowResolvedChange={setShowResolved}
-            isPending={isPending}
+            isPending={activeId !== null}
             onResolve={handleResolve}
             onReopen={handleReopen}
           />
