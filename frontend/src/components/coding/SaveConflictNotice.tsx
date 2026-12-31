@@ -60,8 +60,9 @@ export function SaveConflictNotice({ conflict, fields, disabled, onKeepMine, onU
       <div className="flex items-start gap-2">
         <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden />
         <p role="alert" className="flex-1">
-          As respostas deste documento mudaram depois que ele foi aberto aqui, em outra aba ou outro
-          computador. Seu envio não foi gravado, e o que você digitou continua no formulário.
+          As respostas deste documento mudaram depois que ele foi aberto aqui: em outra aba, em outro
+          computador ou num envio seu que terminou em erro. Este envio não foi gravado, e o que você
+          digitou continua no formulário.
         </p>
         <Button size="sm" variant="outline" onClick={onUseSaved} disabled={disabled}>
           Usar as gravadas
@@ -82,7 +83,7 @@ export function SaveConflictNotice({ conflict, fields, disabled, onKeepMine, onU
             <thead>
               <tr className="text-xs text-muted-foreground">
                 <th scope="col" className="pr-3 font-medium">Pergunta</th>
-                <th scope="col" className="pr-3 font-medium">Sua resposta</th>
+                <th scope="col" className="pr-3 font-medium">No seu envio</th>
                 <th scope="col" className="font-medium">Gravada</th>
               </tr>
             </thead>

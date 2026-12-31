@@ -79,7 +79,10 @@ function answersArbitrary(fields: PydanticField[]): fc.Arbitrary<Answers> {
     });
 }
 
-const schemaWithAnswers = schemaArbitrary(5).chain((fields) =>
+// Opção feita só de espaços é branco, e escolhê-la não responde a pergunta.
+const hasBlankOption = (field: PydanticField) => field.options?.some((option) => option.trim() === "");
+
+const schemaWithAnswers = schemaArbitrary(5).filter((fields) => !fields.some(hasBlankOption)).chain((fields) =>
   answersArbitrary(fields).map((answers) => ({ fields, answers })),
 );
 

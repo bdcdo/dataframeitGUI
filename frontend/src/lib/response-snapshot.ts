@@ -113,11 +113,19 @@ interface BuildPersistedResponseSnapshotParams {
 function withoutUnseen(
   fields: PydanticField[],
   answers: Record<string, unknown>,
-  presentedHashes: Readonly<Record<string, string>>,
+  {
+    presentedHashes,
+    rawSubmittedAnswers,
+  }: Pick<BuildPersistedResponseSnapshotParams, "presentedHashes" | "rawSubmittedAnswers">,
 ): Record<string, unknown> {
   if (Object.keys(presentedHashes).length === 0) return answers;
   const unseen = new Set(
-    fields.filter(({ name, hash }) => hash && !hasOwn(presentedHashes, name)).map(({ name }) => name),
+    fields
+      .filter(
+        ({ name, hash }) =>
+          hash && !hasOwn(presentedHashes, name) && !hasOwn(rawSubmittedAnswers, name),
+      )
+      .map(({ name }) => name),
   );
   return Object.fromEntries(Object.entries(answers).filter(([name]) => !unseen.has(name)));
 }
@@ -349,7 +357,10 @@ export function buildPersistedResponseSnapshot({
   const presentedAnswers =
     fields.length === 0
       ? {}
-      : withoutUnseen(fields, sanitizeStoredAnswers(fields, storedAnswers), presentedHashes);
+      : withoutUnseen(fields, sanitizeStoredAnswers(fields, storedAnswers), {
+          presentedHashes,
+          rawSubmittedAnswers,
+        });
   const submittedAnswers = dropHiddenConditionals(fields, withoutBlankTexts(rawSubmittedAnswers));
   const reconciled = reconcileAnswers(
     storedAnswers,

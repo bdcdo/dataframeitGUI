@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, type RefObject } from "react";
 import { toast } from "sonner";
 import { useBrowseDocuments } from "@/hooks/useBrowseDocuments";
 import { useDocumentForCoding, type CodingDocument } from "@/hooks/useDocumentForCoding";
@@ -45,8 +45,11 @@ function useRefusedSave({
   markDirty,
   markClean,
   submitConfirmed,
+  recordDraft,
+  draftRef,
   invalidate,
-}: Pick<UseBrowseCodingParams, "markDirty" | "markClean" | "submitConfirmed"> & {
+}: Pick<UseBrowseCodingParams, "markDirty" | "markClean" | "submitConfirmed" | "recordDraft"> & {
+  draftRef: RefObject<CodingDraft | null>;
   docId: string | null;
   doc: CodingDocument | null | undefined;
   invalidate: (docId: string) => void;
@@ -59,9 +62,14 @@ function useRefusedSave({
 
   const handleKeepMine = useCallback(() => {
     if (!conflict) return;
+    const { source, sent, current } = conflict;
+    const { id } = source.document;
     setRefused({ ...conflict, kept: true });
-    markDirty(conflict.source.document.id);
-  }, [conflict, markDirty]);
+    markDirty(id);
+    // Como no modo Atribuídos: a cópia local passa a se medir pela gravada.
+    submitConfirmed(id, { answers: current.answers, notes: current.notes });
+    recordDraft(id, draftRef.current ?? sent);
+  }, [conflict, draftRef, markDirty, submitConfirmed, recordDraft]);
 
   // Rebuscar o documento remonta o formulário com o que está gravado agora.
   const handleUseSaved = useCallback(() => {
@@ -127,18 +135,21 @@ export function useBrowseCoding({
     invalidate: invalidateBrowseDoc,
   } = useDocumentForCoding(projectId, browseDocId);
 
+  // Rascunho atual reportado pelo BrowseDocCoder. Ref (não estado) para não
+  // entrar no render.
+  const browseDraftRef = useRef<CodingDraft | null>(null);
+
   const { conflict, openedVersion, setRefused, handleKeepMine, handleUseSaved } = useRefusedSave({
     docId: browseDocId,
     doc: browseDoc,
     markDirty,
     markClean,
     submitConfirmed,
+    recordDraft,
+    draftRef: browseDraftRef,
     invalidate: invalidateBrowseDoc,
   });
 
-  // Rascunho atual reportado pelo BrowseDocCoder. Ref (não estado) para não
-  // entrar no render.
-  const browseDraftRef = useRef<CodingDraft | null>(null);
   // Guarda de reentrância dos saves de browse: impede que um duplo-clique em
   // "Enviar"/"Voltar" dispare save/markResponded duas vezes antes do
   // setSubmitting re-renderizar e desabilitar os botões.

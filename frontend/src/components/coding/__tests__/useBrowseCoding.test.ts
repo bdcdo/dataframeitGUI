@@ -278,9 +278,11 @@ describe("useBrowseCoding — a resposta mudou em outra aba", () => {
   });
 
   it("manter as minhas: o próximo envio parte da versão que a pessoa viu", async () => {
-    const { view } = await refused();
+    const { view, params } = await refused();
     act(() => view.result.current.handleKeepMine());
     expect(view.result.current.conflict).toBeNull();
+    expect(params.submitConfirmed).toHaveBeenCalledWith("b1", { answers: { q: "outra aba" }, notes: "" });
+    expect(params.recordDraft).toHaveBeenLastCalledWith("b1", { answers: { q: "minha" }, notes: "" });
     await send(view);
     expect(mockSave.mock.calls.map(([, , , opts]) => opts.openedVersion)).toEqual(["v1", "v2"]);
   });

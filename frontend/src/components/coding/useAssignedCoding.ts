@@ -197,8 +197,6 @@ interface UseAssignedCodingParams extends ServerCoding {
     updates: Record<string, string | null>,
     opts?: { scroll?: boolean },
   ) => void;
-  /** Rebusca a página: a fila, as respostas gravadas e as perguntas em aberto. */
-  refresh: () => void;
 }
 
 // O que o servidor entregou e o que a tela mostra do documento aberto.
@@ -260,11 +258,14 @@ function useConflictDecision({
   markDirty,
   markClean,
   submitConfirmed,
-  refresh,
+  recordDraft,
+  shown,
 }: Pick<
   UseAssignedCodingParams,
-  "fields" | "markDirty" | "markClean" | "submitConfirmed" | "refresh"
+  "fields" | "markDirty" | "markClean" | "submitConfirmed" | "recordDraft"
 > & {
+    /** O formulário como está na tela. */
+    shown: CodingSnapshot;
     docId: string | undefined;
     server: ServerCoding;
     conflicts: AssignedState["conflicts"];
@@ -272,14 +273,20 @@ function useConflictDecision({
   }) {
   const { confirmedFields, setConfirmed } = useConfirmedQuestions(fields, docId);
   const conflict: SaveConflict | null = conflicts[docId ?? ""] ?? null;
+  const { answers: shownAnswers, notes: shownNotes } = shown;
 
   // Sujo mesmo sem edição: o formulário difere do que está gravado, por decisão da
   // pessoa, e um refresh não pode trocá-lo antes do envio.
   const handleKeepMine = useCallback(() => {
     if (!docId || !conflict) return;
-    dispatch({ type: "rebase", docId, server, version: conflict.current.version });
+    const { answers, notes, version } = conflict.current;
+    dispatch({ type: "rebase", docId, server, version });
     markDirty(docId);
-  }, [docId, conflict, server, dispatch, markDirty]);
+    // A cópia local passa a se medir pela gravada: voltar ao valor de quando o
+    // documento abriu ainda é edição.
+    submitConfirmed(docId, { answers, notes });
+    recordDraft(docId, { answers: shownAnswers, notes: shownNotes });
+  }, [docId, conflict, server, dispatch, markDirty, submitConfirmed, recordDraft, shownAnswers, shownNotes]);
 
   const handleUseSaved = useCallback(() => {
     if (!docId || !conflict) return;
@@ -289,9 +296,7 @@ function useConflictDecision({
     for (const name of confirmedFields) setConfirmed(name, false);
     markClean(docId);
     submitConfirmed(docId, { answers, notes });
-    // A fila e as perguntas em aberto ainda são as de antes da outra gravação.
-    refresh();
-  }, [docId, conflict, dispatch, confirmedFields, setConfirmed, markClean, submitConfirmed, refresh]);
+  }, [docId, conflict, dispatch, confirmedFields, setConfirmed, markClean, submitConfirmed]);
 
   const reportRefusal = useCallback(
     (id: string, { error, current }: SaveRefusal, sent: CodingSnapshot) => {
@@ -334,7 +339,6 @@ export function useAssignedCoding({
   openInBrowse,
   updateDocParam,
   setParams,
-  refresh,
 }: UseAssignedCodingParams) {
   const [state, dispatch] = useReducer(reducer, undefined, (): AssignedState => ({
     open: openAt(sortedDocuments, initialDocIndex),
@@ -372,7 +376,8 @@ export function useAssignedCoding({
     markDirty,
     markClean,
     submitConfirmed,
-    refresh,
+    recordDraft,
+    shown: { answers: docAnswers, notes: docNotes },
   });
 
   // Guarda de reentrância dos saves: liga antes do await e desliga no `finally`.

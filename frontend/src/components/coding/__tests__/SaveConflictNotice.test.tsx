@@ -26,7 +26,7 @@ describe("SaveConflictNotice", () => {
     expect(lines).toHaveLength(2);
     expect(lines[0]).toBe("Qual o medicamento?minhaoutra");
     expect(lines[1]).toMatch(/^Notas e sugestõesnota minha/);
-    expect(screen.getByRole("alert").textContent).toContain("Seu envio não foi gravado");
+    expect(screen.getByRole("alert").textContent).toContain("Este envio não foi gravado");
   });
 
   it("diferença só em pergunta que o formulário não tem: diz isso, sem tabela vazia", () => {

@@ -58,7 +58,7 @@ async function loadCodingQueue(
       supabase
         .from("responses")
         .select(
-          "id, document_id, answers, answer_field_hashes, justifications, round_id, schema_version_major, schema_version_minor, schema_version_patch, is_partial, updated_at",
+          "id, document_id, answers, answer_field_hashes, justifications, round_id, schema_version_major, schema_version_minor, schema_version_patch, is_partial, is_latest, updated_at",
         )
         .eq("project_id", projectId)
         .eq("respondent_id", userId)
@@ -96,8 +96,8 @@ function splitPendingExclusions(
 
 // Por documento, a resposta e quando ela foi salva (`updated_at`), que alimenta a
 // ordenação "codificados recentemente" (#108). Dado antigo pode ter
-// duas respostas do mesmo documento na rodada: vale a mais recente, e não
-// a de maior id.
+// duas respostas do mesmo documento na rodada: vale a vigente, que é a que o envio
+// substitui, e, sem nenhuma, a mais recente.
 function indexResponses(
   responses: Awaited<ReturnType<typeof loadCodingQueue>>["responses"],
 ) {
@@ -107,13 +107,16 @@ function indexResponses(
       answers: Record<string, unknown>;
       answer_field_hashes: AnswerFieldHashes;
       justifications: Record<string, unknown> | null;
+      is_latest: boolean;
     }
   >();
   const codedAtByDoc: Record<string, string> = {};
-  const oldestFirst = responses.toSorted((a, b) =>
-    (a.updated_at ?? "") < (b.updated_at ?? "") ? -1 : 1,
+  const currentLast = responses.toSorted(
+    (a, b) =>
+      Number(a.is_latest) - Number(b.is_latest) ||
+      ((a.updated_at ?? "") < (b.updated_at ?? "") ? -1 : 1),
   );
-  for (const r of oldestFirst) {
+  for (const r of currentLast) {
     responseByDoc.set(r.document_id, {
       answers: (r.answers as Record<string, unknown>) ?? {},
       answer_field_hashes: r.answer_field_hashes as AnswerFieldHashes,
@@ -123,6 +126,7 @@ function indexResponses(
       schema_version_minor: r.schema_version_minor,
       schema_version_patch: r.schema_version_patch,
       is_partial: r.is_partial,
+      is_latest: r.is_latest,
     });
     if (r.updated_at) codedAtByDoc[r.document_id] = r.updated_at;
   }
@@ -291,7 +295,7 @@ export default async function CodePage({
     // Fronteira de leitura do modo Atribuídos — mesma primitiva do modo
     // Explorar (getDocumentForCoding), que lê o mesmo dado por outro caminho.
     existingAnswers[d.id] = sanitizeStoredAnswers(allFields, r.answers);
-    existingVersions[d.id] = responseVersion(r);
+    existingVersions[d.id] = r.is_latest ? responseVersion(r) : null;
     if (r.justifications) {
       existingJustifications[d.id] = r.justifications;
     }

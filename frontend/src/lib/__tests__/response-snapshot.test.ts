@@ -714,6 +714,9 @@ describe("buildPersistedResponseSnapshot: pergunta alterada", () => {
     const existing = { answers: { q1: "a", q9: "outra aba" }, provenance: parseAnswerProvenance({ q1: "novo", q9: "h9" }) };
     const fields = [q(), later];
     expect(build({ fields, existing, rawSubmittedAnswers: { q1: "b" } }).persistedAnswers).toEqual({ q1: "b", q9: "outra aba" });
+    // Enviada de volta igual, por uma tela que não sabia da pergunta: não é revisão.
+    const old = { ...existing, provenance: parseAnswerProvenance({ q1: "novo", q9: "h8" }) };
+    expect(hashes(build({ fields, existing: old, rawSubmittedAnswers: { q1: "a", q9: "outra aba" } }))?.q9).toBe("h8");
     // Mostrada e retirada, sai.
     expect(
       build({ fields, existing, rawSubmittedAnswers: { q1: "b" }, presentedHashes: { q1: "novo", q9: "h9" } }).persistedAnswers,

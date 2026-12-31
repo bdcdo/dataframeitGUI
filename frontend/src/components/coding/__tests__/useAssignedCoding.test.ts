@@ -62,7 +62,6 @@ function setup(overrides?: {
     openInBrowse: vi.fn(),
     updateDocParam: vi.fn(),
     setParams: vi.fn(),
-    refresh: vi.fn(),
   };
   const view = renderHook(() => useAssignedCoding(params));
   return { view, params, dirty };
@@ -441,7 +440,7 @@ describe("useAssignedCoding — a resposta mudou em outra aba", () => {
   });
 
   it("manter as minhas: o próximo envio parte da versão que a pessoa viu", async () => {
-    const { view, dirty } = open();
+    const { view, dirty, params } = open();
     refuse();
     act(() => view.result.current.handleAnswer("q1", "minha"));
     await submit(view);
@@ -450,6 +449,9 @@ describe("useAssignedCoding — a resposta mudou em outra aba", () => {
     expect(view.result.current.docAnswers).toEqual({ q1: "minha" });
     expect(dirty.has("d1")).toBe(true);
     expect(mockSave).toHaveBeenCalledTimes(1);
+    // A cópia local passa a partir da gravada, com o que está na tela.
+    expect(params.submitConfirmed).toHaveBeenCalledWith("d1", { answers: { q1: "outra aba" }, notes: "nota de lá" });
+    expect(params.recordDraft).toHaveBeenLastCalledWith("d1", { answers: { q1: "minha" }, notes: "" });
     mockSave.mockResolvedValueOnce({ success: true, missingRequiredFields: ["q2"], version: "v3" });
     await submit(view);
     expect(sentVersions()).toEqual(["v1", "v2"]);
@@ -468,7 +470,6 @@ describe("useAssignedCoding — a resposta mudou em outra aba", () => {
     expect(view.result.current.docNotes).toBe("nota de lá");
     expect(dirty.has("d1")).toBe(false);
     expect(params.submitConfirmed).toHaveBeenCalledWith("d1", { answers: { q1: "outra aba" }, notes: "nota de lá" });
-    expect(params.refresh).toHaveBeenCalledOnce();
   });
 
   it("confirmar uma pergunta prende a resposta mostrada, e o refresh não a troca", async () => {
