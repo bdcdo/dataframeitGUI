@@ -1,0 +1,26 @@
+[
+  {
+    "name": "sem descrição nem instruções",
+    "description": null,
+    "template": null,
+    "prompt": "Voce e um assistente de pesquisa especializado em analise de conteudo.\nAnalise o documento fornecido e responda as perguntas de classificacao.\n\n## Instrucoes gerais\n- Leia o documento completo antes de classificar.\n- Baseie suas respostas exclusivamente no conteudo do documento.\n- Se houver ambiguidade, escolha a opcao mais conservadora.\n- Para campos de texto, seja conciso e objetivo.\n\nTexto a analisar:\n{texto}"
+  },
+  {
+    "name": "descrição e instruções, aparadas como o str.strip() do Python",
+    "description": "  Estudo sobre liminares.\n\u0085",
+    "template": "\u001fFoque no dispositivo.\n\nIgnore a ementa.\n",
+    "prompt": "Voce e um assistente de pesquisa especializado em analise de conteudo.\nAnalise o documento fornecido e responda as perguntas de classificacao.\n\n## Instrucoes gerais\n- Leia o documento completo antes de classificar.\n- Baseie suas respostas exclusivamente no conteudo do documento.\n- Se houver ambiguidade, escolha a opcao mais conservadora.\n- Para campos de texto, seja conciso e objetivo.\n\n## Contexto do estudo\nEstudo sobre liminares.\n\n## Instrucoes adicionais\nFoque no dispositivo.\n\nIgnore a ementa.\n\nTexto a analisar:\n{texto}"
+  },
+  {
+    "name": "seções só com espaço em branco ficam de fora",
+    "description": "  ",
+    "template": "\n",
+    "prompt": "Voce e um assistente de pesquisa especializado em analise de conteudo.\nAnalise o documento fornecido e responda as perguntas de classificacao.\n\n## Instrucoes gerais\n- Leia o documento completo antes de classificar.\n- Baseie suas respostas exclusivamente no conteudo do documento.\n- Se houver ambiguidade, escolha a opcao mais conservadora.\n- Para campos de texto, seja conciso e objetivo.\n\nTexto a analisar:\n{texto}"
+  },
+  {
+    "name": "quem já posicionou {texto} não ganha a cauda",
+    "description": null,
+    "template": "Documento: {texto}\nResponda.",
+    "prompt": "Voce e um assistente de pesquisa especializado em analise de conteudo.\nAnalise o documento fornecido e responda as perguntas de classificacao.\n\n## Instrucoes gerais\n- Leia o documento completo antes de classificar.\n- Baseie suas respostas exclusivamente no conteudo do documento.\n- Se houver ambiguidade, escolha a opcao mais conservadora.\n- Para campos de texto, seja conciso e objetivo.\n\n## Instrucoes adicionais\nDocumento: {texto}\nResponda."
+  }
+]

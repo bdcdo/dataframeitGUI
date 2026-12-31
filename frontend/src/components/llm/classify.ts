@@ -7,6 +7,7 @@
 // inconsistentes com badges. Mudou aqui? Atualize o backend tambem.
 
 import type { LlmResponseRecord } from "@/actions/llm";
+import { hasMissingAnswers } from "@/lib/llm-coverage";
 
 export type ResponseStatus = "complete" | "partial" | "empty";
 
@@ -20,5 +21,5 @@ export function classifyResponse(r: LlmResponseRecord): ResponseStatus {
     return true;
   });
   if (!hasValue) return "empty";
-  return r.is_partial ? "partial" : "complete";
+  return hasMissingAnswers(r) ? "partial" : "complete";
 }

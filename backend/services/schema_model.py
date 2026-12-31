@@ -68,14 +68,17 @@ def _subfields(field: dict[str, Any]) -> list[dict[str, Any]]:
     return [] if _is_choice(field) else field.get("subfields") or []
 
 
+def subfield_is_expected(field: dict[str, Any], subfield: dict[str, Any]) -> bool:
+    """Se a resposta da pergunta composta fica incompleta sem este subcampo."""
+    return (
+        bool(subfield.get("required")) and field.get("subfield_rule") != "at_least_one"
+    )
+
+
 def _subfield_is_required(field: dict[str, Any], subfield: dict[str, Any]) -> bool:
     """Sob "pelo menos um", nenhum é obrigatório sozinho; sob condição, também
     não: um grupo oculto obrigaria o LLM a inventar o valor."""
-    return (
-        bool(subfield.get("required"))
-        and field.get("subfield_rule") != "at_least_one"
-        and not field.get("condition")
-    )
+    return subfield_is_expected(field, subfield) and not field.get("condition")
 
 
 def _annotation(field: dict[str, Any]) -> Any:

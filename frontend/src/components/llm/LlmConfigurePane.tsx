@@ -12,6 +12,7 @@ import { ModelConfigCard } from "./ModelConfigCard";
 
 interface LlmConfigurePaneProps {
   projectId: string;
+  projectDescription: string | null;
   promptTemplate: string;
   config: LlmConfig;
   pydanticFields: PydanticField[] | null;
@@ -26,6 +27,7 @@ interface LlmConfigurePaneProps {
  */
 export function LlmConfigurePane({
   projectId,
+  projectDescription,
   promptTemplate: initialPrompt,
   config: initialConfig,
   pydanticFields,
@@ -44,7 +46,12 @@ export function LlmConfigurePane({
           configuração do modelo que a execução usa.
         </span>
       </p>
-      <PromptCard projectId={projectId} prompt={prompt} setPrompt={setPrompt} />
+      <PromptCard
+        projectId={projectId}
+        projectDescription={projectDescription}
+        prompt={prompt}
+        setPrompt={setPrompt}
+      />
       <ModelConfigCard
         projectId={projectId}
         config={config}

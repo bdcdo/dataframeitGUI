@@ -16,7 +16,7 @@ def _kwargs(**overrides):
         dfi_status="processed",
         pre_prune_keys=[],
         post_prune_keys=[],
-        answered_count=0,
+        missing=[],
         active_expected_count=0,
     )
     base.update(overrides)
@@ -55,13 +55,20 @@ def test_partial_coverage_message():
             is_partial=True,
             pre_prune_keys=["q1", "q2"],
             post_prune_keys=["q1"],
-            answered_count=1,
+            missing=["q2", "q3", "q4", "q5"],
             active_expected_count=5,
         )
     )
     assert msg is not None
     assert msg.startswith("cobertura baixa (1/5)")
     assert "post_prune_keys=['q1']" in msg
+
+
+def test_cobertura_incompleta_acima_do_limite_lista_o_que_faltou():
+    msg = _build_llm_error_message(
+        **_kwargs(missing=["q3", "q4"], active_expected_count=4)
+    )
+    assert msg == "cobertura incompleta (2/4); sem resposta: q3, q4"
 
 
 def test_healthy_response_returns_none():

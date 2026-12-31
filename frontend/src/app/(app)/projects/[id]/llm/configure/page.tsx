@@ -20,7 +20,7 @@ export default async function LlmConfigurePage({
   const projectRead = await supabase
     .from("projects")
     .select(
-      "prompt_template, llm_provider, llm_model, llm_kwargs, pydantic_fields, schema_revision"
+      "description, prompt_template, llm_provider, llm_model, llm_kwargs, pydantic_fields, schema_revision"
     )
     .eq("id", id)
     .maybeSingle();
@@ -44,6 +44,7 @@ export default async function LlmConfigurePage({
   return (
     <LlmConfigurePane
       projectId={id}
+      projectDescription={project?.description ?? null}
       promptTemplate={project?.prompt_template ?? ""}
       config={{
         llm_provider: provider,

@@ -2,6 +2,7 @@
 
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { PostgrestWriteError } from "@/lib/supabase/rls-guard";
+import { MISSING_ANSWERS_FILTER } from "@/lib/llm-coverage";
 
 export interface LlmRunRecord {
   id: string;
@@ -73,23 +74,22 @@ export async function getLlmRunStats(
   // partial. is_latest muda quando uma run posterior roda nos mesmos docs, o
   // que inflaria artificialmente a contagem de parciais de runs antigas.
   const [
-    { count: complete, error: completeError },
+    { count: total, error: totalError },
     { count: partial, error: partialError },
   ] = await Promise.all([
     supabase
       .from("responses")
       .select("id", { count: "exact", head: true })
-      .eq("llm_job_id", jobId)
-      .eq("is_partial", false),
+      .eq("llm_job_id", jobId),
     supabase
       .from("responses")
       .select("id", { count: "exact", head: true })
       .eq("llm_job_id", jobId)
-      .eq("is_partial", true),
+      .or(MISSING_ANSWERS_FILTER),
   ]);
-  if (completeError) throw new PostgrestWriteError(completeError);
+  if (totalError) throw new PostgrestWriteError(totalError);
   if (partialError) throw new PostgrestWriteError(partialError);
-  return { current: complete ?? 0, partial: partial ?? 0 };
+  return { current: (total ?? 0) - (partial ?? 0), partial: partial ?? 0 };
 }
 
 export interface LlmResponseRecord {

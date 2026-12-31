@@ -68,7 +68,12 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="ID",
         help="restringe a estes documentos (o --filter-mode vale dentro deles)",
     )
-    run.add_argument("--filter-mode", choices=FILTER_MODES, default="all")
+    run.add_argument(
+        "--filter-mode",
+        choices=FILTER_MODES,
+        help="padrão: all, com confirmação se já houver resposta do LLM; "
+        "escolher o modo aqui dispensa a pergunta (use em scripts)",
+    )
     run.add_argument(
         "--max-response-count",
         type=_non_negative,
@@ -95,9 +100,53 @@ def _validate_run_args(parser: argparse.ArgumentParser, args) -> None:
         parser.error("--filter-mode random_sample exige --sample-size")
     if args.filter_mode == "max_responses" and args.max_response_count is None:
         parser.error("--filter-mode max_responses exige --max-response-count")
+    # Sem o modo, estas opções seriam ignoradas e a run cobriria tudo.
+    if args.filter_mode is None and args.sample_size is not None:
+        parser.error("--sample-size exige --filter-mode random_sample")
+    if args.filter_mode is None and args.max_response_count is not None:
+        parser.error("--max-response-count exige --filter-mode max_responses")
     if args.documents is not None:
         # Mantém a ordem e tira repetidos: o runner lê cada id uma vez.
         args.documents = list(dict.fromkeys(args.documents))
+
+
+def _confirm_redo(sb, args) -> bool:
+    """Se a run sem modo escolhido pode refazer o que o LLM já respondeu.
+
+    Só pergunta quando `--filter-mode` não veio: quem escreveu o modo já disse o
+    que quer rodar, e é assim que um script declara a intenção, sem uma segunda
+    opção para dispensar a pergunta.
+    """
+    answered, total = llm_runner.count_answered_documents(
+        sb, args.project, args.documents
+    )
+    if not answered:
+        return True
+    print(
+        f"{answered} de {total} documento(s) já têm resposta do LLM e serão "
+        "refeitos: cada um paga o provedor de novo, e a resposta nova toma o "
+        "lugar da atual na Comparação.",
+        file=sys.stderr,
+    )
+    if not sys.stdin.isatty():
+        print(
+            "Sem terminal para confirmar, nada foi executado. Escolha o modo: "
+            "--filter-mode all refaz todos; --filter-mode pending roda só os "
+            "que faltam.",
+            file=sys.stderr,
+        )
+        return False
+    print("Refazer? [s/N] ", end="", file=sys.stderr, flush=True)
+    try:
+        confirmed = input().strip().lower() in ("s", "sim")
+    except (EOFError, KeyboardInterrupt):
+        confirmed = False
+    if not confirmed:
+        print(
+            "Nada foi executado. Para rodar só os que faltam: --filter-mode pending.",
+            file=sys.stderr,
+        )
+    return confirmed
 
 
 def _report_progress(job_id: str, stop: threading.Event) -> None:
@@ -180,6 +229,10 @@ def _close_interrupted_run(job_id: str, error: BaseException) -> None:
 
 def run(args) -> int:
     sb = get_supabase()
+    # Antes da checagem de execução viva: a pergunta pode ficar minutos à espera,
+    # e outra execução começaria nesse intervalo.
+    if args.filter_mode is None and not _confirm_redo(sb, args):
+        return 1
     cleaned = llm_runner.mark_stale_runs_as_error(sb, args.project)
     if cleaned:
         print(f"{cleaned} execução(ões) abandonada(s) marcada(s) como erro.")
@@ -194,6 +247,7 @@ def run(args) -> int:
             file=sys.stderr,
         )
         return 1
+    filter_mode = args.filter_mode or "all"
 
     job_id = str(uuid.uuid4())
     stop = threading.Event()
@@ -201,14 +255,14 @@ def run(args) -> int:
         target=_report_progress, args=(job_id, stop), daemon=True
     )
     try:
-        llm_runner.init_job(job_id, args.project, args.filter_mode)
+        llm_runner.init_job(job_id, args.project, filter_mode)
         print(f"Execução {job_id} iniciada.")
         reporter.start()
         llm_runner.run_llm(
             job_id,
             args.project,
             args.documents,
-            args.filter_mode,
+            filter_mode,
             args.max_response_count,
             args.sample_size,
         )
@@ -229,9 +283,12 @@ def run(args) -> int:
         f"{state['processed_partial']} parciais, "
         f"{state['processed_empty']} vazios)."
     )
-    notice = llm_runner.without_text_notice(state["skipped_without_text"])
-    if notice:
-        print(notice)
+    for notice in (
+        llm_runner.coverage_notice(state),
+        llm_runner.without_text_notice(state["skipped_without_text"]),
+    ):
+        if notice:
+            print(notice)
     if state["status"] != "completed":
         for message in state["errors"]:
             print(message, file=sys.stderr)

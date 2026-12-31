@@ -15,6 +15,7 @@ Os testes de #828 atravessam o dataframeit instalado com cliente LLM local.
 import logging
 import sys
 import warnings
+from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -72,6 +73,9 @@ NESTED_FIELDS = [
         subfields=[{"key": "doenca", "label": "Doença", "required": True}],
     )
 ]
+
+_AUTOR = {"key": "autor", "label": "Autor", "required": True}
+_REU = {"key": "reu", "label": "Réu"}
 
 CONDITIONAL_NESTED_FIELDS = [
     _field("has_doc", "Tem documento?", type="single", options=["Sim", "Não"]),
@@ -1160,6 +1164,8 @@ def test_run_llm_linha_do_callback_publica_o_mesmo_que_o_laco_do_frame():
             "processed_complete": 0,
             "processed_partial": 0,
             "processed_empty": 0,
+            "questions_expected": 0,
+            "questions_missing": Counter(),
             "last_progress_persist": 0.0,
         }
         publisher = _RowPublisher(sb, JOB_ID, estado, prepared, 0.5, run)
@@ -1701,6 +1707,78 @@ def test_run_llm_partial_run_does_not_fail(monkeypatch):
     completion = _last_update_where(sb.table("llm_runs"), status="completed")
     assert completion is not None
     assert "Warnings (1 doc(s))" in completion["error_message"]
+
+
+def test_run_llm_metade_respondida_nao_e_completa(monkeypatch):
+    """Achado 19: 2 de 4 perguntas passa do limite, mas não é resposta completa.
+
+    A condicional que se aplica e veio sem valor conta como falta, e o texto em
+    branco também; a que não se aplica (doc-1) fica fora da conta.
+    """
+    fields = [
+        _field("tipo", "Tipo", type="single", options=["A", "B"]),
+        _field("nome", "Nome"),
+        _field("obs", "Observação"),
+        _field("motivo", "Motivo", condition={"field": "tipo", "equals": "A"}),
+    ]
+    sb = _build_supabase(_project_row(pydantic_fields=fields), _docs(2))
+
+    _run_llm_sync(
+        monkeypatch,
+        sb,
+        {
+            "doc-0": {"tipo": "A", "nome": "n", "obs": " "},
+            "doc-1": {"tipo": "B", "nome": "n", "obs": "o"},
+        },
+    )
+
+    state = _jobs[JOB_ID]
+    assert state["status"] == "completed"
+    assert (state["processed_complete"], state["processed_partial"]) == (1, 1)
+    por_doc = {row["document_id"]: row for row in _published_responses(sb)}
+    # O limite que tira a resposta da Comparação não mudou.
+    assert por_doc["doc-0"]["is_partial"] is False
+    assert por_doc["doc-0"]["is_latest"] is True
+    assert (
+        por_doc["doc-0"]["llm_error"]
+        == "cobertura incompleta (2/4); sem resposta: motivo, obs"
+    )
+    assert por_doc["doc-1"]["llm_error"] is None
+    completion = _last_update_where(sb.table("llm_runs"), status="completed")
+    assert completion is not None
+    assert completion["error_message"] == (
+        "Cobertura: 5 de 7 respostas esperadas, somando os documentos. Sem resposta: motivo (1 documento), obs (1 documento)."
+    )
+
+
+@pytest.mark.parametrize(
+    ("over", "value", "answered"),
+    [
+        ({}, "", False),
+        ({"required": False}, "", None),
+        ({"required": False}, "x", True),
+        ({"subfields": [_AUTOR, _REU]}, {"autor": "a", "reu": " "}, True),
+        ({"subfields": [_AUTOR, _REU]}, {"autor": "", "reu": "r"}, False),
+        (
+            {"subfields": [_AUTOR, _REU], "subfield_rule": "at_least_one"},
+            {"autor": "", "reu": "r"},
+            True,
+        ),
+    ],
+)
+def test_run_llm_cobertura_segue_a_regua_da_codificacao(
+    monkeypatch, over, value, answered
+):
+    """`answered=None`: a opcional em branco não entra na conta."""
+    fields = [_field("fixo", "Fixo"), _field("q", "Q", **over)]
+    row = {f"q__{k}": v for k, v in value.items()} if over.get("subfields") else None
+    sb = _build_supabase(_project_row(pydantic_fields=fields), _docs(1))
+
+    _run_llm_sync(monkeypatch, sb, {"doc-0": {"fixo": "f", **(row or {"q": value})}})
+
+    state = _jobs[JOB_ID]
+    assert state["questions_expected"] == (1 if answered is None else 2)
+    assert dict(state["questions_missing"]) == ({"q": 1} if answered is False else {})
 
 
 def test_run_llm_compromised_run_raises_runtime_error(monkeypatch):

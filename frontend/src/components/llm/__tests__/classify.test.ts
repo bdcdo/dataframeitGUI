@@ -66,6 +66,18 @@ describe("classifyResponse", () => {
     ).toBe("partial");
   });
 
+  it("retorna partial quando faltou resposta acima do limite de cobertura", () => {
+    expect(
+      classifyResponse(
+        record({
+          answers: { a: "valor" },
+          is_partial: false,
+          llm_error: "cobertura incompleta (1/2); sem resposta: b",
+        })
+      )
+    ).toBe("partial");
+  });
+
   it("retorna complete para lista nao vazia", () => {
     expect(
       classifyResponse(record({ answers: { a: ["x"] }, is_partial: false }))

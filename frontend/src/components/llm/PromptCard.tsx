@@ -7,16 +7,19 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { savePrompt } from "@/actions/schema";
+import { buildLlmPrompt } from "@/lib/llm-prompt";
 import { actionErrorMessage } from "@/lib/server-error";
 
 interface PromptCardProps {
   projectId: string;
+  projectDescription: string | null;
   prompt: string;
   setPrompt: Dispatch<SetStateAction<string>>;
 }
 
 export function PromptCard({
   projectId,
+  projectDescription,
   prompt,
   setPrompt,
 }: PromptCardProps) {
@@ -49,10 +52,8 @@ export function PromptCard({
       </CardHeader>
       <CardContent className="space-y-3">
         <p className="text-xs text-muted-foreground">
-          O prompt é montado automaticamente a partir da descrição do projeto e
-          das instruções de cada campo (help text no schema). Use o campo abaixo
-          para adicionar instruções complementares. O prompt final montado
-          pode ser conferido no CLI local, que executa o LLM.
+          O prompt junta instruções fixas, a descrição do projeto e o que você
+          escrever abaixo.
         </p>
 
         <div className="space-y-1.5">
@@ -66,6 +67,26 @@ export function PromptCard({
             placeholder="Adicione aqui instruções específicas que complementam o prompt automático..."
             className="min-h-[100px] resize-y text-sm"
           />
+        </div>
+
+        <div className="space-y-1.5">
+          <h3 id="llm-final-prompt" className="text-sm font-medium">
+            Prompt completo enviado ao modelo
+          </h3>
+          <p className="text-xs text-muted-foreground">
+            O documento entra no lugar de <code>{"{texto}"}</code>. As perguntas
+            seguem à parte, no formato da resposta: descrição, opções e
+            instruções de cada uma e, com as justificativas ligadas, o pedido de
+            justificativa.
+          </p>
+          <pre
+            role="region"
+            aria-labelledby="llm-final-prompt"
+            tabIndex={0}
+            className="max-h-80 overflow-auto rounded-md border bg-muted/50 p-3 font-sans text-xs break-words whitespace-pre-wrap"
+          >
+            {buildLlmPrompt(projectDescription, prompt)}
+          </pre>
         </div>
       </CardContent>
     </Card>

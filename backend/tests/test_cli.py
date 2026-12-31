@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import logging
+from collections import Counter
 
 import pytest
 
@@ -21,6 +23,8 @@ class _Calls:
         self.run: list[tuple] = []
         self.errors: list[tuple] = []
         self.alive = 0
+        self.counts = (0, 2)
+        self.counted: list[tuple] = []
 
 
 @pytest.fixture
@@ -46,6 +50,8 @@ def calls(monkeypatch) -> _Calls:
             "processed_complete": 0,
             "processed_partial": 0,
             "processed_empty": 0,
+            "questions_expected": 0,
+            "questions_missing": Counter(),
             "skipped_without_text": 0,
         }
 
@@ -54,6 +60,12 @@ def calls(monkeypatch) -> _Calls:
         return None, None
 
     monkeypatch.setattr(llm_runner, "mark_stale_runs_as_error", mark_stale)
+
+    def count_answered(sb, project_id, document_ids):
+        recorded.counted.append((project_id, document_ids))
+        return recorded.counts
+
+    monkeypatch.setattr(llm_runner, "count_answered_documents", count_answered)
     monkeypatch.setattr(llm_runner, "init_job", init_job)
     monkeypatch.setattr(llm_runner, "_persist_run_error", persist_error)
     return recorded
@@ -129,6 +141,73 @@ def test_run_com_erro_sai_com_1_e_mostra_a_mensagem(calls, monkeypatch, capsys):
 
     assert cli.main(["run", "--project", PROJECT]) == 1
     assert "deu errado" in capsys.readouterr().err
+
+
+class _Stdin(io.StringIO):
+    def __init__(self, text: str, *, tty: bool) -> None:
+        super().__init__(text)
+        self._tty = tty
+
+    def isatty(self) -> bool:
+        return self._tty
+
+
+@pytest.mark.parametrize(
+    ("answer", "code", "runs"),
+    [("s\n", 0, 1), ("SIM\n", 0, 1), ("n\n", 1, 0), ("\n", 1, 0), ("", 1, 0)],
+)
+def test_run_sem_modo_confirma_antes_de_refazer(
+    calls, monkeypatch, capsys, answer, code, runs
+):
+    _fake_run(calls, monkeypatch)
+    calls.counts = (3, 5)
+    monkeypatch.setattr("sys.stdin", _Stdin(answer, tty=True))
+
+    argv = ["run", "--project", PROJECT, "--documents", DOC_A]
+    assert cli.main(argv) == code
+    assert calls.counted == [(PROJECT, [DOC_A])]
+    assert "3 de 5 documento(s) já têm resposta do LLM" in capsys.readouterr().err
+    assert len(calls.init) == len(calls.run) == runs
+
+
+def test_run_sem_modo_e_sem_terminal_falha_antes_de_executar(
+    calls, monkeypatch, capsys
+):
+    _fake_run(calls, monkeypatch)
+    calls.counts = (3, 5)
+    monkeypatch.setattr("sys.stdin", _Stdin("s\n", tty=False))
+
+    assert cli.main(["run", "--project", PROJECT]) == 1
+    assert calls.init == [] and calls.run == []
+    assert "--filter-mode all" in capsys.readouterr().err
+
+
+def test_modo_escolhido_na_linha_de_comando_nao_pergunta(calls, monkeypatch):
+    _fake_run(calls, monkeypatch)
+    calls.counts = (3, 5)
+    monkeypatch.setattr("sys.stdin", _Stdin("", tty=False))
+
+    assert cli.main(["run", "--project", PROJECT, "--filter-mode", "all"]) == 0
+    assert calls.counted == []
+    assert calls.init == [(PROJECT, "all")]
+
+
+def test_run_mostra_a_cobertura(calls, monkeypatch, capsys):
+    _fake_run(calls, monkeypatch)
+    fake = llm_runner.run_llm
+
+    def run_llm(job_id, *args):
+        fake(job_id, *args)
+        llm_runner._jobs[job_id].update(
+            questions_expected=8, questions_missing=Counter(q4=1, q3=2)
+        )
+
+    monkeypatch.setattr(llm_runner, "run_llm", run_llm)
+
+    assert cli.main(["run", "--project", PROJECT]) == 0
+    out = capsys.readouterr().out
+    assert "Cobertura: 5 de 8 respostas esperadas" in out
+    assert "Sem resposta: q3 (2 documentos), q4 (1 documento)." in out
 
 
 def test_ctrl_c_fecha_a_run_como_erro(calls, monkeypatch):
@@ -210,6 +289,8 @@ def test_force_roda_mesmo_com_outra_execucao_viva(calls, monkeypatch):
         ["run", "--project", PROJECT, "--filter-mode", "random_sample"],
         ["run", "--project", PROJECT, "--filter-mode", "max_responses"],
         ["run", "--project", PROJECT, "--sample-size", "0"],
+        ["run", "--project", PROJECT, "--sample-size", "5"],
+        ["run", "--project", PROJECT, "--max-response-count", "1"],
         ["run", "--project", PROJECT, "--max-response-count", "-1"],
         ["run", "--project", PROJECT, "--documents", "nao-e-uuid"],
     ],
