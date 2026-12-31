@@ -134,11 +134,11 @@ describe("retryPendingArbitrations — agrupamento por (document_id, self_review
     expect(writeCalls).toHaveLength(0);
   });
 
-  it("sem árbitro elegível → conta o documento em stillNoPool", async () => {
-    tableData.field_reviews = [pendingReview("fr1", "doc1", "userA")];
+  it("sem árbitro elegível → conta cada caso em stillNoPool", async () => {
+    tableData.field_reviews = [pendingReview("fr1", "doc1", "userA"), pendingReview("fr2", "doc1", "userA")];
     rpcResults.assign_arbitrator = { data: 0 };
     const retry = await loadRetry();
-    expect(await retry("p1")).toEqual({ success: true, assigned: 0, stillNoPool: 1 });
+    expect(await retry("p1")).toEqual({ success: true, assigned: 0, stillNoPool: 2 });
   });
 
   it("acima de 1000 linhas, atribui todos os campos", async () => {

@@ -186,6 +186,34 @@ BEGIN
   RAISE NOTICE 'OK #656: apagar respostas reabre o assignment e limpa a data';
 END $$;
 
+-- ----- Apagar respostas não reabre tarefa de quem saiu do projeto -----
+DO $$
+DECLARE v_left uuid[];
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    ('88888888-8888-8888-8888-888888888888', 'atomic-replace-membro@example.test');
+  INSERT INTO public.project_members (project_id, user_id, role) VALUES
+    ('11111111-1111-1111-1111-111111111111', '88888888-8888-8888-8888-888888888888', 'pesquisador');
+  -- 7777… respondeu e não é mais membro; 8888… é.
+  INSERT INTO public.assignments (id, project_id, document_id, user_id, status, type, completed_at) VALUES
+    ('a0000000-0000-0000-0000-000000000001', '11111111-1111-1111-1111-111111111111', '33333333-3333-3333-3333-333333333333', '77777777-7777-7777-7777-777777777777', 'concluido', 'codificacao', now()),
+    ('a0000000-0000-0000-0000-000000000002', '11111111-1111-1111-1111-111111111111', '33333333-3333-3333-3333-333333333333', '88888888-8888-8888-8888-888888888888', 'concluido', 'codificacao', now()),
+    ('a0000000-0000-0000-0000-000000000003', '11111111-1111-1111-1111-111111111111', '33333333-3333-3333-3333-333333333333', '77777777-7777-7777-7777-777777777777', 'concluido', 'comparacao', now());
+  PERFORM public.replace_and_add_documents(
+    '11111111-1111-1111-1111-111111111111'::uuid,
+    ARRAY['33333333-3333-3333-3333-333333333333'::uuid], true, '[]'::jsonb, '[]'::jsonb);
+  SELECT array_agg(id ORDER BY id) INTO v_left FROM public.assignments
+    WHERE document_id = '33333333-3333-3333-3333-333333333333';
+  IF v_left IS DISTINCT FROM ARRAY['a0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000003']::uuid[] THEN
+    RAISE EXCEPTION 'FALHOU: codificação de quem saiu voltou a ocupar o documento (%)', v_left;
+  END IF;
+  IF (SELECT status FROM public.assignments WHERE id = 'a0000000-0000-0000-0000-000000000002') <> 'pendente' THEN
+    RAISE EXCEPTION 'FALHOU: codificação de membro não reabriu';
+  END IF;
+  DELETE FROM public.assignments WHERE document_id = '33333333-3333-3333-3333-333333333333';
+  RAISE NOTICE 'OK: apagar respostas só reabre tarefa de membro';
+END $$;
+
 -- ----- #181: apply_lottery_assignments(replace) descarta pendentes do tipo + insere -----
 DO $$
 DECLARE n_pend int; v_round_id uuid;

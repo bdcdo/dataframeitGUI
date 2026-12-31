@@ -1547,12 +1547,12 @@ BEGIN
   END IF;
 
   -- O lado positivo do mesmo contrato: a liberação existe, está no trigger e
-  -- alcança só o que é pendente — histórico iniciado/concluído sobrevive.
+  -- alcança tudo o que está em aberto, começado ou não. Só o concluído sobrevive.
   SELECT pg_get_functiondef(
     'public.release_pending_assignments_on_member_delete()'::regprocedure
   ) INTO definition;
   IF definition NOT ILIKE '%delete from public.assignments%'
-     OR definition NOT ILIKE '%pendente%'
+     OR definition NOT ILIKE '%a.status <> ''concluido''%'
   THEN
     RAISE EXCEPTION
       'FALHOU contrato: liberação de pendências não vive no trigger da membership';

@@ -5,10 +5,8 @@ import type { SupabaseServerClient } from "@/lib/supabase/server";
 // passa nas duas regras abaixo, e a aba (analyze/layout.tsx) só aparece quando
 // algum documento passa nas duas. As funções do banco que mexem na arbitragem
 // gravam assignments e field_reviews na mesma transação, mas nenhuma
-// constraint amarra uma tabela à outra, e um lado pode ficar sem o outro:
-// remover o membro apaga os assignments pendentes dele e deixa os field_reviews
-// com o árbitro (release_pending_assignments_on_member_delete). Por isso a
-// fila cruza as duas regras em vez de confiar numa só. A sincronia nos dados
+// constraint amarra uma tabela à outra, e um lado pode ficar sem o outro. Por
+// isso a fila cruza as duas regras em vez de confiar numa só. A sincronia nos dados
 // é conferida por um par de invariantes em scripts/invariants/check-invariants.ts:
 // `arbitragem-contestada-tem-assignment-aberto` e
 // `arbitragem-aberta-tem-contestacao-pendente`.

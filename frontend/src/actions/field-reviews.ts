@@ -351,7 +351,7 @@ export async function retryPendingArbitrations(
       });
       if (error) throw new PostgrestWriteError(error);
       if (data > 0) assigned += data;
-      else stillNoPool++;
+      else stillNoPool += reviews.length;
     }
 
     if (groups.size > 0) {

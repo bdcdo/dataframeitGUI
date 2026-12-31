@@ -688,7 +688,7 @@ describe("comparação sem divergência", () => {
     expect(await status(documentId, coordinator, "comparacao")).toBe("pendente");
 
     signIn(coordinator);
-    expect(await removeMember(memberId)).toBeUndefined();
+    expect((await removeMember(memberId)).error).toBeUndefined();
     expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
   });
 
@@ -699,8 +699,7 @@ describe("comparação sem divergência", () => {
     signIn(colleague);
     await save(documentId, FULL);
     signIn(coordinator);
-    expect(await removeMember(memberId)).toBeUndefined();
-    expect(await status(documentId, leaver)).toBe("em_andamento");
+    expect((await removeMember(memberId)).error).toBeUndefined();
     expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
   });
 
@@ -771,6 +770,126 @@ describe("desfazer a remoção de uma tarefa pendente", () => {
     expect(await restoreAssignments(projectId, documentId, researcher, removed!))
       .toEqual({ error: "Este documento já tem um revisor de comparação atribuído." });
     expect(await snapshot(documentId)).toEqual([expect.objectContaining({ user_id: colleague })]);
+  });
+});
+
+// Achado 17: a tarefa em andamento de quem saiu ocupava o documento sem aparecer.
+describe("remover um membro solta o trabalho em aberto", () => {
+  const tasks = (documentId: string) => rows("assignments", documentId, "user_id, type, status");
+
+  // Rita vota no resumo e sai no meio da comparação.
+  async function leftHalfway() {
+    const { userId: rita, memberId } = await createMember();
+    const documentId = await newDocument();
+    await seedResponse(documentId, researcher, { resumo: "A", observacao: "X" });
+    await seedResponse(documentId, colleague, { resumo: "B", observacao: "Y" });
+    await assign(documentId, rita, "comparacao");
+    signIn(rita);
+    expect((await vote(documentId, "resumo", "A")).error).toBeUndefined();
+    expect(await status(documentId, rita, "comparacao")).toBe("em_andamento");
+    signIn(coordinator);
+    expect((await removeMember(memberId)).error).toBeUndefined();
+    return { documentId, rita };
+  }
+
+  it("a comparação começada vai para outra pessoa pela tabela, e o voto dado fica com quem votou", async () => {
+    const { documentId, rita } = await leftHalfway();
+    expect(await tasks(documentId)).toEqual([]);
+    const { userId: beto } = await createMember();
+    // Vazio, codificação, comparação.
+    expect(await cycleAssignment(projectId, documentId, beto)).toEqual({});
+    expect(await cycleAssignment(projectId, documentId, beto)).toEqual({});
+    expect(await tasks(documentId)).toEqual([{ user_id: beto, type: "comparacao", status: "pendente" }]);
+    expect(await rows("reviews", documentId, "reviewer_id, field_name, verdict"))
+      .toEqual([{ reviewer_id: rita, field_name: "resumo", verdict: "A" }]);
+
+    // O voto de quem saiu não conta para a tarefa de quem chegou.
+    signIn(beto);
+    await vote(documentId, "observacao", "X");
+    expect(await status(documentId, beto, "comparacao")).toBe("em_andamento");
+    await vote(documentId, "resumo", "B");
+    expect(await status(documentId, beto, "comparacao")).toBe("concluido");
+  });
+
+  it("e pelo sorteio; a codificação começada também devolve a vaga, com o rascunho guardado", async () => {
+    const { documentId } = await leftHalfway();
+    const { userId: beto } = await createMember();
+    expect(await smartRandomize({
+      projectId, type: "comparacao", mode: "append", balancing: "round",
+      participantIds: [beto], filters: { manualDocIds: [documentId] },
+    })).toMatchObject({ count: 1 });
+
+    const { userId: leaver, memberId } = await createMember();
+    const coded = await newDocument();
+    await assign(coded, leaver, "codificacao", { status: "em_andamento" });
+    const draft = await seedResponse(coded, leaver, { resumo: "A" });
+    await db.from("responses").update({ is_partial: true }).eq("id", draft).throwOnError();
+    expect((await removeMember(memberId)).error).toBeUndefined();
+    expect(await rows("responses", coded, "id, is_partial, is_latest")).toEqual([{ id: draft, is_partial: true, is_latest: true }]);
+    expect(await smartRandomize({
+      projectId, type: "codificacao", mode: "append", balancing: "round", researchersPerDoc: 1,
+      participantIds: [beto], filters: { manualDocIds: [coded] },
+    })).toMatchObject({ count: 1 });
+    expect(await tasks(coded)).toEqual([{ user_id: beto, type: "codificacao", status: "pendente" }]);
+  });
+
+  it("quem saiu não lê nem escreve mais nada; se voltar e receber o documento, continua de onde parou", async () => {
+    const { documentId, rita } = await leftHalfway();
+    signIn(rita);
+    const client = await sessionClient();
+    for (const table of ["projects", "project_members", "documents", "responses", "reviews", "assignments", "field_reviews"]) {
+      const { data } = await client.from(table).select("id").eq(table === "projects" ? "id" : "project_id", projectId).limit(5).throwOnError();
+      expect({ table, data }).toEqual({ table, data: [] });
+    }
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await vote(documentId, "observacao", "X")).toMatchObject({ error: expect.any(String) });
+    consoleError.mockRestore();
+    expect(await rows("reviews", documentId)).toHaveLength(1);
+
+    await db.from("project_members").insert({ project_id: projectId, user_id: rita, role: "pesquisador" }).throwOnError();
+    // Voltar ao projeto não devolve a tarefa: o documento pode já ser de outro.
+    expect(await tasks(documentId)).toEqual([]);
+    signIn(coordinator);
+    await cycleAssignment(projectId, documentId, rita);
+    await cycleAssignment(projectId, documentId, rita);
+    expect(await tasks(documentId)).toEqual([{ user_id: rita, type: "comparacao", status: "em_andamento" }]);
+    signIn(rita);
+    await vote(documentId, "observacao", "X");
+    expect(await status(documentId, rita, "comparacao")).toBe("concluido");
+  });
+
+  it("a contestação que ele arbitrava vai para outro árbitro", async () => {
+    const [leaving, staying] = [await createMember(), await createMember()];
+    await db.from("project_members").update({ can_arbitrate: false }).eq("project_id", projectId).throwOnError();
+    await db.from("project_members").update({ can_arbitrate: true }).in("id", [leaving.memberId, staying.memberId]).throwOnError();
+    const documentId = await newDocument();
+    const human = await seedResponse(documentId, researcher, { resumo: "A", observacao: "X" });
+    const llm = randomUUID();
+    await db.from("responses").insert({
+      id: llm, project_id: projectId, document_id: documentId, round_id: roundId, respondent_type: "llm", respondent_name: "modelo",
+      is_latest: true, is_partial: false, answers: { resumo: "B", observacao: "Y" }, answer_field_hashes: HASH,
+      schema_version_major: 0, schema_version_minor: 1, schema_version_patch: 0,
+    }).throwOnError();
+    const contested = {
+      project_id: projectId, document_id: documentId, human_response_id: human, llm_response_id: llm,
+      self_reviewer_id: researcher, self_verdict: "contesta_llm", self_reviewed_at: new Date().toISOString(),
+      self_justification: "difere", arbitrator_id: leaving.userId,
+    };
+    await db.from("field_reviews").insert([
+      { ...contested, field_name: "resumo" },
+      { ...contested, field_name: "observacao", final_verdict: "humano", final_decided_at: new Date().toISOString() },
+    ]).throwOnError();
+    await assign(documentId, leaving.userId, "arbitragem");
+
+    signIn(coordinator);
+    expect(await removeMember(leaving.memberId)).toEqual({ retried: { assigned: 1, stillNoPool: 0 } });
+    expect(await tasks(documentId)).toEqual([{ user_id: staying.userId, type: "arbitragem", status: "pendente" }]);
+    // O que já foi decidido segue com quem decidiu.
+    expect((await rows("field_reviews", documentId, "field_name, arbitrator_id, final_verdict"))
+      .sort((a, b) => String(a.field_name).localeCompare(String(b.field_name)))).toEqual([
+      { field_name: "observacao", arbitrator_id: leaving.userId, final_verdict: "humano" },
+      { field_name: "resumo", arbitrator_id: staying.userId, final_verdict: null },
+    ]);
   });
 });
 

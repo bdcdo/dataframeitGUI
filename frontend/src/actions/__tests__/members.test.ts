@@ -244,6 +244,17 @@ describe("removeMember", () => {
     expect(refreshComparisons.mock.calls).toEqual([[expect.anything(), "p-canonical"]]);
   });
 
+  it("redistribui o que o membro arbitrava, e a falha nisso não desfaz a remoção", async () => {
+    serverRpcResults.remove_project_member = { data: { project_id: "p-canonical" } };
+    hoisted.retry.mockResolvedValueOnce({ success: true, assigned: 2, stillNoPool: 1 });
+    const remove = await loadRemove();
+    expect(await remove("member-1")).toEqual({ retried: { assigned: 2, stillNoPool: 1 } });
+    expect(hoisted.retry).toHaveBeenCalledWith("p-canonical");
+
+    hoisted.retry.mockResolvedValueOnce({ success: false, error: "x", assigned: 0, stillNoPool: 0 });
+    expect(await remove("member-1")).toEqual({});
+  });
+
   it("linha ausente → erro fail-closed", async () => {
     serverRpcResults.remove_project_member = { data: null };
     const remove = await loadRemove();

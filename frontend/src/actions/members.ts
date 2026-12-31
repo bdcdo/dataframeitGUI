@@ -386,7 +386,14 @@ export async function updatePendingMemberEmail(
   return { otherProjectsCount: count ?? 0 };
 }
 
-export async function removeMember(memberId: string) {
+/**
+ * Remove o membro. O gatilho de `project_members` solta o trabalho em aberto dele;
+ * aqui entram os dois recálculos que só existem no app: a comparação que esperava
+ * uma codificação dele, e o sorteio de outro árbitro para o que ele arbitrava.
+ */
+export async function removeMember(
+  memberId: string,
+): Promise<{ error?: string; retried?: { assigned: number; stillNoPool: number } }> {
   const supabase = await createSupabaseServer();
   const { data, error } = await supabase
     .rpc("remove_project_member", { p_member_id: memberId })
@@ -396,10 +403,13 @@ export async function removeMember(memberId: string) {
   const removed = data as { project_id: string } | null;
   if (!removed) return { error: "Membro não encontrado ou sem permissão." };
   const projectId = removed.project_id;
-  // As codificações abertas de quem saiu deixam de segurar a comparação.
   await refreshComparisons(supabase, projectId);
+  const result = await retryPendingArbitrations(projectId);
 
   revalidatePath(`/projects/${projectId}`);
+  return result.success
+    ? { retried: { assigned: result.assigned, stillNoPool: result.stillNoPool } }
+    : {};
 }
 
 export async function changeRole(
