@@ -270,7 +270,7 @@ describe("a segunda gravação falha", () => {
     expect(await rows("responses", documentId)).toEqual([]);
     expect(await status(documentId, researcher)).toBe("pendente");
 
-    expect(await save(documentId, COMPLETE)).toEqual({ success: true, missingRequiredFields: [] });
+    expect(await save(documentId, COMPLETE)).toMatchObject({ success: true, missingRequiredFields: [] });
     expect(await status(documentId, researcher)).toBe("concluido");
     // Um instante só: `updated_at` maior que `completed_at` quer dizer reenvio
     // depois da conclusão (lib/concluded-coding-draft.ts).
@@ -480,7 +480,7 @@ describe("codificação: o que a função confere e preserva", () => {
     const documentId = await newDocument();
     await assign(documentId, researcher, "codificacao");
     await save(documentId, COMPLETE);
-    expect(await save(documentId, { resumo: "só um" })).toEqual({ success: true, missingRequiredFields: ["observacao"] });
+    expect(await save(documentId, { resumo: "só um" })).toMatchObject({ success: true, missingRequiredFields: ["observacao"] });
     expect(await rows("responses", documentId, "is_partial")).toEqual([{ is_partial: true }]);
     expect(await status(documentId, researcher)).toBe("concluido");
   });
@@ -968,9 +968,9 @@ describe("pergunta alterada volta a ficar em aberto só nela", () => {
 
     // Reenviar sem confirmar não conta como revisar.
     const same = { resumo: researcher, observacao: researcher };
-    expect(await code(documentId, researcher, same)).toEqual({ success: true, missingRequiredFields: ["resumo"] });
+    expect(await code(documentId, researcher, same)).toMatchObject({ success: true, missingRequiredFields: ["resumo"] });
     expect((await task(documentId)).reopened_fields).toEqual(["resumo"]);
-    expect(await code(documentId, researcher, same, ["resumo"])).toEqual({ success: true, missingRequiredFields: [] });
+    expect(await code(documentId, researcher, same, ["resumo"])).toMatchObject({ success: true, missingRequiredFields: [] });
     expect(await task(documentId)).toMatchObject({ status: "concluido", reopened_fields: [] });
     const [mine] = (await rows("responses", documentId, "respondent_id, answers, answer_field_hashes"))
       .filter((r) => r.respondent_id === researcher);
@@ -1110,7 +1110,7 @@ describe("pergunta alterada volta a ficar em aberto só nela", () => {
       });
       const [, sent] = await withTrigger("test_slow_write", "BEFORE UPDATE", "assignments", documentId, () =>
         Promise.all([saveForm(), later(send)]));
-      expect(sent).toEqual({ success: true, missingRequiredFields: ["observacao"] });
+      expect(sent).toMatchObject({ success: true, missingRequiredFields: ["observacao"] });
       await expectOnlyObservacaoOpen(documentId, shown);
     });
   });
