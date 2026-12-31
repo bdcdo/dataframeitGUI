@@ -62,7 +62,7 @@ beforeEach(() => {
       schema_version_major: 2, schema_version_minor: 0, schema_version_patch: 0,
       current_round_id: RODADA_ATUAL, schema_revision: 7,
     }],
-    project_members: [{ id: "m3", project_id: "p1", user_id: "u3" }],
+    project_members: ["rev1", "rev2", "u3"].map((user_id) => ({ id: `m-${user_id}`, project_id: "p1", user_id })),
     assignments: [assignment("a-doc1", "doc1", "concluido"), assignment("a-doc2", "doc2", "concluido")],
     // Os dois documentos divergem em `decisao`.
     responses: [resp("doc1-a", "doc1", "proc"), resp("doc1-b", "doc1", "improc"),
@@ -250,9 +250,24 @@ describe("refreshComparisons", () => {
     tableData.responses = [resp("doc1-a", "doc1", "proc"), resp("doc1-b", "doc1", "proc")];
     tableData.assignments = [assignment("a-doc1", "doc1", "pendente"),
       { ...assignment("cod", "doc1", "em_andamento", "u3"), type: "codificacao" }];
-    tableData.project_members = [];
+    tableData.project_members = tableData.project_members.filter((m) => (m as { user_id: string }).user_id !== "u3");
     await refreshComparisons(client(), "p1");
     expect(synced()).toEqual(["a-doc1"]);
+  });
+
+  it("a comparação concluída por quem saiu do projeto não reabre", async () => {
+    tableData.assignments = [assignment("a-saiu", "doc2", "concluido", "rev2"), assignment("a-fica", "doc2", "concluido")];
+    tableData.project_members = [{ id: "m1", project_id: "p1", user_id: "rev1" }];
+    await resyncProjectCompareAssignments(client(), "p1");
+    expect(synced()).toEqual(["a-fica"]);
+  });
+
+  it("a comparação aberta de quem saiu ainda se conclui", async () => {
+    tableData.responses = [resp("doc1-a", "doc1", "proc"), resp("doc1-b", "doc1", "proc")];
+    tableData.assignments = [assignment("a-saiu", "doc1", "em_andamento", "rev2")];
+    tableData.project_members = [{ id: "m1", project_id: "p1", user_id: "rev1" }];
+    await refreshComparisons(client(), "p1");
+    expect(synced()).toEqual(["a-saiu"]);
   });
 
   it("não conclui sem duas respostas a comparar", async () => {
