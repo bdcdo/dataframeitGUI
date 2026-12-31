@@ -15,6 +15,7 @@ function makeResult(id: string, answers: Record<string, unknown> | null, notes?:
     document: { id, external_id: `ext-${id}`, title: `Título ${id}`, text: `texto-${id}`, pdfUrl: null, exclusionPending: null },
     existingAnswers: answers,
     existingJustifications: notes !== undefined ? { _notes: notes } : null,
+    existingVersion: answers && "v1",
   };
 }
 
@@ -35,6 +36,7 @@ describe("useDocumentForCoding", () => {
     expect(result.current.doc?.document.text).toBe("texto-d1");
     expect(result.current.doc?.initialAnswers).toEqual({ q1: "sim" });
     expect(result.current.doc?.initialNotes).toBe("nota inicial");
+    expect(result.current.doc?.version).toBe("v1");
     expect(mockGet).toHaveBeenCalledWith("p1", "d1");
   });
 

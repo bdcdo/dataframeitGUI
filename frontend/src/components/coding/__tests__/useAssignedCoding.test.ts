@@ -32,6 +32,7 @@ const DOCS = [doc("d1"), doc("d2"), doc("d3")];
 function setup(overrides?: {
   existingAnswers?: Record<string, Record<string, unknown>>;
   existingJustifications?: Record<string, Record<string, unknown>>;
+  existingVersions?: Record<string, string | null>;
   dirty?: Set<string>;
   fields?: PydanticField[];
   documents?: AssignedDoc[];
@@ -48,6 +49,7 @@ function setup(overrides?: {
     codedAtByDoc: {},
     existingAnswers: overrides?.existingAnswers ?? {},
     existingJustifications: overrides?.existingJustifications ?? {},
+    existingVersions: overrides?.existingVersions ?? {},
     pendingExclusionByDoc: overrides?.pendingExclusionByDoc ?? {},
     initialDocIndex: 0,
     setSubmitting: vi.fn(),
@@ -78,7 +80,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 beforeEach(() => {
-  mockSave.mockResolvedValue({ success: true, missingRequiredFields: [] });
+  mockSave.mockResolvedValue({ success: true, missingRequiredFields: [], version: "v2" });
 });
 
 describe("useAssignedCoding", () => {
@@ -107,6 +109,7 @@ describe("useAssignedCoding", () => {
     });
     expect(mockSave).toHaveBeenCalledWith("p1", "d1", { q1: "sim" }, {
       notes: "",
+      openedVersion: null,
       expectedRoundId: "round-1",
       presentedHashes: {},
       confirmedFields: [],
@@ -153,7 +156,7 @@ describe("useAssignedCoding", () => {
     // completar o documento — e ele reapareceria na fila depois, o sintoma
     // relatado como "minha codificação não salvou" (#519). O save em si teve
     // sucesso: markClean roda, só a navegação é que fica retida.
-    mockSave.mockResolvedValue({ success: true, missingRequiredFields: ["q1", "q2"] });
+    mockSave.mockResolvedValue({ success: true, missingRequiredFields: ["q1", "q2"], version: "v2" });
     const { view, params } = setup();
     act(() => view.result.current.handleAnswer("q1", "sim"));
     await act(async () => {
@@ -169,7 +172,7 @@ describe("useAssignedCoding", () => {
     // Boundary com o teste acima: é o TAMANHO da lista — não a presença da
     // chave — que libera a navegação. `[]` é truthy em JS, então testar a lista
     // crua prenderia no documento quem completou a codificação.
-    mockSave.mockResolvedValue({ success: true, missingRequiredFields: [] });
+    mockSave.mockResolvedValue({ success: true, missingRequiredFields: [], version: "v2" });
     const { view, params } = setup();
     act(() => view.result.current.handleAnswer("q1", "sim"));
     await act(async () => {
@@ -180,7 +183,7 @@ describe("useAssignedCoding", () => {
   });
 
   it("pendência no último documento não marca allDone", async () => {
-    mockSave.mockResolvedValue({ success: true, missingRequiredFields: ["q1"] });
+    mockSave.mockResolvedValue({ success: true, missingRequiredFields: ["q1"], version: "v2" });
     const { view } = setup();
     act(() => view.result.current.handleDocNavigate(2)); // vai para d3 (último)
     act(() => view.result.current.handleAnswer("q1", "sim"));
@@ -206,7 +209,7 @@ describe("useAssignedCoding", () => {
     expect(params.setSubmitting).toHaveBeenLastCalledWith(false);
     expect(toast.error).toHaveBeenCalledWith(CODING_SAVE_TRANSPORT_ERROR);
 
-    mockSave.mockResolvedValue({ success: true, missingRequiredFields: [] });
+    mockSave.mockResolvedValue({ success: true, missingRequiredFields: [], version: "v2" });
     await act(async () => {
       await view.result.current.handleSubmit();
     });
@@ -237,7 +240,7 @@ describe("useAssignedCoding", () => {
 
   it("documento enviado com obrigatória em aberto conta como pulado", async () => {
     const { view } = setup({ documents: [doc("d1"), doc("d2")] });
-    mockSave.mockResolvedValueOnce({ success: true, missingRequiredFields: ["q2"] });
+    mockSave.mockResolvedValueOnce({ success: true, missingRequiredFields: ["q2"], version: "v2" });
     await submitAt(view, 0);
     await submitAt(view, 1);
     expect(view.result.current.allDone).toBe(false);
@@ -354,9 +357,9 @@ describe("useAssignedCoding", () => {
   });
 
   it("duplo-clique em Enviar não duplica saveResponse (guarda de reentrância)", async () => {
-    let resolveSave: (v: { success: true, missingRequiredFields: [] }) => void = () => {};
+    let resolveSave: (v: { success: true, missingRequiredFields: [], version: "v2" }) => void = () => {};
     mockSave.mockReturnValue(
-      new Promise<{ success: true, missingRequiredFields: [] }>((r) => {
+      new Promise<{ success: true, missingRequiredFields: [], version: "v2" }>((r) => {
         resolveSave = r;
       }),
     );
@@ -369,16 +372,16 @@ describe("useAssignedCoding", () => {
     expect(mockSave).toHaveBeenCalledTimes(1);
 
     await act(async () => {
-      resolveSave({ success: true, missingRequiredFields: [] });
+      resolveSave({ success: true, missingRequiredFields: [], version: "v2" });
       await Promise.all([p1, p2]);
     });
     expect(mockSave).toHaveBeenCalledTimes(1);
   });
 
   it("congela a edição enquanto submitting (não perde teclas no save em voo)", async () => {
-    let resolveSave: (v: { success: true, missingRequiredFields: [] }) => void = () => {};
+    let resolveSave: (v: { success: true, missingRequiredFields: [], version: "v2" }) => void = () => {};
     mockSave.mockReturnValue(
-      new Promise<{ success: true, missingRequiredFields: [] }>((r) => {
+      new Promise<{ success: true, missingRequiredFields: [], version: "v2" }>((r) => {
         resolveSave = r;
       }),
     );
@@ -396,8 +399,91 @@ describe("useAssignedCoding", () => {
     expect(params.markDirty).not.toHaveBeenCalled();
 
     await act(async () => {
-      resolveSave({ success: true, missingRequiredFields: [] });
+      resolveSave({ success: true, missingRequiredFields: [], version: "v2" });
       await p;
     });
+  });
+});
+
+describe("useAssignedCoding — a resposta mudou em outra aba", () => {
+  const CURRENT = { answers: { q1: "outra aba" }, notes: "nota de lá", version: "v2" };
+  const refuse = () =>
+    mockSave.mockResolvedValueOnce({ success: false, error: "mudou", current: CURRENT });
+  const sentVersions = () => mockSave.mock.calls.map(([, , , opts]) => opts.openedVersion);
+  const open = () =>
+    setup({ existingAnswers: { d1: { q1: "a" } }, existingVersions: { d1: "v1" } });
+  const submit = (view: ReturnType<typeof setup>["view"]) =>
+    act(async () => {
+      await view.result.current.handleSubmit();
+    });
+
+  it("a recusa mostra as duas respostas e não perde o que foi digitado", async () => {
+    const { view, params } = open();
+    refuse();
+    act(() => view.result.current.handleAnswer("q1", "minha"));
+    await submit(view);
+    expect(view.result.current.conflict).toEqual({ sent: { answers: { q1: "minha" }, notes: "" }, current: CURRENT });
+    expect(view.result.current.docAnswers).toEqual({ q1: "minha" });
+    expect(view.result.current.currentDoc?.id).toBe("d1");
+    expect(params.markClean).not.toHaveBeenCalled();
+    expect(params.submitConfirmed).not.toHaveBeenCalled();
+  });
+
+  it("sem decidir, enviar de novo parte da mesma versão e é recusado de novo", async () => {
+    const { view } = open();
+    refuse();
+    refuse();
+    await submit(view);
+    await submit(view);
+    expect(sentVersions()).toEqual(["v1", "v1"]);
+    expect(view.result.current.conflict).not.toBeNull();
+  });
+
+  it("manter as minhas: o próximo envio parte da versão que a pessoa viu", async () => {
+    const { view, dirty } = open();
+    refuse();
+    act(() => view.result.current.handleAnswer("q1", "minha"));
+    await submit(view);
+    act(() => view.result.current.handleKeepMine());
+    expect(view.result.current.conflict).toBeNull();
+    expect(view.result.current.docAnswers).toEqual({ q1: "minha" });
+    expect(dirty.has("d1")).toBe(true);
+    expect(mockSave).toHaveBeenCalledTimes(1);
+    await submit(view);
+    expect(sentVersions()).toEqual(["v1", "v2"]);
+  });
+
+  it("usar as gravadas: o formulário mostra a outra e o rascunho local sai", async () => {
+    const { view, params, dirty } = open();
+    refuse();
+    act(() => view.result.current.handleAnswer("q1", "minha"));
+    await submit(view);
+    act(() => view.result.current.handleUseSaved());
+    expect(view.result.current.conflict).toBeNull();
+    expect(view.result.current.docAnswers).toEqual({ q1: "outra aba" });
+    expect(view.result.current.docNotes).toBe("nota de lá");
+    expect(dirty.has("d1")).toBe(false);
+    expect(params.submitConfirmed).toHaveBeenCalledWith("d1", { answers: { q1: "outra aba" }, notes: "nota de lá" });
+  });
+
+  it("reenviar na mesma aba parte da versão que ela acabou de gravar", async () => {
+    const { view } = open();
+    mockSave.mockResolvedValueOnce({ success: true, missingRequiredFields: ["q2"], version: "v5" });
+    act(() => view.result.current.handleAnswer("q1", "b"));
+    await submit(view);
+    act(() => view.result.current.handleAnswer("q1", "c"));
+    await submit(view);
+    expect(sentVersions()).toEqual(["v1", "v5"]);
+  });
+
+  it("rascunho antigo retomado parte da versão que está na tela, e a recusa vale para ele", async () => {
+    const { view, params } = open();
+    params.restoreDraft.mockReturnValueOnce({ answers: { q1: "do rascunho" }, notes: "" } as never);
+    act(() => view.result.current.handleRestoreDraft());
+    refuse();
+    await submit(view);
+    expect(sentVersions()).toEqual(["v1"]);
+    expect(view.result.current.docAnswers).toEqual({ q1: "do rascunho" });
+    expect(view.result.current.conflict?.sent.answers).toEqual({ q1: "do rascunho" });
   });
 });

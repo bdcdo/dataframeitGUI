@@ -289,7 +289,7 @@ describe("CodingPage — onSubmit devolve o veredito do servidor (#608)", () => 
   it("obrigatória em aberto: o painel recebe os NOMES, não `undefined`", async () => {
     saveResponse.mockResolvedValue({
       success: true,
-      missingRequiredFields: ["q2"],
+      missingRequiredFields: ["q2"], version: "v2"
     });
     const user = userEvent.setup();
     render(
@@ -312,7 +312,7 @@ describe("CodingPage — onSubmit devolve o veredito do servidor (#608)", () => 
   });
 
   it("codificação completa resolve sem nomes", async () => {
-    saveResponse.mockResolvedValue({ success: true, missingRequiredFields: [] });
+    saveResponse.mockResolvedValue({ success: true, missingRequiredFields: [], version: "v2" });
     const user = userEvent.setup();
     render(
       <CodingPage
@@ -353,7 +353,7 @@ describe("CodingPage — modo Atribuídos (integração)", () => {
   });
 
   it("último documento atribuído: enviar mostra o empty-state 'tudo concluído'", async () => {
-    saveResponse.mockResolvedValue({ success: true, missingRequiredFields: [] });
+    saveResponse.mockResolvedValue({ success: true, missingRequiredFields: [], version: "v2" });
 
     render(
       <CodingPage
@@ -378,7 +378,7 @@ describe("CodingPage — modo Atribuídos (integração)", () => {
       "p1",
       "a1",
       { q1: "sim" },
-      { notes: "", expectedRoundId: "round-1", presentedHashes: {}, confirmedFields: [] },
+      { notes: "", openedVersion: null, expectedRoundId: "round-1", presentedHashes: {}, confirmedFields: [] },
     );
   });
 

@@ -8,6 +8,7 @@ import { requirePageAuthUser } from "@/lib/auth/page-auth";
 import { requireResolvedProjectAccess } from "@/lib/project-access";
 import { CodingPage } from "@/components/coding/CodingPage";
 import { sanitizeStoredAnswers } from "@/lib/response-snapshot";
+import { responseVersion } from "@/lib/server/response-version";
 import { sortByAssignmentStatus } from "@/lib/coding-sort";
 import { byUploadOrder } from "@/lib/document-order";
 import { fetchAllAfterId, rowOrThrow, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
@@ -283,12 +284,14 @@ export default async function CodePage({
   const fields = allFields.filter(isHumanField);
   const existingAnswers: Record<string, Record<string, unknown>> = {};
   const existingJustifications: Record<string, Record<string, unknown>> = {};
+  const existingVersions: Record<string, string | null> = {};
   for (const d of filteredDocuments) {
     const r = responseByDoc.get(d.id);
     if (!r) continue;
     // Fronteira de leitura do modo Atribuídos — mesma primitiva do modo
     // Explorar (getDocumentForCoding), que lê o mesmo dado por outro caminho.
     existingAnswers[d.id] = sanitizeStoredAnswers(allFields, r.answers);
+    existingVersions[d.id] = responseVersion(r);
     if (r.justifications) {
       existingJustifications[d.id] = r.justifications;
     }
@@ -312,6 +315,7 @@ export default async function CodePage({
         fields={fields}
         existingAnswers={existingAnswers}
         existingJustifications={existingJustifications}
+        existingVersions={existingVersions}
         reopenedByDoc={reopenedByDoc}
         hasAssignments={allDocuments.length > 0}
         outOfScopeEnabled={project?.out_of_scope_enabled ?? true}

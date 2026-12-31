@@ -1,10 +1,9 @@
 import { useMemo, useState } from "react";
 import { isFieldAnswered, missingRequiredHumanFields } from "@/lib/coding-completeness";
 import { isFieldVisible } from "@/lib/conditional";
-import { formatAnswerDisplay } from "@/lib/format-answer";
+import { formatFieldAnswer } from "@/lib/format-answer";
 import { canConfirmAnswer } from "@/lib/reopened-questions";
 import { stableStringify } from "@/lib/schema-utils";
-import { isSubfieldRecord } from "@/lib/subfield-value";
 import type { PydanticField } from "@/lib/types";
 import type { ConfirmKeeps } from "./ReopenedNotice";
 
@@ -23,11 +22,6 @@ const isReopened = ({ previousAnswers }: ReopenedCoding, { name }: PydanticField
 
 const isChanged = ({ savedAnswers }: ReopenedCoding, { name }: PydanticField, answers: Record<string, unknown>) =>
   stableStringify(answers[name] ?? null) !== stableStringify(savedAnswers[name] ?? null);
-
-function previousAnswerText({ subfields }: PydanticField, answer: unknown): string {
-  if (!subfields || !isSubfieldRecord(answer)) return formatAnswerDisplay(answer);
-  return subfields.map(({ key, label }) => `${label}: ${formatAnswerDisplay(answer[key])}`).join("; ");
-}
 
 /**
  * O que confirmar grava: a tela já não mostra a opção que saiu da pergunta, e
@@ -82,7 +76,7 @@ export function useReopenedQuestions(
     reopened && isReopened(reopened, field)
       ? {
           isAnswered: !toReview.includes(field.name) && isFieldAnswered(field, answers[field.name]),
-          previousAnswer: previousAnswerText(field, reopened.previousAnswers[field.name]),
+          previousAnswer: formatFieldAnswer(field, reopened.previousAnswers[field.name]),
           isChanged: isChanged(reopened, field, answers),
           isConfirmed: reopened.confirmed.has(field.name),
           confirmKeeps:

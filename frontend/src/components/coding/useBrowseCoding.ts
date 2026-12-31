@@ -1,13 +1,14 @@
 "use client";
 
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useBrowseDocuments } from "@/hooks/useBrowseDocuments";
-import { useDocumentForCoding } from "@/hooks/useDocumentForCoding";
+import { useDocumentForCoding, type CodingDocument } from "@/hooks/useDocumentForCoding";
 import { saveCodingResponse } from "@/hooks/coding-save";
 import { notifyDraftRemains, notifySaved } from "@/lib/browser/coding-save-feedback";
 import { presentedHashes } from "@/lib/reopened-questions";
 import { type CodingDraft } from "./BrowseDocCoder";
+import type { SaveConflict } from "./SaveConflictNotice";
 import type { CodingSnapshot } from "@/lib/coding-draft";
 import type { AssignedDoc, PydanticField } from "@/lib/types";
 
@@ -74,6 +75,15 @@ export function useBrowseCoding({
     invalidate: invalidateBrowseDoc,
   } = useDocumentForCoding(projectId, browseDocId);
 
+  // O envio recusado porque a resposta mudou. Vale para o carregamento em que
+  // aconteceu: reaberto ou rebuscado, o documento já traz a versão nova.
+  const [refused, setRefused] = useState<
+    (SaveConflict & { source: CodingDocument; kept: boolean }) | null
+  >(null);
+  const activeRefusal = refused !== null && refused.source === browseDoc ? refused : null;
+  const openedVersion = activeRefusal?.kept ? activeRefusal.current.version : browseDoc?.version;
+  const conflict = activeRefusal?.kept ? null : activeRefusal;
+
   // Rascunho atual reportado pelo BrowseDocCoder. Ref (não estado) para não
   // entrar no render.
   const browseDraftRef = useRef<CodingDraft | null>(null);
@@ -127,7 +137,7 @@ export function useBrowseCoding({
 
   const handleBrowseSubmit = useCallback(
     async ({ answers, notes }: CodingDraft) => {
-      if (!browseDocId || Object.keys(answers).length === 0) return;
+      if (!browseDocId || !browseDoc || Object.keys(answers).length === 0) return;
       if (!currentRoundId) {
         toast.error("O projeto não possui uma rodada atual.");
         return;
@@ -138,6 +148,7 @@ export function useBrowseCoding({
       try {
         const result = await saveCodingResponse(projectId, browseDocId, answers, {
           notes,
+          openedVersion,
           expectedRoundId: currentRoundId,
           presentedHashes: presentedHashes(fields),
         });
@@ -172,6 +183,14 @@ export function useBrowseCoding({
           invalidateBrowseDoc(browseDocId);
         } else {
           toast.error(result.error);
+          if (result.current) {
+            setRefused({
+              sent: { answers, notes },
+              current: result.current,
+              source: browseDoc,
+              kept: false,
+            });
+          }
         }
       } finally {
         // Mesmo com a rejeição de transporte normalizada pelo adapter, o
@@ -182,6 +201,8 @@ export function useBrowseCoding({
     },
     [
       browseDocId,
+      browseDoc,
+      openedVersion,
       projectId,
       currentRoundId,
       fields,
@@ -193,6 +214,24 @@ export function useBrowseCoding({
       setSubmitting,
     ],
   );
+
+  const handleKeepMine = useCallback(() => {
+    if (!browseDocId) return;
+    setRefused((current) => current && { ...current, kept: true });
+    markDirty(browseDocId);
+  }, [browseDocId, markDirty]);
+
+  // Rebuscar o documento remonta o formulário com o que está gravado agora.
+  const handleUseSaved = useCallback(() => {
+    if (!browseDocId || !conflict) return;
+    browseDraftRef.current = null;
+    markClean(browseDocId);
+    submitConfirmed(browseDocId, {
+      answers: conflict.current.answers,
+      notes: conflict.current.notes,
+    });
+    invalidateBrowseDoc(browseDocId);
+  }, [browseDocId, conflict, markClean, submitConfirmed, invalidateBrowseDoc]);
 
   // "Voltar" apenas volta. Até o #608 este caminho autosalvava o rascunho sujo
   // antes de navegar; a gravação sumia junto com o resto do autosave, e com ela
@@ -245,5 +284,8 @@ export function useBrowseCoding({
     handleDraftChange,
     discardDraft,
     retryBrowseDoc,
+    conflict,
+    handleKeepMine,
+    handleUseSaved,
   };
 }

@@ -14,6 +14,7 @@ import { UnsavedWorkDialog } from "./UnsavedWorkDialog";
 import { useCodingDrafts } from "@/hooks/useCodingDrafts";
 import { useCodingDraftWiring } from "./useCodingDraftWiring";
 import { CodingDraftNotices } from "./CodingDraftBanner";
+import { SaveConflictNotice } from "./SaveConflictNotice";
 import { CodingHeader, type DocSection } from "./CodingHeader";
 import { CodingEmptyStates } from "./CodingEmptyStates";
 import { AssignedCodingView } from "./AssignedCodingView";
@@ -85,6 +86,7 @@ function computeInitialCodingState(
 const EMPTY_CODED_AT: Record<string, string> = {};
 const EMPTY_STATUS_BY_DOC: Record<string, DocRoundStatus> = {};
 const EMPTY_JUSTIFICATIONS: Record<string, Record<string, unknown>> = {};
+const EMPTY_VERSIONS: Record<string, string | null> = {};
 const NOTHING_REOPENED: Record<string, Record<string, unknown>> = {};
 const EMPTY_PENDING_EXCLUSIONS: Record<string, string> = {};
 
@@ -182,6 +184,8 @@ interface CodingPageProps {
   fields: PydanticField[];
   existingAnswers: Record<string, Record<string, unknown>>;
   existingJustifications?: Record<string, Record<string, unknown>>;
+  /** Por documento, a versão da resposta gravada (`responseVersion`). */
+  existingVersions?: Record<string, string | null>;
   /** Por documento, a resposta anterior de cada pergunta alterada em aberto. */
   reopenedByDoc?: Record<string, Record<string, unknown>>;
   hasAssignments?: boolean;
@@ -227,6 +231,7 @@ function CodingPageInner({
   fields,
   existingAnswers,
   existingJustifications = EMPTY_JUSTIFICATIONS,
+  existingVersions = EMPTY_VERSIONS,
   reopenedByDoc = NOTHING_REOPENED,
   hasAssignments = false,
   readOnly = false,
@@ -316,6 +321,7 @@ function CodingPageInner({
     codedAtByDoc,
     existingAnswers,
     existingJustifications,
+    existingVersions,
     pendingExclusionByDoc,
     initialDocIndex: initial.docIndex,
     setSubmitting,
@@ -378,6 +384,7 @@ function CodingPageInner({
     [mode, discardBrowseDraft],
   );
 
+  const activeCoding = mode === "assigned" ? assigned : browse;
   const activeDocId =
     mode === "assigned" ? assigned.currentDoc?.id ?? null : browse.browseDocId;
 
@@ -563,6 +570,14 @@ function CodingPageInner({
         disabled={submitting}
         onRestore={handleRestoreDraft}
         onDiscard={handleDiscardDraft}
+      />
+
+      <SaveConflictNotice
+        conflict={activeCoding.conflict}
+        fields={orderedFields}
+        disabled={submitting}
+        onKeepMine={activeCoding.handleKeepMine}
+        onUseSaved={activeCoding.handleUseSaved}
       />
 
       {mode === "assigned" && (

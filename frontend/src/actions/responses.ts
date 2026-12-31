@@ -3,17 +3,32 @@
 import { createSupabaseServer, type SupabaseServerClient } from "@/lib/supabase/server";
 import { resolveActor } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
-import { buildPersistedResponseSnapshot } from "@/lib/response-snapshot";
+import { buildPersistedResponseSnapshot, sanitizeStoredAnswers } from "@/lib/response-snapshot";
 import { hasInvalidDate, isCodingComplete, missingRequiredHumanFields } from "@/lib/coding-completeness";
 import { acceptedConfirmations, questionsLeftOpen, storedCoding } from "@/lib/reopened-questions";
 import { STALE_STATE_SQLSTATE } from "@/lib/pg-errors";
 import { scheduleComparisonSync } from "@/lib/server/coding-effects";
+import { responseVersion } from "@/lib/server/response-version";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 import { caughtErrorCopy, serverErrorCopy, type ServerError } from "@/lib/server-error";
 import { profileFullName } from "@/lib/respondent-names";
 
+/** A codificação como está gravada, na forma em que a tela a mostra. */
+export interface SavedCoding {
+  answers: Record<string, unknown>;
+  notes: string;
+  /** Ver `responseVersion`; `null` quando não há resposta gravada. */
+  version: string | null;
+}
+
 export interface SaveResponseOpts {
   notes?: string;
+  /**
+   * A versão da resposta que o formulário abriu (`null`: não havia nenhuma). Se a
+   * gravada for outra, o envio é recusado. Ausente na aba aberta antes de a tela
+   * passar a mandá-la: vale como era, sem conferência.
+   */
+  openedVersion?: string | null;
   /** Rodada exibida quando o formulário foi aberto; evita salvar aba obsoleta. */
   expectedRoundId: string;
   /**
@@ -45,8 +60,11 @@ export type SaveResponseResult =
   //
   // União (não interface achatada) pelo mesmo motivo: manter irrepresentável o
   // estado `{ success: true, error }`.
-  | { success: true; missingRequiredFields: string[] }
-  | { success: false; error: string };
+  //
+  // `version`: a do que acabou de ser gravado, para a mesma aba poder reenviar.
+  | { success: true; missingRequiredFields: string[]; version: string | null }
+  // `current`: a resposta mudou depois que o formulário abriu, e nada foi gravado.
+  | { success: false; error: string; current?: SavedCoding };
 
 // Response já existente do mesmo respondente para o mesmo documento. `answers`
 // e `answer_field_hashes` são lidos porque o save PRESERVA o que a leitura
@@ -56,6 +74,7 @@ interface ExistingResponseRow {
   /** Com o `id`, diz ao banco sobre qual leitura o save foi calculado. */
   updated_at: string;
   answers: Record<string, unknown> | null;
+  justifications: Record<string, unknown> | null;
   answer_field_hashes: AnswerFieldHashes;
 }
 
@@ -79,7 +98,7 @@ async function fetchSaveContext(
 ) {
   const existingQuery = supabase
     .from("responses")
-    .select("id, updated_at, answers, answer_field_hashes")
+    .select("id, updated_at, answers, justifications, answer_field_hashes")
     .eq("project_id", projectId)
     .eq("document_id", documentId)
     .eq("respondent_id", userId)
@@ -322,6 +341,32 @@ function refusedDate(
   };
 }
 
+const RESPONSE_CHANGED =
+  "As respostas deste documento mudaram depois que ele foi aberto aqui. Nada foi enviado: compare antes de decidir.";
+
+// A resposta gravada, quando ela não é a que o formulário abriu. Se o envio gravaria
+// exatamente o que já está lá, não há o que decidir: é o caso de repetir um envio que
+// chegou ao banco e cuja confirmação se perdeu no caminho.
+//
+// A conferência vale na mesma transação da escrita: `save_coding_response` recusa com
+// P0R02 se a linha lida aqui mudou, e a repetição passa por aqui de novo.
+function changedSinceOpened(
+  fields: PydanticField[],
+  existing: ExistingResponseRow | null,
+  openedVersion: string | null | undefined,
+  savingVersion: string | null,
+): SavedCoding | null {
+  if (openedVersion === undefined) return null;
+  const version = responseVersion(existing);
+  if (version === openedVersion || version === savingVersion) return null;
+  const notes = existing?.justifications?._notes;
+  return {
+    answers: sanitizeStoredAnswers(fields, existing?.answers),
+    notes: typeof notes === "string" ? notes : "",
+    version,
+  };
+}
+
 interface SaveAttemptParams {
   supabase: SupabaseServerClient;
   projectId: string;
@@ -377,6 +422,13 @@ async function runSaveAttempt({
     reopenedFields,
   });
 
+  const version = responseVersion({
+    answers: args.p_answers,
+    justifications: args.p_justifications,
+  });
+  const current = changedSinceOpened(fields, existing, opts.openedVersion, version);
+  if (current) return { success: false, error: RESPONSE_CHANGED, current };
+
   const invalidDate = refusedDate(fields, existing, args.p_answers);
   if (invalidDate) return invalidDate;
 
@@ -414,7 +466,7 @@ async function runSaveAttempt({
 
   revalidateAfterSave(projectId);
   scheduleComparisonSync(projectId, documentId, { answeredReopened: reopenedFields.length > 0 });
-  return { success: true, missingRequiredFields };
+  return { success: true, missingRequiredFields, version };
 }
 
 // Duas tentativas, não mais: o conflito só acontece quando outra gravação entrou

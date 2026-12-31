@@ -212,6 +212,15 @@ function sanitizeCodingSnapshot(
   };
 }
 
+/** Os campos em que duas codificações diferem para quem lê: branco é igual a ausente. */
+export function diffShownAnswers(
+  a: CodingSnapshot,
+  b: CodingSnapshot,
+  fields: PydanticField[],
+): string[] {
+  return diffCodingSnapshots(sanitizeCodingSnapshot(a, fields), sanitizeCodingSnapshot(b, fields), fields);
+}
+
 // O que a pesquisadora mudou (`draft`) e a partir de quê (`base`), sem a
 // identidade nem a posse do slot.
 export type CodingDraftContent = Pick<CodingDraftEnvelope, "base" | "draft" | "updatedAt">;

@@ -20,6 +20,12 @@ A data que não existe (dia 32, 31/02, 29/02 fora de ano bissexto) ou está pela
 
 Trocar a opção que abre uma condicional esconde a pergunta, mas não apaga o que foi digitado nela: se a opção volta, o texto volta. O mesmo vale para "Outro", "Não informada" e as respostas prontas. O que está escondido não vai para o rascunho nem para o banco, e se perde no envio.
 
+## Duas abas no mesmo documento: a segunda é avisada, e a pessoa decide
+
+O envio leva a versão da resposta que o formulário abriu, e a gravação o recusa se a gravada já for outra, inclusive quando o formulário abriu sem resposta nenhuma. Antes, a segunda aba apagava a primeira sem avisar. A tela mostra, só nas perguntas que diferem, a resposta de cada lado, e nada muda até a escolha: "Manter as minhas" não envia, só libera o próximo envio, para a pessoa ainda poder copiar algo da outra coluna; "Usar as gravadas" descarta o formulário. Juntar as duas por pergunta ficou de fora: a mesma pessoa sabe qual das suas abas vale, e a mistura faria uma codificação que ninguém conferiu inteira.
+
+O rascunho local retomado parte da resposta que está na tela, que é a comparada na oferta dele. Se ela mudar depois disso, o envio também é recusado.
+
 ## O schema só tem o editor visual
 
 A aba Schema não mostra código Pydantic. Até dezembro de 2026 havia um modo "Código", somente leitura desde o PR [#197](https://github.com/bdcdo/dataframeitGUI/pull/197), que exibia um texto gerado dos campos. Ninguém o editava nem o executava: a fonte de verdade é o JSON do schema (`projects.pydantic_fields`), e o modelo do LLM é montado dele. Manter o texto obrigava cada propriedade nova de pergunta a ser emitida em dois formatos.

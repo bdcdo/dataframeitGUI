@@ -31,6 +31,7 @@ function browseDoc(id: string, answers: Record<string, unknown> = {}): CodingDoc
     },
     initialAnswers: answers,
     initialNotes: `nota-do-servidor-${id}`,
+    version: null,
   };
 }
 

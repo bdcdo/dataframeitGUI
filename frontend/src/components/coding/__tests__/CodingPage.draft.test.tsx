@@ -210,7 +210,7 @@ beforeEach(() => {
   // sem o stub o erro vira rejeição não tratada em vez de falha localizada.
   window.matchMedia = vi.fn().mockReturnValue({ matches: false }) as never;
   getDocumentsForBrowse.mockResolvedValue([]);
-  saveResponse.mockResolvedValue({ success: true, missingRequiredFields: [] });
+  saveResponse.mockResolvedValue({ success: true, missingRequiredFields: [], version: "v2" });
 });
 afterEach(() => {
   cleanup();
@@ -502,7 +502,7 @@ describe("o servidor mudou com a tela aberta", () => {
 
   it("depois do envio, a tela mantém o enviado até o refresh e então segue o servidor", async () => {
     // Obrigatória em aberto: é o envio que deixa o documento na tela.
-    saveResponse.mockResolvedValue({ success: true, missingRequiredFields: ["outra"] });
+    saveResponse.mockResolvedValue({ success: true, missingRequiredFields: ["outra"], version: "v2" });
     const user = userEvent.setup();
     const { refresh } = renderPage({ [DOC]: { q1: "antiga" } });
     replaceAnswer("enviada");
@@ -523,7 +523,7 @@ describe("o servidor mudou com a tela aberta", () => {
     replaceAnswer("enviada");
     fireEvent.click(screen.getByRole("button", { name: /enviar/i }));
     refresh({ existingAnswers: { [DOC]: { q1: "antiga" } } });
-    await act(async () => finish({ success: true, missingRequiredFields: ["outra"] }));
+    await act(async () => finish({ success: true, missingRequiredFields: ["outra"], version: "v2" }));
     expect(answerInput()).toHaveProperty("value", "enviada");
   });
 
@@ -591,7 +591,7 @@ describe("a fila muda de tamanho ou de ordem depois do envio", () => {
 
   it("envio incompleto continua no documento quando a ordem recente o leva ao topo", async () => {
     urlParams.current = { doc: "d2" };
-    saveResponse.mockResolvedValue({ success: true, missingRequiredFields: ["q1"] });
+    saveResponse.mockResolvedValue({ success: true, missingRequiredFields: ["q1"], version: "v2" });
     const { refresh } = renderPage(answersByDoc, [A, B, C]);
     await submit();
     refresh({ codedAtByDoc: { d2: "2026-12-23T00:00:00Z" } });
@@ -613,7 +613,7 @@ describe("envio confirmado", () => {
   it("descarta o rascunho mesmo quando o documento segue pendente", async () => {
     saveResponse.mockResolvedValue({
       success: true,
-      missingRequiredFields: ["outra_pergunta"],
+      missingRequiredFields: ["outra_pergunta"], version: "v2"
     });
     const user = userEvent.setup();
     renderPage();
@@ -699,7 +699,7 @@ describe("veredito do servidor chega ao painel (#608, critério 5)", () => {
     // carimbo per-campo da própria escrita — ainda vê `q2` em aberto.
     saveResponse.mockResolvedValue({
       success: true,
-      missingRequiredFields: ["q2"],
+      missingRequiredFields: ["q2"], version: "v2"
     });
     const user = userEvent.setup();
     render(
@@ -736,7 +736,7 @@ describe("veredito do servidor chega ao painel (#608, critério 5)", () => {
   it("codificação completa não mexe no foco nem avisa pendência", async () => {
     // Boundary: `[]` é truthy. Se o ramo testasse a lista em vez do tamanho, todo
     // envio bem-sucedido roubaria o foco da pesquisadora.
-    saveResponse.mockResolvedValue({ success: true, missingRequiredFields: [] });
+    saveResponse.mockResolvedValue({ success: true, missingRequiredFields: [], version: "v2" });
     const user = userEvent.setup();
     render(
       <CodingPage

@@ -9,6 +9,8 @@ import { notifyDraftRemains, notifySaved } from "@/lib/browser/coding-save-feedb
 import { useVisibleAnswers } from "./useVisibleAnswers";
 import type { CodingSnapshot } from "@/lib/coding-draft";
 import { toast } from "sonner";
+import type { SavedCoding } from "@/actions/responses";
+import type { SaveConflict } from "./SaveConflictNotice";
 import type { CodingSortMode } from "./CodingPage";
 import type { AssignedDoc, PydanticField } from "@/lib/types";
 
@@ -16,12 +18,19 @@ import type { AssignedDoc, PydanticField } from "@/lib/types";
 interface ServerCoding {
   existingAnswers: Record<string, Record<string, unknown>>;
   existingJustifications: Record<string, Record<string, unknown>>;
+  /** Ver `responseVersion`. Sem a chave, não havia resposta. */
+  existingVersions: Record<string, string | null>;
+}
+
+/** O conteúdo do formulário e a versão gravada de que ele partiu. */
+interface OpenedCoding extends CodingSnapshot {
+  version: string | null;
 }
 
 const NO_ANSWERS: Record<string, unknown> = {};
 
 export function serverSnapshot(
-  { existingAnswers, existingJustifications }: ServerCoding,
+  { existingAnswers, existingJustifications }: Omit<ServerCoding, "existingVersions">,
   docId: string,
 ): CodingSnapshot {
   const notes = existingJustifications[docId]?._notes;
@@ -64,7 +73,10 @@ interface AssignedState {
   open: OpenDoc;
   /** Só os documentos editados nesta página. Os demais são lidos das props, que
    *  podem trazer o que foi salvo em outro aparelho. */
-  edits: Record<string, CodingSnapshot>;
+  edits: Record<string, OpenedCoding>;
+  /** O último envio recusado de cada documento. Resolvido quando o formulário parte
+   *  da versão que causou a recusa. */
+  conflicts: Record<string, SaveConflict>;
   allDone: boolean;
 }
 
@@ -73,11 +85,16 @@ function shownSnapshot(
   edits: AssignedState["edits"],
   server: ServerCoding,
   docId: string,
-): CodingSnapshot {
-  return edits[docId] ?? serverSnapshot(server, docId);
+): OpenedCoding {
+  return (
+    edits[docId] ?? {
+      ...serverSnapshot(server, docId),
+      version: server.existingVersions[docId] ?? null,
+    }
+  );
 }
 
-function withEdit(state: AssignedState, docId: string, edit: CodingSnapshot): AssignedState {
+function withEdit(state: AssignedState, docId: string, edit: OpenedCoding): AssignedState {
   return { ...state, edits: { ...state.edits, [docId]: edit } };
 }
 
@@ -90,7 +107,12 @@ type AssignedAction =
   | { type: "allDone"; value: boolean }
   // Aplicação EXPLÍCITA de um rascunho local (#608), nunca em silêncio: a faixa
   // oferece, a pesquisadora decide.
-  | { type: "restoreDraft"; docId: string; draft: CodingSnapshot };
+  | { type: "restoreDraft"; docId: string; server: ServerCoding; draft: CodingSnapshot }
+  // O formulário passa a partir desta versão: a que ele acabou de gravar, ou a que a
+  // pessoa viu e decidiu substituir.
+  | { type: "rebase"; docId: string; server: ServerCoding; version: string | null }
+  | { type: "conflict"; docId: string; conflict: SaveConflict }
+  | { type: "useSaved"; docId: string; saved: SavedCoding };
 
 function reducer(state: AssignedState, action: AssignedAction): AssignedState {
   switch (action.type) {
@@ -98,19 +120,20 @@ function reducer(state: AssignedState, action: AssignedAction): AssignedState {
       // Guarda também o que ficou numa condicional que esta resposta esconde: se a
       // opção voltar, o texto volta. A tela, o rascunho e o envio leem `docAnswers`,
       // que o tira.
-      const { answers, notes } = shownSnapshot(state.edits, action.server, action.docId);
+      const shown = shownSnapshot(state.edits, action.server, action.docId);
       return withEdit(state, action.docId, {
-        answers: { ...answers, [action.field]: action.value },
-        notes,
+        ...shown,
+        answers: { ...shown.answers, [action.field]: action.value },
       });
     }
     case "notes": {
-      const { answers } = shownSnapshot(state.edits, action.server, action.docId);
-      return withEdit(state, action.docId, { answers, notes: action.notes });
+      const shown = shownSnapshot(state.edits, action.server, action.docId);
+      return withEdit(state, action.docId, { ...shown, notes: action.notes });
     }
     case "serverChanged": {
-      const pending = Object.entries(state.edits).filter(([docId]) => action.isDirty(docId));
-      return { ...state, edits: Object.fromEntries(pending) };
+      const pending = <T,>(byDoc: Record<string, T>) =>
+        Object.fromEntries(Object.entries(byDoc).filter(([docId]) => action.isDirty(docId)));
+      return { ...state, edits: pending(state.edits), conflicts: pending(state.conflicts) };
     }
     case "open":
       // Zerar `allDone` ao trocar de documento é intencional: navegar (◀ ▶) ou
@@ -121,7 +144,21 @@ function reducer(state: AssignedState, action: AssignedAction): AssignedState {
     case "allDone":
       return { ...state, allDone: action.value };
     case "restoreDraft":
-      return withEdit(state, action.docId, action.draft);
+      // O rascunho não traz versão: ele foi oferecido contra a resposta que está na
+      // tela, com a lista do que substitui, e é dela que o envio parte.
+      return withEdit(state, action.docId, {
+        ...action.draft,
+        version: shownSnapshot(state.edits, action.server, action.docId).version,
+      });
+    case "rebase":
+      return withEdit(state, action.docId, {
+        ...shownSnapshot(state.edits, action.server, action.docId),
+        version: action.version,
+      });
+    case "conflict":
+      return { ...state, conflicts: { ...state.conflicts, [action.docId]: action.conflict } };
+    case "useSaved":
+      return withEdit(state, action.docId, action.saved);
   }
 }
 
@@ -163,6 +200,7 @@ function useShownCoding({
   edits,
   existingAnswers,
   existingJustifications,
+  existingVersions,
   docId,
   fields,
 }: ServerCoding & {
@@ -171,12 +209,16 @@ function useShownCoding({
   fields: PydanticField[];
 }) {
   const server = useMemo(
-    () => ({ existingAnswers, existingJustifications }),
-    [existingAnswers, existingJustifications],
+    () => ({ existingAnswers, existingJustifications, existingVersions }),
+    [existingAnswers, existingJustifications, existingVersions],
   );
-  const { answers, notes: docNotes } = shownSnapshot(edits, server, docId ?? "");
+  const {
+    answers,
+    notes: docNotes,
+    version: openedVersion,
+  } = shownSnapshot(edits, server, docId ?? "");
   const docAnswers = useVisibleAnswers(fields, answers);
-  return { server, docAnswers, docNotes };
+  return { server, docAnswers, docNotes, openedVersion };
 }
 
 // O rascunho local é registrado a partir do estado já reduzido, não de dentro
@@ -216,6 +258,7 @@ export function useAssignedCoding({
   codedAtByDoc,
   existingAnswers,
   existingJustifications,
+  existingVersions,
   pendingExclusionByDoc,
   initialDocIndex,
   setSubmitting,
@@ -229,23 +272,28 @@ export function useAssignedCoding({
   updateDocParam,
   setParams,
 }: UseAssignedCodingParams) {
-  const [state, dispatch] = useReducer(reducer, undefined, () => ({
+  const [state, dispatch] = useReducer(reducer, undefined, (): AssignedState => ({
     open: openAt(sortedDocuments, initialDocIndex),
     edits: {},
+    conflicts: {},
     allDone: false,
   }));
 
-  const { open, edits, allDone } = state;
+  const { open, edits, conflicts, allDone } = state;
   const docIndex = positionOf(sortedDocuments, open);
   const currentDoc = sortedDocuments[docIndex];
   const docId = currentDoc?.id;
-  const { server, docAnswers, docNotes } = useShownCoding({
+  const { server, docAnswers, docNotes, openedVersion } = useShownCoding({
     edits,
     existingAnswers,
     existingJustifications,
+    existingVersions,
     docId,
     fields,
   });
+  const lastConflict: SaveConflict | undefined = conflicts[docId ?? ""];
+  const conflict =
+    lastConflict && lastConflict.current.version !== openedVersion ? lastConflict : null;
 
   const { confirmedFields, setConfirmed } = useConfirmedQuestions(fields, docId);
 
@@ -306,9 +354,27 @@ export function useAssignedCoding({
     if (!docId) return;
     const restored = restoreDraft(docId);
     if (!restored) return;
-    dispatch({ type: "restoreDraft", docId, draft: restored });
+    dispatch({ type: "restoreDraft", docId, server, draft: restored });
     markDirty(docId);
-  }, [docId, restoreDraft, markDirty]);
+  }, [docId, server, restoreDraft, markDirty]);
+
+  // Sujo mesmo sem edição: o formulário difere do que está gravado, por decisão da
+  // pessoa, e um refresh não pode trocá-lo antes do envio.
+  const handleKeepMine = useCallback(() => {
+    if (!docId || !conflict) return;
+    dispatch({ type: "rebase", docId, server, version: conflict.current.version });
+    markDirty(docId);
+  }, [docId, conflict, server, markDirty]);
+
+  const handleUseSaved = useCallback(() => {
+    if (!docId || !conflict) return;
+    const { answers, notes } = conflict.current;
+    dispatch({ type: "useSaved", docId, saved: conflict.current });
+    // A confirmação era da resposta que saiu da tela.
+    for (const name of confirmedFields) setConfirmed(name, false);
+    markClean(docId);
+    submitConfirmed(docId, { answers, notes });
+  }, [docId, conflict, confirmedFields, setConfirmed, markClean, submitConfirmed]);
 
   const handleSubmit = useCallback(async () => {
     if (!currentDoc) return;
@@ -324,14 +390,24 @@ export function useAssignedCoding({
     try {
       const result = await saveCodingResponse(projectId, currentDoc.id, docAnswers, {
         notes: docNotes,
+        openedVersion,
         expectedRoundId: currentRoundId,
         presentedHashes: presentedHashes(fields),
         confirmedFields,
       });
       if (!result.success) {
         toast.error(result.error);
+        if (result.current) {
+          const sent = { answers: docAnswers, notes: docNotes };
+          dispatch({
+            type: "conflict",
+            docId: currentDoc.id,
+            conflict: { sent, current: result.current },
+          });
+        }
         return;
       }
+      dispatch({ type: "rebase", docId: currentDoc.id, server, version: result.version });
       markClean(currentDoc.id);
       // A escrita aconteceu: o rascunho local virou redundante e o baseline
       // passa a ser o que foi gravado. Vem ANTES do early-return abaixo de
@@ -387,6 +463,8 @@ export function useAssignedCoding({
     currentDoc,
     docAnswers,
     docNotes,
+    openedVersion,
+    server,
     confirmedFields,
     fields,
     projectId,
@@ -454,6 +532,9 @@ export function useAssignedCoding({
     docAnswers,
     docNotes,
     allDone,
+    conflict,
+    handleKeepMine,
+    handleUseSaved,
     confirmedFields,
     handleAnswer,
     handleConfirm,

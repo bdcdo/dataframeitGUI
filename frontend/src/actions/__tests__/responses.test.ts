@@ -34,6 +34,7 @@ interface State {
     id: string;
     updated_at?: string;
     answers?: Record<string, unknown>;
+    justifications?: Record<string, unknown> | null;
     answer_field_hashes?: Record<string, string | null> | null;
   } | null;
   existingResponseError: { message: string; code?: string } | null;
@@ -869,7 +870,7 @@ describe("saveResponse — pergunta alterada em aberto (#1128)", () => {
   it("confirmar conclui a tarefa e refaz a comparação do documento", async () => {
     const save = await loadSaveResponse();
     expect(await save("p1", "d1", { q1: "a", q2: "a" }, { presentedHashes, confirmedFields: ["q1"] }))
-      .toEqual({ success: true, missingRequiredFields: [] });
+      .toMatchObject({ success: true, missingRequiredFields: [] });
     expect(state.saved).toMatchObject({
       p_answers: { q1: "a", q2: "a" },
       p_answer_field_hashes: { q1: "q1-novo", q2: "q2-novo" },
@@ -881,7 +882,7 @@ describe("saveResponse — pergunta alterada em aberto (#1128)", () => {
   it("reenviar sem confirmar deixa a pergunta em aberto e a aponta", async () => {
     const save = await loadSaveResponse();
     expect(await save("p1", "d1", { q1: "a", q2: "b" }, { presentedHashes }))
-      .toEqual({ success: true, missingRequiredFields: ["q1"] });
+      .toMatchObject({ success: true, missingRequiredFields: ["q1"] });
     expect(state.saved).toMatchObject({ p_reopened: ["q1"], p_completes_assignment: false });
   });
 
@@ -898,7 +899,7 @@ describe("saveResponse — pergunta alterada em aberto (#1128)", () => {
     state.existingResponse = null;
     const save = await loadSaveResponse();
     expect(await save("p1", "d1", { q1: "a", q2: "a" }, { presentedHashes: { ...presentedHashes, q2: "do-meio" } }))
-      .toEqual({ success: true, missingRequiredFields: ["q2"] });
+      .toMatchObject({ success: true, missingRequiredFields: ["q2"] });
     expect(state.saved).toMatchObject({
       p_answer_field_hashes: { q1: "q1-novo", q2: "do-meio" }, p_reopened: ["q2"], p_completes_assignment: false,
     });
@@ -910,7 +911,7 @@ describe("saveResponse — pergunta alterada em aberto (#1128)", () => {
     state.existingResponse = null;
     const save = await loadSaveResponse();
     expect(await save("p1", "d1", { q1: "a", q2: "a" }, { presentedHashes: undefined }))
-      .toEqual({ success: true, missingRequiredFields: [] });
+      .toMatchObject({ success: true, missingRequiredFields: [] });
     expect(state.saved).toMatchObject({ p_answer_field_hashes: { q1: "q1-novo", q2: "q2-novo" }, p_reopened: [] });
   });
 });
@@ -924,7 +925,7 @@ describe("saveResponse — o que não é resposta não é gravado como resposta"
     ];
     const saveResponse = await loadSaveResponse();
     const result = await saveResponse("p1", "d1", { t: "   ", s: "Outro:   ", m: ["a", "Outro:  "] });
-    expect(result).toEqual({ success: true, missingRequiredFields: ["t", "s"] });
+    expect(result).toMatchObject({ success: true, missingRequiredFields: ["t", "s"] });
     expect(state.saved).toMatchObject({ p_answers: { t: "", s: "", m: ["a"] }, p_is_partial: true, p_completes_assignment: false });
   });
 
@@ -941,5 +942,71 @@ describe("saveResponse — o que não é resposta não é gravado como resposta"
     state.existingResponse = { id: "r1", updated_at: "x", answers: { d: "31/02/2024" }, answer_field_hashes: { d: "h" } };
     const saveResponse = await loadSaveResponse();
     expect(await saveResponse("p1", "d1", { d: "31/02/2024", t: "x" })).toMatchObject({ success: true });
+  });
+});
+
+describe("saveResponse — a resposta mudou depois que o formulário abriu", () => {
+  const stored = (q1: string, notes?: string) => ({
+    id: "resp-1",
+    updated_at: `t-${q1}`,
+    answers: { q1 },
+    justifications: notes ? { _notes: notes } : null,
+    answer_field_hashes: null,
+  });
+  const versionOf = async (row: ReturnType<typeof stored>) =>
+    (await import("@/lib/server/response-version")).responseVersion(row);
+
+  it("grava quando a resposta ainda é a que foi aberta, e devolve a versão nova", async () => {
+    state.existingResponse = stored("a");
+    const save = await loadSaveResponse();
+    const result = await save("p1", "d1", { q1: "b" }, { openedVersion: await versionOf(stored("a")) });
+    expect(result).toEqual({ success: true, missingRequiredFields: [], version: await versionOf(stored("b")) });
+  });
+
+  it("recusa quando ela mudou, sem gravar, e devolve a que está lá", async () => {
+    state.existingResponse = stored("b", "nota de lá");
+    const save = await loadSaveResponse();
+    const result = await save("p1", "d1", { q1: "a" }, { openedVersion: "versão-aberta" });
+    expect(result).toMatchObject({
+      success: false,
+      current: { answers: { q1: "b" }, notes: "nota de lá", version: await versionOf(stored("b", "nota de lá")) },
+    });
+    expect(state.saved).toBeNull();
+  });
+
+  it("recusa quando o formulário abriu sem resposta e outra aba criou uma", async () => {
+    state.existingResponse = stored("b");
+    const save = await loadSaveResponse();
+    expect(await save("p1", "d1", { q1: "a" }, { openedVersion: null })).toMatchObject({ success: false });
+    expect(state.saved).toBeNull();
+  });
+
+  it("só a nota mudou: também recusa", async () => {
+    state.existingResponse = stored("a", "nota nova");
+    const save = await loadSaveResponse();
+    const result = await save("p1", "d1", { q1: "b" }, { openedVersion: await versionOf(stored("a")) });
+    expect(result).toMatchObject({ success: false, current: { notes: "nota nova" } });
+  });
+
+  it("repetir o envio cuja confirmação se perdeu não é conflito", async () => {
+    state.existingResponse = stored("b");
+    const save = await loadSaveResponse();
+    expect(await save("p1", "d1", { q1: "b" }, { openedVersion: await versionOf(stored("a")) })).toMatchObject({ success: true });
+  });
+
+  it("a outra aba grava entre a leitura e a escrita: a repetição confere de novo e recusa", async () => {
+    vi.spyOn(console, "warn").mockImplementationOnce(() => {});
+    state.existingResponseQueue = [stored("a"), stored("b")];
+    state.saveErrorQueue = [STALE];
+    const save = await loadSaveResponse();
+    const result = await save("p1", "d1", { q1: "a" }, { notes: "minha", openedVersion: await versionOf(stored("a")) });
+    expect(result).toMatchObject({ success: false, current: { answers: { q1: "b" } } });
+    expect(state.existingReadCount).toBe(2);
+  });
+
+  it("aba aberta antes do deploy não manda a versão: grava como antes", async () => {
+    state.existingResponse = stored("b");
+    const save = await loadSaveResponse();
+    expect(await save("p1", "d1", { q1: "a" })).toMatchObject({ success: true });
   });
 });
