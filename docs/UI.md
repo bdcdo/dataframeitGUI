@@ -64,6 +64,14 @@ Marcar respostas como equivalentes grava que, naquele campo e na versão atual d
 
 Desfazer uma equivalência **não apaga veredito nenhum**. É uma inversão deliberada da regra do [#545](https://github.com/bdcdo/dataframeitGUI/issues/545) para pares de resposta. Por valor, um clique alcança centenas de documentos (no Zolgensma, uma equivalência sozinha cobria ~313), e o voto num valor continua válido depois que ele se separa do outro. Desfazer só muda o agrupamento daqui em diante, e documento sem veredito que volta a divergir reaparece na fila. A aba "Equivalências", em Revisões, lista as equivalências por campo, mostra onde cada classe funde respostas e permite desfazer.
 
+O gabarito escolhido ao marcar na Comparação é o **rótulo** do grupo. Ele não tem coluna própria: é o veredito de quem marcou, no documento em que marcou, e acompanha esse veredito se a pessoa o mudar. Se o veredito novo é de fora do grupo (por exemplo, porque ela marcou outro grupo na mesma pergunta do mesmo documento), o grupo fica sem rótulo e volta a exportar cada valor como foi dado. No arquivo exportado, sai em todo documento que tem um dos valores, inclusive onde um veredito escolheu outro deles. Antes, só o documento da marcação o trazia, e a mesma categoria aparecia dividida na tabulação.
+
+- Quando dois grupos com rótulos diferentes se juntam, vale a escolha mais recente, que quem juntou fez para o grupo inteiro.
+- Desfeita a equivalência, o rótulo dela sai junto, e o mesmo acontece se o documento em que foi marcada for apagado. Cada parte fica com a escolha mais recente que sobrou nela ou, sem nenhuma, com o próprio valor.
+- A tela do Gabarito e a coluna `vereditos_divergentes` mostram o veredito como foi dado, sem o rótulo.
+- Marcar em Erros LLM ou na auto-revisão não define rótulo, porque ali ninguém escolhe entre os valores. As equivalências anteriores a essa regra (`LABELS_SINCE`, em `lib/export/equivalence-labels.ts`) também não têm, e exportam como antes. Para dar rótulo a uma delas, é preciso desfazê-la e marcar de novo na Comparação.
+- A condição de uma pergunta filha se avalia com o valor respondido, não com o rótulo: trocar um pelo outro descartaria respostas que os pesquisadores deram. O custo é que, se as opções equivalentes levam a perguntas filhas diferentes, a linha mostra o rótulo na pergunta mãe e a filha de acordo com a resposta original.
+
 ## A arbitragem é um voto só, e a tela não diz quem é o LLM
 
 O árbitro vê as duas respostas e as duas justificativas como A e B e decide uma vez. Até dezembro de 2026 eram duas fases: um voto cego sem as justificativas e, depois da revelação, um veredito final. A segunda fase desfazia a primeira, porque os botões "Humano acertou" e "LLM acertou" identificavam os lados, e das 170 arbitragens só 4 mudaram de voto entre uma fase e outra.

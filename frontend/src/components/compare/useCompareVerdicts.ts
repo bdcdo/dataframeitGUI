@@ -314,17 +314,18 @@ export function useCompareVerdicts({
         chosenResponseId: gabaritoId,
         comment: verdictComment ?? null,
       };
+      const confirming = confirmEquivalentVerdict({
+        projectId,
+        documentId: docId,
+        fieldName,
+        responseIds,
+        gabaritoId,
+        verdictDisplay,
+        comment: verdictComment,
+        responseSnapshot: buildSnapshot(fieldResponses),
+      });
       const saved = await actionSucceeded(
-        confirmEquivalentVerdict({
-          projectId,
-          documentId: docId,
-          fieldName,
-          responseIds,
-          gabaritoId,
-          verdictDisplay,
-          comment: verdictComment,
-          responseSnapshot: buildSnapshot(fieldResponses),
-        }),
+        confirming,
         "Failed to confirm equivalent verdict",
         { projectId, documentId: docId, fieldName },
         "Não foi possível salvar a equivalência. Tente novamente antes de avançar.",
@@ -335,8 +336,9 @@ export function useCompareVerdicts({
       // campo/doc exibido como revisado quando a marcação de equivalência falha.
       recordReview(docId, fieldName, info);
 
-      toast.success(
-        `${responseIds.length} respostas marcadas como equivalentes. Os valores passam a valer como a mesma resposta em todo o projeto.`,
+      toast.success((await confirming)?.alreadyEquivalent
+        ? "Veredito salvo. Essas respostas já tinham sido marcadas como equivalentes: veja em Revisar > Equivalências."
+        : `${responseIds.length} respostas marcadas como equivalentes. Os valores passam a valer como a mesma resposta em todo o projeto, e no arquivo exportado saem como “${verdictDisplay || "(vazio)"}” enquanto este for o seu veredito aqui.`,
       );
 
       const nextDocReviews = { ...localReviews[docId], [fieldName]: info };

@@ -259,6 +259,16 @@ describe("confirmEquivalentVerdict", () => {
     });
   });
 
+  it("par que já estava marcado → avisa, porque o rótulo de antes continua valendo", async () => {
+    rpcResults.submit_compare_verdict = { data: { equivalences: [], blocked: null } };
+    const { confirmEquivalentVerdict } = await loadActions();
+
+    expect(await confirmEquivalentVerdict({
+      projectId: "p1", documentId: "doc1", fieldName: "q1",
+      responseIds: ["r2", "r1"], gabaritoId: "r2", verdictDisplay: "resposta fundida",
+    })).toEqual({ alreadyEquivalent: true });
+  });
+
   // A divergência que resta é a de DEPOIS da fusão: sem somar o par que está
   // para ser gravado, o documento só fecharia no próximo voto.
   it("calcula os campos a resolver já com a equivalência do voto", async () => {
@@ -322,7 +332,7 @@ describe("confirmEquivalentVerdict: gabarito fora das opções atuais", () => {
       responseIds: ["r1", "r2"], gabaritoId: "r1", verdictDisplay: "Sim",
     });
 
-    expect(result).toEqual({});
+    expect(result.error).toBeUndefined();
     expect(rpcCalls).toHaveLength(1);
   });
 });

@@ -286,6 +286,19 @@ describe("handleConfirmEquivalent — o caminho da issue #366", () => {
       chosenResponseId: "r1",
       comment: null,
     });
+    expect(toastSuccess).toHaveBeenCalledWith(expect.stringContaining("no arquivo exportado saem como “fundida”"));
+  });
+
+  it("par que já estava marcado → não promete o rótulo deste gabarito", async () => {
+    mockConfirmEquivalent.mockResolvedValue({ alreadyEquivalent: true });
+    const { result } = setup();
+
+    await act(async () => {
+      await result.current.handleConfirmEquivalent(ORIGIN, ["r1", "r2"], "r1", "fundida");
+    });
+
+    expect(toastSuccess).toHaveBeenCalledWith(expect.stringContaining("já tinham sido marcadas"));
+    expect(toastSuccess).not.toHaveBeenCalledWith(expect.stringContaining("fundida"));
   });
 });
 

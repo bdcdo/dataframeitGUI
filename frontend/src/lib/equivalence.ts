@@ -19,13 +19,17 @@ export interface ValueEquivalence {
   value_a: unknown;
   value_b: unknown;
   reviewer_id: string | null;
+  created_at?: string;
+  source?: string;
+  /** Documento em que foi marcada; nulo se ele foi apagado. */
+  origin_document_id?: string | null;
 }
 
 // Colunas que todo leitor de equivalência seleciona. Fonte única para que
 // nenhum leitor esqueça `field_hash` e use uma equivalência de outra versão
 // da pergunta.
 export const VALUE_EQUIVALENCE_SELECT =
-  "id, field_name, field_hash, value_a, value_b, reviewer_id";
+  "id, field_name, field_hash, value_a, value_b, reviewer_id, created_at, source, origin_document_id";
 
 // Equivalências do projeto agrupadas por campo. O escopo é o projeto: a
 // mesma lista vale para todos os documentos.
@@ -100,10 +104,10 @@ const classCache = new WeakMap<readonly ValueEquivalence[], Map<string, string>>
 
 // As equivalências que valem para o campo na versão atual da pergunta. Campo
 // fora do schema, ou sem hash, não tem como provar a versão: nenhuma vale.
-export function currentValueEquivalences(
-  equivalences: readonly ValueEquivalence[] | undefined,
+export function currentValueEquivalences<T extends ValueEquivalence>(
+  equivalences: readonly T[] | undefined,
   field: Pick<PydanticField, "name" | "hash"> | undefined,
-): ValueEquivalence[] {
+): T[] {
   if (!equivalences || !field || typeof field.hash !== "string") return [];
   let byVersion = currentCache.get(equivalences);
   if (!byVersion) {
@@ -119,7 +123,8 @@ export function currentValueEquivalences(
     );
     byVersion.set(versionKey, current);
   }
-  return current;
+  // O cache é da própria lista: as linhas são as que chegaram.
+  return current as T[];
 }
 
 // Classes de valores por union-find sobre as chaves normalizadas: A=B e B=C

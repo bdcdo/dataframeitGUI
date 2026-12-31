@@ -18,17 +18,19 @@ import {
 } from "@/lib/compare-multi-options";
 import {
   answerGroupKeys,
+  currentValueEquivalences,
+  equivalenceValueKey,
   groupValueEquivalencesByField,
   type ValueEquivalence,
-  type ValueEquivalencesByField,
 } from "@/lib/equivalence";
-import { withProvenance } from "@/lib/answer-staleness";
+import { answersCurrentQuestion, withProvenance } from "@/lib/answer-staleness";
 import { isResponseCompared } from "@/lib/compare-divergence";
 import { isFieldVisible } from "@/lib/conditional";
 import { isExportedField } from "@/lib/pydantic-field";
 import { withAccentedSpelling } from "@/lib/accented-spelling";
 import { latestPerRespondent } from "@/lib/latest-per-respondent";
 import type { AutoReviewCell, AutoReviewProvenance } from "@/lib/auto-review-computed";
+import { valueLabels, withChosenLabels, type LabeledEquivalence } from "./equivalence-labels";
 import { claimHeader, formatExportValue, formatVerdict } from "./format";
 import { decisionUnderVerdict, effectiveErrorResolution, errorResolutionComment, type EffectiveErrorResolution, type ErrorResolutionRow } from "@/lib/error-resolution";
 import { resolveValidCells, reviewIsValid, type CellDecision, type ReviewerRole } from "@/lib/review-validity";
@@ -497,7 +499,7 @@ interface CellContext {
   reviewedCells: ReadonlySet<string>;
   /** Células que a decisão "Em discussão" do LLM Insights deixou em branco. */
   discussed: ReadonlySet<string>;
-  equivalencesByField: ValueEquivalencesByField;
+  equivalencesByField: ReadonlyMap<string, readonly LabeledEquivalence[]>;
   fillFromLlm: boolean;
   comparedDocumentIds: ReadonlySet<string> | undefined;
 }
@@ -689,10 +691,26 @@ function buildCellContext(input: AssembleInput, baseReviews: ExportReview[], fil
     autoReview: new Map((input.autoReviewCells ?? []).map((cell) => [cellKey(cell.documentId, cell.fieldName), cell])),
     reviewedCells: new Set(baseReviews.map((r) => cellKey(r.document_id, r.field_name))),
     discussed: new Set(discussed.map((row) => cellKey(row.document_id, row.field_name))),
-    equivalencesByField: groupValueEquivalencesByField(input.equivalences),
+    equivalencesByField: groupValueEquivalencesByField(withChosenLabels(input.equivalences ?? [], input.reviews)),
     fillFromLlm,
     comparedDocumentIds: input.comparedDocumentIds,
   };
+}
+
+// O valor que sai no arquivo: o rótulo da classe de equivalência do valor
+// decidido, quando alguém escolheu um, ou o próprio valor. Vale para a célula de
+// qualquer origem, veredito incluído, senão a mesma categoria sairia dividida
+// conforme quem a decidiu. O julgamento (veredito, auto-revisão) já é da versão
+// atual da pergunta; o consenso só recebe o rótulo se uma resposta com aquele
+// valor for dela, como em `answerGroupKeys`.
+function exportedValue(field: PydanticField, { value, origin }: FilledCell, doc: DocResponses, ctx: CellContext): string {
+  const key = equivalenceValueKey(value);
+  const label = valueLabels(currentValueEquivalences(ctx.equivalencesByField.get(field.name), field)).get(key);
+  if (label === undefined || origin === "veredito" || origin === "auto-revisão") return label ?? value;
+  const answered = doc.all.map(withProvenance).some((r) =>
+    answersCurrentQuestion(r.provenance, field) &&
+    equivalenceValueKey(formatExportValue(r.answers?.[field.name])) === key);
+  return answered ? label : value;
 }
 
 // As células de um documento, na ordem do schema: as que o veredito, a
@@ -719,6 +737,10 @@ function resolveDocCells(
     }
     const outcome = verdict !== undefined ? judgedCell(field, line, verdict, "veredito") : resolveCell(docId, field, doc, line, ctx);
     recordCell(cells, line, field, outcome);
+    // Depois da linha: a condição dos filhos se avalia com o valor respondido, e o
+    // rótulo de outro valor a faria descartar respostas que os pesquisadores deram.
+    const filled = cells.filled.get(field.name);
+    if (filled?.origin) filled.value = exportedValue(field, filled, doc, ctx);
   }
   return cells;
 }

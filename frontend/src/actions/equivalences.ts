@@ -153,7 +153,7 @@ export async function confirmEquivalentVerdict({
   verdictDisplay,
   comment,
   responseSnapshot,
-}: ConfirmEquivalentVerdictInput): Promise<{ error?: string }> {
+}: ConfirmEquivalentVerdictInput): Promise<{ error?: string; alreadyEquivalent?: boolean }> {
   if (responseIds.length < 2) {
     return { error: "Marcar como equivalentes exige 2+ respostas." };
   }
@@ -190,7 +190,8 @@ export async function confirmEquivalentVerdict({
   schedulePropagation(projectId, changesOf(recorded));
 
   revalidateEquivalenceViews(projectId);
-  return {};
+  // O mesmo par já estava marcado: vale o rótulo de antes, não o deste gabarito.
+  return recorded.length === 0 ? { alreadyEquivalent: true } : {};
 }
 
 // Lightweight variant for the LLM Insights tab: registers that the LLM value

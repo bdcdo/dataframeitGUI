@@ -7,6 +7,8 @@ import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { saveResponse } from "@/actions/responses";
 import { submitVerdict } from "@/actions/reviews";
+import { VALUE_EQUIVALENCE_SELECT, type ValueEquivalence } from "@/lib/equivalence";
+import { withChosenLabels } from "@/lib/export/equivalence-labels";
 import { confirmEquivalentVerdict, unmarkEquivalencePair } from "@/actions/equivalences";
 import { cycleAssignment, restoreAssignments, smartRandomize } from "@/actions/assignments";
 import { removeMember } from "@/actions/members";
@@ -312,7 +314,14 @@ describe("a segunda gravação falha", () => {
     expect(await rows("value_equivalences", documentId, "id", "origin_document_id")).toEqual([]);
 
     expect(await confirm()).toEqual({});
-    const [equivalence] = await rows("value_equivalences", documentId, "id", "origin_document_id");
+    const [equivalence] = await rows("value_equivalences", documentId, VALUE_EQUIVALENCE_SELECT, "origin_document_id");
+    // O export tira o rótulo do grupo do veredito gravado junto. A data vai para
+    // depois do início da regra, que não depende do relógio do teste.
+    const reviews = await rows("reviews", documentId, "document_id, field_name, reviewer_id, field_hash, verdict");
+    expect(withChosenLabels(
+      [{ ...equivalence, created_at: "2027-01-02T00:00:00Z" } as unknown as ValueEquivalence],
+      reviews as unknown as Parameters<typeof withChosenLabels>[1],
+    )).toMatchObject([{ label: "A" }]);
     await vote(documentId, "observacao", "X");
     expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
 
