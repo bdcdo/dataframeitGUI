@@ -20,6 +20,9 @@ import {
 import { cn } from "@/lib/utils";
 import { isAnswerCorrect } from "@/lib/reviews/gabarito";
 import { formatVerdictAnswer, formatVerdictDisplay } from "@/lib/reviews/verdict-format";
+import { loadVerdictJustifications } from "@/actions/justifications";
+import { useOnDemand, type OnDemandState } from "@/hooks/useOnDemand";
+import { JustificationText } from "./JustificationText";
 import { AddNoteButton } from "@/components/shared/AddNoteButton";
 import { JustificationToggle } from "@/components/shared/JustificationToggle";
 import type { VerdictItem } from "@/lib/reviews/my-verdicts";
@@ -118,6 +121,7 @@ export function VerdictsList({
         <VerdictCard
           key={item.reviewId}
           item={item}
+          projectId={projectId}
           isPending={isPending}
           commentingReviewId={commentingReviewId}
           questionComment={questionComment}
@@ -136,6 +140,7 @@ export function VerdictsList({
 
 function VerdictCard({
   item,
+  projectId,
   isPending,
   commentingReviewId,
   questionComment,
@@ -144,6 +149,7 @@ function VerdictCard({
   onAcknowledge,
 }: {
   item: VerdictItem;
+  projectId: string;
   isPending: boolean;
   commentingReviewId: string | null;
   questionComment: string;
@@ -228,7 +234,7 @@ function VerdictCard({
       )}
 
       {/* 4. Other responses */}
-      <OtherResponses item={item} isSpecialVerdict={isSpecialVerdict} />
+      <OtherResponses key={snapshotKey(item)} item={item} projectId={projectId} isSpecialVerdict={isSpecialVerdict} />
 
       {/* 5. Acknowledgment actions */}
       {(!item.isCorrect || isSpecialVerdict) && (
@@ -243,25 +249,39 @@ function VerdictCard({
 
       {/* Comment input */}
       {commentingReviewId === item.reviewId && (
-        <div className="flex gap-2">
-          <Input
-            value={questionComment}
-            onChange={(e) => onSetQuestionComment(e.target.value)}
-            placeholder="Qual a sua dúvida?"
-            className="text-xs h-7"
-          />
-          <Button
-            size="sm"
-            className="h-7 text-xs shrink-0"
-            disabled={isPending || !questionComment.trim()}
-            onClick={() =>
-              void onAcknowledge(item.reviewId, "questioned", questionComment)
-            }
-          >
-            Enviar
-          </Button>
-        </div>
+        <QuestionInput
+          value={questionComment}
+          onChange={onSetQuestionComment}
+          disabled={isPending}
+          onSend={() => void onAcknowledge(item.reviewId, "questioned", questionComment)}
+        />
       )}
+    </div>
+  );
+}
+
+function QuestionInput({
+  value,
+  onChange,
+  disabled,
+  onSend,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
+  onSend: () => void;
+}) {
+  return (
+    <div className="flex gap-2">
+      <Input
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="Qual a sua dúvida?"
+        className="text-xs h-7"
+      />
+      <Button size="sm" className="h-7 text-xs shrink-0" disabled={disabled || !value.trim()} onClick={onSend}>
+        Enviar
+      </Button>
     </div>
   );
 }
@@ -332,13 +352,24 @@ function AcknowledgmentActions({
   );
 }
 
+// Arbitrado de novo, o veredito tem outro snapshot: a justificativa buscada do
+// antigo não serve.
+function snapshotKey(item: VerdictItem): string {
+  return (item.otherResponses ?? []).map((r) => r.id).join();
+}
+
 function OtherResponses({
   item,
+  projectId,
   isSpecialVerdict,
 }: {
   item: VerdictItem;
+  projectId: string;
   isSpecialVerdict: boolean;
 }) {
+  const [justifications, requestJustifications] = useOnDemand(() =>
+    loadVerdictJustifications(projectId, item.reviewId),
+  );
   if (!item.otherResponses?.length) return null;
   return (
     <div>
@@ -352,6 +383,8 @@ function OtherResponses({
             isSpecialVerdict={isSpecialVerdict}
             verdict={item.verdict}
             fieldType={item.fieldType}
+            justifications={justifications}
+            onRequestJustifications={requestJustifications}
           />
         ))}
       </div>
@@ -367,12 +400,16 @@ function RespondentRow({
   isSpecialVerdict,
   verdict,
   fieldType,
+  justifications,
+  onRequestJustifications,
 }: {
   respondent: NonNullable<VerdictItem["otherResponses"]>[number];
   isMe: boolean;
   isSpecialVerdict: boolean;
   verdict: string;
   fieldType: VerdictItem["fieldType"];
+  justifications: OnDemandState<Record<string, string>>;
+  onRequestJustifications: () => void;
 }) {
   const [showJustification, setShowJustification] = useState(false);
   const correct = isSpecialVerdict || isAnswerCorrect(respondent.answer, verdict, fieldType);
@@ -422,19 +459,20 @@ function RespondentRow({
         </span>
 
         {/* Justification toggle */}
-        {respondent.justification && (
+        {respondent.hasJustification && (
           <JustificationToggle
             expanded={showJustification}
-            onToggle={() => setShowJustification(!showJustification)}
+            onToggle={() => {
+              if (!showJustification) onRequestJustifications();
+              setShowJustification(!showJustification);
+            }}
           />
         )}
       </div>
 
       {/* Expandable justification */}
-      {showJustification && respondent.justification && (
-        <blockquote className="ml-6 border-l-2 pl-2 text-xs text-muted-foreground whitespace-pre-wrap">
-          {respondent.justification}
-        </blockquote>
+      {showJustification && respondent.hasJustification && (
+        <JustificationText state={justifications} textOf={(loaded) => loaded[respondent.id]} />
       )}
     </div>
   );

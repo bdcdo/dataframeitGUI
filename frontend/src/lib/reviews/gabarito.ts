@@ -286,13 +286,14 @@ export function computeReviewedDocuments(ctx: ReviewComputationContext): Reviewe
         });
         const correct = isReviewedAnswerCorrect(answer, review, field.type);
         return {
+          responseId: r.id,
           respondentKey: getRespondentKey(r),
           respondentName:
             r.respondent_name ||
             (r.respondent_type === "humano" ? "Pesquisador" : "LLM"),
           respondentType: r.respondent_type,
           answer,
-          justification: r.justifications?.[review.field_name] || null,
+          hasJustification: !!r.justifications?.[review.field_name],
           isCorrect: correct,
           isStale: stale,
         };

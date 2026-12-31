@@ -5,6 +5,7 @@ import {
   getLlmRuns,
 } from "@/actions/llm";
 import { LlmResponsesPane } from "@/components/llm/LlmResponsesPane";
+import { toListItem } from "@/components/llm/classify";
 import type { PydanticField } from "@/lib/types";
 
 export default async function LlmResponsesPage({
@@ -41,7 +42,7 @@ export default async function LlmResponsesPage({
   return (
     <LlmResponsesPane
       projectId={id}
-      responses={responses}
+      responses={responses.map(toListItem)}
       runs={runs}
       fieldLabels={fieldLabels}
       activeJobId={job ?? null}

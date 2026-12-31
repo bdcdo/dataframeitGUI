@@ -24,6 +24,9 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
+import { loadDocumentJustifications } from "@/actions/justifications";
+import { useOnDemand, type OnDemandState } from "@/hooks/useOnDemand";
+import { JustificationText } from "./JustificationText";
 import { AddNoteButton } from "@/components/shared/AddNoteButton";
 import { FieldFilterSelect } from "@/components/shared/FieldFilterSelect";
 import { JustificationToggle } from "@/components/shared/JustificationToggle";
@@ -261,6 +264,10 @@ const DocumentCard = memo(function DocumentCard({
   doc: ReviewedDocument;
   projectId: string;
 }) {
+  // Por documento: aberta a primeira justificativa, as outras já estão aqui.
+  const [justifications, requestJustifications] = useOnDemand(() =>
+    loadDocumentJustifications(projectId, doc.documentId),
+  );
   return (
     <Card>
       <CardContent className="space-y-3 pt-4">
@@ -281,6 +288,8 @@ const DocumentCard = memo(function DocumentCard({
               projectId={projectId}
               documentId={doc.documentId}
               documentTitle={doc.documentTitle}
+              justifications={justifications}
+              onRequestJustifications={requestJustifications}
             />
           ))}
         </div>
@@ -289,6 +298,8 @@ const DocumentCard = memo(function DocumentCard({
   );
 });
 
+type JustificationsState = OnDemandState<Record<string, Record<string, string>>>;
+
 /* ── Field Row ── */
 
 function FieldRow({
@@ -296,11 +307,15 @@ function FieldRow({
   projectId,
   documentId,
   documentTitle,
+  justifications,
+  onRequestJustifications,
 }: {
   field: ReviewedDocument["fields"][number];
   projectId: string;
   documentId: string;
   documentTitle: string;
+  justifications: JustificationsState;
+  onRequestJustifications: () => void;
 }) {
   const isSpecialVerdict = field.resolutionStatus
     ? field.resolutionStatus === "discussion"
@@ -343,7 +358,14 @@ function FieldRow({
       {field.divergence && <DivergenceNote divergence={field.divergence} />}
 
       {field.respondentAnswers.map((ra) => (
-        <RespondentRow key={ra.respondentKey} ra={ra} isSpecialVerdict={isSpecialVerdict} />
+        <RespondentRow
+          key={ra.respondentKey}
+          ra={ra}
+          fieldName={field.fieldName}
+          isSpecialVerdict={isSpecialVerdict}
+          justifications={justifications}
+          onRequestJustifications={onRequestJustifications}
+        />
       ))}
     </div>
   );
@@ -370,10 +392,16 @@ function DivergenceNote({ divergence: { applied, overruled } }: { divergence: Ve
 
 function RespondentRow({
   ra,
+  fieldName,
   isSpecialVerdict,
+  justifications,
+  onRequestJustifications,
 }: {
   ra: ReviewedDocument["fields"][number]["respondentAnswers"][number];
+  fieldName: string;
   isSpecialVerdict: boolean;
+  justifications: JustificationsState;
+  onRequestJustifications: () => void;
 }) {
   const [showJustification, setShowJustification] = useState(false);
   const answerDisplay = formatAnswerDisplay(ra.answer);
@@ -407,17 +435,18 @@ function RespondentRow({
             </span>
           )}
         </span>
-        {ra.justification && (
+        {ra.hasJustification && (
           <JustificationToggle
             expanded={showJustification}
-            onToggle={() => setShowJustification(!showJustification)}
+            onToggle={() => {
+              if (!showJustification) onRequestJustifications();
+              setShowJustification(!showJustification);
+            }}
           />
         )}
       </div>
-      {showJustification && ra.justification && (
-        <blockquote className="ml-6 border-l-2 pl-2 text-xs text-muted-foreground whitespace-pre-wrap">
-          {ra.justification}
-        </blockquote>
+      {showJustification && ra.hasJustification && (
+        <JustificationText state={justifications} textOf={(loaded) => loaded[ra.responseId]?.[fieldName]} />
       )}
     </div>
   );

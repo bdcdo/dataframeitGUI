@@ -138,9 +138,13 @@ Documento só de texto não mostra a escolha. PDF sem texto extraído (digitaliz
 
 ## Lista longa se completa sozinha
 
-Os erros do LLM, a tabela de atribuições, os comentários, os documentos da configuração e as equivalências abrem com os primeiros itens e acrescentam os outros em seguida, sem rolagem nem clique, com um aviso enquanto faltam. Com CPU 4x mais lenta, desenhar tudo de uma vez deixava a tela mais de três segundos sem aceitar clique. Busca, filtros, totais e contadores usam sempre a lista inteira.
+Os erros do LLM, a tabela de atribuições, os comentários, as respostas do LLM, os documentos da configuração e as equivalências abrem com os primeiros itens e acrescentam os outros em seguida, sem rolagem nem clique, com um aviso enquanto faltam. Com CPU 4x mais lenta, desenhar tudo de uma vez deixava a tela mais de três segundos sem aceitar clique. Busca, filtros, totais e contadores usam sempre a lista inteira.
 
 Foram descartadas as alternativas que nunca põem a lista inteira na página: paginação, "carregar mais" e desenhar só o que está na área visível. Com elas, o Ctrl+F do navegador e o leitor de tela não achariam o que está fora da tela. `content-visibility: auto` foi o maior ganho medido, mas o Chrome também tira da árvore de acessibilidade os cards fora da tela.
+
+## Conteúdo recolhido é buscado ao abrir
+
+As justificativas do Gabarito e de Meu Gabarito e o conteúdo de cada resposta do LLM não vêm com a página: são buscados quando alguém os abre, com aviso enquanto carregam e mensagem quando falham. Vinham todos de uma vez, eram a maior parte do peso dessas telas, e quase nenhum chegava a ser aberto. No Gabarito, a primeira justificativa aberta traz as do documento inteiro.
 
 ## Onde procurar o que este arquivo não descreve
 

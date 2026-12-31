@@ -203,8 +203,8 @@ describe("redesenho das listas longas", () => {
 
   it("buscar nas respostas do LLM não redesenha as respostas que ficam", () => {
     const responses = ids.map((id) => ({
-      id, document_id: id, respondent_name: `modelo-${id}`, answers: { x: "a" }, justifications: {},
-      created_at: "2026-01-01T00:00:00Z", is_latest: true, is_partial: false, llm_error: null, document: { id, title: `Documento ${id}`, external_id: id },
+      id, document_id: id, respondent_name: `modelo-${id}`, status: "complete", filledCount: 1,
+      created_at: "2026-01-01T00:00:00Z", document: { id, title: `Documento ${id}`, external_id: id },
     })) as unknown as Parameters<typeof LlmResponsesPane>[0]["responses"];
     render(<LlmResponsesPane projectId="p1" responses={responses} runs={[]} fieldLabels={{ x: "Pergunta" }} activeJobId={null} />);
     search(/Buscar por/, "Doc");
