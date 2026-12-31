@@ -98,4 +98,12 @@ describe("resolveInitialCodingStatus", () => {
       { status: "concluido", completed_at: UPDATED_AT },
     );
   });
+
+  it.each([["31/02/2024"], ["12/03/20"], ["   "]])(
+    "a codificação enviada com %j, que a tela aceitava, continua concluída",
+    (stored) => {
+      const fields = [field({ name: "q1", type: stored.trim() ? "date" : "text", options: null })];
+      expect(resolveInitialCodingStatus(response({ answers: { q1: stored } }), fields).status).toBe("concluido");
+    },
+  );
 });

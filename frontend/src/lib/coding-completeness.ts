@@ -1,4 +1,6 @@
+import { isBlankAnswer } from "@/lib/blank-answer";
 import { isFieldVisible } from "@/lib/conditional";
+import { dateProblem } from "@/lib/date-parts";
 import { isIncompleteOther } from "@/lib/other-option";
 import {
   fieldExistedWhenCoded,
@@ -43,18 +45,31 @@ export function requiredHumanFields(
   return fields.filter((field) => isRequiredHumanField(field, answers, provenance));
 }
 
+/** Data que não pode ser enviada, nem quando a pergunta é opcional. */
+export function hasInvalidDate(field: PydanticField, value: unknown): boolean {
+  return field.type === "date" && dateProblem(value) !== null;
+}
+
 // Predicado por-campo: `true` quando o valor conta como resposta válida para
-// fins de completude. Trata vazio (`undefined`/`null`/`""`), "Outro:" incompleto
-// em `single` e `multi` vazio/com "Outro:" incompleto como NÃO respondido. Fonte
+// fins de completude. Trata vazio (`undefined`/`null`/`[]`/texto só de espaços),
+// "Outro:" incompleto em `single` e `multi` e data inválida como NÃO respondido. Fonte
 // única desse check — consumido por `isCodingComplete` (aqui) e pela régua da UI
 // (useQuestionValidation), para que a UI não mantenha uma cópia que possa derivar.
 export function isFieldAnswered(field: PydanticField, value: unknown): boolean {
+  if (isBlankAnswer(value) || hasInvalidDate(field, value)) return false;
+  return wasFieldAnswered(field, value);
+}
+
+/**
+ * A régua para a codificação que já foi enviada. O texto só de espaços e a data
+ * inválida passavam quando ela foi feita, e contá-los como falta agora tiraria da
+ * auto-revisão uma codificação concluída.
+ */
+function wasFieldAnswered(field: PydanticField, value: unknown): boolean {
   if (value === undefined || value === null || value === "") return false;
+  if (Array.isArray(value) && value.length === 0) return false;
   if (field.type === "single" && isIncompleteOther(value)) return false;
-  if (field.type === "multi" && Array.isArray(value)) {
-    if (value.length === 0) return false;
-    if (value.some(isIncompleteOther)) return false;
-  }
+  if (field.type === "multi" && Array.isArray(value) && value.some(isIncompleteOther)) return false;
   if (field.subfields?.length) return isSubfieldGroupAnswered(field, value);
   return true;
 }
@@ -109,10 +124,10 @@ function isMissingRequiredHumanField(
   field: PydanticField,
   answers: Record<string, unknown>,
   provenance: AnswerProvenance,
+  answered = isFieldAnswered,
 ): boolean {
   return (
-    isRequiredHumanField(field, answers, provenance) &&
-    !isFieldAnswered(field, answers[field.name])
+    isRequiredHumanField(field, answers, provenance) && !answered(field, answers[field.name])
   );
 }
 
@@ -163,4 +178,15 @@ export function isCodingComplete(
   provenance: AnswerProvenance = LEGACY_UNKNOWN,
 ): boolean {
   return !fields.some((field) => isMissingRequiredHumanField(field, answers, provenance));
+}
+
+/** `isCodingComplete` para a codificação já enviada; ver `wasFieldAnswered`. */
+export function wasCodingComplete(
+  fields: PydanticField[],
+  answers: Record<string, unknown>,
+  provenance: AnswerProvenance,
+): boolean {
+  return !fields.some((field) =>
+    isMissingRequiredHumanField(field, answers, provenance, wasFieldAnswered),
+  );
 }

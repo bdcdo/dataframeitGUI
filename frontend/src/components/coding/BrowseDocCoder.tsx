@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/resizable";
 import { StableDocumentReader } from "@/components/shared/StableDocumentReader";
 import { QuestionsPanel, type OutOfScopeConfig } from "./QuestionsPanel";
+import { useVisibleAnswers } from "./useVisibleAnswers";
 import type { CodingSubmitVerdict } from "./useQuestionValidation";
 import { FullscreenNav } from "@/components/shared/FullscreenNav";
 import { clearHiddenConditionalAnswers } from "@/lib/conditional";
@@ -52,6 +53,60 @@ interface BrowseDocCoderProps extends ForwardedCodingProps {
   doc: CodingDocument;
 }
 
+interface TypedDraftParams extends Pick<BrowseDocCoderProps, "fields" | "submitting" | "onDraftChange"> {
+  initial: CodingDraft;
+}
+
+function useTypedDraft({ initial, fields, submitting, onDraftChange }: TypedDraftParams) {
+  // Tudo o que foi digitado, inclusive numa condicional que outra resposta
+  // escondeu: se a opção voltar, o texto volta. O painel, o rascunho e o envio
+  // recebem `clearHiddenConditionalAnswers` disto, como no modo Atribuídos.
+  const [typedAnswers, setTypedAnswers] = useState<Record<string, unknown>>(
+    () => initial.answers,
+  );
+  const answers = useVisibleAnswers(fields, typedAnswers);
+  const [notes, setNotes] = useState(() => initial.notes);
+
+  // Espelho do rascunho corrente. Lê/escreve sempre o valor atual (não a
+  // closure), então edições no mesmo tick não se sobrescrevem e os callbacks
+  // ficam estáveis (deps só do callback do pai). O filho é keyed por docId, então
+  // o ref reinicia limpo a cada doc junto com o estado.
+  const draftRef = useRef<CodingDraft>({ answers: typedAnswers, notes });
+  const updateDraft = useCallback(
+    (change: Partial<CodingDraft>) => {
+      draftRef.current = { ...draftRef.current, ...change };
+      const { answers: typed, notes } = draftRef.current;
+      onDraftChange({ answers: clearHiddenConditionalAnswers(fields, typed), notes });
+    },
+    [fields, onDraftChange],
+  );
+
+  // Durante um save em voo (`submitting`) a edição congela: o container já tirou
+  // o snapshot do rascunho que está salvando e, ao concluir, descarta o draftRef
+  // e navega. Sem este guard, teclas digitadas no meio do save atualizariam o
+  // draftRef tarde demais e seriam perdidas silenciosamente.
+  const handleAnswer = useCallback(
+    (fieldName: string, value: unknown) => {
+      if (submitting) return;
+      const next = { ...draftRef.current.answers, [fieldName]: value };
+      setTypedAnswers(next);
+      updateDraft({ answers: next });
+    },
+    [submitting, updateDraft],
+  );
+
+  const handleNotesChange = useCallback(
+    (next: string) => {
+      if (submitting) return;
+      setNotes(next);
+      updateDraft({ notes: next });
+    },
+    [submitting, updateDraft],
+  );
+
+  return { answers, notes, handleAnswer, handleNotesChange };
+}
+
 /**
  * Coder de um único documento do modo Explorar. Filho **keyed por docId** no
  * container: o estado editável é semeado via lazy `useState` a partir do `doc`
@@ -77,52 +132,18 @@ export function BrowseDocCoder({
   onDraftChange,
   outOfScope,
 }: BrowseDocCoderProps) {
-  const [answers, setAnswers] = useState<Record<string, unknown>>(
-    () => doc.initialAnswers,
-  );
-  const [notes, setNotes] = useState(() => doc.initialNotes);
-
-  // Espelho do rascunho corrente. Lê/escreve sempre o valor atual (não a
-  // closure), então edições no mesmo tick não se sobrescrevem e os callbacks
-  // ficam estáveis (deps só do callback do pai). O filho é keyed por docId, então
-  // o ref reinicia limpo a cada doc junto com o estado.
-  const draftRef = useRef<CodingDraft>({ answers, notes });
-
-  // Durante um save em voo (`submitting`) a edição congela: o container já tirou
-  // o snapshot do rascunho que está salvando e, ao concluir, descarta o draftRef
-  // e navega. Sem este guard, teclas digitadas no meio do save atualizariam o
-  // draftRef tarde demais e seriam perdidas silenciosamente.
-  const handleAnswer = useCallback(
-    (fieldName: string, value: unknown) => {
-      if (submitting) return;
-      // Ao mudar uma resposta, limpa as condicionais que ficaram órfãs —
-      // mesma invariante do modo Atribuídos (`CodingPage.handleAnswer`, #252).
-      const next = clearHiddenConditionalAnswers(fields, {
-        ...draftRef.current.answers,
-        [fieldName]: value,
-      });
-      draftRef.current = { answers: next, notes: draftRef.current.notes };
-      setAnswers(next);
-      onDraftChange(draftRef.current);
-    },
-    [onDraftChange, submitting, fields],
-  );
-
-  const handleNotesChange = useCallback(
-    (next: string) => {
-      if (submitting) return;
-      draftRef.current = { answers: draftRef.current.answers, notes: next };
-      setNotes(next);
-      onDraftChange(draftRef.current);
-    },
-    [onDraftChange, submitting],
-  );
+  const { answers, notes, handleAnswer, handleNotesChange } = useTypedDraft({
+    initial: { answers: doc.initialAnswers, notes: doc.initialNotes },
+    fields,
+    submitting,
+    onDraftChange,
+  });
 
   // Devolve o que o container devolveu: é este valor que faz o painel rolar até
   // a obrigatória que o servidor ainda vê em aberto (#608).
   const handleSubmit = useCallback(
-    () => onSubmit(draftRef.current),
-    [onSubmit],
+    () => onSubmit({ answers, notes }),
+    [onSubmit, answers, notes],
   );
 
   return (

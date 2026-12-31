@@ -1,8 +1,14 @@
 import { useCallback, useMemo, useState, type RefObject } from "react";
 import { toast } from "sonner";
 import { getScrollBehavior } from "@/lib/browser/scroll";
-import { isFieldAnswered, requiredHumanFields } from "@/lib/coding-completeness";
+import { hasInvalidDate, isFieldAnswered, requiredHumanFields } from "@/lib/coding-completeness";
 import type { PydanticField } from "@/lib/types";
+
+function blockedMessage(hasBlank: boolean, hasInvalidDates: boolean): string {
+  if (!hasInvalidDates) return "Preencha todas as perguntas obrigatórias";
+  if (!hasBlank) return "Corrija a data inválida antes de enviar";
+  return "Preencha as perguntas obrigatórias e corrija a data inválida";
+}
 
 /**
  * Veredito de um envio: os NOMES das obrigatórias que o servidor ainda considera
@@ -48,6 +54,7 @@ export function useQuestionValidation(
   requiredFields: PydanticField[];
   answeredRequiredCount: number;
   missingRequiredCount: number;
+  invalidOptionalCount: number;
 } {
   const [highlightedFields, setHighlightedFields] = useState<Set<string>>(new Set());
 
@@ -74,6 +81,15 @@ export function useQuestionValidation(
     [requiredFields, answers],
   );
   const missingRequiredCount = requiredFields.length - answeredRequiredCount;
+
+  // A data inválida barra o envio também na pergunta opcional: sem isso a tela
+  // mostraria uma data que não é resposta de nada.
+  const invalidDates = useMemo(
+    () => new Set(visibleFields.filter((f) => hasInvalidDate(f, answers[f.name])).map((f) => f.name)),
+    [visibleFields, answers],
+  );
+  const invalidOptionalCount =
+    invalidDates.size - requiredFields.filter((f) => invalidDates.has(f.name)).length;
 
   const isAnswered = useCallback(
     (field: PydanticField) => isFieldAnswered(field, answers[field.name]),
@@ -133,13 +149,13 @@ export function useQuestionValidation(
   const handleSubmitWithValidation = useCallback(() => {
     if (submitting || outOfScopeBlocked) return;
 
-    const unanswered = requiredFields
-      .filter((f) => !isAnswered(f))
+    const blank = requiredFields
+      .filter((f) => !isAnswered(f) && !invalidDates.has(f.name))
       .map((f) => f.name);
 
-    if (unanswered.length > 0) {
-      pointAtFields(unanswered);
-      toast.warning("Preencha todas as perguntas obrigatórias");
+    if (blank.length > 0 || invalidDates.size > 0) {
+      pointAtFields([...blank, ...invalidDates]);
+      toast.warning(blockedMessage(blank.length > 0, invalidDates.size > 0));
       return;
     }
     if (toReview.length > 0) {
@@ -165,6 +181,7 @@ export function useQuestionValidation(
     }
   }, [
     requiredFields,
+    invalidDates,
     isAnswered,
     onSubmit,
     submitting,
@@ -181,5 +198,6 @@ export function useQuestionValidation(
     requiredFields,
     answeredRequiredCount,
     missingRequiredCount,
+    invalidOptionalCount,
   };
 }

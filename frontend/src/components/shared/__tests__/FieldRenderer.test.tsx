@@ -3,6 +3,7 @@ import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
 import { warmUpJsdom } from "@/test-utils/jsdom-warm-up";
 import { render, screen, cleanup, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { FieldRenderer } from "@/components/shared/FieldRenderer";
 import type { PydanticField } from "@/lib/types";
 
@@ -333,5 +334,89 @@ describe("FieldRenderer (grupo de subcampos) — quem não vê o aviso (#607)", 
     const anos = screen.getByRole("textbox", { name: /Anos/ }) as HTMLInputElement;
     expect(anos.value).toBe("");
     expect(anos.readOnly).toBe(false);
+  });
+});
+
+// O valor que a tela mandou por último, com o campo controlado como no formulário.
+function Controlled({ field, initial }: { field: PydanticField; initial: unknown }) {
+  const [value, setValue] = useState(initial);
+  return (
+    <>
+      <FieldRenderer field={field} value={value} onChange={setValue} />
+      <output>{JSON.stringify(value)}</output>
+    </>
+  );
+}
+
+const value = () => JSON.parse(document.querySelector("output")!.textContent!);
+
+describe("FieldRenderer (date) — o valor é sempre o que está na tela", () => {
+  it("trocar o dia por 32 não mantém a data anterior, e o campo diz o que há de errado", async () => {
+    render(<Controlled field={dateField} initial="12/03/2024" />);
+    const day = screen.getByLabelText("Dia");
+    await userEvent.clear(day);
+    await userEvent.type(day, "32");
+    expect(value()).toBe("32/03/2024");
+    expect(day.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(day.getAttribute("aria-describedby")!)!.textContent).toContain("Dia inválido");
+  });
+
+  it("29/02 fora de ano bissexto é apontado", async () => {
+    render(<Controlled field={dateField} initial="29/02/2024" />);
+    expect(screen.getByLabelText("Dia").getAttribute("aria-invalid")).toBe("false");
+    const year = screen.getByLabelText("Ano");
+    await userEvent.clear(year);
+    await userEvent.type(year, "2023");
+    expect(value()).toBe("29/02/2023");
+    expect(screen.getByText(/fevereiro de 2023 só vai até o dia 28/)).toBeTruthy();
+  });
+
+  it("ano pela metade só é apontado ao sair do campo", async () => {
+    render(<Controlled field={dateField} initial="" />);
+    const year = screen.getByLabelText("Ano");
+    await userEvent.type(year, "20");
+    expect(year.getAttribute("aria-invalid")).toBe("false");
+    await userEvent.click(document.body);
+    expect(year.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText(/quatro dígitos/)).toBeTruthy();
+  });
+
+  it("data parcial aparece por extenso", () => {
+    render(<Controlled field={dateField} initial="XX/03/2024" />);
+    expect(screen.getByText("Data parcial: março de 2024, sem dia.")).toBeTruthy();
+  });
+});
+
+describe("FieldRenderer — desfazer a troca traz o texto de volta", () => {
+  const base = { id: "x", name: "q", description: "Pergunta" };
+
+  it("'Outro' da escolha única", async () => {
+    const field = { ...base, type: "single", options: ["a"], allow_other: true } as PydanticField;
+    render(<Controlled field={field} initial="Outro: texto" />);
+    await userEvent.click(screen.getByLabelText("a"));
+    expect(value()).toBe("a");
+    await userEvent.click(screen.getByLabelText("Outro:"));
+    expect(value()).toBe("Outro: texto");
+  });
+
+  it("'Outro' da múltipla escolha", async () => {
+    const field = { ...base, type: "multi", options: ["a"], allow_other: true } as PydanticField;
+    render(<Controlled field={field} initial={["a", "Outro: texto"]} />);
+    await userEvent.click(screen.getByLabelText("Outro:"));
+    expect(value()).toEqual(["a"]);
+    await userEvent.click(screen.getByLabelText("Outro:"));
+    expect(value()).toEqual(["a", "Outro: texto"]);
+  });
+
+  it.each<[string, Partial<PydanticField>, unknown, string]>([
+    ["data", { type: "date", options: null }, "12/03/2024", "Não informada"],
+    ["subcampos", { type: "text", options: null, subfields: [{ key: "k", label: "K" }] }, { k: "x" }, "Não informada"],
+    ["resposta pronta", { type: "text", options: ["Não se aplica"] }, "texto", "Não se aplica"],
+  ])("%s", async (_name, extra, initial, button) => {
+    render(<Controlled field={{ ...base, ...extra } as PydanticField} initial={initial} />);
+    await userEvent.click(screen.getByRole("button", { name: button }));
+    expect(value()).toBe(button);
+    await userEvent.click(screen.getByRole("button", { name: button }));
+    expect(value()).toEqual(initial);
   });
 });

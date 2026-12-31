@@ -385,3 +385,17 @@ describe("isFieldAnswered — depois de mover o valor legado para um subcampo", 
     expect(isFieldAnswered(grupo, { anos: "18 anos e 6 meses" })).toBe(false);
   });
 });
+
+describe("isFieldAnswered — data inválida e só espaços", () => {
+  const of = (type: PydanticField["type"], options: string[] | null = null) =>
+    ({ id: "x", name: "q", type, options, description: "" }) as PydanticField;
+
+  it.each([
+    [of("date"), "31/02/2024", false], [of("date"), "32/03/2024", false],
+    [of("date"), "XX/03/2024", true], [of("date"), "Não informada", true],
+    [of("text"), "   ", false], [of("text"), "31/02/2024", true],
+    [of("single", ["a"]), "Outro:    ", false], [of("multi", ["a"]), ["a", "Outro:   "], false],
+  ])("%o com %j → %s", (field, value, expected) => {
+    expect(isFieldAnswered(field, value)).toBe(expected);
+  });
+});

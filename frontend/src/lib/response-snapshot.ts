@@ -3,6 +3,7 @@ import {
   parseAnswerProvenance,
   type AnswerProvenance,
 } from "@/lib/answer-staleness";
+import { withoutBlankText } from "@/lib/blank-text";
 import { isCodingComplete } from "@/lib/coding-completeness";
 import { dropHiddenConditionals, isFieldVisible } from "@/lib/conditional";
 import { isOtherValue } from "@/lib/other-option";
@@ -23,7 +24,9 @@ function keepIfStillPresentable(field: PydanticField, value: unknown): unknown {
   if (value === undefined || value === null) return undefined;
   if (!field.options) return value;
   if (field.type === "single") {
-    return isAllowedOption(field, value) ? value : undefined;
+    // O "Outro" enviado sem texto fica gravado como "". Descartá-lo aqui esconderia, ao
+    // reabrir, a condicional por diferença (`not_equals`) que a tela mostrava no envio.
+    return value === "" || isAllowedOption(field, value) ? value : undefined;
   }
   if (field.type === "multi") {
     const kept = Array.isArray(value) ? value.filter((item) => isAllowedOption(field, item)) : [];
@@ -102,6 +105,12 @@ interface BuildPersistedResponseSnapshotParams {
    * mostrava: opção que saiu da pergunta sai também da resposta.
    */
   confirmedFields?: readonly string[];
+}
+
+function withoutBlankTexts(answers: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(answers).map(([name, value]) => [name, withoutBlankText(value)]),
+  );
 }
 
 function samePresentedValue(
@@ -323,10 +332,11 @@ export function buildPersistedResponseSnapshot({
   // controles capazes de representar essas chaves no formulário. Portanto,
   // um submit vazio não pode ser interpretado como pedido para apagá-las.
   const presentedAnswers = fields.length === 0 ? {} : sanitizeStoredAnswers(fields, storedAnswers);
-  const submittedAnswers = dropHiddenConditionals(fields, rawSubmittedAnswers);
+  const submittedAnswers = dropHiddenConditionals(fields, withoutBlankTexts(rawSubmittedAnswers));
   const reconciled = reconcileAnswers(
     storedAnswers,
-    presentedAnswers,
+    // Os dois lados normalizados: reenviar sem mexer no "   " já gravado não é revisão.
+    withoutBlankTexts(presentedAnswers),
     submittedAnswers,
     confirmedFields,
   );

@@ -26,6 +26,8 @@ vi.mock("@/components/coding/QuestionsPanel", () => ({
       <div data-testid="answers">{JSON.stringify(answers)}</div>
       <div data-testid="notes">{notes}</div>
       <button onClick={() => onAnswer("q1", "sim")}>set-q1</button>
+      <button onClick={() => onAnswer("q0", "y")}>set-q0-y</button>
+      <button onClick={() => onAnswer("q0", "x")}>set-q0-x</button>
       <button onClick={() => onNotesChange?.("minha nota")}>set-notes</button>
       <button onClick={onSubmit}>enviar</button>
     </div>
@@ -43,6 +45,7 @@ vi.mock("@/components/ui/resizable", () => ({
 }));
 
 import { BrowseDocCoder } from "@/components/coding/BrowseDocCoder";
+import type { PydanticField } from "@/lib/types";
 import type { CodingDocument } from "@/hooks/useDocumentForCoding";
 
 function makeDoc(overrides?: Partial<CodingDocument>): CodingDocument {
@@ -121,6 +124,26 @@ describe("BrowseDocCoder", () => {
       answers: { q0: "x" },
       notes: "minha nota",
     });
+  });
+
+  it("trocar a opção que abre a condicional guarda o texto na tela, e não o envia", async () => {
+    const onSubmit = vi.fn();
+    const onDraftChange = vi.fn();
+    const fields = [
+      { id: "1", name: "q0", type: "single", options: ["x", "y"], description: "" },
+      { id: "2", name: "q1", type: "text", options: null, description: "", condition: { field: "q0", equals: "x" } },
+    ] as PydanticField[];
+    render(
+      <BrowseDocCoder {...baseProps} fields={fields} doc={makeDoc()} onSubmit={onSubmit} onDraftChange={onDraftChange} />,
+    );
+    await userEvent.click(screen.getByText("set-q1"));
+    await userEvent.click(screen.getByText("set-q0-y"));
+    await userEvent.click(screen.getByText("enviar"));
+    const hidden = { answers: { q0: "y", q1: null }, notes: "nota0" };
+    expect(onSubmit).toHaveBeenLastCalledWith(hidden);
+    expect(onDraftChange).toHaveBeenLastCalledWith(hidden);
+    await userEvent.click(screen.getByText("set-q0-x"));
+    expect(screen.getByTestId("answers").textContent).toBe('{"q0":"x","q1":"sim"}');
   });
 
   it("acumula edições sequenciais de resposta e nota no mesmo rascunho", async () => {

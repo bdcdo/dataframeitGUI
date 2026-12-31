@@ -4,7 +4,7 @@ import { createSupabaseServer, type SupabaseServerClient } from "@/lib/supabase/
 import { resolveActor } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import { buildPersistedResponseSnapshot } from "@/lib/response-snapshot";
-import { isCodingComplete, missingRequiredHumanFields } from "@/lib/coding-completeness";
+import { hasInvalidDate, isCodingComplete, missingRequiredHumanFields } from "@/lib/coding-completeness";
 import { acceptedConfirmations, questionsLeftOpen, storedCoding } from "@/lib/reopened-questions";
 import { STALE_STATE_SQLSTATE } from "@/lib/pg-errors";
 import { scheduleComparisonSync } from "@/lib/server/coding-effects";
@@ -305,6 +305,23 @@ function rejectedSaveContext({
   return null;
 }
 
+// A tela já barra a data inválida. Aqui é para a aba aberta antes de ela passar a
+// barrar. A que já estava gravada assim não impede o envio do resto.
+function refusedDate(
+  fields: PydanticField[],
+  existing: ExistingResponseRow | null,
+  answers: Record<string, unknown>,
+): SaveResponseResult | null {
+  const field = fields.find(
+    (f) => hasInvalidDate(f, answers[f.name]) && answers[f.name] !== existing?.answers?.[f.name],
+  );
+  if (!field) return null;
+  return {
+    success: false,
+    error: `A data em "${field.description?.trim() || field.name}" é inválida. Corrija e envie de novo.`,
+  };
+}
+
 interface SaveAttemptParams {
   supabase: SupabaseServerClient;
   projectId: string;
@@ -351,13 +368,17 @@ async function runSaveAttempt({
     };
   }
 
+  const fields = (project.pydantic_fields as PydanticField[]) || [];
   const { missingRequiredFields, args } = buildSaveWrite({
-    fields: (project.pydantic_fields as PydanticField[]) || [],
+    fields,
     existing,
     answers,
     opts,
     reopenedFields,
   });
+
+  const invalidDate = refusedDate(fields, existing, args.p_answers);
+  if (invalidDate) return invalidDate;
 
   const { error } = await supabase.rpc("save_coding_response", {
     p_project_id: projectId,

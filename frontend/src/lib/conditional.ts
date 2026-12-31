@@ -1,3 +1,5 @@
+import { isBlankAnswer } from "@/lib/blank-answer";
+import { withoutBlankText } from "@/lib/blank-text";
 import type {
   ConditionScalar,
   FieldCondition,
@@ -54,12 +56,7 @@ function evaluateCondition(
     return !condition.not_in.some((target) => matchesScalar(value, target));
   }
   if ("exists" in condition) {
-    const exists =
-      value !== undefined &&
-      value !== null &&
-      !(typeof value === "string" && value === "") &&
-      !(Array.isArray(value) && value.length === 0);
-    return exists === condition.exists;
+    return !isBlankAnswer(withoutBlankText(value)) === condition.exists;
   }
   return false;
 }
@@ -72,9 +69,10 @@ export function isFieldVisible(
   return evaluateCondition(field.condition, answers);
 }
 
-// Cliente (estado vivo de codificação): zera para `null` as respostas de
-// condicionais ocultas. É também o núcleo da fronteira abaixo, que lê a
-// visibilidade final nesta mesma view. Ponto-fixo: limpar uma condicional pode
+// Cliente: as respostas como a tela as mostra e envia, com `null` nas condicionais
+// ocultas. O formulário guarda o que foi digitado nelas e deriva esta view a cada
+// mudança, para que voltar a opção que abre a pergunta traga o texto de novo. É
+// também o núcleo da fronteira abaixo, que lê a visibilidade final nesta mesma view. Ponto-fixo: limpar uma condicional pode
 // esconder outra que dependia dela, então iteramos até estabilizar. Trabalha sobre uma
 // view copy-on-write (clona só na primeira limpeza), marcando cada órfão com
 // valor como `null` para reavaliar a visibilidade em cascata — `null` e chave

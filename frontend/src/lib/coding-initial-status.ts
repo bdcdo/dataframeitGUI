@@ -1,5 +1,5 @@
 import { parseAnswerProvenance } from "@/lib/answer-staleness";
-import { isCodingComplete } from "@/lib/coding-completeness";
+import { wasCodingComplete } from "@/lib/coding-completeness";
 import type { AnswerFieldHashes, PydanticField } from "@/lib/types";
 
 /** Colunas da response humana que decidem o status inicial do assignment. */
@@ -31,7 +31,7 @@ export interface InitialCodingStatus {
  * `response` é a da rodada corrente, ou `undefined`: quem lê filtra pela rodada, e
  * o trabalho de rodada anterior não conta, porque tem de ser recodificado.
  *
- * `isCodingComplete` (lib/coding-completeness) decide se a codificação está
+ * `wasCodingComplete` (lib/coding-completeness) decide se a codificação está
  * completa. A avaliação aqui é RETROATIVA (schema atual × codificação antiga),
  * daí passar `answer_field_hashes`: sem o snapshot, um campo obrigatório
  * adicionado depois da codificação a faria parecer incompleta.
@@ -62,7 +62,7 @@ export function resolveInitialCodingStatus(
     return { status: "em_andamento", completed_at: null };
   }
 
-  if (isCodingComplete(fields, response.answers ?? {}, parseAnswerProvenance(response.answer_field_hashes))) {
+  if (wasCodingComplete(fields, response.answers ?? {}, parseAnswerProvenance(response.answer_field_hashes))) {
     return { status: "concluido", completed_at: response.updated_at };
   }
   return { status: "em_andamento", completed_at: null };

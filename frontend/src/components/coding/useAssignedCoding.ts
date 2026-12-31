@@ -5,8 +5,8 @@ import { sortByRecent } from "@/lib/coding-sort";
 import { saveCodingResponse } from "@/hooks/coding-save";
 import { useConfirmedQuestions } from "./useConfirmedQuestions";
 import { presentedHashes } from "@/lib/reopened-questions";
-import { clearHiddenConditionalAnswers } from "@/lib/conditional";
 import { notifyDraftRemains, notifySaved } from "@/lib/browser/coding-save-feedback";
+import { useVisibleAnswers } from "./useVisibleAnswers";
 import type { CodingSnapshot } from "@/lib/coding-draft";
 import { toast } from "sonner";
 import type { CodingSortMode } from "./CodingPage";
@@ -82,14 +82,7 @@ function withEdit(state: AssignedState, docId: string, edit: CodingSnapshot): As
 }
 
 type AssignedAction =
-  | {
-      type: "answer";
-      docId: string;
-      server: ServerCoding;
-      field: string;
-      value: unknown;
-      fields: PydanticField[];
-    }
+  | { type: "answer"; docId: string; server: ServerCoding; field: string; value: unknown }
   | { type: "notes"; docId: string; server: ServerCoding; notes: string }
   // Chegaram respostas novas do servidor: o que já foi enviado volta a sair das props.
   | { type: "serverChanged"; isDirty: (docId: string) => boolean }
@@ -102,15 +95,12 @@ type AssignedAction =
 function reducer(state: AssignedState, action: AssignedAction): AssignedState {
   switch (action.type) {
     case "answer": {
-      // Ao mudar uma resposta, limpa as condicionais que ficaram órfãs —
-      // invariante mantida aqui (no dono do estado) em vez de num useEffect do
-      // filho (ver #252). `fields` viaja na action para o reducer continuar
-      // puro; `clearHiddenConditionalAnswers` preserva a identidade quando
-      // nada muda.
+      // Guarda também o que ficou numa condicional que esta resposta esconde: se a
+      // opção voltar, o texto volta. A tela, o rascunho e o envio leem `docAnswers`,
+      // que o tira.
       const { answers, notes } = shownSnapshot(state.edits, action.server, action.docId);
-      const updated = { ...answers, [action.field]: action.value };
       return withEdit(state, action.docId, {
-        answers: clearHiddenConditionalAnswers(action.fields, updated),
+        answers: { ...answers, [action.field]: action.value },
         notes,
       });
     }
@@ -168,6 +158,47 @@ interface UseAssignedCodingParams extends ServerCoding {
   ) => void;
 }
 
+// O que o servidor entregou e o que a tela mostra do documento aberto.
+function useShownCoding({
+  edits,
+  existingAnswers,
+  existingJustifications,
+  docId,
+  fields,
+}: ServerCoding & {
+  edits: AssignedState["edits"];
+  docId: string | undefined;
+  fields: PydanticField[];
+}) {
+  const server = useMemo(
+    () => ({ existingAnswers, existingJustifications }),
+    [existingAnswers, existingJustifications],
+  );
+  const { answers, notes: docNotes } = shownSnapshot(edits, server, docId ?? "");
+  const docAnswers = useVisibleAnswers(fields, answers);
+  return { server, docAnswers, docNotes };
+}
+
+// O rascunho local é registrado a partir do estado já reduzido, não de dentro
+// dos handlers: `handleAnswer` despacha e não vê o resultado. O guard de sujeira é
+// o que impede que abrir um documento limpo registre o conteúdo do servidor
+// como se fosse edição.
+function useRecordedDraft({
+  docId,
+  answers,
+  notes,
+  isDirty,
+  recordDraft,
+}: CodingSnapshot &
+  Pick<UseAssignedCodingParams, "isDirty" | "recordDraft"> & { docId: string | undefined }) {
+  useEffect(() => {
+    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent
+    if (!docId || !isDirty(docId)) return;
+    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent
+    recordDraft(docId, { answers, notes });
+  }, [docId, answers, notes, isDirty, recordDraft]);
+}
+
 /**
  * Estado e handlers do modo Atribuídos. Vive no container (chamado por
  * `CodingPage`), então sobrevive à troca de modo Atribuídos↔Explorar.
@@ -207,13 +238,16 @@ export function useAssignedCoding({
   const { open, edits, allDone } = state;
   const docIndex = positionOf(sortedDocuments, open);
   const currentDoc = sortedDocuments[docIndex];
-  const server = useMemo(
-    () => ({ existingAnswers, existingJustifications }),
-    [existingAnswers, existingJustifications],
-  );
-  const { answers: docAnswers, notes: docNotes } = shownSnapshot(edits, server, currentDoc?.id);
+  const docId = currentDoc?.id;
+  const { server, docAnswers, docNotes } = useShownCoding({
+    edits,
+    existingAnswers,
+    existingJustifications,
+    docId,
+    fields,
+  });
 
-  const { confirmedFields, setConfirmed } = useConfirmedQuestions(fields, currentDoc?.id);
+  const { confirmedFields, setConfirmed } = useConfirmedQuestions(fields, docId);
 
   // Guarda de reentrância dos saves: liga antes do await e desliga no `finally`.
   // Espelha o `browseSavingRef` do modo Explorar, mas serve a dois
@@ -236,63 +270,45 @@ export function useAssignedCoding({
     dispatch({ type: "serverChanged", isDirty });
   }, [server, isDirty]);
 
-  // O rascunho local é registrado a partir do estado já reduzido, não de dentro
-  // dos handlers: `handleAnswer` despacha e não vê o resultado, e recompor o
-  // valor novo no call site duplicaria `clearHiddenConditionalAnswers` — a
-  // limpeza de condicionais órfãs (#252) que o reducer faz. O guard de sujeira é
-  // o que impede que abrir um documento limpo registre o conteúdo do servidor
-  // como se fosse edição.
-  const docId = currentDoc?.id;
-  useEffect(() => {
-    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent
-    if (!docId || !isDirty(docId)) return;
-    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent
-    recordDraft(docId, { answers: docAnswers, notes: docNotes });
-  }, [docId, docAnswers, docNotes, isDirty, recordDraft]);
+  useRecordedDraft({ docId, answers: docAnswers, notes: docNotes, isDirty, recordDraft });
 
   const handleAnswer = useCallback(
     (fieldName: string, value: unknown) => {
-      if (savingRef.current) return;
-      const docId = currentDoc?.id;
-      if (!docId) return;
-      dispatch({ type: "answer", docId, server, field: fieldName, value, fields });
+      if (savingRef.current || !docId) return;
+      dispatch({ type: "answer", docId, server, field: fieldName, value });
       markDirty(docId);
     },
-    [currentDoc?.id, server, markDirty, fields],
+    [docId, server, markDirty],
   );
 
   const handleNotesChange = useCallback(
     (notes: string) => {
-      if (savingRef.current) return;
-      const docId = currentDoc?.id;
-      if (!docId) return;
+      if (savingRef.current || !docId) return;
       dispatch({ type: "notes", docId, server, notes });
       markDirty(docId);
     },
-    [currentDoc?.id, server, markDirty],
+    [docId, server, markDirty],
   );
 
   const handleConfirm = useCallback(
     (fieldName: string, confirmed: boolean) => {
-      const docId = currentDoc?.id;
       if (savingRef.current || !docId) return;
       setConfirmed(fieldName, confirmed);
       markDirty(docId);
     },
-    [currentDoc?.id, markDirty, setConfirmed],
+    [docId, markDirty, setConfirmed],
   );
 
   // Aplica o rascunho oferecido pela faixa. Marca sujo porque o conteúdo passa a
   // divergir do servidor — é justamente o que o indicador de "não enviado" e o
   // aviso de saída precisam enxergar.
   const handleRestoreDraft = useCallback(() => {
-    const id = currentDoc?.id;
-    if (!id) return;
-    const restored = restoreDraft(id);
+    if (!docId) return;
+    const restored = restoreDraft(docId);
     if (!restored) return;
-    dispatch({ type: "restoreDraft", docId: id, draft: restored });
-    markDirty(id);
-  }, [currentDoc?.id, restoreDraft, markDirty]);
+    dispatch({ type: "restoreDraft", docId, draft: restored });
+    markDirty(docId);
+  }, [docId, restoreDraft, markDirty]);
 
   const handleSubmit = useCallback(async () => {
     if (!currentDoc) return;
@@ -324,7 +340,7 @@ export function useAssignedCoding({
         answers: docAnswers,
         notes: docNotes,
       });
-      notifySaved(result.missingRequiredFields, fields);
+      notifySaved(result.missingRequiredFields, fields, docAnswers);
       // Save com obrigatórias em aberto mantém o pesquisador NO documento:
       // avançar tiraria a tela de baixo do aviso que acabou de pedir para
       // completá-lo, e o doc reapareceria na fila depois — o sintoma que o #519

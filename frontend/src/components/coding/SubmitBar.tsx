@@ -10,6 +10,8 @@ interface SubmitBarProps {
   submitting: boolean;
   /** Obrigatórias visíveis ainda em branco, pela régua de `isCodingComplete`. */
   missingRequiredCount: number;
+  /** Opcionais com data inválida, que também impedem o envio. */
+  invalidOptionalCount: number;
   /** Perguntas alteradas à espera de confirmação ou troca. */
   toReviewCount: number;
   onClick: () => void;
@@ -29,6 +31,7 @@ function resolveSubmitBarState({
   readOnly,
   submitting,
   missingRequiredCount,
+  invalidOptionalCount,
   toReviewCount,
 }: Omit<SubmitBarProps, "onClick">): SubmitBarState {
   if (outOfScopeBlocked) {
@@ -42,6 +45,13 @@ function resolveSubmitBarState({
         missingRequiredCount === 1
           ? "Falta 1 obrigatória"
           : `Faltam ${missingRequiredCount} obrigatórias`,
+      pending: true,
+      spinner: false,
+    };
+  }
+  if (invalidOptionalCount > 0) {
+    return {
+      label: `Corrija ${plural(invalidOptionalCount, "data inválida", "datas inválidas")}`,
       pending: true,
       spinner: false,
     };

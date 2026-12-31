@@ -10,9 +10,9 @@ export function isOtherValue(v: unknown): v is string {
   return typeof v === "string" && v.startsWith(OTHER_PREFIX);
 }
 
-// True quando o valor é exatamente o prefixo "Outro" sem complemento — ou seja,
-// o pesquisador marcou "Outro" mas não digitou o texto livre. Conta como
-// resposta incompleta.
+// True quando o valor é o prefixo "Outro" sem complemento, ou só com espaços: o
+// pesquisador marcou "Outro" mas não digitou o texto livre. Conta como resposta
+// incompleta.
 export function isIncompleteOther(v: unknown): boolean {
-  return isOtherValue(v) && v === OTHER_PREFIX;
+  return isOtherValue(v) && v.slice(OTHER_PREFIX.length).trim() === "";
 }

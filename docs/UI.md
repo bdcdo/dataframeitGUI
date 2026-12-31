@@ -14,6 +14,12 @@ O motivo é a natureza do material: a ordem em que as informações aparecem var
 
 Não reabrir sem novo levantamento com os pesquisadores que usam a plataforma.
 
+## O formulário envia o que está na tela, ou não envia
+
+A data que não existe (dia 32, 31/02, 29/02 fora de ano bissexto) ou está pela metade fica na tela, não conta como resposta e barra o envio, também na pergunta opcional. Antes, o campo guardava a última data válida e era ela que ia para o banco. A data parcial é permitida, porque o documento pode não informar o dia, e a tela a escreve por extenso ("março de 2024, sem dia") para quem deixou uma parte de fora sem querer.
+
+Trocar a opção que abre uma condicional esconde a pergunta, mas não apaga o que foi digitado nela: se a opção volta, o texto volta. O mesmo vale para "Outro", "Não informada" e as respostas prontas. O que está escondido não vai para o rascunho nem para o banco, e se perde no envio.
+
 ## O schema só tem o editor visual
 
 A aba Schema não mostra código Pydantic. Até dezembro de 2026 havia um modo "Código", somente leitura desde o PR [#197](https://github.com/bdcdo/dataframeitGUI/pull/197), que exibia um texto gerado dos campos. Ninguém o editava nem o executava: a fonte de verdade é o JSON do schema (`projects.pydantic_fields`), e o modelo do LLM é montado dele. Manter o texto obrigava cada propriedade nova de pergunta a ser emitida em dois formatos.

@@ -1,4 +1,5 @@
 import { toast } from "sonner";
+import { describePartialDate } from "@/lib/date-parts";
 import type { PydanticField } from "@/lib/types";
 
 // Rótulo humano de um campo pendente. `description` é o enunciado que a
@@ -6,6 +7,19 @@ import type { PydanticField } from "@/lib/types";
 // quando não há enunciado — melhor um nome técnico do que nenhum.
 function labelOf(field: PydanticField): string {
   return field.description?.trim() || field.name;
+}
+
+// As datas enviadas com parte em branco, por extenso: deixar o dia de fora é
+// permitido, e quem o fez sem querer só percebe se a tela disser.
+function partialDates(
+  fields: readonly PydanticField[],
+  answers: Record<string, unknown>,
+): string | undefined {
+  const described = fields.flatMap((field) => {
+    const date = field.type === "date" ? describePartialDate(answers[field.name]) : null;
+    return date ? [`${labelOf(field)}: ${date}`] : [];
+  });
+  return described.length > 0 ? `Data parcial em ${described.join("; ")}.` : undefined;
 }
 
 // Feedback de um save bem-sucedido de codificação. Salvar com sucesso e
@@ -38,9 +52,12 @@ function labelOf(field: PydanticField): string {
 export function notifySaved(
   missingNames: readonly string[],
   fields: readonly PydanticField[],
+  answers: Record<string, unknown>,
 ): void {
   if (!missingNames.length) {
-    toast.success("Respostas salvas!");
+    const description = partialDates(fields, answers);
+    if (description) toast.success("Respostas salvas!", { description });
+    else toast.success("Respostas salvas!");
     return;
   }
 
