@@ -292,7 +292,11 @@ async function loadRoundComparisons(
   const rows = rowsOrThrow("assignments", assignments);
   const beingCoded = new Set(rows.flatMap((row) =>
     row.type === "codificacao" && row.status !== "concluido" && members.has(row.user_id) ? [row.document_id] : []));
-  return { assignments: rows.filter((row) => row.type === "comparacao"), beingCoded };
+  // A concluída de quem saiu é histórico: reabri-la prenderia o documento a quem não
+  // volta. A aberta segue no recálculo, que pode concluí-la e soltar o documento.
+  const comparisons = rows.filter((row) =>
+    row.type === "comparacao" && (row.status !== "concluido" || members.has(row.user_id)));
+  return { assignments: comparisons, beingCoded };
 }
 
 // Leituras paginadas do projeto em vez de leituras por assignment, para

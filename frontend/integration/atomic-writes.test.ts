@@ -579,13 +579,14 @@ describe("ressincronização da comparação", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { documentId, assignmentId } = await comparison();
     await db.from("assignments").update(concluded()).eq("id", assignmentId).throwOnError();
-    const next = await assign(documentId, outsider, "comparacao", concluded("2026-01-01T00:00:00Z"));
+    const { userId: reviewer } = await createMember();
+    const next = await assign(documentId, reviewer, "comparacao", concluded("2026-01-01T00:00:00Z"));
     await seedResponse(documentId, coordinator, { resumo: "C", observacao: "Z" });
 
     const { changes } = await resync(await makeClient(), documentId);
 
-    expect(changes).toEqual([{ assignmentId: next, documentId, userId: outsider, from: "concluido", to: "pendente" }]);
-    expect(await status(documentId, outsider, "comparacao")).toBe("pendente");
+    expect(changes).toEqual([{ assignmentId: next, documentId, userId: reviewer, from: "concluido", to: "pendente" }]);
+    expect(await status(documentId, reviewer, "comparacao")).toBe("pendente");
     expect(await status(documentId, coordinator, "comparacao")).toBe("concluido");
     expect(warn.mock.calls[0][0]).toContain("regression_blocked_by_own_coding");
     warn.mockRestore();
