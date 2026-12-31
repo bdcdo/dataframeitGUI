@@ -67,10 +67,8 @@ export default async function ConfigDocumentsPage({
     id: d.id,
     external_id: d.external_id,
     title: d.title,
-    created_at: d.created_at,
     excluded_at: d.excluded_at,
     excluded_reason: d.excluded_reason,
-    excluded_by: d.excluded_by,
     excluded_by_name: d.excluded_by ? profileById.get(d.excluded_by) || null : null,
     exclusion_pending_at: d.exclusion_pending_at,
     responseCount:

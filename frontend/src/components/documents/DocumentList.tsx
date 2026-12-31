@@ -1,6 +1,8 @@
 "use client";
 
 import { memo, useMemo, useState, useDeferredValue } from "react";
+import { ListFillNotice } from "@/components/shared/ListFillNotice";
+import { useProgressiveCount } from "@/hooks/useProgressiveCount";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -313,6 +315,24 @@ interface DocumentListProps {
   showExcluded?: boolean;
 }
 
+/** Que colunas a lista mostra, com identidade estável para as linhas memoizadas. */
+function useColumnFlags({
+  projectId, onToggleSelect, onRequestDelete, onRequestRestore, onRequestHardDelete, showExcluded = false,
+}: Partial<DocumentListProps>): ColumnFlags {
+  const select = !!onToggleSelect;
+  const copyLink = !!projectId && !showExcluded;
+  const canDelete = !!onRequestDelete && !showExcluded;
+  const restore = !!onRequestRestore && showExcluded;
+  const hardDelete = !!onRequestHardDelete && showExcluded;
+  return useMemo(
+    () => ({ select, copyLink, delete: canDelete, restore, hardDelete, excludedDetails: showExcluded }),
+    [select, copyLink, canDelete, restore, hardDelete, showExcluded],
+  );
+}
+
+/** Altura de uma linha: guarda na rolagem o lugar das que faltam. */
+const ROW_HEIGHT_PX = 46;
+
 export function DocumentList({
   documents,
   onSelect,
@@ -334,15 +354,12 @@ export function DocumentList({
       d.external_id?.toLowerCase().includes(deferredSearch.toLowerCase()),
   );
 
-  const select = !!onToggleSelect;
-  const copyLink = !!projectId && !showExcluded;
-  const canDelete = !!onRequestDelete && !showExcluded;
-  const restore = !!onRequestRestore && showExcluded;
-  const hardDelete = !!onRequestHardDelete && showExcluded;
-  const columns = useMemo<ColumnFlags>(
-    () => ({ select, copyLink, delete: canDelete, restore, hardDelete, excludedDetails: showExcluded }),
-    [select, copyLink, canDelete, restore, hardDelete, showExcluded],
-  );
+  const shownCount = useProgressiveCount(filtered.length, { initial: 40, step: 150 });
+  const missingCount = filtered.length - shownCount;
+
+  const columns = useColumnFlags({
+    projectId, onToggleSelect, onRequestDelete, onRequestRestore, onRequestHardDelete, showExcluded,
+  });
 
   const allFilteredSelected =
     filtered.length > 0 && filtered.every((d) => selectedIds?.has(d.id));
@@ -370,7 +387,7 @@ export function DocumentList({
             onToggleAll={(checked) => onToggleMany?.(filtered.map((d) => d.id), checked)}
           />
           <tbody>
-            {filtered.map((doc) => (
+            {filtered.slice(0, shownCount).map((doc) => (
               <DocumentRow
                 key={doc.id}
                 doc={doc}
@@ -386,6 +403,7 @@ export function DocumentList({
             ))}
           </tbody>
         </table>
+        {missingCount > 0 && <ListFillNotice height={missingCount * ROW_HEIGHT_PX} />}
       </div>
     </div>
   );

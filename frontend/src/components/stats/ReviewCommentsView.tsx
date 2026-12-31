@@ -1,7 +1,6 @@
 "use client";
 
-import { memo, useCallback, useState, useMemo, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { memo, useCallback, useMemo, useState } from "react";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -14,26 +13,14 @@ import { Button } from "@/components/ui/button";
 import { PanelLeftClose } from "lucide-react";
 import { CommentCard, type ReviewComment } from "./CommentCard";
 import { matchesCommentFilter } from "./comment-card-utils";
+import { useCommentResolution } from "./useCommentResolution";
 import { CommentsSplitView } from "./CommentsSplitView";
 import { EditFieldDialog, type PendingSuggestion } from "@/components/shared/field-editor/EditFieldDialog";
 import { SuggestFieldDialog } from "@/components/shared/field-editor/SuggestFieldDialog";
+import { ListFillNotice } from "@/components/shared/ListFillNotice";
 import { AddNoteButton } from "@/components/shared/AddNoteButton";
 import { FieldFilterSelect } from "@/components/shared/FieldFilterSelect";
-import {
-  resolveReviewComment,
-  reopenReviewComment,
-  resolveDifficulty,
-  reopenDifficulty,
-  resolveNote,
-  reopenNote,
-  resolveDuvida,
-  reopenDuvida,
-} from "@/actions/stats";
-import {
-  resolveProjectComment,
-  reopenProjectComment,
-} from "@/actions/project-comments";
-import { toast } from "sonner";
+import { useProgressiveCount } from "@/hooks/useProgressiveCount";
 import type { PydanticField, SchemaBaselineIdentity } from "@/lib/types";
 
 interface ReviewCommentsViewProps {
@@ -155,6 +142,10 @@ const CommentRow = memo(function CommentRow({
   );
 });
 
+/** Altura de um card, por alto: guarda na rolagem o lugar dos que faltam. Melhor
+ *  sobrar do que faltar: quem volta ao fim da lista perderia a posição. */
+const CARD_HEIGHT_PX = 300;
+
 export function ReviewCommentsView({
   projectId,
   comments,
@@ -164,8 +155,6 @@ export function ReviewCommentsView({
   totalLlmDocs = 0,
   llmDocsWithoutAmbiguities = 0,
 }: ReviewCommentsViewProps) {
-  const { refresh } = useRouter();
-  const [isPending, startTransition] = useTransition();
   const {
     fieldFilter,
     setFieldFilter,
@@ -186,66 +175,20 @@ export function ReviewCommentsView({
     filtered,
     reviewDocCount,
   } = useReviewCommentsFilters(comments);
+  const shownCount = useProgressiveCount(filtered.length, { initial: 20, step: 120 });
+  const missingCount = filtered.length - shownCount;
 
+  const { activeId, handleResolve: resolve, handleReopen } = useCommentResolution(projectId);
   const handleResolve = useCallback((comment: ReviewComment) => {
     // Sugestão: abre EditFieldDialog pré-preenchido com a proposta.
     // Ao salvar o dialog, a sugestão é marcada como aprovada.
     if (comment.source === "sugestao" && comment.suggestionId) {
-      setPendingSuggestion({
-        id: comment.suggestionId,
-        changes: comment.suggestionChanges ?? {},
-      });
+      setPendingSuggestion({ id: comment.suggestionId, changes: comment.suggestionChanges ?? {} });
       setEditingField(comment.fieldName);
       return;
     }
-    startTransition(async () => {
-      let result: { success?: boolean; error?: string };
-      if (comment.source === "anotacao") {
-        result = await resolveProjectComment(comment.id.slice("anotacao-".length), projectId);
-      } else if (comment.source === "nota") {
-        result = await resolveNote(projectId, comment.id.slice("nota-".length));
-      } else if (comment.source === "duvida" && comment.duvidaReviewId && comment.duvidaRespondentId) {
-        result = await resolveDuvida(projectId, comment.duvidaReviewId, comment.duvidaRespondentId);
-      } else if (comment.source === "dificuldade" && comment.difficultyResponseId) {
-        result = await resolveDifficulty(
-          projectId,
-          comment.difficultyResponseId,
-          comment.difficultyDocumentId!,
-        );
-      } else {
-        result = await resolveReviewComment(comment.id, projectId);
-      }
-      if (result.error) {
-        toast.error(result.error);
-      } else {
-        toast.success("Comentário resolvido");
-        refresh();
-      }
-    });
-  }, [projectId, refresh, setEditingField, setPendingSuggestion]);
-
-  const handleReopen = useCallback((comment: ReviewComment) => {
-    startTransition(async () => {
-      let result: { success?: boolean; error?: string };
-      if (comment.source === "anotacao") {
-        result = await reopenProjectComment(comment.id.slice("anotacao-".length), projectId);
-      } else if (comment.source === "nota") {
-        result = await reopenNote(projectId, comment.id.slice("nota-".length));
-      } else if (comment.source === "duvida" && comment.duvidaReviewId && comment.duvidaRespondentId) {
-        result = await reopenDuvida(projectId, comment.duvidaReviewId, comment.duvidaRespondentId);
-      } else if (comment.source === "dificuldade" && comment.difficultyResponseId) {
-        result = await reopenDifficulty(projectId, comment.difficultyResponseId);
-      } else {
-        result = await reopenReviewComment(comment.id, projectId);
-      }
-      if (result.error) {
-        toast.error(result.error);
-      } else {
-        toast.success("Comentário reaberto");
-        refresh();
-      }
-    });
-  }, [projectId, refresh]);
+    resolve(comment);
+  }, [resolve, setEditingField, setPendingSuggestion]);
 
   const fieldNames = useMemo(() => new Set(fields.map((f) => f.name)), [fields]);
 
@@ -347,12 +290,12 @@ export function ReviewCommentsView({
         </div>
       ) : (
         <div className="space-y-3">
-          {filtered.map((c) => (
+          {filtered.slice(0, shownCount).map((c) => (
             <CommentRow
               key={c.id}
               comment={c}
               projectId={projectId}
-              isPending={isPending}
+              isPending={activeId === c.id}
               isCoordinator={isCoordinator}
               fieldExists={fieldNames.has(c.fieldName)}
               onResolve={handleResolve}
@@ -362,6 +305,7 @@ export function ReviewCommentsView({
               onOpenDocument={setSplitDocId}
             />
           ))}
+          {missingCount > 0 && <ListFillNotice height={missingCount * CARD_HEIGHT_PX} />}
         </div>
       )}
 

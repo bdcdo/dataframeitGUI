@@ -40,7 +40,7 @@ describe("mapReviewComments", () => {
       resolved_at: null,
       reviewer_id: "user1",
       created_at: "2026-01-01T00:00:00Z",
-      response_snapshot: [{ id: "resp1", respondent_name: "Ana", respondent_type: "humano", answer: "x" }],
+      response_snapshot: [{ id: "resp1", respondent_name: "Ana", respondent_type: "humano", answer: "x", justification: "longa" }],
       field_hash: null,
     };
     const reviewerMap = new Map([["user1", "ana"]]);
@@ -51,7 +51,8 @@ describe("mapReviewComments", () => {
     expect(result.fieldDescription).toBe("Descrição do campo");
     expect(result.reviewerName).toBe("ana");
     expect(result.source).toBe("review");
-    expect(result.responseSnapshot).toEqual(review.response_snapshot);
+    // Sem a justificativa: nenhum card a mostra.
+    expect(result.responseSnapshot).toEqual([{ id: "resp1", respondent_name: "Ana", respondent_type: "humano", answer: "x" }]);
   });
 
   it("usa 'Anônimo' quando reviewer_id não está no mapa", () => {

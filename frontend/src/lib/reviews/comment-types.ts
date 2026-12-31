@@ -43,7 +43,7 @@ export interface ReviewComment {
     | "anotacao"
     | "duvida"
     | "exclusao";
-  responseSnapshot: ResponseSnapshotEntry[] | null;
+  responseSnapshot: Omit<ResponseSnapshotEntry, "justification">[] | null;
   suggestionId?: string;
   suggestionStatus?: "pending" | "approved" | "rejected";
   suggestionChanges?: {
