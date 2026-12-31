@@ -63,5 +63,8 @@ export function buildRetriableToggleMessage(
   if (retried && retried.assigned > 0) {
     return `${verb}. ${retried.assigned} caso(s) realocado(s).`;
   }
+  if (retried && retried.stillNoPool > 0) {
+    return `${verb}. ${retried.stillNoPool} caso(s) ainda sem árbitro elegível.`;
+  }
   return `${verb}.`;
 }

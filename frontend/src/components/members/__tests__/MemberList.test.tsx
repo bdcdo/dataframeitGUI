@@ -81,7 +81,7 @@ beforeEach(() => {
   // Sem o reset, um teste que falha antes de consumir a fila deixa a resposta
   // seguinte para o próximo teste, e uma falha vira duas.
   mocks.removeMember.mockReset();
-  mocks.removeMember.mockResolvedValue(undefined);
+  mocks.removeMember.mockResolvedValue({});
 });
 
 describe("MemberList — confirmação de remoção (#177)", () => {
@@ -96,6 +96,8 @@ describe("MemberList — confirmação de remoção (#177)", () => {
     expect(dialog.getAttribute("aria-describedby")).toBeTruthy();
     expect(dialog.textContent).toContain("Ana");
     expect(dialog.textContent).toContain("ana@example.com");
+    // Achado 17: a tarefa em andamento também é liberada, e os votos ficam.
+    expect(dialog.textContent).toMatch(/mesmo as já começadas, são liberadas.*votos já dados\s+ficam/);
     expect(screen.getByRole("button", { name: "Cancelar" })).toBe(
       document.activeElement,
     );
@@ -114,9 +116,9 @@ describe("MemberList — confirmação de remoção (#177)", () => {
   });
 
   it("confirma uma única vez com o membro e sinaliza o progresso", async () => {
-    let finishRemoval: ((value: undefined) => void) | undefined;
+    let finishRemoval: ((value: object) => void) | undefined;
     mocks.removeMember.mockReturnValue(
-      new Promise<undefined>((resolve) => {
+      new Promise<object>((resolve) => {
         finishRemoval = resolve;
       }),
     );
@@ -134,15 +136,15 @@ describe("MemberList — confirmação de remoção (#177)", () => {
     expect(mocks.removeMember).toHaveBeenCalledTimes(1);
     expect(mocks.removeMember).toHaveBeenCalledWith("member-target");
 
-    finishRemoval?.(undefined);
+    finishRemoval?.({ retried: { assigned: 1, stillNoPool: 0 } });
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    expect(mocks.toastSuccess).toHaveBeenCalledWith("Membro removido");
+    expect(mocks.toastSuccess).toHaveBeenCalledWith("Membro removido. 1 caso(s) realocado(s).");
   });
 
   it("mantém o diálogo aberto após erro e permite tentar novamente", async () => {
     mocks.removeMember
       .mockResolvedValueOnce({ error: "Falha ao remover" })
-      .mockResolvedValueOnce(undefined);
+      .mockResolvedValueOnce({});
     const user = userEvent.setup();
     renderList();
 
@@ -167,7 +169,7 @@ describe("MemberList — confirmação de remoção (#177)", () => {
   it("mantém o diálogo aberto quando a action rejeita e permite tentar novamente", async () => {
     mocks.removeMember
       .mockRejectedValueOnce(maskedServerError())
-      .mockResolvedValueOnce(undefined);
+      .mockResolvedValueOnce({});
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const user = userEvent.setup();
     renderList();

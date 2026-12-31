@@ -1113,7 +1113,6 @@ describe("cycleAssignment — documento em que as respostas concordam", () => {
       tableData = {
         ...tableData, ...ROUND_RESULTS, assignment_batches: [],
         assignments: tableData.assignments.slice(1),
-        project_members: [{ project_id: "p1", user_id: "u1" }],
         lottery_doc_stats: [{
           id: "d9", project_id: "p1", external_id: null, title: null, human_coding_count: 0, has_llm_response: false,
           active_codificacao: 0, active_comparacao: 0, has_assignment_in_current_round: false, batch_ids: [],
@@ -1127,6 +1126,7 @@ describe("cycleAssignment — documento em que as respostas concordam", () => {
     const base = coded("pendente");
     tableData = {
       ...base, reviews: [], responses: agreed,
+      project_members: ["u1", "u2"].map((user_id) => ({ id: `m-${user_id}`, project_id: "p1", user_id })),
       assignments: [...base.assignments, { ...base.assignments[0], id: "a2", user_id: "u2", type: "comparacao", completed_at: null }],
     };
     // O mock não apaga: a linha sai depois que o DELETE responde, com a contagem.

@@ -3,8 +3,8 @@ import { fetchAllAfterId, rowsOrThrow } from "@/lib/supabase/fetch-all-paged";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 
 /**
- * Quem ainda é membro do projeto. Quem saiu deixa a codificação começada, que
- * ninguém vai terminar: quem pergunta o que está em aberto precisa descontá-la.
+ * Quem ainda é membro do projeto. A tarefa concluída de quem saiu fica: quem pode
+ * reabri-la, ou pergunta o que está em aberto, precisa descontá-la.
  */
 export async function fetchMemberIds(
   client: SupabaseServerClient,

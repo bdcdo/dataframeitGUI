@@ -78,6 +78,15 @@ INSERT INTO public.assignments (id, project_id, document_id, user_id, status, ty
    '17700000-0000-0000-0000-000000000002',
    '17740000-0000-0000-0000-000000000003',
    '17710000-0000-0000-0000-000000000005', 'pendente', 'codificacao', NULL),
+  -- Começadas pelo alvo: também saem.
+  ('17750000-0000-0000-0000-000000000005',
+   '17700000-0000-0000-0000-000000000001',
+   '17740000-0000-0000-0000-000000000001',
+   '17710000-0000-0000-0000-000000000003', 'em_andamento', 'comparacao', NULL),
+  ('17750000-0000-0000-0000-000000000006',
+   '17700000-0000-0000-0000-000000000001',
+   '17740000-0000-0000-0000-000000000002',
+   '17710000-0000-0000-0000-000000000003', 'em_andamento', 'arbitragem', NULL),
   -- Pendência de uma conta sem membership no projeto. É o caso que separa
   -- "varrer o que é do removido" de "varrer tudo que não tem membership": tem de sobreviver à
   -- remoção de qualquer outro membro.
@@ -178,12 +187,13 @@ BEGIN
     RAISE EXCEPTION 'FALHOU: remoção autorizada de terceiro não ocorreu';
   END IF;
 
-  -- A pendência do removido volta ao pool; o histórico permanece.
+  -- O trabalho em aberto do removido volta ao pool; o histórico permanece.
   IF EXISTS (
     SELECT 1 FROM public.assignments
-    WHERE id = '17750000-0000-0000-0000-000000000001'
+    WHERE user_id = '17710000-0000-0000-0000-000000000003'
+      AND status <> 'concluido'
   ) THEN
-    RAISE EXCEPTION 'FALHOU: pendência do ex-membro sobreviveu à remoção';
+    RAISE EXCEPTION 'FALHOU: tarefa em aberto do ex-membro sobreviveu à remoção';
   END IF;
 
   IF NOT EXISTS (

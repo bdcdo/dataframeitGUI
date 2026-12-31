@@ -64,11 +64,11 @@ export function MemberList({
     startRemoving(async () => {
       try {
         const result = await removeMember(memberId);
-        if (result?.error) {
+        if (result.error) {
           toast.error(result.error);
           return;
         }
-        toast.success("Membro removido");
+        toast.success(buildRetriableToggleMessage("Membro removido", result.retried));
         setRemovingMember(null);
       } catch (error) {
         console.error("[MemberList] erro ao remover membro", error);
@@ -150,8 +150,9 @@ export function MemberList({
             <>
               Remover <strong>{removalName}</strong>
               {removalEmail ? <> ({removalEmail})</> : null} deste projeto? As
-              atribuições ainda não iniciadas voltam ao conjunto disponível; o
-              trabalho já feito permanece como histórico.
+              tarefas que não concluiu, mesmo as já começadas, são liberadas e
+              podem ir para outra pessoa. As respostas e os votos já dados
+              ficam.
             </>
           ) : null
         }

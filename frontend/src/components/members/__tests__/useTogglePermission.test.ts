@@ -26,7 +26,12 @@ describe("buildRetriableToggleMessage", () => {
     expect(msg).toBe("Arbitragem habilitada. 3 caso(s) realocado(s).");
   });
 
-  it("com retried mas assigned=0, degrada para a mensagem simples", () => {
+  it("sem ninguém para receber os casos, diz quantos ficaram sem árbitro", () => {
+    expect(buildRetriableToggleMessage("Membro removido", { assigned: 0, stillNoPool: 5 }))
+      .toBe("Membro removido. 5 caso(s) ainda sem árbitro elegível.");
+  });
+
+  it("com retried mas os dois zerados, degrada para a mensagem simples", () => {
     const msg = buildRetriableToggleMessage("Arbitragem desabilitada", {
       assigned: 0,
       stillNoPool: 0,

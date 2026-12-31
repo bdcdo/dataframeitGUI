@@ -625,19 +625,19 @@ BEGIN
     WHERE id = '92000000-0000-0000-0000-000000000013'
   ) OR EXISTS (
     SELECT 1 FROM public.assignments
-    WHERE id = '96000000-0000-0000-0000-000000000009'
+    WHERE id IN (
+      '96000000-0000-0000-0000-000000000004',
+      '96000000-0000-0000-0000-000000000009'
+    )
   ) THEN
     RAISE EXCEPTION 'FALHOU remoção: acesso ou pendência sobreviveu ao sucesso';
   END IF;
 
   SELECT count(*) INTO v_historical_count
   FROM public.assignments
-  WHERE id IN (
-    '96000000-0000-0000-0000-000000000002',
-    '96000000-0000-0000-0000-000000000004'
-  );
-  IF v_historical_count <> 2 THEN
-    RAISE EXCEPTION 'FALHOU remoção: trabalho iniciado/concluído foi apagado';
+  WHERE id = '96000000-0000-0000-0000-000000000002';
+  IF v_historical_count <> 1 THEN
+    RAISE EXCEPTION 'FALHOU remoção: trabalho concluído foi apagado';
   END IF;
 
   SELECT count(*) INTO v_rollback_assignment_count
