@@ -53,7 +53,7 @@ describe("erros do LLM", () => {
       fields={[{ name: "x", description: "Pergunta" }]}
       canResolve
       isCoordinator
-      summary={{ totalLlmDocs: TOTAL }}
+      summary={{ totalLlmDocs: 999 }}
     />
   );
   const cards = () => [...document.querySelectorAll("article")].map((card) => card.textContent);
@@ -80,7 +80,8 @@ describe("erros do LLM", () => {
 
   it("busca e contagem valem para a lista inteira antes de ela se completar", () => {
     render(view());
-    expect(document.body.textContent).toContain(String(TOTAL));
+    expect(document.body.textContent).toContain(`${TOTAL} casos`);
+    expect(document.body.textContent).toContain(`${TOTAL} abertos`);
     fireEvent.change(screen.getByPlaceholderText(/Buscar documento/), { target: { value: "Documento 69." } });
     expect(cards()).toEqual(["Documento 69."]);
     expect(screen.queryByText(/^Carregando o/)).toBeNull();
