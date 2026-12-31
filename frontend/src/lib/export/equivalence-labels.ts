@@ -7,7 +7,7 @@ import { formatExportValue } from "./format";
 
 // As marcadas antes disto exportam como sempre: aplicar o rótulo a elas mudaria
 // valores que os projetos já exportaram.
-const LABELS_SINCE = Date.parse("2026-12-31T18:40:00Z");
+const LABELS_SINCE = Date.parse("2026-12-31T18:20:00Z");
 
 export interface LabeledEquivalence extends ValueEquivalence {
   /** O texto do gabarito que quem marcou escolheu; nulo quando não há escolha. */
