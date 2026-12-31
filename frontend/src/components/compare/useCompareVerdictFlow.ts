@@ -6,6 +6,7 @@ import { useResetOnKeyChange } from "@/hooks/useResetOnKeyChange";
 import {
   COMPARE_ORIGIN_MISMATCH_MESSAGE,
   verdictOriginMatches,
+  type MultiPicks,
   type PendingVerdict,
   type VerdictOrigin,
 } from "./compare-types";
@@ -45,6 +46,9 @@ export function useCompareVerdictFlow({
   const [pendingVerdict, setPendingVerdict] = useState<PendingVerdict | null>(
     null,
   );
+  // O que o revisor já decidiu na grade da múltipla escolha. Mora aqui, e não na
+  // grade, porque a navegação precisa saber que há decisão por confirmar.
+  const [picked, setPicked] = useState<MultiPicks["picked"]>({});
   const [isSavingVerdict, setIsSavingVerdict] = useState(false);
   const inFlightRef = useRef(false);
 
@@ -53,7 +57,10 @@ export function useCompareVerdictFlow({
   // campo anterior. A navegação manual com rascunho é barrada antes de chegar
   // aqui (`useCompareNavGuard`); o que sobra é o avanço automático
   // pós-confirmação e a troca de identidade da impersonação.
-  useResetOnKeyChange(ctxKey ?? "", () => setPendingVerdict(null));
+  useResetOnKeyChange(ctxKey ?? "", () => {
+    setPendingVerdict(null);
+    setPicked({});
+  });
 
   const isSaveInFlight = useCallback(() => inFlightRef.current, []);
 
@@ -95,7 +102,7 @@ export function useCompareVerdictFlow({
   );
 
   // Único entrypoint para todo submit via handleVerdict: confirmação de
-  // rascunho, campo multi e atalhos especiais. A ref torna um segundo save
+  // rascunho e grade do campo multi. A ref torna um segundo save
   // impossível mesmo antes do rerender que desabilita os controles.
   const submitVerdictSingleFlight = useCallback(
     async (
@@ -103,11 +110,14 @@ export function useCompareVerdictFlow({
       verdict: string,
       chosenResponseId?: string,
     ) => {
-      if (inFlightRef.current) return false;
+      if (inFlightRef.current) return;
       inFlightRef.current = true;
       setIsSavingVerdict(true);
       try {
-        return await handleVerdict(origin, verdict, chosenResponseId);
+        if (await handleVerdict(origin, verdict, chosenResponseId)) {
+          setPendingVerdict(null);
+          setPicked({});
+        }
       } finally {
         inFlightRef.current = false;
         setIsSavingVerdict(false);
@@ -119,19 +129,18 @@ export function useCompareVerdictFlow({
   // `handleVerdict` sempre settla, então o `finally` acima é garantido e a
   // trava nunca fica presa. No timeout o rascunho é MANTIDO: a usuária
   // reconfirma sem re-selecionar.
-  const confirmPendingVerdict = useCallback(async () => {
+  const handleConfirmPending = useCallback(() => {
     if (!pendingVerdict) return;
     // A origem viaja com o rascunho: a confirmação grava no campo em que a
     // decisão foi TOMADA, não no que estiver em tela agora. `useCompareVerdicts`
     // recusa se os dois divergirem.
-    const saved = await submitVerdictSingleFlight(
+    void submitVerdictSingleFlight(
       pendingVerdict.origin,
       pendingVerdict.verdict,
       pendingVerdict.kind === "response"
         ? pendingVerdict.chosenResponseId
         : undefined,
     );
-    if (saved) setPendingVerdict(null);
   }, [pendingVerdict, submitVerdictSingleFlight]);
 
   const discardPendingVerdict = useCallback(() => {
@@ -140,29 +149,34 @@ export function useCompareVerdictFlow({
     if (!inFlightRef.current) setPendingVerdict(null);
   }, []);
 
-  // Escrita sem rascunho, na origem do campo EXIBIDO: o campo multi e os
-  // atalhos `a`/`s` de multi, que por construção só existem no render
-  // corrente. Os caminhos com rascunho usam a origem carimbada no próprio
-  // rascunho (`confirmPendingVerdict`).
+  // Escrita sem rascunho, na origem do campo EXIBIDO: a grade do campo multi,
+  // que por construção só existe no render corrente. Os caminhos com rascunho usam
+  // a origem carimbada no próprio rascunho (`handleConfirmPending`).
   const submitCurrentVerdict = useCallback(
-    (verdict: string, chosenResponseId?: string) => {
+    (verdict: string) => {
       if (!currentOrigin) return;
-      void submitVerdictSingleFlight(currentOrigin, verdict, chosenResponseId);
+      void submitVerdictSingleFlight(currentOrigin, verdict);
     },
     [currentOrigin, submitVerdictSingleFlight],
   );
 
-  // Adaptador `async () => Promise` → `() => void` para a assinatura síncrona
-  // de `useCompareKeyboard`. Precisa de identidade estável: o hook recebe a
-  // callback no array de deps do seu único effect, e um arrow inline religaria
-  // o listener de `keydown` a cada render do container.
-  const handleConfirmPending = useCallback(
-    () => void confirmPendingVerdict(),
-    [confirmPendingVerdict],
-  );
+  const multiPicks: MultiPicks = {
+    picked,
+    onPick: (option, marked) => {
+      if (inFlightRef.current) return;
+      // Decidir uma opção desiste do "Ambíguo" ou "Pular" à espera.
+      setPendingVerdict(null);
+      setPicked((prev) => ({ ...prev, [option]: marked }));
+    },
+    onDiscard: () => {
+      if (!inFlightRef.current) setPicked({});
+    },
+  };
 
   return {
     pendingVerdict,
+    multiPicks,
+    hasUnconfirmed: pendingVerdict !== null || Object.keys(picked).length > 0,
     isSavingVerdict,
     isSaveInFlight,
     preparePendingVerdict,

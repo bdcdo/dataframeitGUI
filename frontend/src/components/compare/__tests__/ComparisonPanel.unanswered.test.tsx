@@ -68,12 +68,22 @@ describe("ComparisonPanel — não preencheu este campo (issue #247, ponto 3)", 
     expect(screen.queryByText(/não preencheu este campo/i)).toBeNull();
   });
 
-  it("não lista LLM que deixou o campo em branco (a issue é sobre humanos)", () => {
+  it("diz que o LLM não respondeu, sem contá-lo entre os respondentes", () => {
     renderPanel([
       resp({ id: "robo", respondent_type: "llm", respondent_name: "Robô", answer: undefined }),
       resp({ id: "ana", respondent_name: "Ana", answer: "2021-05-10" }),
     ]);
+    expect(screen.getByText("O LLM não respondeu esta pergunta")).toBeTruthy();
     expect(screen.queryByText(/não preencheu este campo/i)).toBeNull();
+  });
+
+  it("pergunta que não se aplicava à resposta não é falta de ninguém", () => {
+    renderPanel([
+      resp({ id: "robo", respondent_type: "llm", respondent_name: "Robô", isApplicable: false }),
+      resp({ id: "bia", respondent_name: "Bia", isApplicable: false }),
+      resp({ id: "ana", respondent_name: "Ana", answer: "2021-05-10" }),
+    ]);
+    expect(screen.queryByText(/não respondeu|não preencheu/i)).toBeNull();
   });
 
   it("deduplica o mesmo respondente com duas respostas em branco (respondent_id)", () => {

@@ -37,6 +37,7 @@ function response(id: string, answer: string, hash: string): CompareResponse {
     is_latest: true,
     is_partial: false,
     answer_field_hashes: { q: hash },
+    inapplicable_fields: [],
     schema_version_major: 1,
     schema_version_minor: 0,
     schema_version_patch: 0,

@@ -1,10 +1,28 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
 import { warmUpJsdom } from "@/test-utils/jsdom-warm-up";
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, screen, cleanup, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+import { useState } from "react";
 import { MultiOptionReview } from "@/components/compare/MultiOptionReview";
+
+type GridProps = Omit<React.ComponentProps<typeof MultiOptionReview>, "picks">;
+
+// A grade com as decisões guardadas fora dela, como em `useCompareVerdictFlow`.
+function Grid(props: GridProps) {
+  const [picked, setPicked] = useState<Record<string, boolean>>({});
+  return (
+    <MultiOptionReview
+      {...props}
+      picks={{
+        picked,
+        onPick: (option, marked) => setPicked((prev) => ({ ...prev, [option]: marked })),
+        onDiscard: () => setPicked({}),
+      }}
+    />
+  );
+}
 
 // Exigido pela regra test-jsdom-warm-up (eslint-rules/test-jsdom-warm-up.mjs).
 beforeAll(() => warmUpJsdom(), 30_000);
@@ -16,11 +34,12 @@ describe("MultiOptionReview — atalhos de teclado", () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
     render(
-      <MultiOptionReview
+      <Grid
         readOnly={false}
         options={["A", "B", "C"]}
         responses={[]}
         existingVerdict={null}
+        hasPendingVerdict={false}
         isSubmitting={false}
         onSubmit={onSubmit}
       />,
@@ -45,11 +64,12 @@ describe("MultiOptionReview — atalhos de teclado", () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
     render(
-      <MultiOptionReview
+      <Grid
         readOnly={false}
         options={["A", "B"]}
         responses={[]}
         existingVerdict={null}
+        hasPendingVerdict={false}
         isSubmitting={false}
         onSubmit={onSubmit}
       />,
@@ -68,11 +88,12 @@ describe("MultiOptionReview — atalhos de teclado", () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
     render(
-      <MultiOptionReview
+      <Grid
         readOnly={false}
         options={["A", "B"]}
         responses={[]}
         existingVerdict={null}
+        hasPendingVerdict={false}
         isSubmitting
         onSubmit={onSubmit}
       />,
@@ -97,7 +118,7 @@ describe("MultiOptionReview — atalhos de teclado", () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
     render(
-      <MultiOptionReview
+      <Grid
         readOnly={true}
         options={["A", "B"]}
         responses={[]}
@@ -106,6 +127,7 @@ describe("MultiOptionReview — atalhos de teclado", () => {
           chosenResponseId: null,
           comment: null,
         }}
+        hasPendingVerdict={false}
         isSubmitting={false}
         onSubmit={onSubmit}
       />,
@@ -130,12 +152,13 @@ describe("MultiOptionReview — reset via key (contrato do ComparisonPanel)", ()
     const user = userEvent.setup();
     // O harness espelha ComparisonPanel.tsx:183: key={`${documentId}|${fieldName}`}.
     const { rerender } = render(
-      <MultiOptionReview
+      <Grid
         key="doc1|campoA"
         readOnly={false}
         options={["A", "B"]}
         responses={[]}
         existingVerdict={null}
+        hasPendingVerdict={false}
         isSubmitting={false}
         onSubmit={vi.fn()}
       />,
@@ -153,7 +176,7 @@ describe("MultiOptionReview — reset via key (contrato do ComparisonPanel)", ()
     // Navega para outro campo (key muda) com um verdict salvo diferente.
     // O remount descarta o toggle em curso e roda o inicializador de novo.
     rerender(
-      <MultiOptionReview
+      <Grid
         key="doc1|campoB"
         readOnly={false}
         options={["A", "B"]}
@@ -163,6 +186,7 @@ describe("MultiOptionReview — reset via key (contrato do ComparisonPanel)", ()
           chosenResponseId: null,
           comment: null,
         }}
+        hasPendingVerdict={false}
         isSubmitting={false}
         onSubmit={vi.fn()}
       />,
@@ -185,12 +209,13 @@ describe("MultiOptionReview — veredito cobre toda opção exibida", () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
     const { rerender } = render(
-      <MultiOptionReview
+      <Grid
         key="doc1|campoA"
         readOnly={false}
         options={["A"]}
         responses={[]}
         existingVerdict={null}
+        hasPendingVerdict={false}
         isSubmitting={false}
         onSubmit={onSubmit}
       />,
@@ -199,12 +224,13 @@ describe("MultiOptionReview — veredito cobre toda opção exibida", () => {
     // Mesma key: sem remount, o inicializador NÃO roda de novo e "Z" nunca
     // entra em `choices`.
     rerender(
-      <MultiOptionReview
+      <Grid
         key="doc1|campoA"
         readOnly={false}
         options={["A", "Z"]}
         responses={[]}
         existingVerdict={null}
+        hasPendingVerdict={false}
         isSubmitting={false}
         onSubmit={onSubmit}
       />,
@@ -223,7 +249,7 @@ describe("MultiOptionReview — veredito cobre toda opção exibida", () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
     render(
-      <MultiOptionReview
+      <Grid
         readOnly={false}
         options={["A", "Z"]}
         responses={[]}
@@ -233,6 +259,7 @@ describe("MultiOptionReview — veredito cobre toda opção exibida", () => {
           chosenResponseId: null,
           comment: null,
         }}
+        hasPendingVerdict={false}
         isSubmitting={false}
         onSubmit={onSubmit}
       />,
@@ -244,5 +271,108 @@ describe("MultiOptionReview — veredito cobre toda opção exibida", () => {
       A: true,
       Z: false,
     });
+  });
+});
+
+// O pedido da revisão de comportamentos: o que está em disputa não vem decidido
+// pela maioria, e a tela diz o que falta.
+describe("MultiOptionReview — opção em disputa", () => {
+  const answered = (name: string, answer: unknown, isApplicable = true) => ({
+    id: name, respondent_type: "humano" as const, respondent_name: name, answer, is_latest: true, isFieldStale: false, isApplicable,
+  });
+  // A é unânime; B tem maioria a favor, e C, contra.
+  const responses = [answered("Ana", ["A", "B"]), answered("Bia", ["A", "B"]), answered("Caio", ["A", "C"])];
+  const setup = (over: Partial<GridProps> = {}) => {
+    const onSubmit = vi.fn();
+    render(
+      <Grid
+        readOnly={false}
+        options={["A", "B", "C", "D"]}
+        responses={responses}
+        existingVerdict={null}
+        isSubmitting={false}
+        onSubmit={onSubmit}
+        hasPendingVerdict={false}
+        {...over}
+      />,
+    );
+    return { onSubmit, user: userEvent.setup() };
+  };
+  const checked = (option: string, answer: "Sim" | "Não") =>
+    within(screen.getByRole("radiogroup", { name: option })).getByRole("radio", { name: answer }).getAttribute("aria-checked") === "true";
+  const confirm = () => screen.getByRole<HTMLButtonElement>("button", { name: /Confirmar/ });
+
+  it("começa sem valor, e a unânime vem pronta", () => {
+    setup();
+    expect(screen.getAllByRole("radiogroup").map((g) => g.getAttribute("aria-label"))).toEqual(["B", "C"]);
+    for (const option of ["B", "C"]) expect([checked(option, "Sim"), checked(option, "Não")]).toEqual([false, false]);
+    expect(screen.getAllByRole("checkbox").map((c) => c.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+  });
+
+  it("Enter e o botão não confirmam enquanto falta decidir, e a tela diz o que falta", async () => {
+    const { user, onSubmit } = setup();
+    expect(screen.getByRole("status").textContent).toBe("Falta decidir: B, C");
+    await user.keyboard("{Enter}");
+    expect(confirm().disabled).toBe(true);
+
+    await user.click(within(screen.getByRole("radiogroup", { name: "B" })).getByRole("radio", { name: "Não" }));
+    expect(screen.getByRole("status").textContent).toBe("Falta decidir: C");
+    await user.keyboard("{Enter}");
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("só com o teclado: o número dá Sim e depois Não, e o Enter confirma", async () => {
+    const { user, onSubmit } = setup();
+    await user.keyboard("2");
+    expect(checked("B", "Sim")).toBe(true);
+    await user.keyboard("33");
+    expect(checked("C", "Não")).toBe(true);
+    expect(screen.getByRole("status").textContent).toBe("");
+    await user.keyboard("{Enter}");
+    expect(JSON.parse(onSubmit.mock.calls[0][0])).toEqual({ A: true, B: true, C: false, D: false });
+  });
+
+  it("quem viu a pergunta e não respondeu conta como não marcou; quem não a viu não conta", () => {
+    setup({ options: ["A"], responses: [answered("Ana", ["A"]), answered("Bia", undefined)] });
+    expect(screen.getByRole("status").textContent).toBe("Falta decidir: A");
+    cleanup();
+    setup({ options: ["A"], responses: [answered("Ana", ["A"]), answered("Bia", undefined, false)] });
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+
+  it("com Ambíguo ou Pular à espera, o Enter não grava a grade", async () => {
+    const { user, onSubmit } = setup({
+      hasPendingVerdict: true,
+      existingVerdict: { verdict: '{"A":true,"B":true,"C":false,"D":false}', chosenResponseId: null, comment: null },
+    });
+    await user.keyboard("{Enter}");
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("a resposta a uma pergunta que não se aplicava não cria disputa", () => {
+    setup({ options: ["A"], responses: [answered("Ana", []), answered("Bia", []), answered("Caio", ["A"], false)] });
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+  });
+
+  it("com Ambíguo à espera, não diz que falta decidir opção", () => {
+    setup({ hasPendingVerdict: true });
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+
+  it("campo já revisado como Ambíguo só diz o que falta depois da primeira decisão", async () => {
+    const { user } = setup({ existingVerdict: { verdict: "ambiguo", chosenResponseId: null, comment: null } });
+    expect(screen.getByRole("status").textContent).toBe("");
+    await user.keyboard("2");
+    expect(screen.getByRole("status").textContent).toBe("Falta decidir: C");
+  });
+
+  it("Descartar volta a grade ao começo, e o Enter sobre ele não grava", async () => {
+    const { user, onSubmit } = setup();
+    expect(screen.queryByRole("button", { name: "Descartar" })).toBeNull();
+    await user.keyboard("23");
+    screen.getByRole("button", { name: "Descartar" }).focus();
+    await user.keyboard("{Enter}");
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByRole("status").textContent).toBe("Falta decidir: B, C");
   });
 });

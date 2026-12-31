@@ -19,6 +19,7 @@ import {
   type PendingVerdict,
   type VerdictOrigin,
 } from "./compare-types";
+import { OWN_ENTER } from "./enter-owner";
 import { useVerdictOrigin } from "./compare-field-scope";
 
 interface DivergenceActionsPanelProps {
@@ -120,30 +121,32 @@ export function DivergenceActionsPanel({
           title={writeTitle}
           className="flex-1 min-w-[180px] text-sm"
         />
-        <AddNoteButton
-          key={documentId}
-          projectId={projectId}
-          documentId={documentId}
-          documentTitle={documentTitle}
-          fieldName={fieldName}
-          fieldLabel={fieldDescription}
-          variant="outline"
-          size="sm"
-          label="Anotar"
-          disabled={readOnly}
-          disabledReason={writeTitle}
-        />
-        <Button
-          variant="outline"
-          size="sm"
-          className="gap-1"
-          onClick={() => setSuggestOpen(true)}
-          title={suggestionTitle}
-          disabled={readOnly}
-        >
-          <Lightbulb className="size-3.5" />
-          Sugerir
-        </Button>
+        <div {...OWN_ENTER} className="flex gap-2">
+          <AddNoteButton
+            key={documentId}
+            projectId={projectId}
+            documentId={documentId}
+            documentTitle={documentTitle}
+            fieldName={fieldName}
+            fieldLabel={fieldDescription}
+            variant="outline"
+            size="sm"
+            label="Anotar"
+            disabled={readOnly}
+            disabledReason={writeTitle}
+          />
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1"
+            onClick={() => setSuggestOpen(true)}
+            title={suggestionTitle}
+            disabled={readOnly}
+          >
+            <Lightbulb className="size-3.5" />
+            Sugerir
+          </Button>
+        </div>
       </div>
 
       <SuggestFieldDialog

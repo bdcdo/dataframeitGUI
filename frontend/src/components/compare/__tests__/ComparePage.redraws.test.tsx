@@ -59,6 +59,7 @@ const response = (id: string, name: string, answer: string) => ({
   is_latest: true,
   is_partial: false,
   answer_field_hashes: null,
+  inapplicable_fields: [],
   schema_version_major: null,
   schema_version_minor: null,
   schema_version_patch: null,

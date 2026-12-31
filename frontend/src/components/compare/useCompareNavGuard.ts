@@ -7,7 +7,7 @@ import type { CompareQueueScope } from "./CompareQueueTabs";
 interface UseCompareNavGuardParams {
   // Os dois estados em que navegar perderia trabalho: rascunho não confirmado
   // e salvamento em andamento (a ref síncrona de `useCompareVerdictFlow`).
-  hasPendingVerdict: boolean;
+  hasUnconfirmed: boolean;
   isSaveInFlight: () => boolean;
   // Navegação crua, que os wrappers abaixo embrulham no gate.
   handleDocNavigate: (index: number) => void;
@@ -50,7 +50,7 @@ function useGuarded<A extends unknown[]>(
  * recebem `guardNavigation` cru por prop via `CompareNav`.
  */
 export function useCompareNavGuard({
-  hasPendingVerdict,
+  hasUnconfirmed,
   isSaveInFlight,
   handleDocNavigate,
   setFieldIndex,
@@ -63,10 +63,10 @@ export function useCompareNavGuard({
   // Lido no clique, por ref: nas deps, preparar ou descartar um rascunho trocaria a
   // identidade de toda a navegação e redesenharia a fila inteira. O layout effect
   // roda no mesmo commit, antes de qualquer evento seguinte.
-  const pendingRef = useRef(hasPendingVerdict);
+  const pendingRef = useRef(hasUnconfirmed);
   useLayoutEffect(() => {
-    pendingRef.current = hasPendingVerdict;
-  }, [hasPendingVerdict]);
+    pendingRef.current = hasUnconfirmed;
+  }, [hasUnconfirmed]);
 
   const guardNavigation = useCallback(() => {
     // In-flight: bloqueio silencioso (o botão já exibe "Salvando...").

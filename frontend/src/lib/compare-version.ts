@@ -217,8 +217,8 @@ export function isSubmittedResponse(r: Pick<VersionedResponse, "is_partial">): b
 //   3. sem filtro de versão (minVersion null = filtro "all"), qualifica;
 //   4. com piso, a versão gravada na resposta precisa ser >= ele, e resposta
 //      sem versão fica de fora.
-// NÃO inclui os filtros efêmeros de UI (`since`, `respondent`): esses são
-// aplicados só na página, não na decisão de conclusão do assignment.
+// NÃO inclui os filtros efêmeros de UI (`since`, `respondent`): esses são da
+// fila (`compare-queue.ts`), não da decisão de conclusão do assignment.
 export function responseQualifiesForVersion(
   r: VersionedResponse,
   minVersion: SchemaVersion | null,

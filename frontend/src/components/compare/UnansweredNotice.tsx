@@ -6,60 +6,40 @@ import { respondentKey, type FieldResponse } from "./compare-types";
 // canônico para que mudanças de semântica lá virem erro de tipo aqui.
 type UnansweredResponse = Pick<
   FieldResponse,
-  "id" | "respondent_type" | "respondent_name" | "respondent_id" | "answer" | "isFieldStale"
+  "id" | "respondent_type" | "respondent_name" | "respondent_id" | "answer" | "isFieldStale" | "isApplicable"
 >;
 
-// "Não preencheu este campo" (issue #247, ponto 3): respostas sem valor para
-// o campo atual ficam fora dos cards (que só mostram quem respondeu), o que
-// fazia parecer que "só o robô respondeu". Listamos quem deixou o campo em
-// branco para o revisor entender a ausência. Três filtros:
-//  - `answer === undefined`: o campo está vazio (complementar ao `!== undefined`
-//    que os cards/stats usam para contar quem respondeu);
-//  - `!isFieldStale`: só contam respondentes cujo schema TINHA este campo e
-//    ainda assim não o preencheram — não respondentes de um schema antigo onde
-//    o campo nem existia (ruído de versão, não uma omissão real);
-//  - `respondent_type === "humano"`: a issue é sobre humanos sumindo da tela; um
-//    LLM pode omitir um campo legitimamente (ex.: condicional não satisfeita),
-//    então "Robô não preencheu" seria ruído.
-// Deduplicamos por `respondentKey` — a mesma chave da contagem de humanos da
-// página (gate `minHumans`) — para que um respondente com duas respostas
-// qualificadas em branco (dados legados / re-codificação) conte e apareça uma
-// vez só, sem fundir anônimos distintos.
-function listUnansweredHumans(
-  responses: UnansweredResponse[],
-): { name: string }[] {
-  const seen = new Set<string>();
-  const out: { name: string }[] = [];
-  for (const r of responses) {
-    if (
-      r.answer !== undefined ||
-      r.isFieldStale ||
-      r.respondent_type !== "humano"
-    )
-      continue;
-    const key = respondentKey(r);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({ name: r.respondent_name });
-  }
-  return out;
-}
+// Quem ficou sem resposta não tem card, e sem aviso a tela parecia mostrar todas
+// (issue #247, ponto 3). Só conta quem tinha a pergunta a responder:
+//  - `isApplicable`: ela existia e a condição dela se cumpria;
+//  - `!isFieldStale`: e na versão atual, para o caso em que a resposta não prova
+//    o schema em que foi dada.
+// O LLM ganha linha própria: para o revisor, a falta dele é falha da execução, e
+// não de uma pessoa a cobrar. Em "Apenas humano" ele nem chega aqui
+// (`useCompareFieldData`).
+const isUnanswered = (r: UnansweredResponse) =>
+  r.answer === undefined && r.isApplicable && !r.isFieldStale;
 
-export function UnansweredNotice({
-  responses,
-}: {
-  responses: UnansweredResponse[];
-}) {
-  const unanswered = listUnansweredHumans(responses);
-
-  if (unanswered.length === 0) return null;
+export function UnansweredNotice({ responses }: { responses: UnansweredResponse[] }) {
+  const unanswered = responses.filter(isUnanswered);
+  // Pela mesma chave da contagem de humanos da fila, sem fundir anônimos.
+  const humans = [
+    ...new Map(unanswered.filter((r) => r.respondent_type === "humano").map((r) => [respondentKey(r), r])).values(),
+  ];
+  const llmMissing = unanswered.some((r) => r.respondent_type === "llm");
+  if (humans.length === 0 && !llmMissing) return null;
 
   return (
     <div className="mt-2 rounded-md border border-dashed border-muted-foreground/20 bg-muted/30 px-2.5 py-1.5 text-[11px] leading-tight text-muted-foreground">
-      {unanswered.length === 1
-        ? "1 respondente não preencheu este campo"
-        : `${unanswered.length} respondentes não preencheram este campo`}
-      : {unanswered.map((r) => r.name).join(", ")}
+      {humans.length > 0 && (
+        <p>
+          {humans.length === 1
+            ? "1 respondente não preencheu este campo"
+            : `${humans.length} respondentes não preencheram este campo`}
+          : {humans.map((r) => r.respondent_name).join(", ")}
+        </p>
+      )}
+      {llmMissing && <p>O LLM não respondeu esta pergunta</p>}
     </div>
   );
 }

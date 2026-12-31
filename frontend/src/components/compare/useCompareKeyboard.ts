@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { toast } from "sonner";
 import { copiedVerdictInDomain, OUT_OF_DOMAIN_VOTE_MESSAGE } from "@/lib/review-validity";
+import { ownsEnter } from "./enter-owner";
 import { formatCardGroup } from "@/lib/verdict-display";
 import type { PydanticField } from "@/lib/types";
 import type {
@@ -27,7 +28,6 @@ interface UseCompareKeyboardParams {
   onNextField: () => void;
   onPrevField: () => void;
   onPrepareVerdict: (pending: PendingVerdict) => void;
-  onSubmitSpecialVerdict: (verdict: "ambiguo" | "pular") => void;
   onConfirmPendingVerdict: () => void;
   hasPendingVerdict: boolean;
 }
@@ -78,7 +78,6 @@ export function useCompareKeyboard({
   onNextField,
   onPrevField,
   onPrepareVerdict,
-  onSubmitSpecialVerdict,
   onConfirmPendingVerdict,
   hasPendingVerdict,
 }: UseCompareKeyboardParams): void {
@@ -116,21 +115,16 @@ export function useCompareKeyboard({
       // campo a que atribuir a decisão.
       if (readOnly || !origin) return;
 
-      const isMultiField =
-        currentField?.type === "multi" && currentField.options?.length;
-      if (isMultiField) {
-        if (e.key === "a") onSubmitSpecialVerdict("ambiguo");
-        if (e.key === "s") onSubmitSpecialVerdict("pular");
-        return;
-      }
-
-      if (e.key === "Enter" && hasPendingVerdict) {
+      if (e.key === "Enter" && hasPendingVerdict && !ownsEnter(e.target)) {
         e.preventDefault();
         onConfirmPendingVerdict();
         return;
       }
 
-      const num = parseInt(e.key);
+      // Em `multi`, os números e o Enter sem rascunho são da grade
+      // (`MultiOptionReview`), que não tem card a votar.
+      const isMultiField = currentField?.type === "multi" && !!currentField.options?.length;
+      const num = isMultiField ? NaN : parseInt(e.key);
       if (num >= 1 && num <= answerGroups.length) {
         prepareGroupVote(answerGroups[num - 1], currentField, origin, onPrepareVerdict);
         return;
@@ -155,7 +149,6 @@ export function useCompareKeyboard({
     onNextField,
     onPrepareVerdict,
     onPrevField,
-    onSubmitSpecialVerdict,
     onToggleFullscreen,
   ]);
 }

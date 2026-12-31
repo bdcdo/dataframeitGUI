@@ -85,7 +85,7 @@ export function KeyboardHints({
                     </>
                   }
                 >
-                  Marcar/desmarcar
+                  Alternar Sim/Não
                 </Hint>
                 <Hint keys={<Key>Enter</Key>}>Confirmar</Hint>
               </>

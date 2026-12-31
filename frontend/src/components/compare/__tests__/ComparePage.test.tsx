@@ -294,6 +294,7 @@ function resp(
     is_latest: true,
     is_partial: false,
     answer_field_hashes: null,
+    inapplicable_fields: [],
     schema_version_major: null,
     schema_version_minor: null,
     schema_version_patch: null,
@@ -666,7 +667,7 @@ describe("ComparePage — atalhos de teclado (fix no-cascading-set-state)", () =
     });
   });
 
-  it("teclas 'a' e 's' em campo multi salvam marcadores especiais diretamente", async () => {
+  it("teclas 'a' e 's' em campo multi preparam o marcador, que só o Enter grava", async () => {
     const user = userEvent.setup();
     render(
       <ComparePage
@@ -687,66 +688,13 @@ describe("ComparePage — atalhos de teclado (fix no-cascading-set-state)", () =
 
     await user.keyboard("a");
     await user.keyboard("s");
+    expect(submitVerdict).not.toHaveBeenCalled();
 
-    expect(submitVerdict).toHaveBeenNthCalledWith(1, {
-      projectId: "p1",
-      documentId: "d1",
-      fieldName: "campoA",
-      verdict: "ambiguo",
-      chosenResponseId: undefined,
-      comment: undefined,
-      responseSnapshot: expect.any(Array),
-    });
-    expect(submitVerdict).toHaveBeenNthCalledWith(2, {
-      projectId: "p1",
-      documentId: "d1",
-      fieldName: "campoA",
-      verdict: "pular",
-      chosenResponseId: undefined,
-      comment: undefined,
-      responseSnapshot: expect.any(Array),
-    });
-  });
-
-  it("campo multi trava a segunda tecla especial enquanto o salvamento está em andamento", async () => {
-    const save = deferred<void>();
-    submitVerdict.mockReturnValueOnce(save.promise);
-    const user = userEvent.setup();
-    render(
-      <ComparePage
-        {...makeProps()}
-        fields={[
-          {
-            name: "campoA",
-            type: "multi",
-            options: ["Sim", "Não"],
-            description: "Campo A",
-            hash: "hA",
-          } as PydanticField,
-          fields[1],
-        ]}
-        divergentFields={{ d1: ["campoA"], d2: ["campoA"] }}
-      />,
-    );
-
-    // 'a' inicia um save em voo; 's' logo em seguida é ignorado — sem disparar
-    // um segundo submitVerdict concorrente para o mesmo campo.
-    await user.keyboard("a");
-    await user.keyboard("s");
-
+    await user.keyboard("{Enter}");
     expect(submitVerdict).toHaveBeenCalledTimes(1);
-    expect(submitVerdict).toHaveBeenNthCalledWith(1, {
-      projectId: "p1",
-      documentId: "d1",
-      fieldName: "campoA",
-      verdict: "ambiguo",
-      chosenResponseId: undefined,
-      comment: undefined,
-      responseSnapshot: expect.any(Array),
-    });
-
-    save.resolve(undefined);
-    await waitFor(() => expect(submitVerdict).toHaveBeenCalledTimes(1));
+    expect(submitVerdict).toHaveBeenCalledWith(
+      expect.objectContaining({ documentId: "d1", fieldName: "campoA", verdict: "pular", chosenResponseId: undefined }),
+    );
   });
 
   it("o comentário digitado segue junto no veredito por teclado", async () => {

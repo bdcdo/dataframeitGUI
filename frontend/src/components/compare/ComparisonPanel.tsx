@@ -16,7 +16,8 @@ import { ArrowRight, CheckCircle2, MessageSquare, Lightbulb } from "lucide-react
 import { FieldHeaderLabel } from "@/components/shared/FieldHeaderLabel";
 import type { StaleVerdictInfo, VerdictInfo } from "@/lib/compare-reviews";
 import type { PydanticField } from "@/lib/types";
-import type { PendingVerdict, VerdictOrigin } from "./compare-types";
+import { OWN_ENTER } from "./enter-owner";
+import type { MultiPicks, PendingVerdict, VerdictOrigin } from "./compare-types";
 
 // Conclusão do documento + navegação da fila. Discriminated union: `hasNextDoc`
 // e `onNextDoc` só fazem sentido depois que a revisão do documento terminou, então
@@ -48,7 +49,10 @@ interface ComparisonPanelProps {
   reviewed: boolean[];
   docStatus: DocStatus;
   onFieldNavigate: (index: number) => void;
-  onVerdict: (verdict: string, chosenResponseId?: string) => void;
+  onVerdict: (verdict: string) => void;
+  /** Se há decisão por confirmar, da grade ou rascunho: o Enter é dela. */
+  hasUnconfirmed: boolean;
+  multiPicks: MultiPicks;
   pendingVerdict: PendingVerdict | null;
   onPrepareVerdict: (pending: PendingVerdict) => void;
   onConfirmPendingVerdict: () => void;
@@ -98,6 +102,8 @@ export function ComparisonPanel({
   docStatus,
   onFieldNavigate,
   onVerdict,
+  hasUnconfirmed,
+  multiPicks,
   pendingVerdict,
   onPrepareVerdict,
   onConfirmPendingVerdict,
@@ -247,6 +253,7 @@ export function ComparisonPanel({
           responses={responses}
           existingVerdict={existingVerdict}
           staleVerdict={staleVerdict}
+          multiPicks={multiPicks}
           pendingVerdict={pendingVerdict}
           isSavingVerdict={isSavingVerdict}
           onVerdict={onVerdict}
@@ -274,6 +281,7 @@ export function ComparisonPanel({
           {docStatus.hasNextDoc ? (
             <Button
               ref={nextDocButtonRef}
+              {...(!hasUnconfirmed && OWN_ENTER)}
               size="sm"
               className="gap-1"
               disabled={isSavingVerdict}

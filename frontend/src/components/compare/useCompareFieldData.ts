@@ -98,6 +98,7 @@ export function useCompareFieldData({
           justification: r.justifications?.[currentFieldName],
           is_latest: r.is_latest,
           isFieldStale: stale,
+          isApplicable: !r.inapplicable_fields.includes(currentFieldName),
           answersCurrentQuestion: answersCurrentQuestion(provenance, currentField),
           schemaVersion: responseVersionLabel(r),
         };
