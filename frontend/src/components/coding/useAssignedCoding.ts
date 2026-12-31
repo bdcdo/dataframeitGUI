@@ -174,7 +174,7 @@ function useShownCoding({
     () => ({ existingAnswers, existingJustifications }),
     [existingAnswers, existingJustifications],
   );
-  const { answers, notes: docNotes } = shownSnapshot(edits, server, docId);
+  const { answers, notes: docNotes } = shownSnapshot(edits, server, docId ?? "");
   const docAnswers = useVisibleAnswers(fields, answers);
   return { server, docAnswers, docNotes };
 }
