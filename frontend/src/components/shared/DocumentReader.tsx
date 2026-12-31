@@ -75,8 +75,8 @@ function PdfOrText({ text, pdfUrl }: { text: string; pdfUrl: string }) {
           `lazy` evita baixá-lo enquanto a pessoa só lê o texto. A `key` recria o
           iframe ao trocar de documento: mudar o `src` empilharia uma entrada no
           histórico, e o Voltar do navegador passaria a voltar PDFs. Sem
-          `sandbox`, que impede o leitor de PDF do Chrome de abrir; o bucket só
-          aceita `application/pdf`, e o arquivo vem de outra origem. */}
+          `sandbox`, que impede o leitor de PDF do Chrome de abrir; o envio assinado
+          só aceita `application/pdf`, e o arquivo vem de outra origem. */}
       <TabsContent value="pdf" forceMount className="min-h-0 data-[state=inactive]:hidden">
         {/* react-doctor-disable-next-line react-doctor/iframe-missing-sandbox */}
         <iframe

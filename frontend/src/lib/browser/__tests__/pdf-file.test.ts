@@ -61,7 +61,7 @@ it("PDF ilegível sai como corrompido ou protegido", async () => {
   await expect(openPdfTextReader().read(file())).rejects.toThrow("corrompido ou protegido por senha");
 });
 
-it("envio recusado pelo Storage lança", async () => {
+it("envio recusado lança", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("cheio", { status: 413 })));
-  await expect(sendPdf("https://storage/x", file())).rejects.toThrow("O envio do arquivo falhou.");
+  await expect(sendPdf({ url: "https://storage/x", headers: {} }, file())).rejects.toThrow("O envio do arquivo falhou.");
 });

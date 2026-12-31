@@ -57,9 +57,6 @@ const EXPECTED_RUNTIME_IMPORTERS = [
   // ficado sem divergência ou esperar a pergunta alterada (#1128); a RLS de quem
   // codifica não alcança a tarefa dela.
   "lib/server/coding-effects.ts",
-  // O bucket dos PDFs não tem policy de DELETE, para ninguém tirar o arquivo de
-  // um documento que ainda existe; quem apaga é o servidor (#1100).
-  "lib/server/document-pdfs.ts",
   // Propagação pós-commit da equivalência de valor: ressincroniza os
   // documentos do projeto com os mesmos valores; a RLS de quem clicou não
   // alcança assignments nem contestações de peers, e a mudança já foi
@@ -435,8 +432,7 @@ describe("fronteira do Supabase admin client", () => {
     // assignments de peers, fora da RLS do chamador. A #648 tira 2: vincular
     // e-mail e unificar membros saíram do app. O fim do gatilho
     // automático de comparação tira 2.
-    // A #1100 acrescenta 1: apagar o PDF junto com o documento.
-    expect(adminFactoryCalls).toBe(17);
+    expect(adminFactoryCalls).toBe(16);
   });
 
   it("varre o que o git enxerga e deixa de fora o ignorado", () => {

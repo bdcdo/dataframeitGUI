@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_PDF_BYTES, documentPdfUrl, pdfFileProblem, pdfObjectPath, titleFromFileName } from "@/lib/document-pdf";
+import { MAX_PDF_BYTES, documentPdfUrl, pdfFileProblem, titleFromFileName } from "@/lib/document-pdf";
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 
@@ -15,13 +15,6 @@ describe("pdfFileProblem", () => {
     expect(pdfFileProblem(MAX_PDF_BYTES + 1, bytes("%PDF-1.7"))).toContain("limite de 50 MB");
     expect(pdfFileProblem(10, bytes("PK\u0003\u0004"))).toContain("não é um PDF");
   });
-});
-
-it("o caminho muda com o arquivo e com o documento, no formato que a policy do bucket aceita", () => {
-  const path = pdfObjectPath("p", "d1", "h1");
-  expect(path).toMatch(/^p\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.pdf$/);
-  expect(pdfObjectPath("p", "d1", "h1")).toBe(path);
-  expect(new Set([path, pdfObjectPath("p", "d1", "h2"), pdfObjectPath("p", "d2", "h1")]).size).toBe(3);
 });
 
 it("o endereço do PDF só existe para documento com PDF", () => {
