@@ -11,21 +11,26 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import type { LlmResponseRecord, LlmRunRecord } from "@/actions/llm";
+import type { LlmRunRecord } from "@/actions/llm";
 import { formatModelLabel } from "@/lib/model-registry";
 import { formatDate } from "@/lib/date-format";
 import { LlmResponseRow } from "./LlmResponseRow";
-import { classifyResponse, type ResponseStatus } from "./classify";
+import { ListFillNotice } from "@/components/shared/ListFillNotice";
+import { useProgressiveCount } from "@/hooks/useProgressiveCount";
+import type { LlmResponseListItem, ResponseStatus } from "./classify";
 
 type StatusFilter = "all" | ResponseStatus;
 
 interface LlmResponsesPaneProps {
   projectId: string;
-  responses: LlmResponseRecord[];
+  responses: LlmResponseListItem[];
   runs: LlmRunRecord[];
   fieldLabels: Record<string, string>;
   activeJobId: string | null;
 }
+
+/** Altura de uma linha fechada: guarda na rolagem o lugar das que faltam. */
+const ROW_HEIGHT_PX = 72;
 
 export function LlmResponsesPane({
   projectId,
@@ -46,9 +51,8 @@ export function LlmResponsesPane({
       partial = 0,
       empty = 0;
     for (const r of responses) {
-      const s = classifyResponse(r);
-      if (s === "complete") complete++;
-      else if (s === "partial") partial++;
+      if (r.status === "complete") complete++;
+      else if (r.status === "partial") partial++;
       else empty++;
     }
     return { complete, partial, empty };
@@ -57,7 +61,7 @@ export function LlmResponsesPane({
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
     return responses.filter((r) => {
-      if (statusFilter !== "all" && classifyResponse(r) !== statusFilter)
+      if (statusFilter !== "all" && r.status !== statusFilter)
         return false;
       if (!term) return true;
       const title = (r.document?.title ?? "").toLowerCase();
@@ -65,6 +69,9 @@ export function LlmResponsesPane({
       return title.includes(term) || ext.includes(term);
     });
   }, [responses, statusFilter, search]);
+
+  const shownCount = useProgressiveCount(filtered.length, { initial: 40, step: 150 });
+  const missingCount = filtered.length - shownCount;
 
   const setJobFilter = (jobId: string) => {
     const url = new URL(window.location.href);
@@ -167,7 +174,7 @@ export function LlmResponsesPane({
         </div>
       ) : (
         <div className="space-y-2">
-          {filtered.map((r) => (
+          {filtered.slice(0, shownCount).map((r) => (
             <LlmResponseRow
               key={r.id}
               projectId={projectId}
@@ -175,6 +182,7 @@ export function LlmResponsesPane({
               fieldLabels={fieldLabels}
             />
           ))}
+          {missingCount > 0 && <ListFillNotice height={missingCount * ROW_HEIGHT_PX} />}
         </div>
       )}
     </div>

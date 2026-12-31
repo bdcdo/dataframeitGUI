@@ -2,6 +2,8 @@
 
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { PostgrestWriteError } from "@/lib/supabase/rls-guard";
+import { rowOrThrow } from "@/lib/supabase/fetch-all-paged";
+import { caughtErrorCopy } from "@/lib/server-error";
 import { MISSING_ANSWERS_FILTER } from "@/lib/llm-coverage";
 
 export interface LlmRunRecord {
@@ -99,7 +101,6 @@ export interface LlmResponseRecord {
   is_latest: boolean;
   is_partial: boolean;
   answers: Record<string, unknown>;
-  justifications: Record<string, string> | null;
   respondent_name: string | null;
   created_at: string;
   // Diagnostico por documento gravado pelo backend quando a resposta saiu
@@ -125,7 +126,7 @@ export async function getLlmResponsesForProject(
     .from("responses")
     .select(
       "id, document_id, llm_job_id, is_latest, is_partial, answers, " +
-        "justifications, respondent_name, created_at, llm_error, " +
+        "respondent_name, created_at, llm_error, " +
         "documents(id, title, external_id)"
     )
     .eq("project_id", projectId)
@@ -146,7 +147,6 @@ export async function getLlmResponsesForProject(
     is_latest: boolean;
     is_partial: boolean;
     answers: Record<string, unknown> | null;
-    justifications: Record<string, string> | null;
     respondent_name: string | null;
     created_at: string;
     llm_error: string | null;
@@ -160,10 +160,46 @@ export async function getLlmResponsesForProject(
     is_latest: r.is_latest,
     is_partial: r.is_partial,
     answers: r.answers ?? {},
-    justifications: r.justifications,
     respondent_name: r.respondent_name,
     created_at: r.created_at,
     llm_error: r.llm_error,
     document: r.documents,
   }));
+}
+
+/** O que a linha de uma resposta mostra quando aberta. */
+export interface LlmResponseContent {
+  answers: Record<string, unknown>;
+  justifications: Record<string, string> | null;
+  llm_error: string | null;
+}
+
+export async function getLlmResponseContent(
+  projectId: string,
+  responseId: string,
+): Promise<{ value?: LlmResponseContent; error?: string }> {
+  try {
+    const supabase = await createSupabaseServer();
+    const row = rowOrThrow<LlmResponseContent>(
+      "[llm] conteúdo da resposta",
+      await supabase
+        .from("responses")
+        .select("answers, justifications, llm_error")
+        .eq("project_id", projectId)
+        .eq("id", responseId)
+        .maybeSingle(),
+    );
+    if (!row) return { error: "Esta resposta não existe mais. Recarregue a página." };
+    return {
+      value: {
+        answers: row.answers ?? {},
+        justifications: row.justifications,
+        llm_error: row.llm_error,
+      },
+    };
+  } catch (e) {
+    return {
+      error: caughtErrorCopy("[llm] conteúdo da resposta", e, "Não foi possível carregar a resposta. Feche e abra para tentar de novo."),
+    };
+  }
 }

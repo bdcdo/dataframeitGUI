@@ -146,3 +146,23 @@ describe("getLlmResponsesForProject", () => {
     expect(res[0].answers).toEqual({});
   });
 });
+
+describe("getLlmResponseContent", () => {
+  it("traz o conteúdo da resposta, restrito ao projeto", async () => {
+    results.responses = { data: { answers: null, justifications: { q: "j" }, llm_error: "faltou" } };
+    const { getLlmResponseContent } = await loadLlm();
+    expect(await getLlmResponseContent("p1", "r1")).toEqual({
+      value: { answers: {}, justifications: { q: "j" }, llm_error: "faltou" },
+    });
+    expect(filters.responses).toEqual([["eq", "project_id", "p1"], ["eq", "id", "r1"]]);
+  });
+
+  it("falha e resposta que sumiu viram erro, e não conteúdo vazio", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { getLlmResponseContent } = await loadLlm();
+    results.responses = { error: { message: "boom" } };
+    expect((await getLlmResponseContent("p1", "r1")).error).toMatch(/Não foi possível carregar a resposta/);
+    results.responses = { data: null };
+    expect((await getLlmResponseContent("p1", "r1")).error).toMatch(/não existe mais/);
+  });
+});

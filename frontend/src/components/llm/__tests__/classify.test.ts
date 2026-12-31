@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyResponse } from "../classify";
+import { classifyResponse, toListItem } from "../classify";
 import type { LlmResponseRecord } from "@/actions/llm";
 
 // Espelha _answers_have_content no backend (services/llm_runner.py). Se um
@@ -14,7 +14,6 @@ function record(
     document_id: "d1",
     llm_job_id: null,
     is_latest: true,
-    justifications: null,
     respondent_name: null,
     created_at: "2026-05-04T00:00:00Z",
     llm_error: null,
@@ -122,4 +121,11 @@ describe("classifyResponse", () => {
       classifyResponse(record({ answers: null as unknown as Record<string, unknown>, is_partial: false }))
     ).toBe("empty");
   });
+});
+
+it("o item da lista leva o status e a contagem, e não o conteúdo", () => {
+  const item = toListItem(record({ answers: { a: "x", b: " ", c: [], d: 0, e: null }, is_partial: true, llm_error: "faltou" }));
+  expect(item).toMatchObject({ status: "partial", filledCount: 2 });
+  expect(Object.keys(item)).not.toEqual(expect.arrayContaining(["answers"]));
+  expect(Object.keys(item)).not.toEqual(expect.arrayContaining(["llm_error"]));
 });

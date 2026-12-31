@@ -3,6 +3,7 @@
 import { isAnswerCorrect } from "@/lib/reviews/gabarito";
 import { resolveValidCells, type ReviewerRole } from "@/lib/review-validity";
 import { acknowledgmentIsCurrent, type PinnedAcknowledgment } from "@/lib/reviews/verdict-acknowledgment";
+import { snapshotEntries } from "@/lib/reviews/response-snapshot";
 import type { PydanticField } from "@/lib/types";
 
 export interface VerdictItem {
@@ -27,7 +28,8 @@ export interface VerdictItem {
     respondent_name: string;
     respondent_type: "humano" | "llm";
     answer: unknown;
-    justification?: string;
+    /** O texto vem à parte, quando alguém o abre (`loadVerdictJustifications`). */
+    hasJustification: boolean;
   }> | null;
   acknowledgmentStatus: "pending" | "accepted" | "questioned" | null;
   acknowledgmentComment: string | null;
@@ -94,10 +96,6 @@ function toVerdictItem(
   acknowledgment: ItemAcknowledgment,
   ownResponseIds: ReadonlySet<string>,
 ): VerdictItem {
-  // O snapshot vem do cliente e é gravado como chegou: só a lista é lida.
-  const snapshot = Array.isArray(r.response_snapshot)
-    ? (r.response_snapshot as NonNullable<VerdictItem["otherResponses"]>)
-    : null;
   return {
     reviewId: r.id,
     documentId: r.document_id,
@@ -109,7 +107,9 @@ function toVerdictItem(
     coordinatorComment: r.comment,
     myAnswer,
     isCorrect: isAnswerCorrect(myAnswer, r.verdict, field.type),
-    otherResponses: snapshot?.filter((entry) => !ownResponseIds.has(entry.id)) ?? null,
+    otherResponses: snapshotEntries(r.response_snapshot)
+      ?.filter((entry) => !ownResponseIds.has(entry.id))
+      .map(({ justification, ...entry }) => ({ ...entry, hasJustification: !!justification })) ?? null,
     ...acknowledgment,
   };
 }

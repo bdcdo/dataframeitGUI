@@ -85,12 +85,16 @@ describe("buildMyVerdictItems: outras respostas", () => {
   const snapshot = [
     { id: "minha-antiga", respondent_name: "ana@example.com", respondent_type: "humano", answer: "Não" },
     { id: "homonima", respondent_name: "Ana Souza", respondent_type: "humano", answer: "Sim" },
-    { id: "llm", respondent_name: "gpt", respondent_type: "llm", answer: "Sim" },
+    { id: "llm", respondent_name: "gpt", respondent_type: "llm", answer: "Sim", justification: "longa" },
   ];
 
   it("tira a resposta do respondente pelo id, e não pelo nome", () => {
     const [item] = build([review({ response_snapshot: snapshot })], { q: "Não" }, "Sim", ["minha-antiga", "minha-atual"]);
-    expect(item.otherResponses?.map((r) => r.id)).toEqual(["homonima", "llm"]);
+    // Da justificativa vai só se existe; o texto é buscado ao abrir.
+    expect(item.otherResponses).toEqual([
+      { id: "homonima", respondent_name: "Ana Souza", respondent_type: "humano", answer: "Sim", hasJustification: false },
+      { id: "llm", respondent_name: "gpt", respondent_type: "llm", answer: "Sim", hasJustification: true },
+    ]);
   });
 
   // O snapshot é gravado como o cliente mandou; um que não é lista não pode

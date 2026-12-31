@@ -15,6 +15,7 @@ vi.mock("@/actions/equivalences", () => ({}));
 vi.mock("@/actions/schema", () => ({}));
 vi.mock("@/actions/project-comments", () => ({}));
 vi.mock("@/actions/suggestions", () => ({}));
+vi.mock("@/actions/llm", () => ({}));
 const { cycleAssignment } = vi.hoisted(() => ({ cycleAssignment: vi.fn() }));
 vi.mock("@/actions/assignments", () => ({ cycleAssignment }));
 // O card de verdade custa CPU demais para montar dezenas de vezes por teste.
@@ -25,6 +26,9 @@ vi.mock("@/components/stats/LlmErrorCard", () => ({
 vi.mock("@/components/stats/CommentCard", () => ({
   CommentCard: ({ comment }: { comment: { documentTitle: string } }) => <article>{comment.documentTitle}</article>,
 }));
+vi.mock("@/components/llm/LlmResponseRow", () => ({
+  LlmResponseRow: ({ response }: { response: { document: { title: string } } }) => <article>{response.document.title}</article>,
+}));
 vi.mock("@/components/ui/checkbox", () => ({
   Checkbox: (props: { "aria-label"?: string; checked?: boolean | string; onCheckedChange?: (checked: boolean) => void }) => (
     <button type="button" aria-label={props["aria-label"]} onClick={() => props.onCheckedChange?.(!props.checked)} />
@@ -33,6 +37,7 @@ vi.mock("@/components/ui/checkbox", () => ({
 
 import { AssignmentTable } from "@/components/assignments/AssignmentTable";
 import { DocumentList } from "@/components/documents/DocumentList";
+import { LlmResponsesPane } from "@/components/llm/LlmResponsesPane";
 import { ReviewCommentsView } from "@/components/stats/ReviewCommentsView";
 import { LlmInsightsView } from "@/components/stats/LlmInsightsView";
 
@@ -136,7 +141,7 @@ describe("atribuições", () => {
   });
 });
 
-describe("comentários e documentos", () => {
+describe("comentários, respostas do LLM e documentos", () => {
   const TOTAL = 200;
   const titles = Array.from({ length: TOTAL }, (_, i) => `Documento ${i}.`);
   const shown = () => [...document.querySelectorAll("article")].map((card) => card.textContent);
@@ -158,6 +163,21 @@ describe("comentários e documentos", () => {
     await fillIn();
     expect(shown()).toEqual(titles);
     expect(screen.queryByText(/^Carregando o/)).toBeNull();
+  });
+
+  it("respostas do LLM: totais e busca na lista inteira, e termina completa e na ordem", async () => {
+    render(<LlmResponsesPane projectId="p1" runs={[]} fieldLabels={{}} activeJobId={null} responses={titles.map((title, i) => ({
+      id: `r${i}`, document_id: `d${i}`, llm_job_id: null, respondent_name: null, created_at: "2026-01-01T00:00:00Z",
+      document: { id: `d${i}`, title, external_id: null }, status: "complete" as const, filledCount: 1,
+    }))} />);
+    expect(shown()).toHaveLength(40);
+    expect(screen.getByText("Carregando o restante da lista…")).toBeTruthy();
+    expect(screen.getByText(`${TOTAL} completas`)).toBeTruthy();
+    search(/Buscar por/, "Documento 199.");
+    expect(shown()).toEqual(["Documento 199."]);
+    search(/Buscar por/, "");
+    await fillIn();
+    expect(shown()).toEqual(titles);
   });
 
   it("documentos: marcar todos alcança os que ainda não apareceram", async () => {

@@ -1,11 +1,13 @@
 import type { VerdictDivergence } from "./verdict-divergence";
 
 export interface RespondentAnswer {
+  responseId: string;
   respondentKey: string;
   respondentName: string;
   respondentType: "humano" | "llm";
   answer: unknown;
-  justification: string | null;
+  /** O texto vem à parte, quando alguém o abre (`loadDocumentJustifications`). */
+  hasJustification: boolean;
   isCorrect: boolean;
   isStale: boolean;
 }
