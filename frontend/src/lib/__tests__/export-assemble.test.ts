@@ -817,6 +817,63 @@ describe("assembleExport: células sem veredito", () => {
     expect(cellOf(d, "B")).not.toBe("");
   });
 
+  describe("rótulo escolhido ao marcar a equivalência", () => {
+    const docs = [doc("A"), doc("B")];
+    const plano = (id: string, docId = "B") => resp(id, "humano", "plano de saúde", docId);
+    const base = [resp("a1", "humano", "saúde suplementar"), plano("a2", "A")];
+    const labelled: ValueEquivalence = {
+      ...pair(base[0], base[1]), reviewer_id: "rev", source: "comparacao", origin_document_id: "A", created_at: "2027-01-02T00:00:00Z",
+    };
+    const review = (document_id: string, verdict: string, reviewer_id: string): AssembleInput["reviews"][number] => ({
+      id: `r-${document_id}`, document_id, field_name: "campo", verdict, comment: null, reviewer_role: null, reviewer_id,
+      decided_at: "2027-01-02T00:00:00Z", field_hash: CAMPO_HASH, chosen_response_id: null,
+    });
+    const reviews = [review("A", "saúde suplementar", "rev")];
+
+    it("sai em todo documento do grupo, também onde ninguém usou o rótulo", () => {
+      const d = exported({ documents: docs, responses: [...base, plano("b1"), plano("b2")], reviews, equivalences: [labelled] });
+      expect([cellOf(d, "A"), cellOf(d, "B")]).toEqual(["saúde suplementar", "saúde suplementar"]);
+      // As respostas individuais continuam como foram dadas.
+      expect(d.responses.rows.map((r) => r[idx(d.responses, "campo")])).toEqual(
+        ["saúde suplementar", "plano de saúde", "plano de saúde", "plano de saúde"]);
+      const csv = d.csv.rows.filter((r) => r[idx(d.csv, "source")] === "comparacao").map((r) => r[idx(d.csv, "campo")]);
+      expect(csv).toEqual(["saúde suplementar", "saúde suplementar"]);
+    });
+
+    it("vale também sobre o veredito que escolheu outro valor do grupo", () => {
+      const d = exported({
+        documents: docs, responses: [...base, plano("b1")], equivalences: [labelled],
+        reviews: [...reviews, review("B", "plano de saúde", "outra")],
+      });
+      expect(cellOf(d, "B")).toBe("saúde suplementar");
+    });
+
+    it("marcada antes da regra: cada documento sai como antes", () => {
+      const d = exported({
+        documents: docs, reviews, responses: [...base, plano("b1"), plano("b2")],
+        equivalences: [{ ...labelled, created_at: "2026-12-30T00:00:00Z" }],
+      });
+      expect(cellOf(d, "B")).toBe("plano de saúde");
+    });
+
+    it("não alcança a resposta dada a outra versão da pergunta", () => {
+      const old = (id: string) => ({ ...plano(id), answer_field_hashes: { campo: "hash-antigo" } });
+      const d = exported({ documents: docs, responses: [old("b1"), old("b2")], reviews, equivalences: [labelled] });
+      expect(cellOf(d, "B")).toBe("plano de saúde");
+    });
+
+    it("a condição da pergunta filha segue o valor respondido, e a resposta dela não se perde", () => {
+      const filho = field("filho", { condition: { field: "campo", equals: "plano de saúde" } });
+      const answers = { campo: "plano de saúde", filho: "sim" };
+      const d = exported({
+        fields: [field("campo", { hash: CAMPO_HASH }), filho], documents: docs, reviews, equivalences: [labelled],
+        responses: [{ ...plano("b1"), answers }, { ...plano("b2"), answers }],
+      });
+      expect(cellOf(d, "B")).toBe("saúde suplementar");
+      expect(d.verdicts.rows.find((r) => r[0] === "B")![idx(d.verdicts, "filho")]).toBe("sim");
+    });
+  });
+
   it("empate de frequência cai na ordem alfabética, qualquer que seja a ordem das linhas", () => {
     const [h1, h2, llm] = [resp("h1", "humano", "NI"), resp("h2", "humano", "Ausente"), resp("l", "llm", "Sim")];
     const equivalences = [pair(h1, h2)];

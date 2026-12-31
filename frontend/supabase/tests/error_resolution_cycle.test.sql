@@ -133,7 +133,8 @@ SELECT set_config('test.cycle_fixture', $fixture$
     ],
     "value_equivalences": [
       {"id": "<id>", "field_name": "q", "field_hash": "c5c5c5c5c5c5", "value_a": "N/A", "value_b": "NI",
-       "reviewer_id": "c5a00000-0000-0000-0000-000000000001"}
+       "reviewer_id": "c5a00000-0000-0000-0000-000000000001", "created_at": "<created_at>",
+       "source": "llm_insights", "origin_document_id": "c5c00000-0000-0000-0000-000000000006"}
     ]
   }
 }
@@ -236,7 +237,8 @@ BEGIN
   -- As colunas de VALUE_EQUIVALENCE_SELECT (src/lib/equivalence.ts).
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
       'id', '<id>', 'field_name', e.field_name, 'field_hash', e.field_hash,
-      'value_a', e.value_a, 'value_b', e.value_b, 'reviewer_id', e.reviewer_id) ORDER BY e.field_name), '[]')
+      'value_a', e.value_a, 'value_b', e.value_b, 'reviewer_id', e.reviewer_id,
+      'created_at', '<created_at>', 'source', e.source, 'origin_document_id', e.origin_document_id) ORDER BY e.field_name), '[]')
   INTO equivalences
   FROM public.value_equivalences AS e WHERE e.project_id = project;
 
