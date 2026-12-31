@@ -70,6 +70,12 @@ export function SaveConflictNotice({ conflict, fields, disabled, onKeepMine, onU
           Manter as minhas
         </Button>
       </div>
+      {rows.length === 0 && (
+        <p className="pl-6 text-muted-foreground">
+          As perguntas deste formulário estão iguais nas duas. A diferença está em pergunta que ele
+          não mostra: recarregue a página para vê-la.
+        </p>
+      )}
       {rows.length > 0 && (
         <div className="max-h-56 overflow-y-auto pl-6">
           <table className="w-full table-fixed text-left">

@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { Suspense, useCallback, useMemo, useState } from "react";
 import { applyFieldOrder } from "@/lib/field-order";
 import { sortByRecent } from "@/lib/coding-sort";
@@ -306,6 +307,7 @@ function CodingPageInner({
     fields,
   });
 
+  const router = useRouter();
   const assigned = useAssignedCoding({
     projectId,
     currentRoundId: roundFilter?.currentRoundKey ?? "",
@@ -334,6 +336,7 @@ function CodingPageInner({
     openInBrowse,
     updateDocParam,
     setParams,
+    refresh: router.refresh,
   });
 
   // Aqui, e não dentro de `AssignedCodingView`: aquele componente é montado

@@ -29,6 +29,58 @@ interface UseBrowseCodingParams {
   updateDocParam: (docId: string | null) => void;
 }
 
+type RefusedSave = SaveConflict & {
+  /** O carregamento em que a recusa aconteceu. */
+  source: CodingDocument;
+  /** A pessoa decidiu substituir a gravada: o próximo envio parte dela. */
+  kept?: boolean;
+};
+
+// O envio recusado porque a resposta mudou. Vale enquanto o documento está aberto:
+// reaberto, o formulário recomeça do que tinha sido carregado, e a decisão tomada
+// sobre o que estava digitado não vale para ele.
+function useRefusedSave({
+  docId,
+  doc,
+  markDirty,
+  markClean,
+  submitConfirmed,
+  invalidate,
+}: Pick<UseBrowseCodingParams, "markDirty" | "markClean" | "submitConfirmed"> & {
+  docId: string | null;
+  doc: CodingDocument | null | undefined;
+  invalidate: (docId: string) => void;
+}) {
+  const [refused, setRefused] = useState<RefusedSave | null>(null);
+  if (refused && refused.source.document.id !== docId) setRefused(null);
+
+  const active = refused?.source === doc ? refused : null;
+  const conflict = active?.kept ? null : active;
+
+  const handleKeepMine = useCallback(() => {
+    if (!conflict) return;
+    setRefused({ ...conflict, kept: true });
+    markDirty(conflict.source.document.id);
+  }, [conflict, markDirty]);
+
+  // Rebuscar o documento remonta o formulário com o que está gravado agora.
+  const handleUseSaved = useCallback(() => {
+    if (!conflict) return;
+    const { source, current } = conflict;
+    markClean(source.document.id);
+    submitConfirmed(source.document.id, { answers: current.answers, notes: current.notes });
+    invalidate(source.document.id);
+  }, [conflict, markClean, submitConfirmed, invalidate]);
+
+  return {
+    conflict,
+    openedVersion: active?.kept ? active.current.version : doc?.version,
+    setRefused,
+    handleKeepMine,
+    handleUseSaved,
+  };
+}
+
 /**
  * Estado e handlers do modo Explorar. A lista vem de `useBrowseDocuments`, a
  * seleção é derivada do `?doc=` da URL e o conteúdo do doc de
@@ -75,14 +127,14 @@ export function useBrowseCoding({
     invalidate: invalidateBrowseDoc,
   } = useDocumentForCoding(projectId, browseDocId);
 
-  // O envio recusado porque a resposta mudou. Vale para o carregamento em que
-  // aconteceu: reaberto ou rebuscado, o documento já traz a versão nova.
-  const [refused, setRefused] = useState<
-    (SaveConflict & { source: CodingDocument; kept: boolean }) | null
-  >(null);
-  const activeRefusal = refused !== null && refused.source === browseDoc ? refused : null;
-  const openedVersion = activeRefusal?.kept ? activeRefusal.current.version : browseDoc?.version;
-  const conflict = activeRefusal?.kept ? null : activeRefusal;
+  const { conflict, openedVersion, setRefused, handleKeepMine, handleUseSaved } = useRefusedSave({
+    docId: browseDocId,
+    doc: browseDoc,
+    markDirty,
+    markClean,
+    submitConfirmed,
+    invalidate: invalidateBrowseDoc,
+  });
 
   // Rascunho atual reportado pelo BrowseDocCoder. Ref (não estado) para não
   // entrar no render.
@@ -188,7 +240,6 @@ export function useBrowseCoding({
               sent: { answers, notes },
               current: result.current,
               source: browseDoc,
-              kept: false,
             });
           }
         }
@@ -203,6 +254,7 @@ export function useBrowseCoding({
       browseDocId,
       browseDoc,
       openedVersion,
+      setRefused,
       projectId,
       currentRoundId,
       fields,
@@ -214,24 +266,6 @@ export function useBrowseCoding({
       setSubmitting,
     ],
   );
-
-  const handleKeepMine = useCallback(() => {
-    if (!browseDocId) return;
-    setRefused((current) => current && { ...current, kept: true });
-    markDirty(browseDocId);
-  }, [browseDocId, markDirty]);
-
-  // Rebuscar o documento remonta o formulário com o que está gravado agora.
-  const handleUseSaved = useCallback(() => {
-    if (!browseDocId || !conflict) return;
-    browseDraftRef.current = null;
-    markClean(browseDocId);
-    submitConfirmed(browseDocId, {
-      answers: conflict.current.answers,
-      notes: conflict.current.notes,
-    });
-    invalidateBrowseDoc(browseDocId);
-  }, [browseDocId, conflict, markClean, submitConfirmed, invalidateBrowseDoc]);
 
   // "Voltar" apenas volta. Até o #608 este caminho autosalvava o rascunho sujo
   // antes de navegar; a gravação sumia junto com o resto do autosave, e com ela

@@ -185,6 +185,7 @@ async function loadSaveResponse() {
 // Carga a frio fora do primeiro teste (eslint-rules/test-cold-imports.mjs).
 beforeAll(async () => {
   await import("@/actions/responses");
+  await import("@/lib/server/response-version");
 }, 30_000);
 
 describe("saveResponse — gravação pelo envio explícito", () => {

@@ -62,6 +62,7 @@ function setup(overrides?: {
     openInBrowse: vi.fn(),
     updateDocParam: vi.fn(),
     setParams: vi.fn(),
+    refresh: vi.fn(),
   };
   const view = renderHook(() => useAssignedCoding(params));
   return { view, params, dirty };
@@ -449,8 +450,11 @@ describe("useAssignedCoding — a resposta mudou em outra aba", () => {
     expect(view.result.current.docAnswers).toEqual({ q1: "minha" });
     expect(dirty.has("d1")).toBe(true);
     expect(mockSave).toHaveBeenCalledTimes(1);
+    mockSave.mockResolvedValueOnce({ success: true, missingRequiredFields: ["q2"], version: "v3" });
     await submit(view);
     expect(sentVersions()).toEqual(["v1", "v2"]);
+    // Gravou: o aviso da recusa não volta.
+    expect(view.result.current.conflict).toBeNull();
   });
 
   it("usar as gravadas: o formulário mostra a outra e o rascunho local sai", async () => {
@@ -464,6 +468,18 @@ describe("useAssignedCoding — a resposta mudou em outra aba", () => {
     expect(view.result.current.docNotes).toBe("nota de lá");
     expect(dirty.has("d1")).toBe(false);
     expect(params.submitConfirmed).toHaveBeenCalledWith("d1", { answers: { q1: "outra aba" }, notes: "nota de lá" });
+    expect(params.refresh).toHaveBeenCalledOnce();
+  });
+
+  it("confirmar uma pergunta prende a resposta mostrada, e o refresh não a troca", async () => {
+    const { view, params } = open();
+    act(() => view.result.current.handleConfirm("q1", true));
+    params.existingAnswers = { d1: { q1: "outra aba" } };
+    params.existingVersions = { d1: "v2" };
+    view.rerender();
+    expect(view.result.current.docAnswers).toEqual({ q1: "a" });
+    await submit(view);
+    expect(sentVersions()).toEqual(["v1"]);
   });
 
   it("reenviar na mesma aba parte da versão que ela acabou de gravar", async () => {

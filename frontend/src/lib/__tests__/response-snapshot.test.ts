@@ -708,4 +708,15 @@ describe("buildPersistedResponseSnapshot: pergunta alterada", () => {
     expect(saved.persistedAnswers).toEqual({ q1: "", q2: "x" });
     expect(sanitizeStoredAnswers(fields, saved.persistedAnswers)).toEqual({ q1: "", q2: "x" });
   });
+
+  it("a resposta de pergunta criada depois que o formulário abriu não é apagada", () => {
+    const later: PydanticField = { id: "id-q9", name: "q9", type: "text", options: null, description: "", hash: "h9" };
+    const existing = { answers: { q1: "a", q9: "outra aba" }, provenance: parseAnswerProvenance({ q1: "novo", q9: "h9" }) };
+    const fields = [q(), later];
+    expect(build({ fields, existing, rawSubmittedAnswers: { q1: "b" } }).persistedAnswers).toEqual({ q1: "b", q9: "outra aba" });
+    // Mostrada e retirada, sai.
+    expect(
+      build({ fields, existing, rawSubmittedAnswers: { q1: "b" }, presentedHashes: { q1: "novo", q9: "h9" } }).persistedAnswers,
+    ).toEqual({ q1: "b" });
+  });
 });

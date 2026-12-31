@@ -285,6 +285,17 @@ describe("useBrowseCoding — a resposta mudou em outra aba", () => {
     expect(mockSave.mock.calls.map(([, , , opts]) => opts.openedVersion)).toEqual(["v1", "v2"]);
   });
 
+  it("sair e reabrir o documento esquece a decisão: o formulário recomeça do que foi carregado", async () => {
+    const { view, params } = await refused();
+    act(() => view.result.current.handleKeepMine());
+    params.docParam = null;
+    view.rerender();
+    params.docParam = "b1";
+    view.rerender();
+    await send(view);
+    expect(mockSave.mock.calls.map(([, , , opts]) => opts.openedVersion)).toEqual(["v1", "v1"]);
+  });
+
   it("usar as gravadas rebusca o documento e tira o rascunho local", async () => {
     const { view, params } = await refused();
     act(() => view.result.current.handleUseSaved());

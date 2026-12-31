@@ -107,6 +107,21 @@ interface BuildPersistedResponseSnapshotParams {
   confirmedFields?: readonly string[];
 }
 
+// Tira a resposta da pergunta criada depois que o formulário abriu: ela pode ter sido
+// respondida em outra aba, e a ausência no envio não é pedido para apagá-la. Envio sem
+// hash nenhum é de quem não diz o que mostrava.
+function withoutUnseen(
+  fields: PydanticField[],
+  answers: Record<string, unknown>,
+  presentedHashes: Readonly<Record<string, string>>,
+): Record<string, unknown> {
+  if (Object.keys(presentedHashes).length === 0) return answers;
+  const unseen = new Set(
+    fields.filter(({ name, hash }) => hash && !hasOwn(presentedHashes, name)).map(({ name }) => name),
+  );
+  return Object.fromEntries(Object.entries(answers).filter(([name]) => !unseen.has(name)));
+}
+
 function withoutBlankTexts(answers: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(answers).map(([name, value]) => [name, withoutBlankText(value)]),
@@ -331,7 +346,10 @@ export function buildPersistedResponseSnapshot({
   // A leitura sem schema expõe o JSON bruto por compatibilidade, mas não há
   // controles capazes de representar essas chaves no formulário. Portanto,
   // um submit vazio não pode ser interpretado como pedido para apagá-las.
-  const presentedAnswers = fields.length === 0 ? {} : sanitizeStoredAnswers(fields, storedAnswers);
+  const presentedAnswers =
+    fields.length === 0
+      ? {}
+      : withoutUnseen(fields, sanitizeStoredAnswers(fields, storedAnswers), presentedHashes);
   const submittedAnswers = dropHiddenConditionals(fields, withoutBlankTexts(rawSubmittedAnswers));
   const reconciled = reconcileAnswers(
     storedAnswers,

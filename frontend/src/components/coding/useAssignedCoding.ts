@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, type Dispatch } from "react";
 import { sortByRecent } from "@/lib/coding-sort";
 import { saveCodingResponse } from "@/hooks/coding-save";
 import { useConfirmedQuestions } from "./useConfirmedQuestions";
@@ -9,7 +9,7 @@ import { notifyDraftRemains, notifySaved } from "@/lib/browser/coding-save-feedb
 import { useVisibleAnswers } from "./useVisibleAnswers";
 import type { CodingSnapshot } from "@/lib/coding-draft";
 import { toast } from "sonner";
-import type { SavedCoding } from "@/actions/responses";
+import type { SavedCoding, SaveResponseResult } from "@/actions/responses";
 import type { SaveConflict } from "./SaveConflictNotice";
 import type { CodingSortMode } from "./CodingPage";
 import type { AssignedDoc, PydanticField } from "@/lib/types";
@@ -74,8 +74,7 @@ interface AssignedState {
   /** Só os documentos editados nesta página. Os demais são lidos das props, que
    *  podem trazer o que foi salvo em outro aparelho. */
   edits: Record<string, OpenedCoding>;
-  /** O último envio recusado de cada documento. Resolvido quando o formulário parte
-   *  da versão que causou a recusa. */
+  /** O envio recusado de cada documento, até a pessoa decidir. */
   conflicts: Record<string, SaveConflict>;
   allDone: boolean;
 }
@@ -96,6 +95,11 @@ function shownSnapshot(
 
 function withEdit(state: AssignedState, docId: string, edit: OpenedCoding): AssignedState {
   return { ...state, edits: { ...state.edits, [docId]: edit } };
+}
+
+function withoutConflict(state: AssignedState, docId: string): AssignedState {
+  const { [docId]: _decided, ...conflicts } = state.conflicts;
+  return { ...state, conflicts };
 }
 
 type AssignedAction =
@@ -151,14 +155,14 @@ function reducer(state: AssignedState, action: AssignedAction): AssignedState {
         version: shownSnapshot(state.edits, action.server, action.docId).version,
       });
     case "rebase":
-      return withEdit(state, action.docId, {
+      return withEdit(withoutConflict(state, action.docId), action.docId, {
         ...shownSnapshot(state.edits, action.server, action.docId),
         version: action.version,
       });
     case "conflict":
       return { ...state, conflicts: { ...state.conflicts, [action.docId]: action.conflict } };
     case "useSaved":
-      return withEdit(state, action.docId, action.saved);
+      return withEdit(withoutConflict(state, action.docId), action.docId, action.saved);
   }
 }
 
@@ -193,6 +197,8 @@ interface UseAssignedCodingParams extends ServerCoding {
     updates: Record<string, string | null>,
     opts?: { scroll?: boolean },
   ) => void;
+  /** Rebusca a página: a fila, as respostas gravadas e as perguntas em aberto. */
+  refresh: () => void;
 }
 
 // O que o servidor entregou e o que a tela mostra do documento aberto.
@@ -241,6 +247,63 @@ function useRecordedDraft({
   }, [docId, answers, notes, isDirty, recordDraft]);
 }
 
+type SaveRefusal = Extract<SaveResponseResult, { success: false }>;
+
+// O envio recusado do documento aberto e as duas saídas dele, com as confirmações que
+// uma delas desfaz.
+function useConflictDecision({
+  fields,
+  docId,
+  server,
+  conflicts,
+  dispatch,
+  markDirty,
+  markClean,
+  submitConfirmed,
+  refresh,
+}: Pick<
+  UseAssignedCodingParams,
+  "fields" | "markDirty" | "markClean" | "submitConfirmed" | "refresh"
+> & {
+    docId: string | undefined;
+    server: ServerCoding;
+    conflicts: AssignedState["conflicts"];
+    dispatch: Dispatch<AssignedAction>;
+  }) {
+  const { confirmedFields, setConfirmed } = useConfirmedQuestions(fields, docId);
+  const conflict: SaveConflict | null = conflicts[docId ?? ""] ?? null;
+
+  // Sujo mesmo sem edição: o formulário difere do que está gravado, por decisão da
+  // pessoa, e um refresh não pode trocá-lo antes do envio.
+  const handleKeepMine = useCallback(() => {
+    if (!docId || !conflict) return;
+    dispatch({ type: "rebase", docId, server, version: conflict.current.version });
+    markDirty(docId);
+  }, [docId, conflict, server, dispatch, markDirty]);
+
+  const handleUseSaved = useCallback(() => {
+    if (!docId || !conflict) return;
+    const { answers, notes } = conflict.current;
+    dispatch({ type: "useSaved", docId, saved: conflict.current });
+    // A confirmação era da resposta que saiu da tela.
+    for (const name of confirmedFields) setConfirmed(name, false);
+    markClean(docId);
+    submitConfirmed(docId, { answers, notes });
+    // A fila e as perguntas em aberto ainda são as de antes da outra gravação.
+    refresh();
+  }, [docId, conflict, dispatch, confirmedFields, setConfirmed, markClean, submitConfirmed, refresh]);
+
+  const reportRefusal = useCallback(
+    (id: string, { error, current }: SaveRefusal, sent: CodingSnapshot) => {
+      toast.error(error);
+      if (current) dispatch({ type: "conflict", docId: id, conflict: { sent, current } });
+    },
+    [dispatch],
+  );
+
+  return { confirmedFields, setConfirmed, conflict, reportRefusal, handleKeepMine, handleUseSaved };
+}
+
 /**
  * Estado e handlers do modo Atribuídos. Vive no container (chamado por
  * `CodingPage`), então sobrevive à troca de modo Atribuídos↔Explorar.
@@ -271,6 +334,7 @@ export function useAssignedCoding({
   openInBrowse,
   updateDocParam,
   setParams,
+  refresh,
 }: UseAssignedCodingParams) {
   const [state, dispatch] = useReducer(reducer, undefined, (): AssignedState => ({
     open: openAt(sortedDocuments, initialDocIndex),
@@ -291,11 +355,25 @@ export function useAssignedCoding({
     docId,
     fields,
   });
-  const lastConflict: SaveConflict | undefined = conflicts[docId ?? ""];
-  const conflict =
-    lastConflict && lastConflict.current.version !== openedVersion ? lastConflict : null;
 
-  const { confirmedFields, setConfirmed } = useConfirmedQuestions(fields, docId);
+  const {
+    confirmedFields,
+    setConfirmed,
+    conflict,
+    reportRefusal,
+    handleKeepMine,
+    handleUseSaved,
+  } = useConflictDecision({
+    fields,
+    docId,
+    server,
+    conflicts,
+    dispatch,
+    markDirty,
+    markClean,
+    submitConfirmed,
+    refresh,
+  });
 
   // Guarda de reentrância dos saves: liga antes do await e desliga no `finally`.
   // Espelha o `browseSavingRef` do modo Explorar, mas serve a dois
@@ -342,9 +420,12 @@ export function useAssignedCoding({
     (fieldName: string, confirmed: boolean) => {
       if (savingRef.current || !docId) return;
       setConfirmed(fieldName, confirmed);
+      // Prende o que está na tela: a confirmação vale para esta resposta, e um refresh
+      // não pode trocá-la por outra debaixo da marca.
+      dispatch({ type: "notes", docId, server, notes: docNotes });
       markDirty(docId);
     },
-    [docId, markDirty, setConfirmed],
+    [docId, docNotes, server, markDirty, setConfirmed],
   );
 
   // Aplica o rascunho oferecido pela faixa. Marca sujo porque o conteúdo passa a
@@ -357,24 +438,6 @@ export function useAssignedCoding({
     dispatch({ type: "restoreDraft", docId, server, draft: restored });
     markDirty(docId);
   }, [docId, server, restoreDraft, markDirty]);
-
-  // Sujo mesmo sem edição: o formulário difere do que está gravado, por decisão da
-  // pessoa, e um refresh não pode trocá-lo antes do envio.
-  const handleKeepMine = useCallback(() => {
-    if (!docId || !conflict) return;
-    dispatch({ type: "rebase", docId, server, version: conflict.current.version });
-    markDirty(docId);
-  }, [docId, conflict, server, markDirty]);
-
-  const handleUseSaved = useCallback(() => {
-    if (!docId || !conflict) return;
-    const { answers, notes } = conflict.current;
-    dispatch({ type: "useSaved", docId, saved: conflict.current });
-    // A confirmação era da resposta que saiu da tela.
-    for (const name of confirmedFields) setConfirmed(name, false);
-    markClean(docId);
-    submitConfirmed(docId, { answers, notes });
-  }, [docId, conflict, confirmedFields, setConfirmed, markClean, submitConfirmed]);
 
   const handleSubmit = useCallback(async () => {
     if (!currentDoc) return;
@@ -396,15 +459,7 @@ export function useAssignedCoding({
         confirmedFields,
       });
       if (!result.success) {
-        toast.error(result.error);
-        if (result.current) {
-          const sent = { answers: docAnswers, notes: docNotes };
-          dispatch({
-            type: "conflict",
-            docId: currentDoc.id,
-            conflict: { sent, current: result.current },
-          });
-        }
+        reportRefusal(currentDoc.id, result, { answers: docAnswers, notes: docNotes });
         return;
       }
       dispatch({ type: "rebase", docId: currentDoc.id, server, version: result.version });
@@ -464,6 +519,7 @@ export function useAssignedCoding({
     docAnswers,
     docNotes,
     openedVersion,
+    reportRefusal,
     server,
     confirmedFields,
     fields,
