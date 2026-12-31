@@ -9,7 +9,7 @@ import { useCompareNavGuard } from "../useCompareNavGuard";
 const { toastWarning } = vi.hoisted(() => ({ toastWarning: vi.fn() }));
 vi.mock("sonner", () => ({ toast: { warning: toastWarning } }));
 
-function setup(hasPendingVerdict: boolean, inFlight: boolean) {
+function setup(hasUnconfirmed: boolean, inFlight: boolean) {
   const raw = {
     handleDocNavigate: vi.fn(),
     setFieldIndex: vi.fn(),
@@ -21,7 +21,7 @@ function setup(hasPendingVerdict: boolean, inFlight: boolean) {
   };
   const { result } = renderHook(() =>
     useCompareNavGuard({
-      hasPendingVerdict,
+      hasUnconfirmed,
       isSaveInFlight: () => inFlight,
       ...raw,
     }),
@@ -86,7 +86,7 @@ describe("useCompareNavGuard", () => {
       changeQueue: vi.fn(),
     };
     const { result, rerender } = renderHook(
-      ({ pending }) => useCompareNavGuard({ hasPendingVerdict: pending, ...navigation }),
+      ({ pending }) => useCompareNavGuard({ hasUnconfirmed: pending, ...navigation }),
       { initialProps: { pending: false } },
     );
     const { navigateDoc } = result.current;

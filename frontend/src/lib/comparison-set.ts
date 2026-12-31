@@ -19,9 +19,9 @@
 //   exige resolvido; as duas leituras vêm daqui para que resolver tudo o que a
 //   tela mostra feche o parecer (#217/#218).
 //
-// Lentes da fila (`since`, `respondent`, piso de versão escolhido na URL) não
-// entram aqui como regra: o chamador filtra antes, e elas não redefinem
-// "concluído".
+// Lentes da fila não entram aqui como regra e não redefinem "concluído": o
+// chamador tira antes as respostas fora de `since` e, com o conjunto pronto,
+// usa `respondent` para escolher documentos, sem tirar resposta nenhuma.
 
 import { withProvenance } from "@/lib/answer-staleness";
 import { computeDivergentFieldNames } from "@/lib/compare-divergence";

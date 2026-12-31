@@ -606,18 +606,33 @@ describe("loadCompareQueue: qualificação do documento", () => {
     expect(props.documents).toEqual([]);
   });
 
-  it("filtro respondent restringe a um único respondente nomeado", async () => {
-    const props = await loadProps(
-      {
-        responses: [
-          response({ id: "r1", respondent_name: "Ana", answers: { a: "alpha" } }),
-          response({ id: "r2", respondent_id: "u2", respondent_name: "Bia", answers: { a: "beta" } }),
-        ],
-      },
-      { searchParams: { ...ALL_QUEUE, respondent: "Ana" } },
-    );
-    // só Ana qualifica — cai abaixo do total de 2
-    expect(props.documents).toEqual([]);
+  it("filtro respondent traz os documentos em que a pessoa participa, com as respostas dos outros", async () => {
+    const [ana, bia] = divergentPair("com-ana");
+    const [caio, davi] = divergentPair("sem-ana").map((r, i) => ({ ...r, respondent_id: `x${i}`, respondent_name: ["Caio", "Davi"][i] }));
+    const responses = [ana, bia, caio, davi];
+    const assignments = ["com-ana", "sem-ana"].map((document_id) => ({ document_id, user_id: "me", type: "comparacao", status: "pendente" }));
+
+    const props = await loadProps({ responses, assignments }, { searchParams: { ...ALL_QUEUE, respondent: "Ana" } });
+    expect(ids(props)).toEqual(["com-ana"]);
+    expect(props.responses["com-ana"].map((r) => r.respondent_name)).toEqual(["Ana", "Bia"]);
+    expect(props.coverageByDoc["com-ana"]).toMatchObject({ humanCount: 2, totalCount: 2 });
+    expect(props.absence.reasons).toEqual({ filtro: 1 });
+  });
+
+  it("diz, por resposta, quais campos divergentes não se aplicavam a ela", async () => {
+    const fields = [field({ name: "pai" }), field({ name: "filho", condition: { field: "pai", equals: "sim" } }), field({ name: "novo" })];
+    const hashes = { pai: "h-pai", filho: "h-filho", novo: "h-novo" };
+    const answered = (id: string, answers: Row, answer_field_hashes: Row = hashes) => response({ id, respondent_id: id, respondent_name: id, answers, answer_field_hashes });
+    const props = await loadProps({
+      fields,
+      responses: [
+        answered("ana", { pai: "sim", filho: "x", novo: "1" }),
+        answered("bia", { pai: "sim", novo: "2" }),
+        answered("caio", { pai: "não" }, { pai: "h-pai", filho: "h-filho" }),
+      ],
+    });
+    expect(props.divergentFields.doc1).toEqual(["pai", "filho", "novo"]);
+    expect(props.responses.doc1.map((r) => r.inapplicable_fields)).toEqual([[], [], ["filho", "novo"]]);
   });
 
   // #622: `respondent_name` congela o que o perfil tinha no dia da gravação.

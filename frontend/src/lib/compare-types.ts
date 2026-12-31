@@ -17,6 +17,12 @@ export interface CompareResponse {
   // query — ver regra 2 do predicado e #678.
   is_partial: boolean;
   answer_field_hashes: AnswerFieldHashes;
+  /**
+   * Dos campos divergentes, os que esta resposta não tinha a responder
+   * (`isFieldApplicable`). Sai do servidor porque a condição lê perguntas que não
+   * vão ao navegador.
+   */
+  inapplicable_fields: string[];
   schema_version_major: number | null;
   schema_version_minor: number | null;
   schema_version_patch: number | null;

@@ -111,6 +111,7 @@ function resp(
     is_latest: true,
     is_partial: false,
     answer_field_hashes: null,
+    inapplicable_fields: [],
     schema_version_major: null,
     schema_version_minor: null,
     schema_version_patch: null,
@@ -172,7 +173,7 @@ const renderReal = (overrides: Partial<typeof props> = {}) =>
     </TooltipProvider>,
   );
 
-const renderMulti = () =>
+const renderMulti = (divergent = ["campoA"]) =>
   render(
     <TooltipProvider>
       <ComparePage
@@ -188,14 +189,15 @@ const renderMulti = () =>
             description: "Pergunta A",
             hash: "hA",
           },
+          fields[1],
         ]}
         responses={{
           d1: [
-            resp("r1", "humano", "Ana", { campoA: ["Sim"] }),
-            resp("r2", "llm", "GPT", { campoA: ["Não"] }),
+            resp("r1", "humano", "Ana", { campoA: ["Sim"], campoB: "Um" }),
+            resp("r2", "llm", "GPT", { campoA: ["Não"], campoB: "Dois" }),
           ],
         }}
-        divergentFields={{ d1: ["campoA"] }}
+        divergentFields={{ d1: divergent }}
       />
     </TooltipProvider>,
   );
@@ -333,6 +335,7 @@ describe("ComparePage — árvore real (smoke)", () => {
     const save = deferred<void>();
     submitVerdict.mockReturnValueOnce(save.promise);
     renderMulti();
+    await userEvent.setup().keyboard("12");
 
     const confirmButton = screen.getByRole("button", {
       name: "[Enter] Confirmar",
@@ -342,11 +345,24 @@ describe("ComparePage — árvore real (smoke)", () => {
 
     const savingButton = screen.getByRole("button", { name: "Salvando..." });
     expect(savingButton).toHaveProperty("disabled", true);
-    for (const checkbox of screen.getAllByRole("checkbox")) {
-      expect(checkbox).toHaveProperty("disabled", true);
+    for (const radio of screen.getAllByRole("radio")) {
+      expect(radio).toHaveProperty("disabled", true);
     }
 
     await finishSave(save);
+  });
+
+  it("campo multi com decisão por confirmar não deixa trocar de campo até descartar", async () => {
+    const user = userEvent.setup();
+    renderMulti(["campoA", "campoB"]);
+    await user.keyboard("1n");
+    expect(compareMocks.toast.warning).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("status").textContent).toBe("Falta decidir: Não");
+
+    await user.click(screen.getByRole("button", { name: "Descartar" }));
+    await user.keyboard("n");
+    expect(screen.getByText("Dois")).not.toBeNull();
+    expect(submitVerdict).not.toHaveBeenCalled();
   });
 
   it("campo multi libera a trava após erro e aceita nova tentativa", async () => {
@@ -355,6 +371,7 @@ describe("ComparePage — árvore real (smoke)", () => {
       .mockResolvedValueOnce({});
     const user = userEvent.setup();
     renderMulti();
+    await user.keyboard("12");
 
     await user.click(
       screen.getByRole("button", { name: "[Enter] Confirmar" }),
@@ -535,6 +552,27 @@ describe("ComparePage — árvore real (smoke)", () => {
 
     expect(screen.queryByText("Selecionado:")).toBeNull();
     expect(screen.queryByRole("button", { name: "Descartar" })).toBeNull();
+    expect(submitVerdict).not.toHaveBeenCalled();
+  });
+
+  it("Enter com o foco em 'Descartar' descarta, e não confirma", async () => {
+    const user = userEvent.setup();
+    renderReal();
+    await user.keyboard("a");
+    screen.getByRole("button", { name: "Descartar" }).focus();
+    await user.keyboard("{Enter}");
+    expect(submitVerdict).not.toHaveBeenCalled();
+    expect(screen.queryByText("Selecionado:")).toBeNull();
+  });
+
+  it("Enter ao escolher num seletor não confirma o rascunho", async () => {
+    const user = userEvent.setup();
+    renderReal();
+    await user.keyboard("a");
+    screen.getAllByRole("combobox")[0].focus();
+    await user.keyboard("{Enter}");
+    screen.getByRole("listbox");
+    await user.keyboard("{ArrowDown}{Enter}");
     expect(submitVerdict).not.toHaveBeenCalled();
   });
 

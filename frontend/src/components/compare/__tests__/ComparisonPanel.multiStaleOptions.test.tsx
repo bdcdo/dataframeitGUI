@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from "react";
 import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
 import { warmUpJsdom } from "@/test-utils/jsdom-warm-up";
 import { render, screen, cleanup } from "@testing-library/react";
@@ -34,19 +35,22 @@ const FIELD: PydanticField = {
 } as PydanticField;
 
 function renderPanel(responses: Resp[], onVerdict = vi.fn()) {
-  render(
-    <ComparisonPanel
-      {...panelProps({
-        fieldName: "tags",
-        fieldDescription: "Tags",
-        fieldType: "multi",
-        fieldOptions: FIELD.options,
-        fields: [FIELD],
-        responses,
-        onVerdict,
-      })}
-    />,
-  );
+  // As decisões da grade ficam no container; aqui, neste componente.
+  function Panel() {
+    const [picked, setPicked] = useState<Record<string, boolean>>({});
+    const onPick = (option: string, marked: boolean) => setPicked((prev) => ({ ...prev, [option]: marked }));
+    return <ComparisonPanel {...props} multiPicks={{ picked, onPick, onDiscard: () => setPicked({}) }} />;
+  }
+  const props = panelProps({
+    fieldName: "tags",
+    fieldDescription: "Tags",
+    fieldType: "multi",
+    fieldOptions: FIELD.options,
+    fields: [FIELD],
+    responses,
+    onVerdict,
+  });
+  render(<Panel />);
   return onVerdict;
 }
 
@@ -69,20 +73,20 @@ describe("ComparisonPanel — multi com opção fora das opções atuais (#484)"
     expect(screen.getByText("y")).toBeTruthy();
   });
 
-  it("a opção stale entra no veredito com o pré-preenchimento de maioria", async () => {
+  it("a opção stale em disputa espera a decisão e entra no veredito", async () => {
     const user = userEvent.setup();
     const onVerdict = renderPanel([
       resp({ id: "ana", respondent_name: "Ana", answer: ["x", "z"] }),
       resp({ id: "bia", respondent_name: "Bia", answer: ["x"] }),
     ]);
 
+    await user.click(screen.getByRole("radio", { name: "Não" }));
     await user.click(screen.getByRole("button", { name: /Confirmar/i }));
 
     expect(onVerdict).toHaveBeenCalledTimes(1);
     const verdict = JSON.parse(onVerdict.mock.calls[0][0] as string);
-    // "x" marcado por 2/2 vence pela maioria; "z" por 1/2 não atinge a maioria
-    // estrita. O que importa é que "z" EXISTE no veredito — antes, a chave nem
-    // era oferecida e o campo ficava travado.
+    // "x", unânime, vem marcado. O que importa é que "z" EXISTE no veredito:
+    // antes, a chave nem era oferecida e o campo ficava travado.
     expect(verdict).toHaveProperty("z");
     expect(verdict.x).toBe(true);
     expect(verdict.z).toBe(false);
@@ -90,7 +94,7 @@ describe("ComparisonPanel — multi com opção fora das opções atuais (#484)"
 
   // O núcleo da issue não é o pré-preenchimento e sim a AGÊNCIA do revisor:
   // sem linha na tela ele não tinha como dizer que a opção fora do schema é a
-  // correta. Marcar a checkbox e ver o `true` sair no veredito é o que prova
+  // correta. Decidir "Sim" e ver o `true` sair no veredito é o que prova
   // que a divergência ficou resolvível.
   it("o revisor consegue marcar a opção stale e ela sai true no veredito", async () => {
     const user = userEvent.setup();
@@ -99,7 +103,7 @@ describe("ComparisonPanel — multi com opção fora das opções atuais (#484)"
       resp({ id: "bia", respondent_name: "Bia", answer: ["x"] }),
     ]);
 
-    await user.click(screen.getByText("z"));
+    await user.click(screen.getByRole("radio", { name: "Sim" }));
     await user.click(screen.getByRole("button", { name: /Confirmar/i }));
 
     const verdict = JSON.parse(onVerdict.mock.calls[0][0] as string);
@@ -140,6 +144,39 @@ describe("ComparisonPanel — multi com opção fora das opções atuais (#484)"
       resp({ id: "bia", respondent_name: "Bia", answer: ["x"] }),
     ]);
     expect(screen.getByText("w")).toBeTruthy();
+  });
+});
+
+describe("ComparisonPanel: Enter com o foco em Próximo parecer", () => {
+  const onNextDoc = vi.fn();
+  const onVerdict = vi.fn();
+  const renderComplete = (picked: Record<string, boolean>) =>
+    render(
+      <ComparisonPanel
+        {...panelProps({
+          fieldName: "tags", fieldType: "multi", fieldOptions: FIELD.options, fields: [FIELD],
+          responses: [resp({ id: "ana", respondent_name: "Ana", answer: ["x"] })],
+          docStatus: { complete: true, hasNextDoc: true, onNextDoc },
+          hasUnconfirmed: Object.keys(picked).length > 0,
+          multiPicks: { picked, onPick: vi.fn(), onDiscard: vi.fn() },
+          onVerdict,
+        })}
+      />,
+    );
+  afterEach(() => vi.clearAllMocks());
+
+  it("avança, sem regravar a grade", async () => {
+    renderComplete({});
+    await userEvent.setup().keyboard("{Enter}");
+    expect(onNextDoc).toHaveBeenCalledTimes(1);
+    expect(onVerdict).not.toHaveBeenCalled();
+  });
+
+  it("confirma a correção que está por confirmar", async () => {
+    renderComplete({ y: true });
+    await userEvent.setup().keyboard("{Enter}");
+    expect(onVerdict).toHaveBeenCalledTimes(1);
+    expect(onNextDoc).not.toHaveBeenCalled();
   });
 });
 

@@ -117,6 +117,23 @@ describe("useCompareVerdictFlow", () => {
     expect(result.current.pendingVerdict).toBeNull();
   });
 
+  it("a decisão da grade conta como não confirmada, substitui o rascunho e some ao salvar ou trocar de campo", async () => {
+    const { result, rerender } = setup(vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true));
+    act(() => result.current.preparePendingVerdict(pending()));
+    act(() => result.current.multiPicks.onPick("A", true));
+    expect(result.current.pendingVerdict).toBeNull();
+    expect(result.current.hasUnconfirmed).toBe(true);
+
+    await act(async () => result.current.submitCurrentVerdict("{}"));
+    expect(result.current.multiPicks.picked).toEqual({ A: true });
+    await act(async () => result.current.submitCurrentVerdict("{}"));
+    expect(result.current.hasUnconfirmed).toBe(false);
+
+    act(() => result.current.multiPicks.onPick("A", false));
+    rerender({ ctxKey: "d1|q2|false", currentOrigin: OTHER, handleVerdict: vi.fn() });
+    expect(result.current.hasUnconfirmed).toBe(false);
+  });
+
   it("sem doc/campo, a escrita direta não faz nada", () => {
     const handleVerdict = vi.fn();
     const { result } = renderHook(() =>

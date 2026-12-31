@@ -226,13 +226,21 @@ export function ComparePage({
 
   const {
     pendingVerdict,
+    multiPicks,
+    hasUnconfirmed,
     isSavingVerdict,
     isSaveInFlight,
     preparePendingVerdict,
     submitCurrentVerdict,
     handleConfirmPending,
     discardPendingVerdict,
-  } = useCompareVerdictFlow({ ctxKey, currentOrigin, handleVerdict });
+  } = useCompareVerdictFlow({
+    // Com o tipo: se a pergunta deixa de ser de múltipla escolha, a grade some, e
+    // as decisões dela não podem ficar segurando a navegação.
+    ctxKey: ctxKey && `${ctxKey}|${currentField?.type}`,
+    currentOrigin,
+    handleVerdict,
+  });
 
   const {
     isFullscreen,
@@ -244,7 +252,7 @@ export function ComparePage({
 
   const hasPendingVerdict = pendingVerdict !== null;
   const nav = useCompareNavGuard({
-    hasPendingVerdict,
+    hasUnconfirmed,
     isSaveInFlight,
     handleDocNavigate,
     setFieldIndex,
@@ -266,7 +274,6 @@ export function ComparePage({
     onNextField: nav.nextField,
     onPrevField: nav.prevField,
     onPrepareVerdict: preparePendingVerdict,
-    onSubmitSpecialVerdict: submitCurrentVerdict,
     onConfirmPendingVerdict: handleConfirmPending,
     hasPendingVerdict,
   });
@@ -385,6 +392,8 @@ export function ComparePage({
             : { complete: false },
           onFieldNavigate: nav.navigateField,
           onVerdict: submitCurrentVerdict,
+          hasUnconfirmed,
+          multiPicks,
           pendingVerdict,
           onPrepareVerdict: preparePendingVerdict,
           onConfirmPendingVerdict: handleConfirmPending,

@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
+import { OWN_ENTER } from "./enter-owner";
 
 interface PendingConfirmBarProps {
   /**
@@ -70,6 +71,7 @@ export function PendingConfirmBar({
         </span>
       )}
       <Button
+        {...OWN_ENTER}
         variant="ghost"
         size="sm"
         className="h-7"

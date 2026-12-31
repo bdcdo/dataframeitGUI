@@ -6,7 +6,7 @@ import { MultiOptionReview } from "./MultiOptionReview";
 import { DivergenceActionsPanel } from "./DivergenceActionsPanel";
 import { UnansweredNotice } from "./UnansweredNotice";
 import { CompareFieldScope } from "./compare-field-scope";
-import type { PendingVerdict, VerdictOrigin } from "./compare-types";
+import type { MultiPicks, PendingVerdict, VerdictOrigin } from "./compare-types";
 import type { StaleVerdictInfo, VerdictInfo } from "@/lib/compare-reviews";
 import type { PydanticField } from "@/lib/types";
 import type { DomainField } from "@/lib/review-validity";
@@ -20,6 +20,7 @@ export interface ComparisonResponse {
   justification?: string;
   is_latest: boolean;
   isFieldStale: boolean;
+  isApplicable: boolean;
   answersCurrentQuestion: boolean;
   schemaVersion?: string | null;
 }
@@ -46,9 +47,10 @@ interface CompareFieldReviewProps {
   existingVerdict: VerdictInfo | null;
   /** Veredito do revisor que perdeu a validade; só referência (#758). */
   staleVerdict?: StaleVerdictInfo | null;
+  multiPicks: MultiPicks;
   pendingVerdict: PendingVerdict | null;
   isSavingVerdict: boolean;
-  onVerdict: (verdict: string, chosenResponseId?: string) => void;
+  onVerdict: (verdict: string) => void;
   onPrepareVerdict: (pending: PendingVerdict) => void;
   comment: string;
   onCommentChange: (value: string) => void;
@@ -120,6 +122,7 @@ export function CompareFieldReview({
   responses,
   existingVerdict,
   staleVerdict = null,
+  multiPicks,
   pendingVerdict,
   isSavingVerdict,
   onVerdict,
@@ -161,7 +164,9 @@ export function CompareFieldReview({
           responses={responses}
           existingVerdict={existingVerdict}
           isSubmitting={isSavingVerdict}
-          onSubmit={(verdictJson) => onVerdict(verdictJson)}
+          onSubmit={onVerdict}
+          hasPendingVerdict={pendingVerdict !== null}
+          picks={multiPicks}
         />
       ) : (
         <SingleAnswerGroup

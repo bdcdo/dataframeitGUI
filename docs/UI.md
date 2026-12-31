@@ -32,6 +32,14 @@ Escolher uma resposta na tela de comparação não grava o veredito: a escolha f
 
 A mudança veio de perda silenciosa observada em produção ([#417](https://github.com/bdcdo/dataframeitGUI/issues/417), [#430](https://github.com/bdcdo/dataframeitGUI/issues/430), corrigida no PR [#434](https://github.com/bdcdo/dataframeitGUI/pull/434)): com gravação implícita, uma navegação que acontecesse antes de a escrita concluir descartava o veredito sem que nada na tela indicasse a falha. O passo de confirmação existe para que o gesto de decidir e o de gravar sejam o mesmo evento, observável pelo usuário.
 
+### Na múltipla escolha, a opção em disputa começa sem valor
+
+A grade vinha preenchida com a maioria, e o Enter gravava tudo de uma vez: num documento com três respostas, o revisor confirmava a contagem sem decidir nada, e o veredito dele valia como arbitragem. Agora só a opção em que todos concordam vem marcada. A opção em disputa tem "Sim" e "Não" sem valor inicial, porque a caixa vazia não distingue "não" de "ainda não decidi". A confirmação só libera quando não falta nenhuma, e a tela lista as que faltam. Quem viu a pergunta e não respondeu conta como quem não marcou, como na regra de divergência.
+
+Como agora são mais cliques, a decisão ainda não confirmada segura a navegação, como o rascunho dos outros tipos: antes, trocar de campo a perdia sem aviso. "Descartar" devolve a grade ao começo.
+
+"Ambíguo" e "Pular", pelas teclas `a` e `s`, passam pela mesma confirmação dos outros tipos: gravavam direto só neste. Os vereditos gravados antes continuam como estão.
+
 ## Na Comparação, cada pessoa conta uma vez, com a resposta mais recente
 
 O banco aceita uma resposta vigente da mesma pessoa em cada rodada. Iniciar uma rodada arquiva as da anterior, mas quando sobra mais de uma a Comparação, a auto-revisão e o Gabarito usam só a última enviada. As outras continuam no banco e no arquivo exportado. Antes disso, uma pessoa sozinha divergia dela mesma, ou formava com ela mesma o consenso que devia vir de duas.

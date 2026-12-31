@@ -12,6 +12,8 @@ import {
   type ValueEquivalence,
   type ValueEquivalencesByField,
 } from "@/lib/equivalence";
+import { parseAnswerProvenance } from "@/lib/answer-staleness";
+import { isFieldApplicable } from "@/lib/compare-divergence";
 import { comparisonSet, type ComparisonSet } from "@/lib/comparison-set";
 import { readCompareTexts } from "@/lib/server/compare-document-text";
 import { withProfileNames } from "@/lib/respondent-names";
@@ -61,7 +63,8 @@ import type {
 // (`responsesMap` sai daqui e entra na prop tipada com o wire), compilando em
 // silêncio porque no call site não é object literal e não há excess property
 // check.
-interface CompareQueueResponse extends CompareResponse {
+// `inapplicable_fields` só existe depois de `onlyFields`.
+interface CompareQueueResponse extends Omit<CompareResponse, "inapplicable_fields"> {
   document_id: string;
 }
 
@@ -269,22 +272,21 @@ interface QualifyDocumentsContext {
 interface QualifiedDocumentsResult {
   qualifiedDocIds: string[];
   divergentFields: Record<string, string[]>;
-  responsesMap: Record<string, CompareQueueResponse[]>;
+  responsesMap: Record<string, CompareResponse[]>;
   coverageByDoc: Record<string, QualifiedCoverage>;
   absence: QueueAbsence;
 }
 
-// Lentes efêmeras da URL (since/respondent). Aplicadas antes do conjunto de
-// comparação, que decide versão, completude e divergência; ver
-// comparison-set.ts.
-function applyQueueLens(
-  docResponses: CompareQueueResponse[],
-  { sinceMs, filters: { respondent: respondentFilter } }: QueueLens,
-): CompareQueueResponse[] {
-  return docResponses.filter((r) => {
-    if (sinceMs !== null && new Date(r.created_at).getTime() < sinceMs) return false;
-    return respondentFilter === "all" || r.respondent_name === respondentFilter;
-  });
+// Lente efêmera da URL (`since`). Aplicada antes do conjunto de comparação, que
+// decide versão, completude e divergência; ver comparison-set.ts. O filtro de
+// respondente escolhe documentos, e não respostas (`answeredBy`).
+function applyQueueLens(docResponses: CompareQueueResponse[], { sinceMs }: QueueLens): CompareQueueResponse[] {
+  if (sinceMs === null) return docResponses;
+  return docResponses.filter((r) => new Date(r.created_at).getTime() >= sinceMs);
+}
+
+function answeredBy(respondent: string, counted: readonly CompareQueueResponse[]): boolean {
+  return respondent === "all" || counted.some((r) => r.respondent_name === respondent);
 }
 
 interface CoverageMetrics {
@@ -334,7 +336,7 @@ function meetsCoverageThresholds(metrics: CoverageMetrics, filters: CompareFilte
 }
 
 interface QualifiedDocument {
-  qualifiedResponses: CompareQueueResponse[];
+  qualifiedResponses: CompareResponse[];
   divergent: string[];
   coverage: QualifiedCoverage;
 }
@@ -343,13 +345,17 @@ interface QualifiedDocument {
 // respostas e justificativas dos demais campos não vão ao navegador.
 // `answer_field_hashes` vai inteiro porque vazio significa versão desconhecida
 // (`parseAnswerProvenance`), e não "sem hash deste campo".
-function onlyFields(response: CompareQueueResponse, names: string[]): CompareQueueResponse {
+function onlyFields(response: CompareQueueResponse, divergent: PydanticField[]): CompareResponse {
+  const names = divergent.map((field) => field.name);
+  const provenance = parseAnswerProvenance(response.answer_field_hashes);
   const pick = <T>(byField: Record<string, T>) =>
     Object.fromEntries(Object.entries(byField).filter(([name]) => names.includes(name)));
   return {
     ...response,
     answers: pick(response.answers),
     justifications: response.justifications && pick(response.justifications),
+    inapplicable_fields: divergent.flatMap((field) =>
+      isFieldApplicable(field, response.answers, provenance) ? [] : [field.name]),
   };
 }
 
@@ -374,6 +380,7 @@ function qualifyDocument(
   const assignedUsers = ctx.codingAssignedByDoc.get(docId) ?? new Set<string>();
   const metrics = computeCoverageMetrics(set, assignedUsers);
 
+  if (!answeredBy(lens.filters.respondent, set.counted)) return { status: "sem_par" };
   if (!meetsCoverageThresholds(metrics, lens.filters)) return { status: "sem_par" };
 
   if (set.toResolve.length === 0) return { status: "concordam" };
@@ -382,9 +389,10 @@ function qualifyDocument(
   const divergent = set.toResolve.filter((name) => !awaiting?.has(name));
   if (divergent.length === 0) return { status: "aguardam_resposta" };
 
+  const divergentFields = ctx.fields.filter((field) => divergent.includes(field.name));
   return {
     status: "na_fila",
-    qualifiedResponses: set.counted.map((response) => onlyFields(response, divergent)),
+    qualifiedResponses: set.counted.map((response) => onlyFields(response, divergentFields)),
     divergent,
     coverage: {
       docId,
@@ -457,7 +465,7 @@ function qualifyDocumentsForCompare(
 ): QualifiedDocumentsResult {
   const qualifiedDocIds: string[] = [];
   const divergentFields: Record<string, string[]> = {};
-  const responsesMap: Record<string, CompareQueueResponse[]> = {};
+  const responsesMap: Record<string, CompareResponse[]> = {};
   const coverageByDoc: Record<string, QualifiedCoverage> = {};
 
   for (const [docId, docResponses] of responsesByDoc) {

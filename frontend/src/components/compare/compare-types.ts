@@ -108,6 +108,8 @@ export interface FieldResponse {
   justification: string | undefined;
   is_latest: boolean;
   isFieldStale: boolean;
+  /** Se a pergunta existia e estava à vista de quem respondeu (`isFieldApplicable`). */
+  isApplicable: boolean;
   /**
    * Se a resposta foi dada à versão atual da pergunta (`answersCurrentQuestion`).
    * Só ela pode entrar num par "=": a RPC recusa o par com resposta de outra
@@ -117,3 +119,9 @@ export interface FieldResponse {
   schemaVersion: string | null;
 }
 
+/** O que o revisor já decidiu na grade da múltipla escolha e ainda não confirmou. */
+export interface MultiPicks {
+  picked: Record<string, boolean>;
+  onPick: (option: string, marked: boolean) => void;
+  onDiscard: () => void;
+}
