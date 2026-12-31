@@ -120,6 +120,12 @@ O PDF abre no visualizador do próprio navegador, e não numa biblioteca: ele j�
 
 Documento só de texto não mostra a escolha. PDF sem texto extraído (digitalização) mostra "Texto" desativado e diz por quê.
 
+## Lista longa se completa sozinha
+
+Os erros do LLM e a tabela de atribuições abrem com os primeiros itens e acrescentam os outros em seguida, sem rolagem nem clique, com um aviso enquanto faltam. Com CPU 4x mais lenta, desenhar tudo de uma vez deixava a tela mais de três segundos sem aceitar clique. Busca, filtros, totais e contadores usam sempre a lista inteira.
+
+Foram descartadas as alternativas que nunca põem a lista inteira na página: paginação, "carregar mais" e desenhar só o que está na área visível. Com elas, o Ctrl+F do navegador e o leitor de tela não achariam o que está fora da tela. `content-visibility: auto` foi o maior ganho medido, mas o Chrome também tira da árvore de acessibilidade os cards fora da tela.
+
 ## Onde procurar o que este arquivo não descreve
 
 - **Mapeamento entre tipo de campo e controle de formulário** (incluindo campos de data, grupos de subcampos e a opção "Outro"): `frontend/src/components/shared/FieldRenderer.tsx` — é a fonte única, e reproduzi-lo em prosa apenas criaria uma cópia para divergir.

@@ -80,9 +80,8 @@ async function getRoundAssignments(
     fetchAllAfterId(() =>
       supabase
         .from("assignments")
-        .select(
-          "id, project_id, document_id, user_id, status, type, batch_id, completed_at, round_id, self_comparison_approved_by",
-        )
+        // Vai inteiro ao navegador: só as colunas que a tabela usa.
+        .select("id, document_id, user_id, status, type, self_comparison_approved_by")
         .eq("project_id", projectId)
         .eq("round_id", selectedRoundId ?? "00000000-0000-0000-0000-000000000000"),
     ),
@@ -141,11 +140,13 @@ export default async function AssignmentsPage({
   }));
 
   const assignedDocIds = new Set(assignments.map((a) => a.document_id));
-  const sortedDocuments = documents.toSorted((a, b) => {
-    const aHas = assignedDocIds.has(a.id) ? 0 : 1;
-    const bHas = assignedDocIds.has(b.id) ? 0 : 1;
-    return aHas - bHas;
-  });
+  const sortedDocuments = documents
+    .toSorted((a, b) => {
+      const aHas = assignedDocIds.has(a.id) ? 0 : 1;
+      const bHas = assignedDocIds.has(b.id) ? 0 : 1;
+      return aHas - bHas;
+    })
+    .map(({ id, external_id }) => ({ id, external_id }));
 
   const pendingByType = {
     codificacao: assignments.filter(

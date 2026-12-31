@@ -3,6 +3,7 @@
 import { memo, useCallback, useLayoutEffect, useOptimistic, useRef, useState, useTransition, type ComponentProps } from "react";
 import { useRouter } from "next/navigation";
 import { LlmErrorCard } from "./LlmErrorCard";
+import { ListFillNotice } from "@/components/shared/ListFillNotice";
 import { EditFieldDialog } from "@/components/shared/field-editor/EditFieldDialog";
 import { ErrorStatsCards } from "./ErrorStatsCards";
 import { ErrorFiltersToolbar } from "./ErrorFiltersToolbar";
@@ -10,6 +11,7 @@ import { ErrorDecisionDialog, type PendingErrorDecision } from "./ErrorDecisionD
 import { LapsedDecisionsNotice } from "./LapsedDecisionsNotice";
 import { choosesValue, type ErrorDecision, type ErrorResolutionInput } from "@/lib/error-resolution";
 import { useLlmErrorFiltering } from "@/hooks/useLlmErrorFiltering";
+import { useProgressiveCount } from "@/hooks/useProgressiveCount";
 import {
   resolveError,
   reopenError,
@@ -99,6 +101,10 @@ const ErrorRow = memo(function ErrorRow({
     />
   );
 });
+
+/** Altura de um card, por alto: guarda na rolagem o lugar dos que faltam. Melhor
+ *  sobrar do que faltar: quem volta ao fim da lista perderia a posição. */
+const CARD_HEIGHT_PX = 400;
 
 /** As ações sobre um erro (decidir, reabrir, marcar equivalente), uma por vez. */
 function useErrorDecisions(projectId: string, canResolve: boolean | undefined) {
@@ -210,6 +216,8 @@ export function LlmInsightsView({
   // Error filters + derivation (filtered population, rate, sorting, counts)
   const filtering = useLlmErrorFiltering(errors, reviewedEntries);
   const { measuredErrorCount, filteredErrorRate, sortedErrors } = filtering;
+  const shownCount = useProgressiveCount(sortedErrors.length, { initial: 20, step: 40 });
+  const missingCount = sortedErrors.length - shownCount;
   const emptyMessage = errors.length === 0 ? "Nenhum erro do LLM encontrado." : "Nenhum erro corresponde aos filtros.";
 
   return (
@@ -233,7 +241,7 @@ export function LlmInsightsView({
         </p>
       ) : (
         <div className="space-y-3">
-          {sortedErrors.map((e) => (
+          {sortedErrors.slice(0, shownCount).map((e) => (
             <ErrorRow
               // (documentId, fieldName) é a identidade do erro — é por esse par
               // que resolveError/reopenError o localizam. O índice no fim da
@@ -250,6 +258,7 @@ export function LlmInsightsView({
               onMarkEquivalent={handleMarkEquivalent}
             />
           ))}
+          {missingCount > 0 && <ListFillNotice height={missingCount * CARD_HEIGHT_PX} />}
         </div>
       )}
     </div>
