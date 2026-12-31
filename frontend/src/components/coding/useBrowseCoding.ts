@@ -1,13 +1,14 @@
 "use client";
 
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef, useState, type RefObject } from "react";
 import { toast } from "sonner";
 import { useBrowseDocuments } from "@/hooks/useBrowseDocuments";
-import { useDocumentForCoding } from "@/hooks/useDocumentForCoding";
+import { useDocumentForCoding, type CodingDocument } from "@/hooks/useDocumentForCoding";
 import { saveCodingResponse } from "@/hooks/coding-save";
 import { notifyDraftRemains, notifySaved } from "@/lib/browser/coding-save-feedback";
 import { presentedHashes } from "@/lib/reopened-questions";
 import { type CodingDraft } from "./BrowseDocCoder";
+import type { SaveConflict } from "./SaveConflictNotice";
 import type { CodingSnapshot } from "@/lib/coding-draft";
 import type { AssignedDoc, PydanticField } from "@/lib/types";
 
@@ -26,6 +27,66 @@ interface UseBrowseCodingParams {
   recordDraft: (docId: string, draft: CodingSnapshot) => void;
   submitConfirmed: (docId: string, saved: CodingSnapshot) => boolean;
   updateDocParam: (docId: string | null) => void;
+}
+
+type RefusedSave = SaveConflict & {
+  /** O carregamento em que a recusa aconteceu. */
+  source: CodingDocument;
+  /** A pessoa decidiu substituir a gravada: o próximo envio parte dela. */
+  kept?: boolean;
+};
+
+// O envio recusado porque a resposta mudou. Vale enquanto o documento está aberto:
+// reaberto, o formulário recomeça do que tinha sido carregado, e a decisão tomada
+// sobre o que estava digitado não vale para ele.
+function useRefusedSave({
+  docId,
+  doc,
+  markDirty,
+  markClean,
+  submitConfirmed,
+  recordDraft,
+  draftRef,
+  invalidate,
+}: Pick<UseBrowseCodingParams, "markDirty" | "markClean" | "submitConfirmed" | "recordDraft"> & {
+  draftRef: RefObject<CodingDraft | null>;
+  docId: string | null;
+  doc: CodingDocument | null | undefined;
+  invalidate: (docId: string) => void;
+}) {
+  const [refused, setRefused] = useState<RefusedSave | null>(null);
+  if (refused && refused.source.document.id !== docId) setRefused(null);
+
+  const active = refused?.source === doc ? refused : null;
+  const conflict = active?.kept ? null : active;
+
+  const handleKeepMine = useCallback(() => {
+    if (!conflict) return;
+    const { source, sent, current } = conflict;
+    const { id } = source.document;
+    setRefused({ ...conflict, kept: true });
+    markDirty(id);
+    // Como no modo Atribuídos: a cópia local passa a se medir pela gravada.
+    submitConfirmed(id, { answers: current.answers, notes: current.notes });
+    recordDraft(id, draftRef.current ?? sent);
+  }, [conflict, draftRef, markDirty, submitConfirmed, recordDraft]);
+
+  // Rebuscar o documento remonta o formulário com o que está gravado agora.
+  const handleUseSaved = useCallback(() => {
+    if (!conflict) return;
+    const { source, current } = conflict;
+    markClean(source.document.id);
+    submitConfirmed(source.document.id, { answers: current.answers, notes: current.notes });
+    invalidate(source.document.id);
+  }, [conflict, markClean, submitConfirmed, invalidate]);
+
+  return {
+    conflict,
+    openedVersion: active?.kept ? active.current.version : doc?.version,
+    setRefused,
+    handleKeepMine,
+    handleUseSaved,
+  };
 }
 
 /**
@@ -77,6 +138,18 @@ export function useBrowseCoding({
   // Rascunho atual reportado pelo BrowseDocCoder. Ref (não estado) para não
   // entrar no render.
   const browseDraftRef = useRef<CodingDraft | null>(null);
+
+  const { conflict, openedVersion, setRefused, handleKeepMine, handleUseSaved } = useRefusedSave({
+    docId: browseDocId,
+    doc: browseDoc,
+    markDirty,
+    markClean,
+    submitConfirmed,
+    recordDraft,
+    draftRef: browseDraftRef,
+    invalidate: invalidateBrowseDoc,
+  });
+
   // Guarda de reentrância dos saves de browse: impede que um duplo-clique em
   // "Enviar"/"Voltar" dispare save/markResponded duas vezes antes do
   // setSubmitting re-renderizar e desabilitar os botões.
@@ -127,7 +200,7 @@ export function useBrowseCoding({
 
   const handleBrowseSubmit = useCallback(
     async ({ answers, notes }: CodingDraft) => {
-      if (!browseDocId || Object.keys(answers).length === 0) return;
+      if (!browseDocId || !browseDoc || Object.keys(answers).length === 0) return;
       if (!currentRoundId) {
         toast.error("O projeto não possui uma rodada atual.");
         return;
@@ -138,6 +211,7 @@ export function useBrowseCoding({
       try {
         const result = await saveCodingResponse(projectId, browseDocId, answers, {
           notes,
+          openedVersion,
           expectedRoundId: currentRoundId,
           presentedHashes: presentedHashes(fields),
         });
@@ -172,6 +246,13 @@ export function useBrowseCoding({
           invalidateBrowseDoc(browseDocId);
         } else {
           toast.error(result.error);
+          if (result.current) {
+            setRefused({
+              sent: { answers, notes },
+              current: result.current,
+              source: browseDoc,
+            });
+          }
         }
       } finally {
         // Mesmo com a rejeição de transporte normalizada pelo adapter, o
@@ -182,6 +263,9 @@ export function useBrowseCoding({
     },
     [
       browseDocId,
+      browseDoc,
+      openedVersion,
+      setRefused,
       projectId,
       currentRoundId,
       fields,
@@ -245,5 +329,8 @@ export function useBrowseCoding({
     handleDraftChange,
     discardDraft,
     retryBrowseDoc,
+    conflict,
+    handleKeepMine,
+    handleUseSaved,
   };
 }

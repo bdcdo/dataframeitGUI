@@ -159,8 +159,8 @@ const status = async (documentId: string, userId: string, type = "codificacao") 
     .eq("type", type).single().throwOnError()).data.status;
 const rows = async (table: string, documentId: string, columns = "id", column = "document_id") =>
   (await db.from(table).select(columns as "*").eq(column, documentId).limit(100).throwOnError()).data as Array<Record<string, unknown>>;
-const save = (documentId: string, answers: Record<string, unknown>) =>
-  saveResponse(projectId, documentId, answers, { expectedRoundId: roundId, presentedHashes: {} });
+const save = (documentId: string, answers: Record<string, unknown>, openedVersion?: string | null) =>
+  saveResponse(projectId, documentId, answers, { expectedRoundId: roundId, presentedHashes: {}, openedVersion });
 // O que `readComparison` manda, com os campos que o teste escolher.
 const comparisonRead = async (documentId: string, fields: string[]) => ({
   fields_to_resolve: fields, schema_revision: 0,
@@ -270,7 +270,7 @@ describe("a segunda gravação falha", () => {
     expect(await rows("responses", documentId)).toEqual([]);
     expect(await status(documentId, researcher)).toBe("pendente");
 
-    expect(await save(documentId, COMPLETE)).toEqual({ success: true, missingRequiredFields: [] });
+    expect(await save(documentId, COMPLETE)).toMatchObject({ success: true, missingRequiredFields: [] });
     expect(await status(documentId, researcher)).toBe("concluido");
     // Um instante só: `updated_at` maior que `completed_at` quer dizer reenvio
     // depois da conclusão (lib/concluded-coding-draft.ts).
@@ -379,6 +379,39 @@ describe("envios simultâneos", () => {
     warn.mockRestore();
   });
 
+  // O formulário das duas abas abriu na mesma versão: uma grava, a outra é recusada e
+  // recebe a resposta que ficou, seja qual for a ordem.
+  it.each([["sem resposta nenhuma", false], ["com a mesma resposta", true]])(
+    "duas abas abertas %s: só uma grava, e a outra fica sabendo",
+    async (_, answered) => {
+      signIn(researcher);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      for (let round = 0; round < 8; round++) {
+        const documentId = await newDocument();
+        await assign(documentId, researcher, "codificacao");
+        const first = answered ? await save(documentId, { resumo: "0", observacao: "0" }, null) : null;
+        const opened = first?.success ? first.version : null;
+        const sent = [{ resumo: "1", observacao: "1" }, { resumo: "2", observacao: "2" }];
+        const results = await Promise.all(sent.map((answers) => save(documentId, answers, opened)));
+
+        const winner = results.findIndex((result) => result.success);
+        const loser = results[1 - winner];
+        expect(results.filter((result) => result.success)).toHaveLength(1);
+        const saved = await rows("responses", documentId, "answers");
+        expect(saved).toEqual([{ answers: sent[winner] }]);
+        expect(loser).toMatchObject({ success: false, current: { answers: sent[winner] } });
+
+        // Depois de ver a gravada, a mesma aba pode substituí-la, e reenviar em seguida.
+        const seen = !loser.success && loser.current ? loser.current.version : null;
+        const kept = await save(documentId, sent[1 - winner], seen);
+        expect(kept.success).toBe(true);
+        expect(await save(documentId, { resumo: "3", observacao: "3" }, kept.success ? kept.version : null))
+          .toMatchObject({ success: true });
+      }
+      warn.mockRestore();
+    },
+  );
+
   it("dois votos do mesmo documento em campos diferentes concluem a comparação", async () => {
     signIn(coordinator);
     const { documentId } = await comparison();
@@ -447,7 +480,7 @@ describe("codificação: o que a função confere e preserva", () => {
     const documentId = await newDocument();
     await assign(documentId, researcher, "codificacao");
     await save(documentId, COMPLETE);
-    expect(await save(documentId, { resumo: "só um" })).toEqual({ success: true, missingRequiredFields: ["observacao"] });
+    expect(await save(documentId, { resumo: "só um" })).toMatchObject({ success: true, missingRequiredFields: ["observacao"] });
     expect(await rows("responses", documentId, "is_partial")).toEqual([{ is_partial: true }]);
     expect(await status(documentId, researcher)).toBe("concluido");
   });
@@ -935,9 +968,9 @@ describe("pergunta alterada volta a ficar em aberto só nela", () => {
 
     // Reenviar sem confirmar não conta como revisar.
     const same = { resumo: researcher, observacao: researcher };
-    expect(await code(documentId, researcher, same)).toEqual({ success: true, missingRequiredFields: ["resumo"] });
+    expect(await code(documentId, researcher, same)).toMatchObject({ success: true, missingRequiredFields: ["resumo"] });
     expect((await task(documentId)).reopened_fields).toEqual(["resumo"]);
-    expect(await code(documentId, researcher, same, ["resumo"])).toEqual({ success: true, missingRequiredFields: [] });
+    expect(await code(documentId, researcher, same, ["resumo"])).toMatchObject({ success: true, missingRequiredFields: [] });
     expect(await task(documentId)).toMatchObject({ status: "concluido", reopened_fields: [] });
     const [mine] = (await rows("responses", documentId, "respondent_id, answers, answer_field_hashes"))
       .filter((r) => r.respondent_id === researcher);
@@ -1077,7 +1110,7 @@ describe("pergunta alterada volta a ficar em aberto só nela", () => {
       });
       const [, sent] = await withTrigger("test_slow_write", "BEFORE UPDATE", "assignments", documentId, () =>
         Promise.all([saveForm(), later(send)]));
-      expect(sent).toEqual({ success: true, missingRequiredFields: ["observacao"] });
+      expect(sent).toMatchObject({ success: true, missingRequiredFields: ["observacao"] });
       await expectOnlyObservacaoOpen(documentId, shown);
     });
   });

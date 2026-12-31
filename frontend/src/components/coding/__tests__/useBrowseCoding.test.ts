@@ -56,6 +56,7 @@ function setDoc(over?: Partial<ReturnType<typeof useDocumentForCoding>>) {
       document: { id: "b1", external_id: "ext-b1", title: "Doc b1", text: "txt" },
       initialAnswers: {},
       initialNotes: "",
+      version: "v1",
     } as ReturnType<typeof useDocumentForCoding>["doc"],
     loading: false,
     invalidate,
@@ -89,7 +90,7 @@ afterEach(() => {
 beforeEach(() => {
   setBrowseDocs();
   setDoc();
-  mockSave.mockResolvedValue({ success: true, missingRequiredFields: [] });
+  mockSave.mockResolvedValue({ success: true, missingRequiredFields: [], version: "v2" });
 });
 
 describe("useBrowseCoding", () => {
@@ -108,6 +109,7 @@ describe("useBrowseCoding", () => {
 
     expect(mockSave).toHaveBeenCalledWith("p1", "b1", { q: "sim" }, {
       notes: "n",
+      openedVersion: "v1",
       expectedRoundId: "round-1",
       presentedHashes: {},
     });
@@ -123,7 +125,7 @@ describe("useBrowseCoding", () => {
     // completá-lo (#519). A invalidação vem SEM o `updateDocParam(null)` que a
     // precede no caminho normal — aqui o refetch é desejado, para reassentar o
     // formulário no que acabou de ser gravado.
-    mockSave.mockResolvedValue({ success: true, missingRequiredFields: ["q1", "q2"] });
+    mockSave.mockResolvedValue({ success: true, missingRequiredFields: ["q1", "q2"], version: "v2" });
     const { view, params } = setup("b1");
 
     await act(async () => {
@@ -156,7 +158,7 @@ describe("useBrowseCoding", () => {
     expect(params.setSubmitting).toHaveBeenLastCalledWith(false);
     expect(toast.error).toHaveBeenCalledWith(CODING_SAVE_TRANSPORT_ERROR);
 
-    mockSave.mockResolvedValue({ success: true, missingRequiredFields: [] });
+    mockSave.mockResolvedValue({ success: true, missingRequiredFields: [], version: "v2" });
     await act(async () => {
       await view.result.current.handleBrowseSubmit(draft);
     });
@@ -165,9 +167,9 @@ describe("useBrowseCoding", () => {
   });
 
   it("nº3: duplo-clique em Enviar não duplica saveResponse (guarda de reentrância)", async () => {
-    let resolveSave: (v: { success: true, missingRequiredFields: [] }) => void = () => {};
+    let resolveSave: (v: { success: true, missingRequiredFields: [], version: "v2" }) => void = () => {};
     mockSave.mockReturnValue(
-      new Promise<{ success: true, missingRequiredFields: [] }>((r) => {
+      new Promise<{ success: true, missingRequiredFields: [], version: "v2" }>((r) => {
         resolveSave = r;
       }),
     );
@@ -186,7 +188,7 @@ describe("useBrowseCoding", () => {
     expect(mockSave).toHaveBeenCalledTimes(1);
 
     await act(async () => {
-      resolveSave({ success: true, missingRequiredFields: [] });
+      resolveSave({ success: true, missingRequiredFields: [], version: "v2" });
       await Promise.all([p1, p2]);
     });
     expect(mockSave).toHaveBeenCalledTimes(1);
@@ -249,5 +251,58 @@ describe("useBrowseCoding", () => {
     const { view } = setup("b1");
     act(() => view.result.current.retryBrowseDoc());
     expect(invalidate).toHaveBeenCalledWith("b1");
+  });
+});
+
+describe("useBrowseCoding — a resposta mudou em outra aba", () => {
+  const CURRENT = { answers: { q: "outra aba" }, notes: "", version: "v2" };
+  const send = (view: ReturnType<typeof setup>["view"]) =>
+    act(async () => {
+      await view.result.current.handleBrowseSubmit({ answers: { q: "minha" }, notes: "" });
+    });
+  async function refused() {
+    // O mesmo objeto a cada render, como o cache de verdade entrega.
+    setDoc();
+    const result = setup("b1");
+    mockSave.mockResolvedValueOnce({ success: false, error: "mudou", current: CURRENT });
+    await send(result.view);
+    return result;
+  }
+
+  it("a recusa mostra as duas respostas, sem fechar nem rebuscar o documento", async () => {
+    const { view, params } = await refused();
+    expect(view.result.current.conflict).toMatchObject({ sent: { answers: { q: "minha" } }, current: CURRENT });
+    expect(params.updateDocParam).not.toHaveBeenCalled();
+    expect(params.markClean).not.toHaveBeenCalled();
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  it("manter as minhas: o próximo envio parte da versão que a pessoa viu", async () => {
+    const { view, params } = await refused();
+    act(() => view.result.current.handleKeepMine());
+    expect(view.result.current.conflict).toBeNull();
+    expect(params.submitConfirmed).toHaveBeenCalledWith("b1", { answers: { q: "outra aba" }, notes: "" });
+    expect(params.recordDraft).toHaveBeenLastCalledWith("b1", { answers: { q: "minha" }, notes: "" });
+    await send(view);
+    expect(mockSave.mock.calls.map(([, , , opts]) => opts.openedVersion)).toEqual(["v1", "v2"]);
+  });
+
+  it("sair e reabrir o documento esquece a decisão: o formulário recomeça do que foi carregado", async () => {
+    const { view, params } = await refused();
+    act(() => view.result.current.handleKeepMine());
+    params.docParam = null;
+    view.rerender();
+    params.docParam = "b1";
+    view.rerender();
+    await send(view);
+    expect(mockSave.mock.calls.map(([, , , opts]) => opts.openedVersion)).toEqual(["v1", "v1"]);
+  });
+
+  it("usar as gravadas rebusca o documento e tira o rascunho local", async () => {
+    const { view, params } = await refused();
+    act(() => view.result.current.handleUseSaved());
+    expect(invalidate).toHaveBeenCalledWith("b1");
+    expect(params.markClean).toHaveBeenCalledWith("b1");
+    expect(params.submitConfirmed).toHaveBeenCalledWith("b1", { answers: { q: "outra aba" }, notes: "" });
   });
 });

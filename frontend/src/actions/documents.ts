@@ -25,6 +25,7 @@ import { fetchAllAfterId, fetchAllIn, rowOrThrow, rowsOrThrow, writeIn } from "@
 import { byUploadOrder } from "@/lib/document-order";
 import { documentPdfUrl } from "@/lib/document-pdf";
 import { removeDocumentPdfs } from "@/lib/server/document-pdfs";
+import { responseVersion } from "@/lib/server/response-version";
 
 // Erro do Postgres ou PostgREST: o texto vai para o log, e o toast recebe a
 // copy pt-BR do fluxo (#502). A guarda de `replace_and_add_documents` sobre o
@@ -510,7 +511,7 @@ export interface DocumentExclusionPending {
 export async function getDocumentForCoding(
   projectId: string,
   documentId: string
-): Promise<{ document: { id: string; external_id: string | null; title: string | null; text: string; pdfUrl: string | null; exclusionPending: DocumentExclusionPending | null }; existingAnswers: Record<string, unknown> | null; existingJustifications: Record<string, unknown> | null }> {
+): Promise<{ document: { id: string; external_id: string | null; title: string | null; text: string; pdfUrl: string | null; exclusionPending: DocumentExclusionPending | null }; existingAnswers: Record<string, unknown> | null; existingJustifications: Record<string, unknown> | null; existingVersion: string | null }> {
   const [supabase, actor] = await Promise.all([
     createSupabaseServer(),
     resolveActor(),
@@ -532,7 +533,7 @@ export async function getDocumentForCoding(
         .maybeSingle(),
       supabase
         .from("projects")
-        .select("pydantic_fields")
+        .select("pydantic_fields, current_round_id")
         .eq("id", projectId)
         .maybeSingle(),
       supabase
@@ -579,7 +580,7 @@ export async function getDocumentForCoding(
   // gravaria o branco por cima da resposta vigente.
   const { data: response, error: responseError } = await supabase
     .from("responses")
-    .select("answers, justifications")
+    .select("answers, justifications, round_id")
     .eq("project_id", projectId)
     .eq("document_id", documentId)
     .eq("respondent_id", user.id)
@@ -604,6 +605,10 @@ export async function getDocumentForCoding(
     document: doc,
     existingAnswers,
     existingJustifications: (response?.justifications as Record<string, unknown>) ?? null,
+    // O envio grava na rodada atual: a resposta de rodada anterior preenche o
+    // formulário, mas não é a que será substituída.
+    existingVersion:
+      response?.round_id === project?.current_round_id ? responseVersion(response) : null,
   };
 }
 

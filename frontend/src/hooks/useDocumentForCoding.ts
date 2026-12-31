@@ -16,6 +16,8 @@ export interface CodingDocument {
   initialAnswers: Record<string, unknown>;
   /** Nota (`justifications._notes`) já existente, ou string vazia. */
   initialNotes: string;
+  /** A versão da resposta aberta; `null` quando não há resposta na rodada atual. */
+  version: string | null;
 }
 
 /** Quantos docs de browse mantemos em cache por sessão. O modo Explorar percorre
@@ -67,6 +69,7 @@ export function useDocumentForCoding(
             typeof result.existingJustifications?._notes === "string"
               ? (result.existingJustifications._notes as string)
               : "",
+          version: result.existingVersion,
         };
       } catch (e) {
         console.error("Failed to load document:", e);

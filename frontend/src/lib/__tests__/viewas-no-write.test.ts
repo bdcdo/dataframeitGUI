@@ -83,7 +83,7 @@ describe("saveResponse — escrita persiste o ator real, nunca o viewAs", () => 
 
     // `missingRequiredFields` acompanha todo save bem-sucedido: são os nomes das
     // obrigatórias em aberto no conjunto GRAVADO (vazio = codificação completa).
-    expect(result).toEqual({ success: true, missingRequiredFields: [] });
+    expect(result).toMatchObject({ success: true, missingRequiredFields: [] });
     // A identidade veio do ator autenticado, não de input do caller.
     expect(resolveUserId).toHaveBeenCalledOnce();
 

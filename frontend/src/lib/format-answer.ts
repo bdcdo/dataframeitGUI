@@ -1,3 +1,6 @@
+import { isSubfieldRecord } from "@/lib/subfield-value";
+import type { PydanticField } from "@/lib/types";
+
 // Formatação de valores de answers (jsonb) para exibição/log.
 //
 // Duas variantes intencionais:
@@ -17,6 +20,12 @@ export function formatAnswerDisplay(v: unknown): string {
   if (typeof v === "string") return v.length === 0 ? "(vazio)" : v;
   if (Array.isArray(v)) return v.length === 0 ? "(vazio)" : v.join(", ");
   return JSON.stringify(v);
+}
+
+/** Como `formatAnswerDisplay`, com o rótulo de cada subcampo. */
+export function formatFieldAnswer({ subfields }: Pick<PydanticField, "subfields">, answer: unknown): string {
+  if (!subfields || !isSubfieldRecord(answer)) return formatAnswerDisplay(answer);
+  return subfields.map(({ key, label }) => `${label}: ${formatAnswerDisplay(answer[key])}`).join("; ");
 }
 
 export function formatAnswerTechnical(v: unknown): string {

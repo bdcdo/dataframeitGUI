@@ -117,7 +117,7 @@ it("enviar persiste os valores que o pesquisador relê e conclui a atribuição"
   signIn(researcher);
   const answers = { resumo: "Primeiro", observacao: "Segundo" };
   expect(await saveResponse(projectId, documentId, answers, { expectedRoundId: roundId, presentedHashes: {} }))
-    .toEqual({ success: true, missingRequiredFields: [] });
+    .toMatchObject({ success: true, missingRequiredFields: [] });
 
   const reader = await createSupabaseServer();
   const { data: response } = await reader.from("responses")

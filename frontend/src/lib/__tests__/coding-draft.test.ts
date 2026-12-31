@@ -11,6 +11,7 @@ import {
   codingDraftStorageKey,
   codingDraftUserPrefix,
   diffCodingSnapshots,
+  diffShownAnswers,
   envelopeMatchesScope,
   readCodingDraft,
   type CodingDraftEnvelope,
@@ -380,5 +381,16 @@ describe("classifyCodingDraft — o que a faixa oferece", () => {
   it("resposta digitada e apagada não vira oferta", () => {
     const blank = envelope({ base: snapshot({}), draft: snapshot({ q1: "", q2: [] }) });
     expect(classifyCodingDraft(blank, snapshot({}), FIELDS)).toEqual({ kind: "redundant" });
+  });
+});
+
+describe("diffShownAnswers", () => {
+  it("aponta a resposta e a nota que diferem", () => {
+    expect(diffShownAnswers(snapshot({ q1: "a", q2: "x" }, "n"), snapshot({ q1: "b", q2: "x" }), FIELDS))
+      .toEqual(["q1", CODING_DRAFT_NOTES_KEY]);
+  });
+
+  it("branco e ausente são o mesmo, e pergunta fora do formulário não entra", () => {
+    expect(diffShownAnswers(snapshot({ q1: "" }), snapshot({ q2: null, fora: "z" }), FIELDS)).toEqual([]);
   });
 });
